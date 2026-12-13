@@ -1,27 +1,9 @@
 import { z } from "zod";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
-import {
-  BrowserSystemIdSchema,
-  DateOnlySchema,
-  ElementIdSchema,
-  ObservationIdSchema,
-  PageStateIdSchema,
-  ScenarioIdSchema,
-  ScreenIdSchema,
-} from "../../../../rules/identity/ids.js";
-import {
-  UiEffectSchema,
-  UiEvidenceReferenceSchema,
-  UiPortMapRowReferenceSchema,
-  UiRoleSchema,
-  UiSensitivitySchema,
-  UiVerificationEvidenceManifestSchema,
-  UiVerificationScenarioSchema,
-  UiVerificationSchema,
-} from "../../../../models/ui/contracts.js";
+import { ScenarioIdSchema } from "../../../../rules/identity/ids.js";
+import { UiPortMapRowReferenceSchema } from "../../../../models/ui/contracts.js";
 import {
   NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-  NEW_KRONOS_NO_RESULTS_SENTINEL,
   NEW_KRONOS_SEARCH_CLOSE_BUTTON,
   NEW_KRONOS_SEARCH_GO_TO_BUTTON,
   NEW_KRONOS_SEARCH_GO_TO_TIMECARD_OPTION,
@@ -29,7 +11,6 @@ import {
   NEW_KRONOS_SEARCH_NO_RESULTS_TEXT,
   NEW_KRONOS_SEARCH_OPEN_BUTTON,
   NEW_KRONOS_SEARCH_QUERY_FIELD,
-  NEW_KRONOS_SEARCH_QUERY_LABEL,
   NEW_KRONOS_SEARCH_RESULTS_READY,
   NEW_KRONOS_SEARCH_RESULT_CHECKBOX,
   NEW_KRONOS_SEARCH_RESULT_SLAT,
@@ -47,157 +28,19 @@ import {
   NEW_KRONOS_TIMECARD_SELECT_RANGE_BUTTON,
 } from "../../../../models/ui/new-kronos-timecard.js";
 import { PREFLIGHT_SCENARIO_MANIFESTS } from "../../../../models/trust/preflight-scenarios.js";
-import { UiObservationAuthoritySchema, UiObservationValueTypeSchema } from "../../../../models/ui/driver.js";
-
-const FIXTURE_EVIDENCE = "tests/support/fixtures/ui/new-kronos/timecard.fixture.json";
-const LIVE_EVIDENCE = "tests/support/fixtures/ui/new-kronos/timecard.live.json";
-const SEARCH_SCENARIO = "ui/new-kronos-employee-search";
-const TIMECARD_SCENARIO = "ui/new-kronos-timecard-read";
-
-const VERIFIED_AT = "2026-08-12";
-
-const SelectorKeySchema = z.string().regex(/^[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*\(\)$/u);
-
-// WFD search can render top-level or in its portal iframe depending on navigation.
-const NewKronosLocatorContextSchema = z.enum(["search-panel", "page"]);
-
-
-const NewKronosLocatorRecipeSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("role-exact-name"),
-    context: NewKronosLocatorContextSchema,
-    role: z.enum(["textbox", "button", "checkbox", "option", "menuitemradio"]),
-    name: z.string().min(1),
-    exact: z.literal(true),
-  }),
-  z.strictObject({
-    kind: z.literal("dom-id"),
-    context: NewKronosLocatorContextSchema,
-    /** The literal element id, e.g. `goToDropdownButton`. */
-    domId: z.string().regex(/^[A-Za-z_][\w-]*$/u),
-  }),
-  z.strictObject({
-    kind: z.literal("css"),
-    context: NewKronosLocatorContextSchema,
-    /** A single class/tag selector — never a comma-joined union. */
-    selector: z.string().min(1).refine((value) => !value.includes(","), "css recipe may not union selectors"),
-  }),
-  z.strictObject({
-    kind: z.literal("exact-text"),
-    context: NewKronosLocatorContextSchema,
-    text: z.string().min(1),
-  }),
-]);
-
-const NewKronosStateEvidenceRuleSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("element"), element: ElementIdSchema }),
-  /** `…/timekeeping#/timecard` — the route the Go To option lands on. */
-  z.strictObject({ kind: z.literal("route"), path: z.string().min(1) }),
-  /** The period label parses as an explicit `M/D/YYYY - M/D/YYYY` window. */
-  z.strictObject({ kind: z.literal("parsed-range-label"), element: ElementIdSchema }),
-]);
-
-const NewKronosObservationRecipeSchema = z.strictObject({
-  kind: z.literal("element-text"),
-  element: ElementIdSchema,
-  /** WFD pads header text; every read trims. */
-  trim: z.literal(true),
-  valueType: UiObservationValueTypeSchema,
-});
-
-const ScreenDefinitionSchema = z.strictObject({
-  id: ScreenIdSchema,
-  system: BrowserSystemIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  sensitivity: UiSensitivitySchema,
-  verification: UiVerificationSchema,
-});
-
-const ElementDefinitionSchema = z.strictObject({
-  id: ElementIdSchema,
-  system: BrowserSystemIdSchema,
-  screen: ScreenIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  role: UiRoleSchema,
-  effect: UiEffectSchema,
-  sensitivity: UiSensitivitySchema,
-  locator: NewKronosLocatorRecipeSchema,
-  requiredStates: z.array(PageStateIdSchema),
-  verification: UiVerificationSchema,
-  selectorKey: SelectorKeySchema,
-  supersedes: z.array(ElementIdSchema),
-});
-
-const PageStateDefinitionSchema = z.strictObject({
-  id: PageStateIdSchema,
-  system: BrowserSystemIdSchema,
-  screen: ScreenIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  sensitivity: UiSensitivitySchema,
-  evidence: z.array(NewKronosStateEvidenceRuleSchema).min(1),
-  timeoutMs: z.number().int().positive(),
-  verification: UiVerificationSchema,
-});
-
-const ObservationDefinitionSchema = z.strictObject({
-  id: ObservationIdSchema,
-  system: BrowserSystemIdSchema,
-  screen: ScreenIdSchema,
-  label: z.string().min(1),
-  searchTerms: z.array(z.string().min(1)).min(1),
-  sensitivity: UiSensitivitySchema,
-  valueType: UiObservationValueTypeSchema,
-  read: NewKronosObservationRecipeSchema,
-  authoritativeFor: z.array(UiObservationAuthoritySchema).min(1),
-  verification: UiVerificationSchema,
-});
-
-const NewKronosUiRegistrySchema = z.strictObject({
-  system: z.literal("new-kronos"),
-  screens: z.array(ScreenDefinitionSchema).min(1),
-  elements: z.array(ElementDefinitionSchema).min(1),
-  states: z.array(PageStateDefinitionSchema).min(1),
-  observations: z.array(ObservationDefinitionSchema).min(1),
-  scenarios: z.array(UiVerificationScenarioSchema).min(1),
-});
-
-const NewKronosUiRegistryPortBindingSchema = z.strictObject({
-  system: z.literal("new-kronos"),
-  legacyKey: z.string().min(1),
-  disposition: z.literal("ported"),
-  semanticKind: z.literal("element"),
-  canonicalId: ElementIdSchema,
-  evidence: z.strictObject({
-    verifiedAt: DateOnlySchema,
-    fixtureEvidenceRef: UiEvidenceReferenceSchema,
-    liveReadOnlyEvidenceRef: UiEvidenceReferenceSchema,
-  }),
-});
-
-const NewKronosUiEvidenceBindingInputSchema = z.strictObject({
-  evidenceByRef: z.record(UiEvidenceReferenceSchema, UiVerificationEvidenceManifestSchema),
-  portBindings: z.array(NewKronosUiRegistryPortBindingSchema),
-});
-
+import { NewKronosUiRegistrySchema, NewKronosUiEvidenceBindingInputSchema } from "./registry-schema.js";
+import {
+  FIXTURE_EVIDENCE,
+  LIVE_EVIDENCE,
+  SEARCH_SCENARIO,
+  TIMECARD_SCENARIO,
+  verification,
+  timecardElements,
+} from "./timecard-elements.js";
 
 export const NEW_KRONOS_TIMECARD_ROUTE = "/timekeeping#/timecard";
-/** The iframe whose name suffix is session-scoped; only the PREFIX is stable. */
+
 export const NEW_KRONOS_PORTAL_FRAME_SELECTOR = 'iframe[name^="portal-frame-"]';
-
-function verification(scenario: string, legacyKey: string) {
-  return {
-    verifiedAt: DateOnlySchema.parse(VERIFIED_AT),
-    fixtureEvidenceRef: FIXTURE_EVIDENCE,
-    liveReadOnlyEvidenceRef: LIVE_EVIDENCE,
-    scenarios: [ScenarioIdSchema.parse(scenario)],
-    portMapRows: [{ system: "new-kronos" as const, legacyKey }],
-  };
-}
-
-
 
 export const NEW_KRONOS_UI_REGISTRY = deepFreeze(NewKronosUiRegistrySchema.parse({
   system: "new-kronos",
@@ -219,260 +62,7 @@ export const NEW_KRONOS_UI_REGISTRY = deepFreeze(NewKronosUiRegistrySchema.parse
       verification: verification(TIMECARD_SCENARIO, "timecard.loadedEmployeeId()"),
     },
   ],
-  elements: [
-    {
-      id: NEW_KRONOS_SEARCH_OPEN_BUTTON,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee Search navbar button",
-      searchTerms: ["new kronos employee search navbar button"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: { kind: "role-exact-name", context: "page", role: "button", name: "Employee Search", exact: true },
-      requiredStates: [],
-      verification: verification(SEARCH_SCENARIO, "navbar.employeeSearchButton()"),
-      selectorKey: "navbar.employeeSearchButton()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_QUERY_FIELD,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee search query field",
-      searchTerms: ["new kronos employee search query field"],
-      role: "field",
-      effect: "prepare",
-      sensitivity: "hr",
-      locator: {
-        kind: "role-exact-name",
-        context: "search-panel",
-        role: "textbox",
-        name: NEW_KRONOS_SEARCH_QUERY_LABEL,
-        exact: true,
-      },
-      requiredStates: [],
-      verification: verification(SEARCH_SCENARIO, "search.searchInput()"),
-      selectorKey: "search.searchInput()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_SUBMIT_BUTTON,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee search submit button",
-      searchTerms: ["new kronos employee search submit button"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: { kind: "role-exact-name", context: "search-panel", role: "button", name: "Search", exact: true },
-      requiredStates: [],
-      verification: verification(SEARCH_SCENARIO, "search.searchSubmitButton()"),
-      selectorKey: "search.searchSubmitButton()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_NO_RESULTS_TEXT,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee search no-results sentinel",
-      searchTerms: ["new kronos employee search no results sentinel"],
-      role: "display",
-      effect: "observe",
-      sensitivity: "restricted",
-      locator: { kind: "exact-text", context: "search-panel", text: NEW_KRONOS_NO_RESULTS_SENTINEL },
-      requiredStates: [NEW_KRONOS_SEARCH_NO_RESULTS],
-      verification: verification(SEARCH_SCENARIO, "search.noResultsText()"),
-      selectorKey: "search.noResultsText()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_RESULT_SLAT,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee search result row",
-      searchTerms: ["new kronos employee search result row slat"],
-      role: "row",
-      effect: "observe",
-      sensitivity: "hr",
-      locator: { kind: "css", context: "search-panel", selector: "[role='menuitemradio']" },
-      requiredStates: [NEW_KRONOS_SEARCH_RESULTS_READY],
-      verification: verification(SEARCH_SCENARIO, "search.firstResultSlat()"),
-      selectorKey: "search.firstResultSlat()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_RESULT_CHECKBOX,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee search result Select Item checkbox",
-      searchTerms: ["new kronos employee search select item checkbox"],
-      role: "field",
-      effect: "prepare",
-      sensitivity: "restricted",
-      locator: { kind: "role-exact-name", context: "search-panel", role: "checkbox", name: "Select Item", exact: true },
-      requiredStates: [NEW_KRONOS_SEARCH_RESULTS_READY],
-      verification: verification(SEARCH_SCENARIO, "search.firstResultCheckbox()"),
-      selectorKey: "search.firstResultCheckbox()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_CLOSE_BUTTON,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee Search close button",
-      searchTerms: ["new kronos employee search close button"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: {
-        kind: "role-exact-name",
-        context: "search-panel",
-        role: "button",
-        name: "Employee Search Close",
-        exact: true,
-      },
-      requiredStates: [],
-      verification: verification(SEARCH_SCENARIO, "search.closeButton()"),
-      selectorKey: "search.closeButton()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_GO_TO_BUTTON,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Employee search Go To dropdown button",
-      searchTerms: ["new kronos employee search go to dropdown button"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: { kind: "dom-id", context: "search-panel", domId: "goToDropdownButton" },
-      requiredStates: [NEW_KRONOS_SEARCH_RESULTS_READY],
-      verification: verification(SEARCH_SCENARIO, "goToMenu.goToButtonOnPage()"),
-      selectorKey: "goToMenu.goToButtonOnPage()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_SEARCH_GO_TO_TIMECARD_OPTION,
-      system: "new-kronos",
-      screen: NEW_KRONOS_EMPLOYEE_SEARCH_SCREEN,
-      label: "Go To menu Timecard option",
-      searchTerms: ["new kronos go to menu timecard option"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: { kind: "role-exact-name", context: "search-panel", role: "option", name: "Timecard", exact: true },
-      requiredStates: [NEW_KRONOS_SEARCH_RESULTS_READY],
-      verification: verification(SEARCH_SCENARIO, "goToMenu.timecardItem()"),
-      selectorKey: "goToMenu.timecardItem()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_TIMECARD_EMPLOYEE_ID,
-      system: "new-kronos",
-      screen: NEW_KRONOS_TIMECARD_SCREEN,
-      label: "Timecard displayed employee id",
-      searchTerms: ["new kronos timecard displayed employee id header"],
-      role: "display",
-      effect: "observe",
-      sensitivity: "restricted",
-      locator: { kind: "css", context: "page", selector: ".emp-nav-id" },
-      requiredStates: [NEW_KRONOS_TIMECARD_READY],
-      verification: verification(TIMECARD_SCENARIO, "timecard.loadedEmployeeId()"),
-      selectorKey: "timecard.loadedEmployeeId()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_TIMECARD_PERIOD_TRIGGER,
-      system: "new-kronos",
-      screen: NEW_KRONOS_TIMECARD_SCREEN,
-      label: "Timecard pay-period trigger button",
-      searchTerms: ["new kronos timecard pay period trigger button"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: { kind: "css", context: "page", selector: "button.select-timeframe-button" },
-      requiredStates: [NEW_KRONOS_TIMECARD_READY],
-      verification: verification(TIMECARD_SCENARIO, "timecard.payPeriodTriggerButton()"),
-      selectorKey: "timecard.payPeriodTriggerButton()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_TIMECARD_PERIOD_LABEL,
-      system: "new-kronos",
-      screen: NEW_KRONOS_TIMECARD_SCREEN,
-      label: "Timecard active-period label",
-      searchTerms: ["new kronos timecard active period label"],
-      role: "display",
-      effect: "observe",
-      sensitivity: "restricted",
-      locator: { kind: "dom-id", context: "page", domId: "_timeFrame" },
-      requiredStates: [NEW_KRONOS_TIMECARD_READY],
-      verification: verification(TIMECARD_SCENARIO, "timecard.payPeriodLabel()"),
-      selectorKey: "timecard.payPeriodLabel()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_TIMECARD_SELECT_RANGE_BUTTON,
-      system: "new-kronos",
-      screen: NEW_KRONOS_TIMECARD_SCREEN,
-      label: "Timecard Select range button",
-      searchTerms: ["new kronos timecard select range button"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: { kind: "role-exact-name", context: "page", role: "button", name: "Select range", exact: true },
-      requiredStates: [NEW_KRONOS_TIMECARD_READY],
-      verification: verification(TIMECARD_SCENARIO, "timecard.selectRangeButton()"),
-      selectorKey: "timecard.selectRangeButton()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_TIMECARD_RANGE_START_FIELD,
-      system: "new-kronos",
-      screen: NEW_KRONOS_TIMECARD_SCREEN,
-      label: "Timecard custom-range start date field",
-      searchTerms: ["new kronos timecard range start date field"],
-      role: "field",
-      effect: "prepare",
-      sensitivity: "restricted",
-      locator: { kind: "dom-id", context: "page", domId: "startDateTimeInput" },
-      requiredStates: [NEW_KRONOS_TIMECARD_READY],
-      verification: verification(TIMECARD_SCENARIO, "timecard.startDateInput()"),
-      selectorKey: "timecard.startDateInput()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_TIMECARD_RANGE_END_FIELD,
-      system: "new-kronos",
-      screen: NEW_KRONOS_TIMECARD_SCREEN,
-      label: "Timecard custom-range end date field",
-      searchTerms: ["new kronos timecard range end date field"],
-      role: "field",
-      effect: "prepare",
-      sensitivity: "restricted",
-      locator: { kind: "dom-id", context: "page", domId: "endDateTimeInput" },
-      requiredStates: [NEW_KRONOS_TIMECARD_READY],
-      verification: verification(TIMECARD_SCENARIO, "timecard.endDateInput()"),
-      selectorKey: "timecard.endDateInput()",
-      supersedes: [],
-    },
-    {
-      id: NEW_KRONOS_TIMECARD_RANGE_APPLY_BUTTON,
-      system: "new-kronos",
-      screen: NEW_KRONOS_TIMECARD_SCREEN,
-      label: "Timecard custom-range Apply button",
-      searchTerms: ["new kronos timecard range apply button"],
-      role: "button",
-      effect: "navigate",
-      sensitivity: "restricted",
-      locator: { kind: "role-exact-name", context: "page", role: "button", name: "Apply", exact: true },
-      requiredStates: [NEW_KRONOS_TIMECARD_READY],
-      verification: verification(TIMECARD_SCENARIO, "timecard.applyButton()"),
-      selectorKey: "timecard.applyButton()",
-      supersedes: [],
-    },
-  ],
+  elements: timecardElements,
   states: [
     {
       id: NEW_KRONOS_SEARCH_RESULTS_READY,
@@ -508,8 +98,6 @@ export const NEW_KRONOS_UI_REGISTRY = deepFreeze(NewKronosUiRegistrySchema.parse
         { kind: "route", path: NEW_KRONOS_TIMECARD_ROUTE },
         { kind: "element", element: NEW_KRONOS_TIMECARD_EMPLOYEE_ID },
       ],
-      // Go To -> Timecard measured 6.2s live on a warm session; 45s covers a
-      // cold one without ever standing in for a failed navigation.
       timeoutMs: 45_000,
       verification: verification(TIMECARD_SCENARIO, "timecard.loadedEmployeeId()"),
     },
@@ -520,10 +108,7 @@ export const NEW_KRONOS_UI_REGISTRY = deepFreeze(NewKronosUiRegistrySchema.parse
       label: "Timecard showing an explicit custom date range",
       searchTerms: ["new kronos timecard range applied state"],
       sensitivity: "restricted",
-      // The label must PARSE as a window, not merely differ from before: that
-      // is what turns S40 into a value comparison instead of a change check.
       evidence: [{ kind: "parsed-range-label", element: NEW_KRONOS_TIMECARD_PERIOD_LABEL }],
-      // Apply -> grid repaint measured 6.1s live.
       timeoutMs: 45_000,
       verification: verification(TIMECARD_SCENARIO, "timecard.payPeriodLabel()"),
     },
@@ -613,8 +198,6 @@ export function auditNewKronosUiRegistry(
     issues.push("New Kronos search terms must resolve to one canonical id");
   }
   const screens = new Set(registry.screens.map(({ id }) => id));
-  const elements = new Map(registry.elements.map((element) => [element.id, element]));
-  const states = new Map(registry.states.map((state) => [state.id, state]));
   const scenarios = new Set(registry.scenarios.map(({ id }) => id));
   const facts = [...registry.screens, ...registry.elements, ...registry.states, ...registry.observations];
   for (const fact of facts) {
@@ -626,6 +209,25 @@ export function auditNewKronosUiRegistry(
   for (const fact of [...registry.elements, ...registry.states, ...registry.observations]) {
     if (!screens.has(fact.screen)) issues.push(`${fact.id} references an unknown New Kronos screen`);
   }
+  auditElements(registry, issues);
+  auditObservations(registry, issues);
+  const semanticIds = new Set(allIds);
+  const referencedScenarios = new Set(facts.flatMap(({ verification: value }) => value.scenarios));
+  for (const scenario of registry.scenarios) {
+    for (const id of scenario.semanticIds) {
+      if (!semanticIds.has(id)) issues.push(`${scenario.id} references unknown New Kronos semantic id ${id}`);
+    }
+    if (!referencedScenarios.has(scenario.id)) {
+      issues.push(`New Kronos verification scenario ${scenario.id} is vacuous`);
+    }
+  }
+  return issues;
+}
+
+type Registry = z.infer<typeof NewKronosUiRegistrySchema>;
+
+function auditElements(registry: Registry, issues: string[]) {
+  const states = new Map(registry.states.map((state) => [state.id, state]));
   for (const element of registry.elements) {
     for (const state of element.requiredStates) {
       const stateDefinition = states.get(state);
@@ -637,6 +239,10 @@ export function auditNewKronosUiRegistry(
       issues.push(`${element.id} may not claim the external-commit effect in a read-only store`);
     }
   }
+}
+
+function auditObservations(registry: Registry, issues: string[]) {
+  const elements = new Map(registry.elements.map((element) => [element.id, element]));
   for (const state of registry.states) {
     for (const evidence of state.evidence) {
       if (evidence.kind !== "route" && !elements.has(evidence.element)) {
@@ -661,17 +267,6 @@ export function auditNewKronosUiRegistry(
   if (new Set(globalScenarioIds).size !== globalScenarioIds.length) {
     issues.push("New Kronos UI scenario ids must be globally unique");
   }
-  const semanticIds = new Set(allIds);
-  const referencedScenarios = new Set(facts.flatMap(({ verification: value }) => value.scenarios));
-  for (const scenario of registry.scenarios) {
-    for (const id of scenario.semanticIds) {
-      if (!semanticIds.has(id)) issues.push(`${scenario.id} references unknown New Kronos semantic id ${id}`);
-    }
-    if (!referencedScenarios.has(scenario.id)) {
-      issues.push(`New Kronos verification scenario ${scenario.id} is vacuous`);
-    }
-  }
-  return issues;
 }
 
 function portRowKey(row: z.infer<typeof UiPortMapRowReferenceSchema>): string {
@@ -695,41 +290,7 @@ export function auditNewKronosUiEvidenceBindings(input: unknown): readonly strin
     binding,
   ]));
   for (const fact of facts) {
-    const expectedRows = fact.verification.portMapRows.map(portRowKey);
-    for (const row of fact.verification.portMapRows) {
-      if (!bindingsByRow.has(portRowKey(row))) {
-        issues.push(`${fact.id} references unknown New Kronos port-map row ${portRowKey(row)}`);
-      }
-    }
-    const evidenceRefs = [
-      [fact.verification.fixtureEvidenceRef, "deterministic-fixture"],
-      [fact.verification.liveReadOnlyEvidenceRef, "live-read-only"],
-    ] as const;
-    for (const [ref, evidenceKind] of evidenceRefs) {
-      const manifest = evidenceByRef[ref];
-      if (manifest === undefined) {
-        issues.push(`${fact.id} is missing New Kronos evidence manifest ${ref}`);
-        continue;
-      }
-      if (manifest.evidenceKind !== evidenceKind) issues.push(`${fact.id} ${ref} has the wrong evidence kind`);
-      if (manifest.system !== "new-kronos") issues.push(`${fact.id} ${ref} crosses systems`);
-      if (manifest.externalWriteAttempted !== false) issues.push(`${fact.id} ${ref} claims an external write`);
-      if (manifest.verifiedAt !== fact.verification.verifiedAt) {
-        issues.push(`${fact.id} ${ref} verification date drifted`);
-      }
-      if (!manifest.screens.includes(fact.screen)) issues.push(`${fact.id} ${ref} omits screen ${fact.screen}`);
-      const assertions = manifest.assertions.filter(({ semanticId }) => semanticId === fact.id);
-      if (assertions.length !== 1) issues.push(`${fact.id} ${ref} must have exactly one evidence assertion`);
-      for (const assertion of assertions) {
-        if (assertion.screen !== fact.screen) issues.push(`${fact.id} ${ref} assertion screen drifted`);
-        if (!fact.verification.scenarios.includes(assertion.scenarioId)) {
-          issues.push(`${fact.id} ${ref} assertion scenario drifted`);
-        }
-        if (JSON.stringify(assertion.portMapRows.map(portRowKey)) !== JSON.stringify(expectedRows)) {
-          issues.push(`${fact.id} ${ref} assertion port-map rows drifted`);
-        }
-      }
-    }
+    auditFact(fact, { evidenceByRef, bindingsByRow }, issues);
   }
   for (const [ref, manifest] of Object.entries(evidenceByRef)) {
     for (const assertion of manifest.assertions) {
@@ -751,4 +312,58 @@ export function auditNewKronosUiEvidenceBindings(input: unknown): readonly strin
     }
   }
   return issues;
+}
+
+type BindingInput = z.infer<typeof NewKronosUiEvidenceBindingInputSchema>;
+type Fact = Registry["elements"][number] | Registry["states"][number] | Registry["observations"][number]
+  | (Registry["screens"][number] & { screen: Registry["screens"][number]["id"] });
+type Evidence = Pick<BindingInput, "evidenceByRef"> & {
+  bindingsByRow: ReadonlyMap<string, BindingInput["portBindings"][number]>;
+};
+
+function auditFact(fact: Fact, { evidenceByRef, bindingsByRow }: Evidence, issues: string[]) {
+  const expectedRows = fact.verification.portMapRows.map(portRowKey);
+  for (const row of fact.verification.portMapRows) {
+    if (!bindingsByRow.has(portRowKey(row))) {
+      issues.push(`${fact.id} references unknown New Kronos port-map row ${portRowKey(row)}`);
+    }
+  }
+  const evidenceRefs = [
+    [fact.verification.fixtureEvidenceRef, "deterministic-fixture"],
+    [fact.verification.liveReadOnlyEvidenceRef, "live-read-only"],
+  ] as const;
+  for (const [ref, evidenceKind] of evidenceRefs) {
+    const manifest = evidenceByRef[ref];
+    if (manifest === undefined) {
+      issues.push(`${fact.id} is missing New Kronos evidence manifest ${ref}`);
+      continue;
+    }
+    if (manifest.evidenceKind !== evidenceKind) issues.push(`${fact.id} ${ref} has the wrong evidence kind`);
+    if (manifest.system !== "new-kronos") issues.push(`${fact.id} ${ref} crosses systems`);
+    if (manifest.externalWriteAttempted !== false) issues.push(`${fact.id} ${ref} claims an external write`);
+    if (manifest.verifiedAt !== fact.verification.verifiedAt) {
+      issues.push(`${fact.id} ${ref} verification date drifted`);
+    }
+    if (!manifest.screens.includes(fact.screen)) issues.push(`${fact.id} ${ref} omits screen ${fact.screen}`);
+    const assertions = manifest.assertions.filter(({ semanticId }) => semanticId === fact.id);
+    auditAssertions(fact, { assertions, ref }, expectedRows, issues);
+  }
+}
+
+function auditAssertions(
+  fact: Fact,
+  { assertions, ref }: { assertions: BindingInput["evidenceByRef"][string]["assertions"]; ref: string },
+  expectedRows: string[],
+  issues: string[],
+) {
+  if (assertions.length !== 1) issues.push(`${fact.id} ${ref} must have exactly one evidence assertion`);
+  for (const assertion of assertions) {
+    if (assertion.screen !== fact.screen) issues.push(`${fact.id} ${ref} assertion screen drifted`);
+    if (!fact.verification.scenarios.includes(assertion.scenarioId)) {
+      issues.push(`${fact.id} ${ref} assertion scenario drifted`);
+    }
+    if (JSON.stringify(assertion.portMapRows.map(portRowKey)) !== JSON.stringify(expectedRows)) {
+      issues.push(`${fact.id} ${ref} assertion port-map rows drifted`);
+    }
+  }
 }

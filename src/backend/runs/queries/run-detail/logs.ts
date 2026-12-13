@@ -14,8 +14,6 @@ export function buildLogsSection(
     deps,
     runId,
     deps.projection.runFold(runId),
-    authority,
-    cursorInput,
-    noteScanCache,
+    { authority, cursorInput, noteScanCache },
   );
 }

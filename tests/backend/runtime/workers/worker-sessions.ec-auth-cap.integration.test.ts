@@ -46,7 +46,7 @@ function manager(factory: WorkerBrowserSessionFactory, events: WorkerSessionEven
 describe("Emergency Contact worker claim authentication", () => {
   it("replaces an expired browser from a prior claim but refuses a second acquisition in the current claim", async () => {
     const harness = world.sessionFactory();
-    const expired = new BrowserLoginError("ucpath", "verify-landing", "session expired", "about:blank", undefined, undefined, "positive-evidence");
+    const expired = new BrowserLoginError("ucpath", "verify-landing", "session expired", { observedUrl: "about:blank", check: "positive-evidence" });
     let expiredThrough = 0;
     const sessions = manager({ ...harness.factory, open: async input => {
       const resource = await harness.factory.open(input);

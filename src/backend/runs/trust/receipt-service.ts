@@ -35,12 +35,57 @@ export interface ReceiptService {
   failureResolution: ReturnType<typeof createFailureResolutionQuery>;
 }
 
-export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
-  const byId = new Map(deps.descriptors.map((descriptor) => [String(descriptor.id), descriptor]));
-  const { authority } = deps.database;
-  const failures = createFailureResolutionQuery(authority);
+type ReceiptContext = {
+  deps: ReceiptServiceDeps;
+  authority: ReceiptServiceDeps["database"]["authority"];
+  byId: ReadonlyMap<string, AnyWorkflowDescriptor>;
+  failures: ReturnType<typeof createFailureResolutionQuery>;
+};
 
-  const store: EvidenceReceiptStore = Object.freeze({
+function receiptDelegations({ deps, authority, byId }: ReceiptContext, runId: string, retained?: RunResultRecord) {
+  const run = requireTrustRun(deps.runReader, runId);
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return [];
+  const manifests = currentDelegationManifests(authority, runId, retained === undefined ? undefined : run.version);
+  if (retained !== undefined) {
+    const citations = retained.dependencies.filter(dep => dep.state === "child-resolved" || dep.state === "delegation-resolved");
+    const own = citations.filter(citation => citation.parentRunId === runId);
+    if (retained.runId !== runId || own.length !== manifests.length) throw new Error("receipt-delegation-citation-mismatch");
+    const inherited = citations.length === own.length ? [] : continuationDelegationGroups(authority, run.envelope);
+    return citations.map(cited => {
+      const candidates = cited.parentRunId === runId ? manifests : inherited.map(group => group.manifest);
+      const matches = candidates.filter(manifest => manifest.parentRunId === cited.parentRunId && manifest.edgeId === cited.edgeId);
+      const manifest = matches[0];
+      if (matches.length !== 1 || manifest === undefined) throw new Error("receipt-delegation-citation-mismatch");
+      const command = authority.lifecycleJournal.findDelegationInvocation(manifest.manifestId);
+      if (command === undefined) throw new Error("receipt-delegation-invocation-unavailable");
+      const invocation = DelegationInvocationRequestSchema.parse(command.request);
+      if (invocation.runId !== cited.parentRunId || invocation.manifestId !== manifest.manifestId
+        || invocation.nodeId !== cited.nodeId) throw new Error("receipt-delegation-citation-mismatch");
+      const evidence = readDelegationInvocationEvidence(authority, command.commandId, new Set(), cited);
+      if (evidence.children.some(child => child.run.envelope.workflow !== invocation.target.workflowId)
+        || canonicalJsonStringify(terminalDelegationDependencyRecord(evidence)) !== canonicalJsonStringify(cited)) {
+        throw new Error("receipt-delegation-citation-mismatch");
+      }
+      return evidence;
+    });
+  }
+  const descriptor = byId.get(run.envelope.workflow);
+  if (descriptor === undefined) throw new Error("receipt-delegation-descriptor-unavailable");
+  const nodes = descriptorRuntimeNodes(descriptor).filter(node => node.kind === "child-run");
+  if (manifests.some(manifest => nodes.filter(node => node.edgeId === manifest.edgeId).length !== 1)) throw new Error("receipt-delegation-edge-unavailable");
+  return nodes.filter(node => manifests.some(manifest => manifest.edgeId === node.edgeId))
+    .map(node => {
+      const evidence = readDelegationEvidence(authority, runId, node.id);
+      const command = authority.lifecycleJournal.getCommand(evidence.invocationCommandId);
+      if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "delegation-invocation"
+        || DelegationInvocationRequestSchema.parse(command.request).target.workflowId !== node.target.id) throw new Error("receipt-delegation-target-mismatch");
+      return evidence;
+    });
+}
+
+function receiptStore(context: ReceiptContext): EvidenceReceiptStore {
+  const { deps, authority, failures, byId } = context;
+  return Object.freeze({
     schemaReader: deps.database.runLifecycle.evidenceSchemaHash.bind(deps.database.runLifecycle),
     refreshedSettlementVersion: (runId: string) => authority.runResults.refreshedSettlementVersion(runId),
     getRun: (runId: string) => {
@@ -74,46 +119,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
         attempts: authority.writeAttempts.listByIntent(intent.writeIntentId),
       })),
     listGateResultsByRun: (runId: string) => authority.gateResults.listByRun(runId),
-    listDelegationsByRun: (runId: string, retained?: RunResultRecord) => {
-      const run = requireTrustRun(deps.runReader, runId);
-      if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return [];
-      const manifests = currentDelegationManifests(authority, runId, retained === undefined ? undefined : run.version);
-      if (retained !== undefined) {
-        const citations = retained.dependencies.filter(dep => dep.state === "child-resolved" || dep.state === "delegation-resolved");
-        const own = citations.filter(citation => citation.parentRunId === runId);
-        if (retained.runId !== runId || own.length !== manifests.length) throw new Error("receipt-delegation-citation-mismatch");
-        const inherited = citations.length === own.length ? [] : continuationDelegationGroups(authority, run.envelope);
-        return citations.map(cited => {
-          const candidates = cited.parentRunId === runId ? manifests : inherited.map(group => group.manifest);
-          const matches = candidates.filter(manifest => manifest.parentRunId === cited.parentRunId && manifest.edgeId === cited.edgeId);
-          const manifest = matches[0];
-          if (matches.length !== 1 || manifest === undefined) throw new Error("receipt-delegation-citation-mismatch");
-          const command = authority.lifecycleJournal.findDelegationInvocation(manifest.manifestId);
-          if (command === undefined) throw new Error("receipt-delegation-invocation-unavailable");
-          const invocation = DelegationInvocationRequestSchema.parse(command.request);
-          if (invocation.runId !== cited.parentRunId || invocation.manifestId !== manifest.manifestId
-            || invocation.nodeId !== cited.nodeId) throw new Error("receipt-delegation-citation-mismatch");
-          const evidence = readDelegationInvocationEvidence(authority, command.commandId, new Set(), cited);
-          if (evidence.children.some(child => child.run.envelope.workflow !== invocation.target.workflowId)
-            || canonicalJsonStringify(terminalDelegationDependencyRecord(evidence)) !== canonicalJsonStringify(cited)) {
-            throw new Error("receipt-delegation-citation-mismatch");
-          }
-          return evidence;
-        });
-      }
-      const descriptor = byId.get(run.envelope.workflow);
-      if (descriptor === undefined) throw new Error("receipt-delegation-descriptor-unavailable");
-      const nodes = descriptorRuntimeNodes(descriptor).filter(node => node.kind === "child-run");
-      if (manifests.some(manifest => nodes.filter(node => node.edgeId === manifest.edgeId).length !== 1)) throw new Error("receipt-delegation-edge-unavailable");
-      return nodes.filter(node => manifests.some(manifest => manifest.edgeId === node.edgeId))
-        .map(node => {
-          const evidence = readDelegationEvidence(authority, runId, node.id);
-          const command = authority.lifecycleJournal.getCommand(evidence.invocationCommandId);
-          if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "delegation-invocation"
-            || DelegationInvocationRequestSchema.parse(command.request).target.workflowId !== node.target.id) throw new Error("receipt-delegation-target-mismatch");
-          return evidence;
-        });
-    },
+    listDelegationsByRun: (runId: string, retained?: RunResultRecord) => receiptDelegations(context, runId, retained),
     authenticateSnapshotApproval: (gate: Parameters<typeof authenticateOcrSnapshotApproval>[2]) => {
       if (deps.runReader === undefined) throw new OcrReviewRefusedError();
       return authenticateOcrSnapshotApproval(authority, deps.runReader, gate, workflowId => byId.get(workflowId));
@@ -121,18 +127,25 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
     findReceiptByRun: (runId: string) => authority.evidenceReceipts.findByRun(runId),
     insertReceipt: (receipt: unknown) => authority.evidenceReceipts.insert(receipt),
   });
+}
 
-  const descriptorFor = (runId: string): AnyWorkflowDescriptor => {
-    const run = requireTrustRun(deps.runReader, runId);
-    const descriptor = byId.get(String(run.envelope.workflow));
-    if (descriptor === undefined) {
-      throw new Error(
-        `run ${runId} is workflow ${run.envelope.workflow}, which this composition does not register; `
-        + "refusing to explain a run with another workflow's graph",
-      );
-    }
-    return descriptor;
-  };
+function descriptorFor(deps: ReceiptServiceDeps, byId: ReceiptContext["byId"], runId: string): AnyWorkflowDescriptor {
+  const run = requireTrustRun(deps.runReader, runId);
+  const descriptor = byId.get(String(run.envelope.workflow));
+  if (descriptor === undefined) {
+    throw new Error(
+      `run ${runId} is workflow ${run.envelope.workflow}, which this composition does not register; `
+      + "refusing to explain a run with another workflow's graph",
+    );
+  }
+  return descriptor;
+}
+
+export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
+  const byId = new Map(deps.descriptors.map((descriptor) => [String(descriptor.id), descriptor]));
+  const { authority } = deps.database;
+  const failures = createFailureResolutionQuery(authority);
+  const store = receiptStore({ deps, authority, failures, byId });
 
   const ensure = (runId: string): EnsureReceiptOutcome => deps.database.withAuthorityTransaction(repositories => {
     const run = requireTrustRun(deps.runReader, runId);
@@ -159,7 +172,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
         if (id !== runId) throw new Error("TRUST_RECEIPT_GATE_OWNER_MISMATCH");
         return continued;
       },
-    }, descriptorFor(runId), runId);
+    }, descriptorFor(deps, byId, runId), runId);
     assertTrustEvidenceIdentity(run, outcome.receipt, "receipt");
     return outcome;
   });
