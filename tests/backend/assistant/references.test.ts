@@ -43,6 +43,15 @@ it("never resolves an old token to a record issued after a restart or owner chan
   assert.notEqual(restarted.table("chat", { ...owner, epoch: 2 }, 10), switched);
 });
 
+it("masks UUID email addresses in messages and decoded text attachments while preserving separate UUIDs", () => {
+  const table = createAssistantReferenceTable(1);
+  const uuid = "12345678-1234-4abc-8abc-123456789012";
+  const attachment = new TextEncoder().encode(`Contact <${uuid}@example.edu>\n`);
+  assert.equal(maskOperatorText(`Email ${uuid}@example.edu now`, table), "Email [redacted email] now");
+  assert.equal(maskOperatorText(new TextDecoder().decode(attachment), table), "Contact <[redacted email]>\n");
+  assert.equal(maskOperatorText(`${uuid},user@example.edu`, table), `${uuid},[redacted email]`);
+});
+
 it("masks EIDs as references and other identifiers as fixed markers", () => {
   const table = createAssistantReferenceTable(5);
   const cases: readonly (readonly [string, string])[] = [
