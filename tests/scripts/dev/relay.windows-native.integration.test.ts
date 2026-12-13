@@ -154,15 +154,32 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
   it("locates actual Edge and loads the app URL in its dedicated profile", async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-edge-"));
     createPrivateDirectory(join(root, "launcher"), { mode: 0o700 });
-    let loaded = false;
-    const server = createServer((_request, response) => { loaded = true; response.end("<title>Relay native launcher test</title>"); });
-    await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
-    const address = server.address(); assert.ok(address !== null && typeof address !== "string");
+    const directory = join(root, "launcher");
+    const profile = join(directory, "edge", "Default");
     try {
-      await openRelayWindow(join(root, "launcher"), address.port);
-      await vi.waitFor(() => { assert.equal(loaded, true); }, { timeout: scaledMs(5000) });
+      for (const phase of ["cold", "warm"]) {
+        const start = performance.now();
+        const elapsed = () => Math.round(performance.now() - start);
+        let profileMs: number | undefined, requestMs: number | undefined, spawnMs: number | undefined;
+        const server = createServer((request, response) => {
+          if (request.url === "/") requestMs ??= elapsed();
+          response.end("<title>Relay native launcher test</title>");
+        });
+        await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
+        const address = server.address(); assert.ok(address !== null && typeof address !== "string");
+        try {
+          await openRelayWindow(directory, address.port);
+          spawnMs = elapsed();
+          await vi.waitFor(() => {
+            if (existsSync(profile)) profileMs ??= elapsed();
+            assert.ok(requestMs !== undefined);
+          }, { timeout: scaledMs(5000) });
+        } finally {
+          process.stdout.write(`[Edge-3182] ${phase} load error=${requestMs === undefined} spawnMs=${spawnMs} profileObservedMs=${profileMs} requestMs=${requestMs}\n`);
+          await new Promise<void>((resolve, reject) => { server.close(error => { if (error) reject(error); else resolve(); }); });
+        }
+      }
     } finally {
-      await new Promise<void>((resolve, reject) => { server.close(error => { if (error) reject(error); else resolve(); }); });
       const cleanup = spawnSync(systemPath("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command",
         "$ErrorActionPreference='Stop'; $profile=[Console]::In.ReadToEnd() | ConvertFrom-Json; Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {& ($env:SystemRoot+'\\System32\\taskkill.exe') /PID $_.ProcessId /T /F; if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}}"],
       { input: JSON.stringify(join(root, "launcher", "edge")), encoding: "utf8", windowsHide: true });
