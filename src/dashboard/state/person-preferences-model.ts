@@ -1,43 +1,24 @@
-import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import type { CommandExecutionOptions, CommandReadbackVerification } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import { EditableSettingsWireSchema, type EditableSettingsWire } from "../../models/dashboard/settings-editor.js";
 import { PersonPreferencesSchema, NEUTRAL_PERSON_PREFERENCES, resolvePersonPreferences } from "../../models/config/person-preferences.js";
 import { deriveSettingsPatchFingerprint, mergeSettingsPatch, type SettingsPatch } from "../../models/config/settings.js";
 import { SettingsCommandRequestSchema } from "../../rules/commands/commands.js";
-import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import type { PersonPreferencesPort, PersonPreferencesState } from "../lib/person-preferences.js";
 import { keepNewerProtected, ordinaryReadbackState, checkedSettingsResult, settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
 import { ordinaryReadbackConfirms } from "../surfaces/settings/editor/settings-draft-model.js";
 import { readBack } from "../app/commands/command-readback.js";
 import { settingsRowAt } from "../client/subscriptions/row-store.js";
-import { clearSettingsReads, settingsReadResource } from "./settings-read-model.js";
+import { clearSettingsReads } from "./settings-read-model.js";
 import { dropKeptResults } from "./async-resource.js";
-
-type PreferencesBinding = Pick<DashboardCommandBinding, "scope" | "executor">
-  & { authority: Pick<DashboardCommandBinding["authority"], "epoch" | "now"> & Partial<Pick<DashboardCommandBinding["authority"], "dayState">> };
+import { editorResource, failInitialRead, patched, publishPreferences, recheckRows,
+  type PreferencesBinding, type PreferencesConnection, type PreferencesModel } from "./person-preferences-store.js";
 
 export function preferencesFromSettings(document: EditableSettingsWire) {
   const patch = Object.fromEntries(document.sections.flatMap(section => section.leaves)
     .filter(leaf => leaf.path.startsWith("preferences.")).map(leaf => [leaf.path, { set: leaf.effectiveValue }]));
   return resolvePersonPreferences(mergeSettingsPatch({}, patch).preferences);
-}
-
-interface PreferencesConnection {
-  readonly client: DashboardClient;
-  readonly binding: PreferencesBinding;
-  readonly current: () => PreferencesBinding;
-}
-
-interface PreferencesModel {
-  state: PersonPreferencesState;
-  generation: number;
-  connection?: PreferencesConnection;
-  document?: EditableSettingsWire;
-  readonly listeners: Set<() => void>;
-  readonly rowWaiters: Set<() => void>;
 }
 
 interface PreferencesSave {
@@ -48,19 +29,6 @@ interface PreferencesSave {
   readonly previous: PersonPreferencesState["value"];
   readback?: EditableSettingsWire;
   joinFailure?: unknown;
-}
-
-function publishPreferences(model: PreferencesModel, next: PersonPreferencesState): void {
-  model.state = next;
-  for (const listener of model.listeners) listener();
-}
-
-const patched = (preferences: PersonPreferencesState["value"], patch: SettingsPatch) => resolvePersonPreferences(mergeSettingsPatch({ preferences }, patch).preferences);
-const recheckRows = ({ rowWaiters }: PreferencesModel) => { for (const check of [...rowWaiters]) check(); };
-const failInitialRead = (model: PreferencesModel) => publishPreferences(model, { value: model.state.value, state: "failed", problem: operatorFailureSentence("SETTINGS_INITIAL_READ_UNAVAILABLE") });
-
-function editorResource(client: DashboardClient, { scope, authority }: PreferencesBinding, epoch = authority.epoch) {
-  return settingsReadResource<EditableSettingsWire>(client, epoch, canonicalJsonStringify([scope.actorId, authority.epoch.bootstrap.descriptorHash]), "editor");
 }
 
 function preferencesCommand({ scope, authority }: PreferencesBinding, document: EditableSettingsWire, patch: SettingsPatch) {
@@ -83,8 +51,12 @@ async function verifySave(model: PreferencesModel, save: PreferencesSave, reply:
   let readback: EditableSettingsWire;
   if (revision === undefined || rows === undefined) readback = EditableSettingsWireSchema.parse(await active.client.editableSettings());
   else {
-    try { readback = await settingsRowAt(rows, revision, () => streamEnded(model, save), model.rowWaiters); }
-    catch (error) { save.joinFailure = error; throw error; }
+    try {
+      readback = await settingsRowAt(rows, revision, () => streamEnded(model, save), model.rowWaiters);
+    } catch (error) {
+      save.joinFailure = error;
+      throw error;
+    }
   }
   save.readback = readback;
   const verification = ordinaryReadbackState(command, result, readback);
@@ -126,7 +98,10 @@ async function savePreferences(model: PreferencesModel, patch: SettingsPatch): P
   const joined = save.joinFailure === undefined;
   if (!joined) executor.resolve(command.commandId, false, scope);
   if (started !== model.generation) return false;
-  if (!joined) { showHeldSettings(model, save); return false; }
+  if (!joined) {
+    showHeldSettings(model, save);
+    return false;
+  }
   if (outcome.kind !== "confirmed" && commandAttemptView(outcome).view === "unknown") {
     save.readback = await recheckUnknown(save);
     if (started !== model.generation) return false;
@@ -159,8 +134,11 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
     .catch(() => { if (owns()) failInitialRead(model); });
   else takeRow();
   return () => {
-    unsubscribe(); unsubscribeRows?.();
-    model.generation += 1; model.connection = undefined; model.document = undefined;
+    unsubscribe();
+    unsubscribeRows?.();
+    model.generation += 1;
+    model.connection = undefined;
+    model.document = undefined;
     resource.reset();
     recheckRows(model);
     if (model.state.state === "saving") publishPreferences(model, { value: model.state.value, state: "loading" });
@@ -169,8 +147,12 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
 
 function clearPreferences(model: PreferencesModel): void {
   model.generation += 1;
-  if (model.connection !== undefined) { clearSettingsReads(model.connection.client); dropKeptResults(model.connection.client); }
-  model.connection = undefined; model.document = undefined;
+  if (model.connection !== undefined) {
+    clearSettingsReads(model.connection.client);
+    dropKeptResults(model.connection.client);
+  }
+  model.connection = undefined;
+  model.document = undefined;
   model.state = { value: NEUTRAL_PERSON_PREFERENCES, state: "signed-out" };
 }
 
@@ -181,7 +163,13 @@ export function createPersonPreferences(mode: "person" | "preview" | "signed-out
     state: { value: mode === "preview" ? PersonPreferencesSchema.parse(preview) : NEUTRAL_PERSON_PREFERENCES, state: OPENING_STATE[mode] } };
   const port: PersonPreferencesPort = {
     snapshot: () => model.state,
-    subscribe(listener) { model.listeners.add(listener); return () => { model.listeners.delete(listener); }; },
+    subscribe(listener) {
+      model.listeners.add(listener);
+      return () => {
+        model.listeners.delete(listener);
+      };
+    },
+
     async change(patch: SettingsPatch): Promise<boolean | "recovered"> {
       if (!Object.keys(patch).every(path => path.startsWith("preferences."))) throw new Error("person-preferences-path-invalid");
       if (mode !== "preview") return savePreferences(model, patch);
