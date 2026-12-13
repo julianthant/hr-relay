@@ -74,8 +74,6 @@
     "tests/architecture/storage/table-sql-owner.test.ts": 526,
     "tests/architecture/tooling/guard-manifest.test.ts": 783,
     "tests/architecture/tooling/helpers/ratchet-arms.ts": 603,
-    "tests/backend/runs/queries/explorer.test.ts": 751,
-    "tests/backend/runs/queries/queue-summaries.integration.test.ts": 677,
     "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 747,
     "tests/backend/storage/admission/admission.profile-storage.integration.test.ts": 725,
     "tests/backend/storage/artifacts/server-verified-artifact-reader.integration.test.ts": 737,

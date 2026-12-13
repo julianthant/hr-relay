@@ -555,6 +555,8 @@ launch imports and content-addressed loading; `guards-and-tests.md` owns its cac
 `tests/backend/runs/workbooks.onboarding-row-choice.integration.test.ts` covers workbook reads, roster admission and row selection.
 `tests/backend/runs/workbooks.onboarding.integration.test.ts` covers retained roster evidence, resumed execution and receipts.
 `tests/backend/runs/lifecycle/run-record-service.write-parking.integration.test.ts` owns write-park journal and event atomicity.
+In `tests/backend/runs/queries/`, `explorer.delegation.test.ts` covers module roles and child calls.
+`queue-summaries.integration.test.ts` owns the database fixtures and calls `queue-summary-calendar.ts` for Pacific day boundaries and daylight saving time.
 `tests/backend/runs/queries/intake-command-result.integration.test.ts` owns settled intake command readback. It shares the intake surface harness,
 `tests/support/helpers/backend/intake-service-surface.ts`, with `tests/backend/runs/commands/intake-service.integration.test.ts`.
 
