@@ -149,9 +149,11 @@ async function closeAssistant(page: Page): Promise<void> {
   await page.locator('[aria-label="Assistant conversation"]').waitFor({ state: "hidden" });
 }
 
-export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: {
+type WalkOptions = {
   captures: Ledger; warmReads: number; traceDirectory?: string; afterQueue?: () => Promise<void>;
-}) {
+};
+
+export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: WalkOptions) {
   const { page, context, origin } = session;
   page.setDefaultTimeout(readyTimeoutMs);
   let failures = 0;
