@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { registeredBranch } from "../../../../src/backend/app/config/branch-registry.js";
+import { BranchProfileRefusedError, registeredBranch } from "../../../../src/backend/app/config/branch-registry.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../../src/backend/storage/configuration/duo-signing.js";
 import { BRANCH_BINDING_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 
@@ -37,9 +37,9 @@ it.each([
   ["backendPort", JSON.stringify({ ...row, binding: { ...binding, backendPort: 18004, lockPort: 18005, launcherLockPort: 18006, frontendPort: 18007 } })],
 ] as const)("rejects an invalid launch field %s (%s)", (field, raw) => {
   prepare();
-  expect(() => registeredBranch(directory, binding.branch, raw)).toThrow(expect.objectContaining({
-    name: "BranchProfileRefusedError", message: expect.stringContaining(field),
-  }));
+  const read = () => registeredBranch(directory, binding.branch, raw);
+  expect(read).toThrow(BranchProfileRefusedError);
+  expect(read).toThrow(field);
 });
 
 it.each([".relay-branch", DISPOSABLE_PROFILE_CLONE_MARKER])("requires the intact %s marker", marker => {

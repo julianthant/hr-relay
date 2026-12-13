@@ -28,7 +28,8 @@ export function readRegistry(root: string): BranchRow[] {
   } catch (cause) { throw new BranchProfileRefusedError("branch-registry-invalid", { cause }); }
 }
 
-export type BranchLaunch = Readonly<BranchRow & { workspace: string }>;
+const BranchLaunchSchema = RowSchema.extend({ workspace: z.string() }).readonly();
+export type BranchLaunch = z.infer<typeof BranchLaunchSchema>;
 
 export function findBranch(root: string, branch: string): BranchLaunch | undefined {
   const row = readRegistry(root).find(entry => entry.binding.branch === branch);

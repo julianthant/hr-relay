@@ -17,7 +17,7 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import { runtimeBranch } from "../../src/backend/app/config/launch-workspace.js";
 import { resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
 import { launchDashboard } from "../dev/dashboard.js";
-import { readSigninLaunch } from "./copy-signin-launch.js";
+import { readSigninLaunch, type SigninLaunchShape } from "./copy-signin-launch.js";
 
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
@@ -47,15 +47,20 @@ export function parseCopySigninLaunch(argv: readonly string[], checkout = fileUR
   const skipQueuedRestore = argv.at(-1) === "--skip-queued-restore";
   const shape = readSigninLaunch(skipQueuedRestore ? argv.slice(0, -1) : argv);
   if (shape === undefined) throw new CopySigninError(SIGNIN_USAGE);
-  const selected = shape.fromCheckout ? resolveCheckoutProfile(checkout) : undefined;
-  const profile = selected?.profile ?? CopyProfileSchema.safeParse(shape.named).data;
-  const name = selected?.branch?.binding.branch ?? profile;
-  if (shape.fromCheckout && shape.named !== undefined && shape.named !== name) {
-    throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${name}`);
-  }
+  const { profile, branch } = selectCopyProfile(shape, checkout);
   if (profile === undefined) throw new CopySigninError(SIGNIN_USAGE);
   if (skipQueuedRestore) assertCopySigninReplay(profile, shape.fixtureWorkspace);
-  return { profile, branch: selected?.branch, child: shape.child, fixtureWorkspace: shape.fixtureWorkspace, skipQueuedRestore };
+  return { profile, branch, child: shape.child, fixtureWorkspace: shape.fixtureWorkspace, skipQueuedRestore };
+}
+
+function selectCopyProfile(shape: SigninLaunchShape, checkout: string): Partial<CheckoutProfile> {
+  if (!shape.fromCheckout) return { profile: CopyProfileSchema.safeParse(shape.named).data };
+  const selected = resolveCheckoutProfile(checkout);
+  const name = selected.branch?.binding.branch ?? selected.profile;
+  if (shape.named !== undefined && shape.named !== name) {
+    throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${name}`);
+  }
+  return selected;
 }
 
 export function readCopySigninCredentials(path: string): SignInCredentials {
