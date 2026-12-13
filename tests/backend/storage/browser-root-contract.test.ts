@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
-import { BrowserRootSchema, BrowserRootsSchema, type BrowserRootsDocument } from "../../../src/backend/storage/browser-root-contract.js";
+import { BrowserRootSchema, BrowserRootsSchema, StoppedBrowserRootsV2Schema, type BrowserRootsDocument } from "../../../src/backend/storage/browser-root-contract.js";
 
 function document(): BrowserRootsDocument {
   const profileId = randomUUID();
@@ -63,6 +63,16 @@ it("binds worker paths to the actual profile, ordinal and browser system", () =>
     { ...row, launch: { ...row.launch, state: "unused" } },
     { ...row, credentialFingerprint: "secret" },
   ]) assert.equal(BrowserRootSchema.safeParse(invalid).success, false);
+});
+
+it("keeps a current worker owner to its identity while a v2 owner still carries lease and membership fields", () => {
+  const current = document(), row = current.roots[0]; assert.ok(row);
+  const prior = { ...current, schemaVersion: 2, roots: [{ ...row, owner: { ...row.owner, membershipRevision: 1, leaseGeneration: 1 } }] };
+  assert.equal(StoppedBrowserRootsV2Schema.safeParse(prior).success, true);
+  assert.equal(BrowserRootsSchema.safeParse({ ...prior, schemaVersion: 3 }).success, false);
+  for (const field of ["membershipRevision", "leaseGeneration"]) {
+    assert.equal(BrowserRootSchema.safeParse({ ...row, owner: { ...row.owner, [field]: 1 } }).success, false, field);
+  }
 });
 
 it("binds a signup directory to its stored handle and validates the complete owner", () => {

@@ -22,6 +22,53 @@ it("refuses process closure off macOS without querying the OS", () => {
   }
 });
 
+function asDarwin(run: () => void) {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  assert.ok(platform);
+  try {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    run();
+  } finally { Object.defineProperty(process, "platform", platform); }
+}
+
+it("never treats a failed, signalled, partial or empty OS query as absence", () => {
+  asDarwin(() => {
+    for (const output of [result(""), result(" 123 synthetic-worker\n", 1), result(" 123 synthetic-worker\n", 0, "partial"), result("malformed\n"),
+      { ...result(" 123 synthetic-worker\n"), error: new Error("spawnSync /bin/ps ETIMEDOUT") }, { ...result(" 123 synthetic-worker\n"), status: null, signal: "SIGTERM" as const }]) {
+      const query = vi.spyOn(profileProcessQuery, "spawnSync").mockReturnValue(output);
+      assert.throws(() => proveProfileRootsUnused([]), /profile-process-closure-unproved/u);
+      assert.equal(query.mock.calls.length, 1); query.mockRestore();
+    }
+  });
+});
+
+it("accepts an empty descriptor read only from a per-process re-read that exits 1 without stderr", () => {
+  asDarwin(() => {
+    const census = vi.spyOn(profileProcessQuery, "spawnSync");
+    census.mockReturnValueOnce(result(" 124 synthetic-churn\n")).mockReturnValueOnce(result("", 1));
+    assert.throws(() => proveProfileRootsUnused([]), /profile-process-closure-unproved/u);
+    assert.equal(census.mock.calls.length, 2); census.mockRestore();
+    const reread = vi.spyOn(profileProcessQuery, "spawnSync");
+    reread.mockReturnValueOnce(result(" 124 synthetic-churn\n")).mockReturnValueOnce(result("p124\nf99\nnvnode: FD unavailable\n"))
+      .mockReturnValueOnce(result("", 1));
+    proveProfileRootsUnused([]);
+    assert.deepEqual(reread.mock.calls.map(call => call[1]), [["-axo", "pid=,command=", "-ww"], ["-nP", "-F", "pftn"], ["-nP", "-F", "pftn", "-p", "124"]]);
+  });
+});
+
+it("re-reads only the processes each census leaves unresolved until all resolve outside the roots", () => {
+  asDarwin(() => {
+    const query = vi.spyOn(profileProcessQuery, "spawnSync");
+    query.mockReturnValueOnce(result(" 123 synthetic-worker\n 124 synthetic-churn\n 125 synthetic-late\n"))
+      .mockReturnValueOnce(result("p123\nf1\ntREG\nn/synthetic-other\np124\nf99\nnvnode: FD unavailable\np125\nf98\nnvnode: FD unavailable\n"))
+      .mockReturnValueOnce(result("p124\nf1\ntREG\nn/synthetic-churn\np125\nf98\nnvnode: FD unavailable\n"))
+      .mockReturnValueOnce(result("p125\nf1\ntREG\nn/synthetic-late\n"));
+    proveProfileRootsUnused([]);
+    assert.deepEqual(query.mock.calls.slice(1).map(call => call[1]),
+      [["-nP", "-F", "pftn"], ["-nP", "-F", "pftn", "-p", "124,125"], ["-nP", "-F", "pftn", "-p", "125"]]);
+  });
+});
+
 describe.skipIf(process.platform !== "darwin")("complete process and descriptor closure observations", () => {
   it("accepts complete process/cwd framing without opening any profile", () => {
     const query = vi.spyOn(profileProcessQuery, "spawnSync");
@@ -134,25 +181,6 @@ describe.skipIf(process.platform !== "darwin")("complete process and descriptor 
     query.mockReturnValueOnce(result(" 123 synthetic-worker\n"))
       .mockReturnValueOnce(result("p123\nf1\ntREG\nn/synthetic-other\nf99\nnvnode: FD unavailable\n"))
       .mockReturnValueOnce(result("p123\nf1\ntREG\nn/synthetic-other\n"));
-    proveProfileRootsUnused([]);
-    assert.equal(query.mock.calls.length, 3);
-  });
-
-  it("re-reads only the processes left unresolved by a full census", () => {
-    const query = vi.spyOn(profileProcessQuery, "spawnSync");
-    query.mockReturnValueOnce(result(" 123 synthetic-worker\n 124 synthetic-churn\n"))
-      .mockReturnValueOnce(result("p123\nf1\ntREG\nn/synthetic-other\np124\nf99\nnvnode: FD unavailable\n"))
-      .mockReturnValueOnce(result("p124\nf1\ntREG\nn/synthetic-churn\n"));
-    proveProfileRootsUnused([]);
-    assert.equal(query.mock.calls.length, 3);
-    assert.deepEqual(query.mock.calls[2]?.[1], ["-nP", "-F", "pftn", "-p", "124"]);
-  });
-
-  it("accepts an unresolved process that exited before its re-read", () => {
-    const query = vi.spyOn(profileProcessQuery, "spawnSync");
-    query.mockReturnValueOnce(result(" 124 synthetic-churn\n"))
-      .mockReturnValueOnce(result("p124\nf99\nnvnode: FD unavailable\n"))
-      .mockReturnValueOnce(result("", 1));
     proveProfileRootsUnused([]);
     assert.equal(query.mock.calls.length, 3);
   });
