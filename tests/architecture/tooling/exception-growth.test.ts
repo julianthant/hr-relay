@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "vitest";
@@ -7,7 +8,7 @@ import inventory from "../../../docs/guard-inventory.json" with { type: "json" }
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import { rulings } from "./helpers/exception-entries.js";
-import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
+import { auditCatchGrowth, auditGrowth, auditInventory, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
@@ -164,6 +165,24 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(file, source("a", 1), source("b", 1), []).length, 1);
     assert.equal(auditGrowth(file, source("a", 1), source("a", 2), []).length, 1);
     assert.deepEqual(auditGrowth(file, source("a", 2), source("a", 1), []), []);
+  });
+
+  it("matches a reviewed catch repin to its source once at the same count", () => {
+    const file = helpers + "reviewed-catch-defaults.ts";
+    const original = "try { work(); } catch { return false; }";
+    const changed = "try { work(); } catch { log(); return false; }";
+    const row = (path: string, text: string, occurrences = 1) => ({
+      path, statements: [{ kind: "try", sha256: createHash("sha256").update(text).digest("hex"), occurrences }],
+    });
+    const register = (...rows: ReturnType<typeof row>[]) => "export const REVIEWED_CATCH_DEFAULTS = " + JSON.stringify(rows);
+    const delta = [{ path: "old.ts", before: original, after: "" }, { path: "new.ts", before: "", after: changed }];
+    const before = register(row("old.ts", original));
+    const audit = (after: string) => auditCatchGrowth(file, { before, after, delta }, []);
+    const moved = row("new.ts", changed);
+    assert.deepEqual(audit(register(moved)), []);
+    assert.equal(audit(register(moved, row("extra.ts", original))).length, 1);
+    assert.equal(audit(register(row("new.ts", changed, 2))).length, 1);
+    assert.equal(audit(register(row("new.ts", "unrelated"))).length, 1);
   });
 
   it("requires a fresh link when an assertion ruling changes identity", () => {
