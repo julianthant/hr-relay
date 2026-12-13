@@ -7,7 +7,7 @@ import { serverLocalDay } from "../shell/date-navigation-model.js";
 
 type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type Request<Type extends IntakeRequest["type"]> = Extract<IntakeRequest, { type: Type }>;
-type Payload<Type extends IntakeRequest["type"]> = Request<Type>["payload"];
+type Payload<Type extends IntakeRequest["type"]> = Request<Type> extends { payload: infer Fields } ? Fields : never;
 type Applied = Extract<CommandResult, { state: "applied" | "already-applied" }>;
 type Manifest = NonNullable<IntakeSessionWire["manifest"]>;
 type EffectInput = Readonly<{

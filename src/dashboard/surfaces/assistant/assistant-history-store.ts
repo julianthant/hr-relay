@@ -1,6 +1,6 @@
 import {
   ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantHistoryOperation, type AssistantHistoryResult,
-  type AssistantHistoryView, type AssistantReceipt,
+  type AssistantHistoryView, type AssistantHistoryWire, type AssistantReceipt,
 } from '../../../models/dashboard/assistant.js';
 import type { AssistantQueries } from '../../client/index.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
@@ -48,7 +48,7 @@ function flagNotice(store: HistoryStore, text: string): void {
 const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
 const flagUnavailable = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 
-function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryView): void {
+function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantHistoryWire): void {
   assistantNeeds.reportProposals(needsYou);
   store.watch.announce(watchEvents);
 }
