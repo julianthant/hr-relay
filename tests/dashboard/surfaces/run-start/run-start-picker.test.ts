@@ -14,13 +14,19 @@ import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboa
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows)), WORKFLOW_SOURCES);
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+});
 
 const placeBottom = (element: Element, bottom: number) => Object.defineProperty(element, "getBoundingClientRect", { configurable: true, value: () => ({ bottom }) });
 
 describe("the Run dialog's workflow picker", () => {
   it("keeps the list at the top on a pick and scrolls only as far as the selected row needs", async () => {
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
     const [first, second, last] = [catalog[0], catalog[1], catalog.at(-1)];
     assert.ok(first && second && last && first.id !== last.id);
     const render = (value: string) => act(async () => root?.render(createElement(TooltipProvider, null,
@@ -30,7 +36,11 @@ describe("the Run dialog's workflow picker", () => {
     assert.ok(scroller);
     Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 80 });
     placeBottom(scroller, 300);
-    const row = (label: string) => { const button = host.querySelector(`button[aria-label="${label}"]`); assert.ok(button, label); return button; };
+    const row = (label: string) => {
+      const button = host.querySelector(`button[aria-label="${label}"]`);
+      assert.ok(button, label);
+      return button;
+    };
     placeBottom(row(last.label), 340);
     placeBottom(row(second.label), 250);
     await render(last.id);

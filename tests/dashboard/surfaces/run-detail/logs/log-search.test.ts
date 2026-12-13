@@ -9,7 +9,11 @@ import { LogSearch } from "../../../../../src/dashboard/surfaces/run-detail/logs
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+});
 
 function Harness({ opened }: { opened: boolean[] }) {
   const [query, setQuery] = useState("");
@@ -19,25 +23,30 @@ function Harness({ opened }: { opened: boolean[] }) {
 
 describe("the log search field", () => {
   it("clears, closes and returns focus to the search icon with one Escape from the field", async () => {
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
     const opened: boolean[] = [];
     await act(async () => root?.render(createElement(TooltipProvider, null, createElement(Harness, { opened }))));
     const icon = () => host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
     const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
-    const open = icon(); assert.ok(open);
+    const open = icon();
+    assert.ok(open);
     await act(async () => open.click());
-    const input = field(); assert.ok(input);
-    assert.equal(document.activeElement, input);
+    const input = field();
+    assert.ok(input);
+    assert.equal(document.activeElement === input, true);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "identity");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     assert.match(host.textContent ?? "", /1 of 2/u);
     await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    assert.equal(field(), null, "the same Escape closes the search");
+    assert.equal(field() === null, true, "the same Escape closes the search");
     assert.deepEqual(opened, [true, false]);
-    assert.equal(document.activeElement, icon(), "focus returns to the search icon");
-    const reopen = icon(); assert.ok(reopen);
+    assert.equal(document.activeElement === icon(), true, "focus returns to the search icon");
+    const reopen = icon();
+    assert.ok(reopen);
     await act(async () => reopen.click());
     assert.equal(field()?.value, "", "the same Escape cleared the query");
   });

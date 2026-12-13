@@ -19,8 +19,14 @@ it("a toast is text only and times out unless sticky", async () => {
       createElement("button", { onClick: () => toast({ tone: "warning", title: "Needs attention in Settings: Network ports.", description: WATCHER_LINE }) }, "Plain"),
       createElement("button", { onClick: () => toast({ tone: "danger", sticky: true, title: "Your disk is full." }) }, "Sticky"));
   }
-  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  const press = async (name: string) => { const found = [...document.querySelectorAll("button")].find(node => node.textContent === name); assert.ok(found, name); await act(async () => found.click()); };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const press = async (name: string) => {
+    const found = [...document.querySelectorAll("button")].find(node => node.textContent === name);
+    assert.ok(found, name);
+    await act(async () => found.click());
+  };
   const cards = () => [...document.querySelectorAll('[data-slot="toast"]')].filter(card => !card.hasAttribute("data-ending-style"));
   try {
     await act(async () => root.render(createElement(ToastProvider, { children: createElement(Producer) })));
@@ -34,7 +40,12 @@ it("a toast is text only and times out unless sticky", async () => {
     await press("Sticky");
     await act(async () => vi.advanceTimersByTime(120_000));
     assert.equal(cards().length, 1);
-  } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("hears only toasts raised after the host has mounted", async () => {
@@ -51,9 +62,15 @@ it("hears only toasts raised after the host has mounted", async () => {
     useEffect(() => { if (mounted) toast({ tone: "info", title: "Late" }); }, [toast, mounted]);
     return null;
   }
-  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(ToastProvider, { children: [createElement(Early, { key: "early" }), createElement(Late, { key: "late" })] })));
     assert.deepEqual([...document.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Late"]);
-  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });
