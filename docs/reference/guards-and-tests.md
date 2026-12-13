@@ -596,6 +596,32 @@ The guard checks new and retained entries, including unchanged files. Each entry
 and match exactly one comment token. Remove the entry when the comment goes away. Reviewers
 verify the linked evidence and approval. CI checks URL format offline.
 
+The same scan checks removed requirements, including deleted files, block comments and
+consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
+order, ordering and at module initialization. For each removed requirement, put one line in
+the Task PR body. Give the original block's starting line, the sentence with whitespace
+collapsed and one reference. Repeat the reference on each line if it covers several requirements.
+
+```text
+Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
+Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
+Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
+```
+
+Use the exact literal case title from the test registration, the type alias or interface name,
+or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
+use the title template. The case, declaration or rule setting must exist at the topic head and
+change against the development merge base. Moving it within the file does not count.
+Disabled tests and suites do not count. Reviewers judge whether the cited change enforces the requirement.
+
+The architecture check looks for changed candidates on push. The Task metadata check verifies
+each reference against those candidates. Draft mode (`npm run names:check -- --draft pr-body.md`)
+runs the same check against the merge base of `HEAD` with `origin/development`, so a passing draft
+gets the same verdict from the Task metadata check. `npm run names:check -- --closing-line < pr-body.md`
+also requires the closing line. When passing a branch name locally, check out that
+branch first. In a shallow PR merge checkout the command fetches the parents’ history first.
+Historical prose and descriptive table legends can use “before” or “after” without requiring enforcement.
+
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title
 when a kept case loses a direct `expect` assertion, uses a weaker matcher, or gains `.skip` or `.todo`.

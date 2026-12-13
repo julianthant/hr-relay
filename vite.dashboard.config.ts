@@ -15,8 +15,8 @@ import {
 
 prepareWindowsObserverPolicy(import.meta.dirname);
 
-import { seededLaunchFromEnvironment, seededViteCacheDirectory } from "./src/backend/app/config/launch-workspace.js";
-import { rebuildRuntimeIsolation } from "./src/backend/app/config/runtime-isolation.js";
+import { seededLaunchFromEnvironment, seededViteCacheDirectory, runtimeBranch } from "./src/backend/app/config/launch-workspace.js";
+import { rebuildRuntimeIsolation, runtimeProfile } from "./src/backend/app/config/runtime-isolation.js";
 import { SeededLaunchRefusedError } from "./src/models/config/define-runtime-isolation.js";
 
 const seededLaunch = seededLaunchFromEnvironment();
@@ -30,7 +30,9 @@ if (seededLaunch !== undefined && ownerNonce === undefined) throw new SeededLaun
 const seededCache = seededLaunch !== undefined && ownerNonce !== undefined ? seededViteCacheDirectory(ownerNonce) : undefined;
 
 export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard"), ref?: string) {
-const buildStamp = readDashboardBuildStamp(import.meta.dirname, ref);
+const installedBranch = seededLaunch === undefined && ownerNonce !== undefined && runtimeProfile !== "production"
+  ? runtimeBranch?.binding.branch ?? runtimeProfile : undefined;
+const buildStamp = readDashboardBuildStamp(import.meta.dirname, ref ?? installedBranch);
 return defineConfig({
   root: "src/dashboard",
   ...(seededCache === undefined ? {} : { envDir: false, cacheDir: seededCache }),

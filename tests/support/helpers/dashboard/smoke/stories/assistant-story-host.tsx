@@ -3,7 +3,7 @@ import { PersonPreferencesContext } from "../../../../../../src/dashboard/lib/pe
 import { createPersonPreferences } from "../../../../../../src/dashboard/state/person-preferences-model.js";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../../../../src/models/config/person-preferences.js";
 import { useAssistantController } from "../../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
-import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { publishAssistantModelChoice } from "../../../../../../src/dashboard/surfaces/shell/assistant-approval-model.js";
 import { assistantOpen } from "../../../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";

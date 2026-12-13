@@ -2,7 +2,7 @@
  * the Check in UCPath session chip, watcher toasts and the matching chat lines. Real reply parts, panel CSS, Logs and toasts on synthetic fixtures. */
 import { useEffect, useState } from "react";
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
-import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.css";

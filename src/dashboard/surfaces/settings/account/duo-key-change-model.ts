@@ -3,7 +3,7 @@ import { operatorFailureSentence } from "../../../../models/failures/error-catal
 import { readBack } from "../../../app/commands/command-readback.js";
 import type { DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../models/profiles/public-profile.js";
-import type { useToasts } from "../../../ds/ui.js";
+import type { useToasts } from "../../../ds/primitives/toast-model.js";
 
 export interface DuoKeysPort {
   read(signal?: AbortSignal): Promise<DuoKeysSnapshot>;

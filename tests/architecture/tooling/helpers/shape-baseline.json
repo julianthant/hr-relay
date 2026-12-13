@@ -6,7 +6,6 @@
     "scripts/bench/search-lane.ts": 1,
     "scripts/build/backend.ts": 1,
     "scripts/build/workflow-source.ts": 1,
-    "scripts/ci/names-check.ts": 1,
     "scripts/dev/dashboard.ts": 2,
     "scripts/dev/relay-backend.ts": 1,
     "scripts/dev/relay-start.ts": 1,
@@ -645,9 +644,6 @@
     "src/dashboard/surfaces/queue/queue.tsx": 1,
     "src/dashboard/surfaces/run-detail/log-panel.tsx": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed.tsx": 1
-  },
-  "react/only-export-components": {
-    "src/dashboard/ds/ui.tsx": 23
   },
   "shape/component-hooks": {
     "src/dashboard/app/dashboard-app.tsx": 1,

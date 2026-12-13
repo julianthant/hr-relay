@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
-import { readSeededLaunch, windowsLocalApplicationData } from "../../../models/config/secrets.js";
+import { BranchProfileRefusedError, registeredBranch } from "./branch-registry.js";
+import { readBranchLaunch, readDisposableProfileWorkspace, readSeededLaunch, windowsLocalApplicationData } from "../../../models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 import { defineSeededLaunch, SeededLaunchRefusedError, runtimeProfiles, RuntimeProfileSchema, type SeededLaunch, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
@@ -53,6 +54,17 @@ export function branchProfilesRoot(host: ApplicationDataHostFacts): string {
   const paths = host.platform === "win32" ? win32 : posix;
   return paths.join(paths.dirname(installedApplicationDataWorkspace(host, "development")), "Relay-branches");
 }
+
+function validatedBranch() {
+  const launch = readBranchLaunch();
+  if (launch === undefined) return undefined;
+  if (readDisposableProfileWorkspace() !== undefined || readSeededLaunch() !== undefined) {
+    throw new BranchProfileRefusedError("branch workspace conflicts with another launch");
+  }
+  return registeredBranch(branchProfilesRoot(currentApplicationDataHostFacts()), launch.branch, launch.raw);
+}
+
+export const runtimeBranch = validatedBranch();
 
 export function overlapsBranchProfiles(workspace: string, host: ApplicationDataHostFacts): boolean {
   const root = branchProfilesRoot(host);

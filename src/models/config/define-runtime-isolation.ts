@@ -87,9 +87,10 @@ const RuntimeIsolationSchema = z.strictObject({
 
 export type RuntimeIsolation = ReturnType<typeof defineRuntimeIsolation>;
 
-export function defineRuntimeIsolation(input: unknown, profile: RuntimeProfile) {
+export function defineRuntimeIsolation(input: unknown, profile: RuntimeProfile, branch?: { readonly binding: z.infer<typeof BranchProfileSchema> }) {
   const base = RuntimeIsolationSchema.parse(input);
+  if (branch !== undefined && profile !== "development") throw new TypeError("branch profile must be development");
   if (profile === "production") return Object.freeze(base);
-  const { backendPort, frontendPort, lockPort } = runtimeProfiles[profile];
+  const { backendPort, frontendPort, lockPort } = branch === undefined ? runtimeProfiles[profile] : BranchProfileSchema.parse(branch.binding);
   return Object.freeze({ ...base, backendPort, frontendPort, lockPort });
 }

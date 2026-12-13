@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { FirstScreenRevealedContext, useFirstScreen, type StartupDeadline } from "../../app/startup/first-screen.js";
 import { DashboardClientProvider } from "../../state/client-context.js";
 import { useDashboardClient } from "../../state/client-context-model.js";
-import { dsText } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { AppLockup } from "./app-lockup.js";
 import "./startup-loading.css";

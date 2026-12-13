@@ -1,5 +1,6 @@
 import { ArrowUpRight, Monitor, PencilLine, X } from "lucide-react";
-import { ButtonLink, Button, Panel, dsElev, dsLayer, IconButton, Well } from "../../ds/ui.js";
+import { ButtonLink, Button, Panel, IconButton, Well } from "../../ds/ui.js";
+import { dsElev, dsLayer } from "../../ds/theme/tokens.js";
 import type { FieldSource } from "./explorer-spec.js";
 
 function focusOnMount(button: HTMLButtonElement | null): void {

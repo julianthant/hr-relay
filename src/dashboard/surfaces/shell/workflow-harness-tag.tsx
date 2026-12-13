@@ -2,7 +2,7 @@
  * §Shell). */
 import { CornerDownRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
-import { dsIcon } from "../../ds/ui.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import { workflowHarnessOfName, type WorkflowHarnessMarking } from "../workflows/workflow-category.js";
 
 export function WorkflowHarnessTag({
