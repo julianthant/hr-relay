@@ -12,7 +12,7 @@ import { approvalSummary, reviewActions, type OcrEditor } from "./review-approva
 import { useReviewFocus } from "./review-focus-model.js";
 import { ReviewRecordCard } from "./review-record-card.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
-import { reviewPageChange, type RecordReviewProps } from "./review-record-model.js";
+import { reviewPageChange, type RecordReviewActions, type RecordReviewCard, type RecordReviewProps } from "./review-record-model.js";
 
 function renderNotices(resource: OcrEditor) {
   const recover = resource.check ?? resource.reload;
@@ -48,15 +48,40 @@ const editableTarget = (event: KeyboardEvent<HTMLElement>): boolean => event.tar
 const isUndoKey = (event: KeyboardEvent<HTMLElement>): boolean => !(event.defaultPrevented || event.repeat || event.altKey || event.shiftKey)
   && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
 
+function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
+  cards: readonly RecordReviewCard[]; approval: RecordReviewProps["approval"]; disabled: boolean;
+  actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: () => void;
+}) {
+  const { onApprove, onDiscard } = actions;
+  if (!onApprove && !onDiscard) return null;
+  const { selectedCount: count, error } = approval;
+  const blocked = cards.filter(card => card.record.selected && (card.record.blockers?.length ?? 0) > 0);
+  const settle = (act: () => void) => () => {
+    act();
+    refocus();
+  };
+  return <footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-ui-stroke bg-ui-table px-3 py-3">
+    {onApprove && <div className="min-w-0 flex-1 text-caption">
+      <span className="text-ui-muted">{count} selected for approval</span>
+      {error && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
+      {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 list-none space-y-0.5 p-0 text-ui-warning">
+        {blocked.map(({ record, name }) => <li key={record.id}>Page {record.page} · {name}: {record.blockers?.join("; ")}</li>)}
+      </ul>}
+    </div>}
+    <div className="ml-auto flex flex-wrap items-center gap-2">
+      {onDiscard && <Button disabled={disabled} onClick={settle(onDiscard)}>Discard</Button>}
+      {onApprove && <Button variant="primary" disabled={disabled || count === 0 || Boolean(error)} onClick={settle(onApprove)}>Approve records</Button>}
+    </div>
+  </footer>;
+}
+
 export function RecordReview({ runId, subject, cards, readOnly, discarded, approval, disabled, actionsDisabled, focusId, actions = {} }: RecordReviewProps) {
-  const { onEditField, onCommit, onChange, onApprove, onDiscard, onRestore } = actions;
+  const { onEditField, onCommit, onChange, onRestore } = actions;
   const records = cards.map(card => card.record);
   const shown = useProgressiveCount(cards.length, focusId === undefined ? 0 : records.findIndex(record => record.id === focusId));
   const focus = useReviewFocus(runId, cards, focusId);
   const { fullscreen } = focus;
-  const { selectedCount: count, error } = approval;
   const restore = discarded && !disabled && !actionsDisabled ? onRestore : undefined;
-  const blocked = cards.filter(card => card.record.selected && (card.record.blockers?.length ?? 0) > 0);
   const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled };
   return <section aria-label="OCR records" onBlurCapture={event => {
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) onCommit?.();
@@ -66,18 +91,18 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     restore();
     focus.refocus();
   }} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui-primary">
-    {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`} subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page} fullscreen onFullscreenChange={() => focus.setFullscreen(undefined)}
+    {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`}
+      subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page}
+      fullscreen onFullscreenChange={() => focus.setFullscreen(undefined)}
       onPageChange={reviewPageChange(fullscreen.record, readOnly, onChange)} />}
     <div ref={focus.body} aria-label="Record review cards" tabIndex={0} className={cn("min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3", dsFocus, fullscreen && "hidden")}>
-      {records.length === 0 ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div> : cards.slice(0, shown).map(card => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} flags={flags}
-        onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)} onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
+      {records.length === 0
+        ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div>
+        : cards.slice(0, shown).map(card => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} flags={flags}
+          onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)}
+          onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>
-    {(onApprove || onDiscard) && !discarded && !fullscreen && <footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-ui-stroke bg-ui-table px-3 py-3">
-      {onApprove && <div className="min-w-0 flex-1 text-caption"><span className="text-ui-muted">{count} selected for approval</span>{error && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}{blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 list-none space-y-0.5 p-0 text-ui-warning">{blocked.map(({ record, name }) => <li key={record.id}>Page {record.page} · {name}: {record.blockers?.join("; ")}</li>)}</ul>}</div>}
-      <div className="ml-auto flex flex-wrap items-center gap-2">
-        {onDiscard && <Button disabled={disabled || actionsDisabled} onClick={() => { onDiscard(); focus.refocus(); }}>Discard</Button>}
-        {onApprove && <Button variant="primary" disabled={actionsDisabled || disabled || count === 0 || Boolean(error)} onClick={() => { onApprove(); focus.refocus(); }}>Approve records</Button>}
-      </div>
-    </footer>}
+    {!discarded && !fullscreen && <ReviewFooter cards={cards} approval={approval} disabled={Boolean(disabled || actionsDisabled)}
+      actions={actions} refocus={focus.refocus} />}
   </section>;
 }

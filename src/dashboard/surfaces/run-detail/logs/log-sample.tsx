@@ -109,11 +109,18 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const shownStepId = snapshot !== undefined && !failureMissing ? initialStepId : undefined;
   const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTitle, links: { linkedRuns, rerun, records }, retry: { retry, batchRetry, retryEnabled, retryRun },
     resource: { snapshot, command, replay, state, onChildRetry, onBatchMemberRetry } }),
-  [selection, onAction, onOpenLinked, filingAttempts, snapshot, command, replay, state, onChildRetry, onBatchMemberRetry, retry, batchRetry, retryEnabled, retryRun, linkedRuns, rerun, records, failedTitle]);
+  [selection, onAction, onOpenLinked, filingAttempts, snapshot, command, replay, state, onChildRetry, onBatchMemberRetry,
+    retry, batchRetry, retryEnabled, retryRun, linkedRuns, rerun, records, failedTitle]);
   const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }), [failureMissing, unavailableTitle, snapshot, state, retryable, error]);
-  const body = useMemo(() => bodyOf({ setupProblem, content, searchNotes, initialStepId: shownStepId, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt }),
+  const body = useMemo(() => bodyOf({
+    setupProblem, content, searchNotes, initialStepId: shownStepId, findings, runId, checking, onUcpathDecision,
+    lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt,
+  }),
     [setupProblem, content, searchNotes, shownStepId, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
   return <><LogPanel title={snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={shown.steps} timeline={shown.timeline}
     onDecision={resource.onDecision === undefined ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
-    {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }} subject={selection.workflowLabel}><RunReview selection={selection} focus={reviewFocus} /></ReviewDialog>}</>;
+    {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
+      subject={selection.workflowLabel}>
+      <RunReview selection={selection} focus={reviewFocus} />
+    </ReviewDialog>}</>;
 }

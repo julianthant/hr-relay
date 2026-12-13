@@ -98,7 +98,9 @@ export function BulkCommandFeedback({ bulkOutcome, reviewing: open, onReviewed, 
   const summary = bulkOutcome === null ? undefined : bulkSummary(bulkOutcome);
   return <>
     {bulkOutcome !== null && summary !== undefined && bulkOutcome.commandId !== dismissedBatch
-      && (summary.counts === undefined ? <FailureNotice sentence={summary.title} onDismiss={() => setDismissedBatch(bulkOutcome.commandId)} /> : <Notice tone="warning" title={`${bulkOutcome.plan.label}: ${summary.counts}`} />)}
+      && (summary.counts === undefined
+        ? <FailureNotice sentence={summary.title} onDismiss={() => setDismissedBatch(bulkOutcome.commandId)} />
+        : <Notice tone="warning" title={`${bulkOutcome.plan.label}: ${summary.counts}`} />)}
     <Dialog open={reviewing !== null} onOpenChange={next => { if (!next) onReviewed(); }}>
       {reviewing !== null && <DialogContent size="md" title={`${reviewing.plan.label} result`} description={summary?.counts}>
         <DialogBody>

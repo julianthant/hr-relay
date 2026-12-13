@@ -14,14 +14,21 @@ const matchLabel = (candidate: FoundUcpathTransaction): ReactNode => exactVerifi
 
 const foundRow = (candidate: FoundUcpathTransaction, checked: boolean, disabled: boolean, onSelect: () => void) => <TR key={candidate.transactionNumber}>
   <TD><input type="radio" name="found-transaction" aria-label={`Select transaction ${candidate.transactionNumber}`} checked={checked} disabled={disabled} onChange={onSelect} /></TD>
-  <TD className="tabular-nums">{candidate.transactionNumber}</TD><TD className="tabular-nums">{candidate.person}<span className="block text-caption text-ui-muted">{candidate.employeeId}</span></TD><TD>{candidate.transactionType}<span className="block text-caption text-ui-muted">Effective {candidate.effectiveDate}</span></TD><TD className="tabular-nums">{candidate.submittedAt}</TD><TD>{matchLabel(candidate)}</TD>
+  <TD className="tabular-nums">{candidate.transactionNumber}</TD>
+  <TD className="tabular-nums">{candidate.person}<span className="block text-caption text-ui-muted">{candidate.employeeId}</span></TD>
+  <TD>{candidate.transactionType}<span className="block text-caption text-ui-muted">Effective {candidate.effectiveDate}</span></TD>
+  <TD className="tabular-nums">{candidate.submittedAt}</TD>
+  <TD>{matchLabel(candidate)}</TD>
 </TR>;
 
 const foundDetails = (found: FoundPresentation, selected: string, readOnly: boolean, onSelect: (transactionNumber: string) => void) => <>
   <div className="flex items-center justify-between gap-4"><h4 className="m-0 text-control font-semibold">Found in UCPath</h4><span className="text-caption text-ui-muted">{found.complete ? "Complete list" : "Partial list"}{!found.authoritative && " · authority unverified"}</span></div>
   {isUncertain(found) && <p className="m-0 text-body text-ui-warning">{uncertainMessage(found)}</p>}
-  <Table label="Transactions found in UCPath"><THead><TR><TH><span className="sr-only">Select</span></TH><TH>Transaction</TH><TH>Person</TH><TH>Action</TH><TH>Submitted</TH><TH>Match</TH></TR></THead><TBody>{found.rows.map(candidate => foundRow(candidate, selected === candidate.transactionNumber,
-    !found.authoritative || candidate.match !== "exact" || !candidate.detailVerified || readOnly, () => onSelect(candidate.transactionNumber)))}</TBody></Table>
+  <Table label="Transactions found in UCPath">
+    <THead><TR><TH><span className="sr-only">Select</span></TH><TH>Transaction</TH><TH>Person</TH><TH>Action</TH><TH>Submitted</TH><TH>Match</TH></TR></THead>
+    <TBody>{found.rows.map(candidate => foundRow(candidate, selected === candidate.transactionNumber,
+      !found.authoritative || candidate.match !== "exact" || !candidate.detailVerified || readOnly, () => onSelect(candidate.transactionNumber)))}</TBody>
+  </Table>
   {found.rows.length === 0 && <p className="m-0 text-body text-ui-secondary">{emptyMessage(found)}</p>}
 </>;
 
@@ -58,7 +65,10 @@ export function UcpathFoundTransactions({ attemptLabel, presentation, onDecision
       {busy && <p role="status" className="m-0 text-body text-ui-secondary">{presentation.state === "loading" ? "Reading transactions" : "Checking again"}</p>}
       {presentation.state === "unavailable" && <p className="m-0 text-body text-ui-secondary">Confirmation couldn’t be read. Check again.</p>}
       {found && foundDetails(found, selected, !onDecision, setSelected)}
-      {(!found || isUncertain(found) || !found.rows.some(exactVerified)) && <div className="flex items-end gap-2"><Field label="Know the transaction number?"><Input aria-label="Exact transaction number" value={transaction} disabled={locked} onChange={event => setTransaction(event.target.value)} /></Field><Button variant="secondary" disabled={locked || !transaction.trim()} onClick={checkAgain}>Look up</Button></div>}
+      {(!found || isUncertain(found) || !found.rows.some(exactVerified)) && <div className="flex items-end gap-2">
+        <Field label="Know the transaction number?"><Input aria-label="Exact transaction number" value={transaction} disabled={locked} onChange={event => setTransaction(event.target.value)} /></Field>
+        <Button variant="secondary" disabled={locked || !transaction.trim()} onClick={checkAgain}>Look up</Button>
+      </div>}
     </DecisionCard>
   </div>;
 }

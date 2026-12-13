@@ -87,7 +87,10 @@ export function useLogSearch(needle: string, steps: readonly LogStep[], searchNo
   return {
     position, total, stepIds: found.stepIds, dimming: needle !== "" && total > 0,
     searchFailed: served !== undefined && served.result === undefined,
-    reset: () => { resetServed(); setActive(0); },
+    reset: () => {
+      resetServed();
+      setActive(0);
+    },
     step: (delta: 1 | -1) => {
       if (!total) return;
       const next = (position - 1 + delta + total) % total;

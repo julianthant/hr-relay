@@ -79,6 +79,16 @@ function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogVi
   return { showSteps, showInput, showChecks: stage === "Start" };
 }
 
+const nothingEntered = ({ preview, pdfInput }: RunDialogViewInput["input"]): boolean =>
+  preview.entries.length === 0 && preview.problem === null && !pdfInput.loading;
+
+function footerView(hint: string | null, inFooter: boolean, checks: RunChecksState, sending: boolean) {
+  return {
+    stageHint: hint, failedChecks: inFooter ? failedCheckSentence(checks) : undefined,
+    loading: sending || inFooter && checks.state === "checking",
+  };
+}
+
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
   blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
 }: RunDialogViewInput) {
@@ -88,15 +98,13 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const stages = visibleStages(currentStage, display);
   const plan = view.shown?.plan ?? null;
   const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, input.preview.entries, isRerun) : null;
-  const nothingEntered = input.preview.entries.length === 0 && input.preview.problem === null && !input.pdfInput.loading;
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
-  const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered);
+  const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
   const { primary } = runDialogControls(view, gates, fingerprint);
-  const inFooter = onLastStage || stages.showChecks;
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
     omissionMismatch: gates.omissionMismatch, primary,
-    footer: { stageHint: hint, failedChecks: inFooter ? failedCheckSentence(checks) : undefined, loading: primary.loading || inFooter && checks.state === "checking" },
+    footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };
 }

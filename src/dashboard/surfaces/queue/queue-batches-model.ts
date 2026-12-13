@@ -53,7 +53,8 @@ function assertConsistentRows(rows: readonly QueueSurfaceWire[], first: QueueSur
     const session = row.session;
     if (session.state !== "present" || session.presentation === undefined) throw new Error("batch member lacks item identity");
     const shown = session.presentation;
-    if (row.workflowId !== first.workflowId || shown.version !== presentation.version || shown.layout !== presentation.layout || shown.groupInQueue !== presentation.groupInQueue || shown.startedAt !== presentation.startedAt
+    if (row.workflowId !== first.workflowId || shown.version !== presentation.version || shown.layout !== presentation.layout
+      || shown.groupInQueue !== presentation.groupInQueue || shown.startedAt !== presentation.startedAt
       || JSON.stringify(session.origin) !== JSON.stringify(head.origin)) throw new Error("batch members disagree about their presentation");
     const attempt = JSON.stringify([row.itemId, row.attempt]);
     if (attempts.has(attempt)) throw new Error("batch has duplicate item attempt");

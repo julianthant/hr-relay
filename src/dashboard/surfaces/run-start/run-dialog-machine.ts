@@ -24,7 +24,12 @@ function sourceLoaded(machine: Machine, request: number, snapshot: RerunValuesSn
   const now = machine.live.source;
   if (now.kind !== "rerun" || now.load.state !== "loading" || now.load.request !== request) return;
   if (snapshot.source.runId === now.request.runId && snapshot.source.version === now.request.expectedVersion) {
-    try { machine.latest.effects.restoreSource(snapshot); } catch (caught) { dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) }); return; }
+    try {
+      machine.latest.effects.restoreSource(snapshot);
+    } catch (caught) {
+      dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) });
+      return;
+    }
   }
   dispatch(machine, { type: "source-loaded", request, snapshot });
 }
@@ -33,7 +38,12 @@ function retainAndSubmit(machine: Machine, fx: RunDialogEffects, effect: Extract
   const { request, command } = effect;
   const threw = () => dispatch(machine, { type: "submit-threw", request, message: catalogText("COMMAND_DISPATCH_FAILED") });
   let verification: LaunchVerificationPlan | undefined;
-  try { verification = fx.retain(command, effect.plan); } catch { threw(); return; }
+  try {
+    verification = fx.retain(command, effect.plan);
+  } catch {
+    threw();
+    return;
+  }
   dispatch(machine, { type: "retained", request });
   void fx.submit(command, verification).then(settled => {
     const reply = settled.reply !== undefined && "state" in settled.reply && "commandId" in settled.reply ? settled.reply : undefined;
@@ -57,9 +67,11 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
         (caught: unknown) => dispatch(machine, { type: "plan-failed", request, message: messageOf(caught) }));
       break;
     }
-    case "retain-and-submit": retainAndSubmit(machine, fx, effect); break;
+    case "retain-and-submit": retainAndSubmit(machine, fx, effect);
+      break;
     case "dismiss-recovery": fx.dismissRecovery(effect.command); break;
-    case "feedback": if (machine.outcome !== undefined) fx.feedback(machine.outcome); break;
+    case "feedback": if (machine.outcome !== undefined) fx.feedback(machine.outcome);
+      break;
     case "applied": fx.applied(effect.workflowId, effect.count, effect.workerStartup, effect.runId); break;
     case "close-dialog": fx.closeDialog(); break;
     case "refusal-toast": fx.refusalToast(); break;
@@ -69,7 +81,8 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
         (caught: unknown) => dispatch(machine, { type: "warnings-failed", request, message: messageOf(caught) }));
       break;
     }
-    case "auto-start": machine.autoStart = true; break;
+    case "auto-start": machine.autoStart = true;
+      break;
   }
 }
 

@@ -102,10 +102,14 @@ export function RunStartSections({ view, actions }: {
         )}
 
         {currentStage === "Start" && (
-          <RunOptionsLayout locked={sending} priority={priority} onPriorityChange={next => update(current => launchOptions.changePriority(current, next))} browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
+          <RunOptionsLayout locked={sending} priority={priority} onPriorityChange={next => update(current => launchOptions.changePriority(current, next))}
+            browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
             flags={<>
               {!isRerun && <RunListRow title="Customize steps" description="Choose optional steps."><Switch hideLabel disabled={sending} label="Customize steps" checked={customizeSteps} onCheckedChange={next => changeCustomizeSteps(next === true)} className="!min-h-0 !w-auto !py-0" /></RunListRow>}
-              {!isRerun && supportsDryRun && <RunListRow title="Dry run" description={dryRunDescription}><Switch hideLabel disabled={sending} label="Dry run" checked={dryRun} onCheckedChange={next => update(current => launchOptions.changeDryRun(current, next === true))} className="!min-h-0 !w-auto !py-0" /></RunListRow>}
+              {!isRerun && supportsDryRun && <RunListRow title="Dry run" description={dryRunDescription}>
+                <Switch hideLabel disabled={sending} label="Dry run" checked={dryRun} className="!min-h-0 !w-auto !py-0"
+                  onCheckedChange={next => update(current => launchOptions.changeDryRun(current, next === true))} />
+              </RunListRow>}
               {launchFields.map(field => field.kind === "boolean"
                 ? <RunListRow key={field.field} title={field.label} {...(field.description === undefined ? {} : { description: field.description })}><Switch hideLabel disabled={sending} label={field.label} checked={pdfRunSwitchValue(field, pdfInput.picks)} onCheckedChange={next => pdfInput.pick(field.field, next === true)} className="!min-h-0 !w-auto !py-0" /></RunListRow>
                 : <RunListRow key={field.field} title={field.label}><RunChoice locked={sending} label={field.label} value={pdfRunSelectValue(field, pdfInput.picks)} onChange={value => pdfInput.pick(field.field, value)} options={field.options} /></RunListRow>)}

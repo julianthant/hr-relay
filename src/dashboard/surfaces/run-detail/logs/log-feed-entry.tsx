@@ -26,7 +26,9 @@ function logNote(entry: EntryOf<"note">) {
 function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   const { decision } = entry;
   if (decision.title === "Screenshot" && decision.state === "recorded" && decision.screenshots) return <LogScreenshots screenshots={decision.screenshots} presentation={submitPresentation(decision.screenshots)} />;
-  const block = <LogDecisionBlock decision={decision} onAnswer={onDecision ? (option, answer) => onDecision(entry.id, option, answer) : undefined} onCancel={onCancelRun ? () => onCancelRun(entry.id) : undefined} />;
+  const block = <LogDecisionBlock decision={decision}
+    onAnswer={onDecision ? (option, answer) => onDecision(entry.id, option, answer) : undefined}
+    onCancel={onCancelRun ? () => onCancelRun(entry.id) : undefined} />;
   if (timeInStep) return block;
   return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-4 text-caption tabular-nums text-ui-muted">{entry.time}</time>{block}</div>;
 }
@@ -41,7 +43,12 @@ function fieldsEntry(entry: EntryOf<"fields">) {
   </PageCard>;
 }
 
-const noteEntry = (entry: EntryOf<"note">) => <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-2 text-caption tabular-nums text-ui-muted">{entry.time}</time><div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>{logNote(entry)}{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}</div></div>;
+const noteEntry = (entry: EntryOf<"note">) => <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3">
+  <time className="pt-2 text-caption tabular-nums text-ui-muted">{entry.time}</time>
+  <div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>
+    {logNote(entry)}{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}
+  </div>
+</div>;
 
 function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   switch (entry.kind) {

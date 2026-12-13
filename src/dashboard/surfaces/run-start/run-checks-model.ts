@@ -120,7 +120,10 @@ async function checkReadiness(input: ReadInput, failure: { message: string }, si
   if (!input.posting) {
     const wire = await input.client.readPreflight(selection);
     if (signal.aborted || wire.state === "present" || wire.code === "PREFLIGHT_READ_FAILED" || input.asked.has(input.workflowId)) return wire;
-    if (!input.prepareNow.current) { input.hold(input.workflowId); return; }
+    if (!input.prepareNow.current) {
+      input.hold(input.workflowId);
+      return;
+    }
   }
   return prepareAndReread(input, selection, failure, signal);
 }

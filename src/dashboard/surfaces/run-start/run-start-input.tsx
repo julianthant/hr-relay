@@ -57,7 +57,9 @@ export function RunStartInput({
   const checkBusy = library.catalogRefreshing || library.compatibility === undefined;
   const checkHandlers = {
     onAdd: (libraryId: string) => { const sheet = checkSheets.find(candidate => candidate.libraryId === libraryId);
-      if (sheet !== undefined) update(current => launchOptions.pickCheck(current, libraryId, { sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]) })); },
+      if (sheet !== undefined) update(current => launchOptions.pickCheck(current, libraryId, {
+        sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]),
+      })); },
     onSheets: (libraryId: string, sheetIds: readonly string[]) => update(current => {
       const pick = current.checkPicks[libraryId];
       return pick === undefined ? current : launchOptions.pickCheck(current, libraryId, { sheetIds });

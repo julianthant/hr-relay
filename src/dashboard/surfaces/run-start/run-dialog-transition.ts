@@ -19,7 +19,10 @@ function openDialog(state: RunDialogState, event: Extract<RunDialogEvent, { type
 function sourceSettled(state: RunDialogState, event: Extract<RunDialogEvent, { type: "source-loaded" | "source-failed" }>): RunDialogStep {
   const source = state.source;
   if (source.kind !== "rerun" || source.load.state !== "loading" || source.load.request !== event.request) return { refused: "superseded" };
-  if (event.type === "source-failed") return step({ ...cleared(state, ["unattended"]), stage: state.unattended === undefined ? state.stage : "Steps", source: { ...source, load: { state: "failed", message: event.message, retryable: event.retryable } } });
+  if (event.type === "source-failed") return step({
+    ...cleared(state, ["unattended"]), stage: state.unattended === undefined ? state.stage : "Steps",
+    source: { ...source, load: { state: "failed", message: event.message, retryable: event.retryable } },
+  });
   const identity = event.snapshot.source;
   const load: RerunLoad = identity.runId === source.request.runId && identity.version === source.request.expectedVersion
     ? { state: "ready", snapshot: event.snapshot } : { state: "failed", message: catalogText("BOUNDARY_VALIDATION_FAILED"), retryable: false };
@@ -57,7 +60,10 @@ function dialogTransition(state: RunDialogState, event: RunDialogEvent, fingerpr
       return sendingExists(state) ? { refused: "busy" }
         : step({ ...cleared(state, ["shown", "problem"]), stage: "Input", activity: IDLE, detached: [], recovery: withoutAnswer(state.recovery) });
     case "draft-changed": return step({ ...cleared(state, ["shown", "problem"]), recovery: withoutAnswer(state.recovery) });
-    case "close": { const { next, effects } = closeState(state); return step(next, effects); }
+    case "close": {
+      const { next, effects } = closeState(state);
+      return step(next, effects);
+    }
     case "go-to": return goTo(state, event);
     case "continue": {
       const refusal = continueRefusal(state, event.gates);

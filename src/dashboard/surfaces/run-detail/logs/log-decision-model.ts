@@ -90,7 +90,10 @@ export function useServedDraft(served: RunDecisionWire) {
   const option = choices.find(candidate => candidate.id === draft.selected) ?? recommendedOption(served);
   const prefill = option?.input?.kind === "text" ? option.input.prefill : undefined;
   const answer: LogDecisionAnswer = option === undefined ? {} : draft.answers[option.id] ?? (prefill === undefined ? {} : { text: prefill });
-  const save = (next: ServedDraft) => { setDraft(next); drafts?.set(draftKey, next); };
+  const save = (next: ServedDraft) => {
+    setDraft(next);
+    drafts?.set(draftKey, next);
+  };
   return [choices, option, answer,
     (selected: string) => save({ ...draft, selected }),
     (next: LogDecisionAnswer) => { if (option !== undefined) save({ ...draft, answers: { ...draft.answers, [option.id]: next } }); },

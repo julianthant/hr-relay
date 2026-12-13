@@ -164,7 +164,10 @@ afterEach_m0(_afterEachFixture1);
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host);
     try {
-      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'OCR', steps: shown, header: { runActions: createElement_m0('button', null, 'Stop member') }, timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }] }))));
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
+        title: 'OCR', steps: shown, header: { runActions: createElement_m0('button', null, 'Stop member') },
+        timeline: [{ id: 'failed', stepId: 'review', label: 'Failed', state: 'failed', substeps: [] }],
+      }))));
       const labels = [...host.querySelectorAll('header button')].map(button => button.textContent);
       assert_m0.equal(host.querySelector('[aria-label="Run actions"] button')?.textContent, 'Stop member');
       for (const label of ['Review', 'Resolve', 'View failure', 'Stop member']) assert_m0.equal(labels.includes(label), false, label);

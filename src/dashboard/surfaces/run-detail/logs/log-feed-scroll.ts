@@ -91,5 +91,6 @@ export function useLogScroll(visual: readonly LogStep[], windowed: boolean, init
     list.current?.scrollToIndex({ index: "LAST", align: "end" });
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "instant" });
   };
-  return { scroller, list, headings, entryTargets, viewport, atEnd, attachScroller, measureEnd, reveal, goLatest, jump: (stepId: string, entryId?: string) => startJump(refs, visual, stepId, entryId) };
+  const jump = (stepId: string, entryId?: string) => startJump(refs, visual, stepId, entryId);
+  return { scroller, list, headings, entryTargets, viewport, atEnd, attachScroller, measureEnd, reveal, goLatest, jump };
 }

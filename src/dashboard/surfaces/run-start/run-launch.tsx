@@ -7,7 +7,8 @@ export function RunLaunchHost({ controller, ...props }: Omit<ComponentProps<type
   readonly controller: ReturnType<typeof useRunLaunch>;
 }) {
   const { toast } = useToasts();
-  return <RunStartSurfaces {...props} rerunSource={controller.rerunSource} rerunInputText={controller.rerunInputText} rerunInOneClick={controller.rerunInOneClick} open={controller.open} onOpenChange={controller.setOpen} onCloseAutoFocus={controller.closeFocus}
+  return <RunStartSurfaces {...props} rerunSource={controller.rerunSource} rerunInputText={controller.rerunInputText} rerunInOneClick={controller.rerunInOneClick}
+    open={controller.open} onOpenChange={controller.setOpen} onCloseAutoFocus={controller.closeFocus}
     onApplied={(workflowId, count, runId) => {
       toast(runLaunchAppliedToast({ label: props.catalog.find(workflow => workflow.id === workflowId)?.label ?? workflowId,
         count, rerun: controller.rerunSource !== undefined }));

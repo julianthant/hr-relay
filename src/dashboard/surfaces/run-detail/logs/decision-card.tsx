@@ -34,7 +34,10 @@ export function DecisionCard({ title, context, state, confirm = {}, answered, pr
     {extra}
     {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
   </div>;
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!preview && !answered && !disabled) onConfirm?.(); };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!preview && !answered && !disabled) onConfirm?.();
+  };
   if (inline) return <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
     {children}
     <p className="m-0 flex items-center gap-2.5 text-body">

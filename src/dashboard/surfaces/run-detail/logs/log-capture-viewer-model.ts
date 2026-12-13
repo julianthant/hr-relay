@@ -38,7 +38,10 @@ export function useCaptureViewer({ screenshots, selected, choose }: { screenshot
   const switchCapture = (index: number) => { choose(index); reset("width"); setRotation(0); if (index === other) setOther(index === 0 ? 1 : 0); };
   const zoomBy = (amount: number) => setZoom(Math.max(.1, Math.min(4, Math.round((zoom ?? scale) * 100 + amount * 25) / 100)));
   const rotate = () => setRotation(value => (value + 90) % 360);
-  const toggleCompare = () => { setCompare(value => !value); reset("whole"); };
+  const toggleCompare = () => {
+    setCompare(value => !value);
+    reset("whole");
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     const key = viewerKey(event, selected, screenshots.length);
     if (key === undefined) return;

@@ -14,7 +14,8 @@ function PickerEntry({ node, selected, locked, reason, onChange }: {
 }) {
   return <li>
     <button type="button" aria-current={selected ? "page" : undefined} aria-label={node.entry.label} className={`${dsFocus} disabled:cursor-not-allowed disabled:text-ui-muted`}
-      disabled={locked || reason !== undefined} title={reason === undefined ? node.entry.label : `${node.entry.label}: ${reason.reason}`} aria-description={reason?.reason} onClick={() => onChange(node.entry.id)}>
+      disabled={locked || reason !== undefined} title={reason === undefined ? node.entry.label : `${node.entry.label}: ${reason.reason}`}
+      aria-description={reason?.reason} onClick={() => onChange(node.entry.id)}>
       <span className="truncate">{node.entry.label}</span>{node.harness && <WorkflowHarnessTag harness={node.harness} />}
       {reason !== undefined && <span className="ml-auto shrink-0 text-caption text-ui-muted">{reason.label}</span>}
     </button>

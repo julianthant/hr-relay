@@ -43,8 +43,14 @@ export function LogPreview({ selection, onAction }: { selection?: LogSelection; 
   };
   const cancelPreview = (id: string) => setEdited(current => ({ basis, timeline: current?.basis === basis ? current.timeline : scenario.timeline, steps: answerSteps(current, id, "cancel-run", "Cancel run") }));
   const memberControls = scenarioId === "preview" || scenarioId === "selected";
-  return <LogPanel key={basis} title={scenarioId === "preview" && preview ? preview.subject : scenarioId === "selected" && selected ? selected.title : scenario.subject} steps={steps} timeline={timeline} onDecision={scenarioId === "selected" ? undefined : decide} onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} 
-    header={{ status: selection === undefined ? undefined : <RunStateChips row={selection.row} />, runActions: memberControls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined, rerun: memberControls ? rerunAction(selection, onAction) : undefined }}
+  return <LogPanel key={basis} title={scenarioId === "preview" && preview ? preview.subject : scenarioId === "selected" && selected ? selected.title : scenario.subject}
+    steps={steps} timeline={timeline}
+    onDecision={scenarioId === "selected" ? undefined : decide} onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} 
+    header={{
+      status: selection === undefined ? undefined : <RunStateChips row={selection.row} />,
+      runActions: memberControls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
+      rerun: memberControls ? rerunAction(selection, onAction) : undefined,
+    }}
     body={{ initialStepId: scenarioId === "preview" ? preview?.initialStepId : undefined }} />;
 }
 

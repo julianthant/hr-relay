@@ -7,14 +7,21 @@ export function LogSearch({ tools, onOpenChange }: { tools: LogTools; onOpenChan
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const refocusIcon = useRef(false);
-  const attachInput = useCallback((node: HTMLInputElement | null) => { input.current = node; node?.focus(); }, []);
+  const attachInput = useCallback((node: HTMLInputElement | null) => {
+    input.current = node;
+    node?.focus();
+  }, []);
   const attachIcon = useCallback((node: HTMLButtonElement | null) => {
     if (node === null || !refocusIcon.current) return;
     refocusIcon.current = false;
     node.focus();
   }, []);
   const change = (next: boolean) => { setOpen(next); onOpenChange(next); };
-  const close = () => { tools.setQuery(""); refocusIcon.current = true; change(false); };
+  const close = () => {
+    tools.setQuery("");
+    refocusIcon.current = true;
+    change(false);
+  };
   if (!open) return <IconButton ref={attachIcon} size="md" label="Search logs" icon={<Search aria-hidden className="size-4" />} onClick={() => change(true)} />;
   const none = tools.query.trim() !== "" && tools.total === 0;
   return <div role="search" className="w-[360px] min-w-[200px] max-w-full" onKeyDownCapture={event => {

@@ -18,10 +18,19 @@ export function useSourcePreview(recordId: string, pages: readonly ReviewSourceP
   const loading = available && (image.src === undefined || loadedImage !== source.imageUrl);
   return {
     source, sourceIndex, image, imageError, available, loading, zoom, aspectRatio, viewport,
-    selectPage: (index: number, notify?: (page: number) => void) => { setReviewPages(current => ({ ...current, [recordId]: index })); notify?.(pages[index].page); setFailedImage(undefined); setZoom(100); viewport.current?.scrollTo({ left: 0, top: 0 }); },
+    selectPage: (index: number, notify?: (page: number) => void) => {
+      setReviewPages(current => ({ ...current, [recordId]: index }));
+      notify?.(pages[index].page);
+      setFailedImage(undefined);
+      setZoom(100);
+      viewport.current?.scrollTo({ left: 0, top: 0 });
+    },
     zoomOut: () => setZoom(Math.max(50, zoom - 25)),
     zoomIn: () => setZoom(Math.min(200, zoom + 25)),
-    imageLoaded: (element: HTMLImageElement) => { setAspectRatio(element.naturalWidth / element.naturalHeight); setLoadedImage(source.imageUrl); },
+    imageLoaded: (element: HTMLImageElement) => {
+      setAspectRatio(element.naturalWidth / element.naturalHeight);
+      setLoadedImage(source.imageUrl);
+    },
     imageFailed: () => setFailedImage(source.imageUrl),
   };
 }

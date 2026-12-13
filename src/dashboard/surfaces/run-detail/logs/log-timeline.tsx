@@ -35,7 +35,8 @@ function TimelineCell({ stage, align, panel, onJump }: { stage: LogTimelineStage
   </>;
   const cls = "group flex w-full min-w-0 flex-col gap-1 rounded-sm bg-transparent px-0.5 py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info";
   return <li className="min-w-0">
-    <Tooltip side="bottom" align={align} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined ? <button type="button" aria-label={aria} onClick={() => onJump(target)} className={cn(cls, "cursor-pointer border-0")}>{body}</button>
+    <Tooltip side="bottom" align={align} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined
+      ? <button type="button" aria-label={aria} onClick={() => onJump(target)} className={cn(cls, "cursor-pointer border-0")}>{body}</button>
       : <div aria-label={aria} role="group" tabIndex={0} className={cls}>{body}</div>}</Tooltip>
   </li>;
 }
