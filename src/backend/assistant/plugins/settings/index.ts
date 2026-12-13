@@ -38,11 +38,11 @@ function at(settings: unknown, key: string): unknown {
 const display = (value: unknown): string => value === undefined ? "Unset"
   : value === true ? "On" : value === false ? "Off" : typeof value === "string" && value.length > 0 ? value : canonicalJsonStringify(value);
 
-export function settingsPlugin(deps: Pick<AssistantPluginDeps, "settings" | "settingsRecord" | "edits">): AssistantPlugin {
+function readTool(deps: Pick<AssistantPluginDeps, "settings" | "settingsRecord" | "edits">): AssistantPlugin["tools"][number] {
   const parameters = z.strictObject({ key: z.string().min(1).max(160).nullable() });
   const Output = z.strictObject({ settings: z.array(z.strictObject({ key: z.string().regex(/^[A-Za-z0-9.*-]+$/u),
     value: z.union([z.boolean(), z.number(), z.enum(["set", "unset"])]) })) });
-  const tools: AssistantPlugin["tools"][number][] = [{
+  return {
     kind: "read", tier: "read", name: "read_settings",
     description: "Read ordinary settings (key null lists keys). Shows booleans and numbers, otherwise set or unset.",
     parameters, output: Output, privacy: [],
@@ -57,7 +57,11 @@ export function settingsPlugin(deps: Pick<AssistantPluginDeps, "settings" | "set
         return { key: path, value: typeof current === "boolean" || typeof current === "number" ? current : current === undefined || current === null ? "unset" : "set" };
       }) });
     },
-  }];
+  };
+}
+
+export function settingsPlugin(deps: Pick<AssistantPluginDeps, "settings" | "settingsRecord" | "edits">): AssistantPlugin {
+  const tools = [readTool(deps)];
   const { edits, settingsRecord } = deps;
   if (edits !== undefined && settingsRecord !== undefined) tools.push({
     kind: "change", tier: "write-local", name: "change_settings",
