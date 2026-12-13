@@ -44,7 +44,8 @@ it("polls current lifecycle facts without collecting the profile closure invento
   assert.deepEqual((await lifecycle.snapshot()).targets, [{ runId: run.envelope.runId, expectedVersion: run.version, pauseUnavailable: false }]);
   const paused = f.service.pause({ commandId: "a1000000-0000-4000-8000-000000000002", runId: run.envelope.runId, expectedVersion: run.version });
   assert.equal(paused.state, "applied");
-  const target = (await lifecycle.snapshot()).targets[0]; assert.ok(target);
+  const target = (await lifecycle.snapshot()).targets[0];
+  assert.ok(target);
   assert.equal(target.expectedVersion, run.version + 1);
   assert.equal(target.pause?.state, "paused");
   assert.equal(inventory.mock.calls.length, 0);
@@ -379,7 +380,8 @@ it("applies workflow registration at every poll over cached authority facts", as
   const f = await settingsFixture(); cleanups.push(f.close);
   const run = f.create();
   let registered = true;
-  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), workflowRegistered: () => registered, requestQuit() {}, onFailure: error => { throw error; } });
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database),
+    workflowRegistered: () => registered, requestQuit() {}, onFailure: error => { throw error; } });
   cleanups.push(lifecycle.dispose);
   assert.equal((await lifecycle.snapshot()).targets[0]?.pauseUnavailable, false);
   registered = false;
@@ -396,7 +398,10 @@ it("refuses an update if work commits between the model read and the admission t
   assert.equal((await lifecycle.snapshot()).update, "pending");
   const body = model.body("lifecycle");
   assert.ok(body);
-  const racing = createApplicationLifecycle({ database: f.database, model: { ...model, body() { f.create(); return body; } },
+  const racing = createApplicationLifecycle({ database: f.database, model: { ...model, body() {
+    f.create();
+    return body;
+  } },
     requestQuit() {}, onFailure: error => { throw error; },
     updateHost: { pending: () => true, async install() { assert.fail("unexpected install"); } } });
   cleanups.push(racing.dispose);

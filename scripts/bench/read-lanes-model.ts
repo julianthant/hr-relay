@@ -48,7 +48,10 @@ export async function measureKeylessInvalidations(database: AuthorityDatabase, m
     const lifecycleUpdate = { committed, published, ...probe.result() };
     const changed = keylessInvalidations(database, after);
     return { seed, changed, modelSequence: model.position().seq, lifecycleUpdate };
-  } finally { probe.stop(); lifecycle.dispose(); }
+  } finally {
+    probe.stop();
+    lifecycle.dispose();
+  }
 }
 
 export function startModelStallSeries() {

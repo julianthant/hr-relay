@@ -579,7 +579,7 @@ it.each(["deadline", "degraded"] as const)("serves the lifecycle model refusal o
   const applicationLifecycle = createApplicationLifecycle({ database, model: host.readModel,
     requestQuit() { assert.fail("unexpected quit"); }, onFailure(error) { throw error; } });
   const app: DashboardApp = new Hono();
-  app.onError((error, c) => { const failure = failureStatus(error); return c.json(failure.body, failure.status); });
+  app.onError((error, c) => c.json(failureStatus(error).body, failureStatus(error).status));
   registerShellRoutes(app, { applicationLifecycle,
     get bootstrap(): never { return assert.fail("unexpected bootstrap"); },
     get search(): never { return assert.fail("unexpected search"); },
@@ -591,5 +591,8 @@ it.each(["deadline", "degraded"] as const)("serves the lifecycle model refusal o
     assert.equal(deadline.signal.aborted, reason === "deadline");
     assert.deepEqual(await response.json(), { state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE",
       message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true });
-  } finally { timeout.mockRestore(); applicationLifecycle.dispose(); }
+  } finally {
+    timeout.mockRestore();
+    applicationLifecycle.dispose();
+  }
 });
