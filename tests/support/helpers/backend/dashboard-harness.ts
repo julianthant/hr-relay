@@ -366,7 +366,6 @@ export function fixtureStateFact(event: z.infer<typeof SpanEventWireSchema>): Ru
   return undefined;
 }
 
-
 export interface SeedRunInput {
   readonly runInput?: RunRecord["input"];
   readonly descriptor?: Pick<AnyWorkflowDescriptor, "version" | "contractFingerprint">;
@@ -380,18 +379,13 @@ export interface SeedRunInput {
   readonly version?: number;
   readonly claimGeneration?: number;
   readonly enqueuedAt?: string;
-
   readonly injected?: unknown;
-
   readonly dryRun?: boolean;
   readonly displayName?: string;
-
   readonly priority?: "interactive" | "bulk";
   readonly runNumber?: number;
-
   readonly sessionId?: string;
 }
-
 
 export function workerMemberOf(authority: AuthorityFake, input: Readonly<{
   workerId?: string;
@@ -455,7 +449,13 @@ export function runRecordOf(input: SeedRunInput): RunRecord {
       attempt: input.attempt ?? 1,
       enqueuedAt,
     },
-    input: input.runInput ?? { raw: { emplId: "10873698" }, parsed: { schemaHash: HASH_B, protectedBindings: [], value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } }, ingressSchemaHash: HASH_A },
+    input: input.runInput ?? {
+      raw: { emplId: "10873698" },
+      parsed: {
+        schemaHash: HASH_B, protectedBindings: [],
+        value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } },
+      ingressSchemaHash: HASH_A,
+    },
     lifecycle,
     claimGeneration,
     ...(completion === undefined ? {} : {completion}),
