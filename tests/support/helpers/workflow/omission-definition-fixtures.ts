@@ -21,7 +21,7 @@ import type { WorkflowAuthor } from "../../../../src/workflow-kit/workflow-defin
 
 
 
-export function createOmissionDefinitionFixtures() {
+function omissionWorkflow() {
   const FixtureInput = z.strictObject({ emplId: EidSchema, expectedName: CANONICAL_FIELDS.fullName.schema });
   const FixtureCanonicalInput = defineCanonicalInput(
     FixtureInput,
@@ -32,22 +32,6 @@ export function createOmissionDefinitionFixtures() {
   const FixtureResultSchema = z.strictObject({ verified: z.boolean() });
 
   type Author = WorkflowAuthor<typeof FixtureInput>;
-
-  const VERIFY_OMISSION: StepManualDeclaration = {
-    skips: ["review"],
-    skipsGatesAndTransactions: true,
-    form: { fields: [{ key: "verifiedByHand", label: "Verified by hand", kind: "boolean" }] },
-    produces: {
-      verify: ({ facts, scope }) => {
-        const input = scope.input as { emplId: string };
-        return {
-          state: "absent" as const,
-          queriedEid: input.emplId,
-          reason: facts.verifiedByHand === true ? "verified by the operator outside the CRM" : "not verified",
-        };
-      },
-    },
-  };
 
   function fixture(id: string, code: string, steps: (author: Author) => ReturnType<Parameters<typeof defineWorkflow<typeof FixtureInput, typeof FixtureResultSchema>>[0]["steps"]>) {
     return defineWorkflow({
@@ -72,6 +56,27 @@ export function createOmissionDefinitionFixtures() {
       steps,
     });
   }
+
+  return { FixtureInput, FixtureCanonicalInput, ReviewResultSchema, FixtureResultSchema, fixture };
+}
+
+export function createOmissionDefinitionFixtures() {
+  const { FixtureInput, FixtureCanonicalInput, ReviewResultSchema, FixtureResultSchema, fixture } = omissionWorkflow();
+  const VERIFY_OMISSION: StepManualDeclaration = {
+    skips: ["review"],
+    skipsGatesAndTransactions: true,
+    form: { fields: [{ key: "verifiedByHand", label: "Verified by hand", kind: "boolean" }] },
+    produces: {
+      verify: ({ facts, scope }) => {
+        const input = scope.input as { emplId: string };
+        return {
+          state: "absent" as const,
+          queriedEid: input.emplId,
+          reason: facts.verifiedByHand === true ? "verified by the operator outside the CRM" : "not verified",
+        };
+      },
+    },
+  };
 
   const gateInsideOmittableStep = fixture("omission-gate-inside-omitted-step", "dg", ({ task, gate, group, result }) => {
     const search = task({ id: "search", contract: SearchPersonOrg, label: "Search", replay: "checkpoint" }, [], ({ input }) => ({

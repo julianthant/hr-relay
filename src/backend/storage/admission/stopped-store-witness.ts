@@ -1,0 +1,248 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { noSymlinkAncestry, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
+import { fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
+import { hasUnprovedSourceClosure } from "../source-closure.js";
+import { readMetaRow } from "../sqlite/authority-connection.js";
+import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
+import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
+import { captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
+import type { RuntimeAdmission } from "./admission.js";
+
+const digest = z.string().regex(/^[0-9a-f]{64}$/u);
+export const StoreWitnessSchema = z.strictObject({
+  version: z.literal(1), installationId: z.uuid(), profileId: z.uuid(), sourceDatabaseIdentity: digest,
+  schemaVersion: z.number().int().positive(), generation: z.number().int().nonnegative(),
+  epoch: z.uuid(), publication: z.uuid(), fences: digest,
+});
+type StoreWitness = z.infer<typeof StoreWitnessSchema>;
+const UpgradeSource = z.strictObject({
+  schemaVersion: StoreWitnessSchema.shape.schemaVersion, generation: StoreWitnessSchema.shape.generation, fingerprint: digest,
+});
+type UpgradeSource = z.infer<typeof UpgradeSource>;
+const Pin = z.strictObject({
+  current: StoreWitnessSchema.nullable(), pending: StoreWitnessSchema.optional(), replaced: StoreWitnessSchema.optional(),
+  upgrade: UpgradeSource.optional(),
+});
+type Head = z.infer<typeof Pin>;
+type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding }>;
+type Source = Parameters<typeof readMetaRow>[0];
+
+export class StoreWitnessRefused extends Error {
+  readonly code = "STORAGE_STOPPED_STORE_WITNESS_REFUSED";
+  constructor(reason: string, cause?: unknown) {
+    super(`stopped-store-witness-${reason}`, { cause });
+    this.name = "StoreWitnessRefused";
+  }
+}
+
+export function storeOwner(machine: RuntimeAdmission, profileId: string): Store {
+  const context = machine.readInstallationContext();
+  if (context === undefined) throw new StoreWitnessRefused("owner-required");
+  return { control: join(context.workspace, ".tracker", "control"), stateRoot: context.locator.stateRoot,
+    binding: { installationId: context.locator.installationId, profileId: z.uuid().parse(profileId) } };
+}
+
+function files(store: Store) {
+  const { control, stateRoot, binding } = store;
+  const machine = join(stateRoot, "machine"), name = `stopped-store-${binding.profileId}`;
+  if (!noSymlinkAncestry(control, new Map()) || !noSymlinkAncestry(machine, new Map())) throw new StoreWitnessRefused("root");
+  const key = readPrivateFile(join(machine, "profile-pepper"), { label: "lock", maxBytes: 32 });
+  if (key?.bytes.length !== 32) throw new StoreWitnessRefused("key");
+  return { enrolled: join(control, name + ".enrolled"), pin: join(control, name + ".pin"), witness: join(machine, name + ".json"), lock: name + ".lock", key: key.bytes };
+}
+
+type Files = ReturnType<typeof files>;
+type Role = "pin" | "witness";
+function mac(paths: Files, role: Role, value: unknown) {
+  return createHmac("sha256", paths.key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest();
+}
+
+function read<T>(paths: Files, role: Role, schema: z.ZodType<T>): T | undefined {
+  try {
+    const file = readPrivateFile(paths[role], { label: "lock", maxBytes: 4096 });
+    if (!file) return undefined;
+    const parsed = z.strictObject({ value: schema, mac: digest }).parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
+    if (!timingSafeEqual(mac(paths, role, parsed.value), Buffer.from(parsed.mac, "hex"))) throw new StoreWitnessRefused("signature");
+    return schema.parse(parsed.value);
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    throw new StoreWitnessRefused("invalid", error);
+  }
+}
+
+function publish(paths: Files, role: Role, value: Head | StoreWitness) {
+  const path = paths[role], stage = join(dirname(path), `.stopped-store.${randomUUID()}.tmp`);
+  writePrivateStage(stage, Buffer.from(canonicalJsonStringify({ value, mac: mac(paths, role, value).toString("hex") })));
+  replacePrivateFile(stage, path);
+  fsyncPath(dirname(path));
+}
+
+function same(left: unknown, right: unknown) {
+  return canonicalJsonStringify(left) === canonicalJsonStringify(right);
+}
+
+function assertOwner(store: Store, image: StoreWitness) {
+  if (image.installationId !== store.binding.installationId || image.profileId !== store.binding.profileId
+    || image.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity({ kind: "profile", binding: store.binding })) throw new StoreWitnessRefused("foreign");
+}
+
+function current(store: Store, paths: Files): StoreWitness {
+  const pin = read(paths, "pin", Pin), image = read(paths, "witness", StoreWitnessSchema);
+  if (!pin || !image) throw new StoreWitnessRefused("missing");
+  if (pin.pending || !same(pin.current, image)) throw new StoreWitnessRefused("stale");
+  assertOwner(store, image);
+  assertEnrollment(paths, image.profileId);
+  return image;
+}
+
+export function requireStoreWitness(store: Store, livePath?: string): StoreWitness {
+  const paths = files(store);
+  return withPrivateFileLock(store.control, paths.lock, () => {
+    const image = current(store, paths);
+    if (livePath) {
+      const meta = withReadonlyAuthoritySnapshot(livePath, readMetaRow);
+      if (meta.authority_generation !== image.generation || meta.schema_version !== image.schemaVersion) throw new StoreWitnessRefused("generation");
+    }
+    return image;
+  });
+}
+
+function fenceDigest(database: Source) {
+  using proof = captureRestoreWriteFenceProof(readSource => readSource(database));
+  return proof.digest;
+}
+
+function imageOf(store: Store, database: Source, epoch: string, fences?: string): StoreWitness {
+  const meta = readMetaRow(database);
+  if (meta.installation_id !== store.binding.installationId || meta.profile_id !== store.binding.profileId) throw new StoreWitnessRefused("binding");
+  return StoreWitnessSchema.parse({ version: 1, ...store.binding,
+    sourceDatabaseIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding: store.binding }),
+    epoch, publication: randomUUID(), schemaVersion: meta.schema_version, generation: meta.authority_generation,
+    fences: fences ?? fenceDigest(database) });
+}
+
+function assertUnenrolled(paths: Files) {
+  if (readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 }) || read(paths, "witness", StoreWitnessSchema)) {
+    throw new StoreWitnessRefused("pin-missing");
+  }
+}
+
+export function assertReadableStore(store: Store, source?: { database: Source; fences: string }) {
+  const paths = files(store);
+  if (!read(paths, "pin", Pin)) return assertUnenrolled(paths);
+  const prior = current(store, paths);
+  if (source && !matches(prior, imageOf(store, source.database, prior.epoch, source.fences))) {
+    throw new StoreWitnessRefused("generation");
+  }
+}
+
+function assertEnrollment(paths: Files, profileId: string, initial = false) {
+  const identity = Buffer.from(profileId);
+  try {
+    const marker = readPrivateFile(paths.enrolled, { label: "lock", maxBytes: identity.length });
+    if (marker?.bytes.equals(identity)) return;
+    if (marker || !initial) throw new StoreWitnessRefused("enrollment");
+    writePrivateStage(paths.enrolled, identity);
+    fsyncPath(dirname(paths.enrolled));
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error) || error instanceof StoreWitnessRefused) throw error;
+    throw new StoreWitnessRefused("enrollment", error);
+  }
+}
+
+function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null) {
+  assertEnrollment(paths, image.profileId, prior === null);
+  publish(paths, "witness", image);
+  publish(paths, "pin", prior && prior.epoch !== image.epoch ? { current: image, replaced: prior } : { current: image });
+}
+
+function matches(image: StoreWitness, observed: StoreWitness) {
+  return same({ ...observed, publication: image.publication, epoch: image.epoch }, image);
+}
+
+function reconcile(store: Store, paths: Files, observed: StoreWitness, pin: Head) {
+  const published = read(paths, "witness", StoreWitnessSchema) ?? null;
+  if (!pin.pending || (!same(published, pin.current) && !same(published, pin.pending))) throw new StoreWitnessRefused("transition");
+  assertOwner(store, pin.pending);
+  if (matches(pin.pending, observed)) return settle(paths, pin.pending, pin.current);
+  if (pin.current && matches(pin.current, observed) && same(published, pin.current)) return settle(paths, pin.current);
+  throw new StoreWitnessRefused("unproved");
+}
+
+export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "restore", operationId?: string) {
+  const paths = files(store), path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db");
+  const pin = read(paths, "pin", Pin);
+  const observed = withReadonlyAuthoritySnapshot(path, db => imageOf(store, db, operationId ?? pin?.current?.epoch ?? randomUUID()));
+  if (pin?.pending) return reconcile(store, paths, observed, pin);
+  if (pin) {
+    const prior = current(store, paths);
+    if ((mode !== "restore" || prior.epoch === operationId) && !matches(prior, observed)) throw new StoreWitnessRefused("generation");
+    if (mode === "enroll" || prior.epoch === operationId) return;
+  } else {
+    if (mode === "stop") throw new StoreWitnessRefused("pin-missing");
+    assertUnenrolled(paths);
+  }
+  publish(paths, "pin", { current: pin?.current ?? null, pending: observed });
+  settle(paths, observed, pin?.current ?? null);
+}
+
+function upgradePrior(store: Store, paths: Files, source: UpgradeSource) {
+  const pin = read(paths, "pin", Pin);
+  if (!pin) {
+    assertUnenrolled(paths);
+    return null;
+  }
+  if (!pin.pending) return current(store, paths);
+  assertOwner(store, pin.pending);
+  if (!pin.upgrade || !same(pin.upgrade, source)) throw new StoreWitnessRefused("upgrade-source");
+  if (pin.current) {
+    assertOwner(store, pin.current);
+    assertEnrollment(paths, pin.current.profileId);
+    if (!same(read(paths, "witness", StoreWitnessSchema) ?? null, pin.current)) throw new StoreWitnessRefused("transition");
+  } else assertUnenrolled(paths);
+  return pin.current;
+}
+
+export function inspectStartupStore(machine: RuntimeAdmission, profileId: string,
+  inspection: { schemaVersion: number; authorityGeneration: number; authorityContentFingerprint: string }) {
+  machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
+  const store = storeOwner(machine, profileId);
+  if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll");
+  upgradePrior(store, files(store), { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration,
+    fingerprint: inspection.authorityContentFingerprint });
+}
+
+type Commit = Readonly<{ admission: RuntimeAdmission; database: Source; path: string; upgrade?: UpgradeSource; unchanged?: boolean }>;
+export function commitWithStoreWitness(input: Commit, commit: () => void) {
+  const { admission, database, path, upgrade } = input;
+  if (path !== join(admission.stateRoot, "state.db") || admission.checks.isProfileInitialization()
+    || admission.readInstallationContext() === undefined) return commit();
+  const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
+  withPrivateFileLock(store.control, paths.lock, held => {
+    const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
+    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), input.unchanged ? prior?.fences : undefined);
+    const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
+    if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
+    held.assertHeld();
+    publish(paths, "pin", { current: prior, pending: next, ...(upgrade ? { upgrade } : {}) });
+    commit();
+    held.assertHeld();
+    settle(paths, next, prior);
+  });
+}
+
+export function assertReplayWitness(store: Store, expected: StoreWitness, operationId: string, settling: boolean) {
+  const paths = files(store), pin = read(paths, "pin", Pin);
+  assertOwner(store, expected);
+  assertEnrollment(paths, expected.profileId);
+  if (settling && pin?.pending?.epoch === operationId && same(pin.current, expected)) return;
+  const image = current(store, paths);
+  if (!same(image, expected) && !(settling && image.epoch === operationId && image.fences === expected.fences && same(pin?.replaced ?? null, expected))) {
+    throw new StoreWitnessRefused("replay");
+  }
+}

@@ -1,4 +1,4 @@
-import { Children, forwardRef, isValidElement, useRef, useState, type DOMAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { Children, forwardRef, isValidElement, useRef, useState, type DOMAttributes, type ForwardedRef, type ReactNode, type SelectHTMLAttributes } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Select as BaseSelect, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from "./base-select.js";
 import { useFieldControl } from "./field-control-model.js";
@@ -7,6 +7,11 @@ interface SelectOption {
   value: string;
   label: ReactNode;
   disabled: boolean;
+}
+
+function assignRef(ref: ForwardedRef<HTMLButtonElement>, node: HTMLButtonElement | null) {
+  if (typeof ref === "function") ref(node);
+  else if (ref) ref.current = node;
 }
 
 function collectOptions(nodes: ReactNode, options: SelectOption[]) {
@@ -29,11 +34,19 @@ export const Select = forwardRef<HTMLButtonElement,
   const options: SelectOption[] = [];
   collectOptions(children, options);
   const initial = defaultValue === undefined ? options[0]?.value : String(defaultValue);
-  return <BaseSelect modal={false} onOpenChange={open => { if (open) setPortalContainer(trigger.current?.closest<HTMLElement>('[role="dialog"]') ?? null); }} value={value === undefined ? undefined : String(value)} defaultValue={initial}
+  const selected = value === undefined ? undefined : String(value);
+  const openChange = (open: boolean) => { if (open) setPortalContainer(trigger.current?.closest<HTMLElement>('[role="dialog"]') ?? null); };
+  const bindTrigger = (node: HTMLButtonElement | null) => {
+    trigger.current = node;
+    assignRef(ref, node);
+  };
+  const triggerClass = cn("ds-select-control w-full min-w-0 bg-[var(--ds-control-bg)] text-[color:var(--ds-control-fg)]",
+    variant === "toolbar" ? "h-[var(--ds-h-toolbar)] w-auto shrink-0 text-caption" : "h-[var(--ds-h-md)]", className);
+  return <BaseSelect modal={false} onOpenChange={openChange} value={selected} defaultValue={initial}
     onValueChange={next => { if (next !== null) onChange?.({ target: { value: next }, currentTarget: { value: next } }); }}
     name={name} required={required} form={form} disabled={disabled ?? field.disabled}
     items={options.map(option => ({ value: option.value, label: option.label }))}>
-    <SelectTrigger data-value={value === undefined ? undefined : String(value)} ref={node => { trigger.current = node; if (typeof ref === "function") ref(node); else if (ref) ref.current = node; }} {...field} {...props} className={cn("ds-select-control w-full min-w-0 bg-[var(--ds-control-bg)] text-[color:var(--ds-control-fg)]", variant === "toolbar" ? "h-[var(--ds-h-toolbar)] w-auto shrink-0 text-caption" : "h-[var(--ds-h-md)]", className)}>
+    <SelectTrigger data-value={selected} ref={bindTrigger} {...field} {...props} className={triggerClass}>
       {icon}<SelectValue />
     </SelectTrigger>
     <SelectContent container={portalContainer} align="start" alignItemWithTrigger={false}>

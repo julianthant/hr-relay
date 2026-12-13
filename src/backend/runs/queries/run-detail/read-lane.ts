@@ -242,7 +242,11 @@ export async function requestRunRead(
     ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
   });
   markRunReadPhase(signal, "finish");
-  const reply = LaneReplySchema.parse(JSON.parse(response.body));
+  return replyBody(parsed, response.body);
+}
+
+function replyBody(parsed: z.output<typeof RunReadRequestSchema>, body: string) {
+  const reply = LaneReplySchema.parse(JSON.parse(body));
   switch (reply.state) {
     case "served": return reply.body;
     case "receipt-missing": {
@@ -256,7 +260,7 @@ export async function requestRunRead(
 }
 
 export function readRunAttemptHistoryBody(deps: RunDetailQueryDeps, runId: string, request: ItemAttemptHistoryRequest,
-  signal?: AbortSignal, tab?: string): string | Promise<string> {
+  { signal, tab }: { signal?: AbortSignal; tab?: string } = {}): string | Promise<string> {
   if (hasRunDetailReadLane(deps)) {
     return requestRunRead(deps, { kind: "attempt-history", runId: RunIdSchema.parse(runId), request }, signal, tab)
       .then(body => body ?? JSON.stringify(attemptHistoryOf(deps).read(runId, request)));

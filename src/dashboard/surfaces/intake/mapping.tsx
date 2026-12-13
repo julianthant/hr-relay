@@ -1,5 +1,5 @@
 import { Table2 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { z } from "zod";
 import type { ColumnBindingSchema } from "../../../models/intake/mapping.js";
 import type { IntakeTargetSchema } from "../../../models/intake/projection.js";
@@ -28,9 +28,6 @@ type ColumnBinding = z.infer<typeof ColumnBindingSchema>;
 type IntakeTarget = z.infer<typeof IntakeTargetSchema>;
 type Suggestion = z.infer<typeof SuggestionSchema>;
 
-/* ── mapping grid ─────────────────────────────────────────────────────────── */
-
-/** Map every declared target field; source-driven rows could hide required workflow fields. */
 export function MappingGrid({
   session,
   busy,
@@ -39,7 +36,6 @@ export function MappingGrid({
 }: {
   session: IntakeSessionWire;
   busy: boolean;
-  /** the in-flight command key, so the pressed control alone shows a spinner */
   pending: string | null;
   onConfirm: (targetFieldId: string, sourceColumnId: string) => void;
 }) {
@@ -74,7 +70,6 @@ export function MappingGrid({
 
   return (
     <div className="overflow-x-auto">
-      {}
       <Table label={`Column mapping for ${sourceLabel(session)}`}>
         <THead>
           <TR>
@@ -105,6 +100,7 @@ export function MappingGrid({
                 </TD>
                 <TD className="align-top">
                   <SuggestionCell
+                    fieldLabel={target.label}
                     proposals={proposals}
                     columnOf={columnOf}
                     locked={locked}
@@ -133,7 +129,6 @@ function TargetCell({ target }: { target: IntakeTarget }) {
   );
 }
 
-/** Show source samples with bindings so correct headers cannot conceal wrong cell contents. */
 function BoundColumnCell({
   target,
   bound,
@@ -155,7 +150,6 @@ function BoundColumnCell({
           value={bound?.sourceColumnId ?? ""}
           onChange={(event) => {
             const next = event.currentTarget.value;
-            // The empty option means unbound; do not imply an unsupported unbind action.
             if (next.length === 0) return;
             onPick(next);
           }}
@@ -177,21 +171,22 @@ function BoundColumnCell({
   );
 }
 
-/** Ambiguous suggestions carry no visual preference; the operator must choose the binding. */
 function SuggestionCell({
+  fieldLabel,
   proposals,
   columnOf,
   locked,
   accepting,
   onAccept,
 }: {
+  fieldLabel: string;
   proposals: readonly Suggestion[];
   columnOf: ReadonlyMap<string, DetectedColumn>;
   locked: boolean;
-  /** true while THIS target's binding is in flight — the press is answered */
   accepting: boolean;
   onAccept: (sourceColumnId: string) => void;
 }) {
+  const [pressed, setPressed] = useState<string>();
   if (proposals.length === 0) {
     return <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>no proposal</span>;
   }
@@ -216,9 +211,12 @@ function SuggestionCell({
                 size="sm"
                 variant="secondary"
                 disabled={locked}
-                loading={accepting}
-                onClick={() => onAccept(proposal.sourceColumnId)}
-                aria-label={`Bind ${column === undefined ? proposal.sourceColumnId : columnLabel(column)}`}
+                loading={accepting && pressed === proposal.sourceColumnId}
+                onClick={() => {
+                  setPressed(proposal.sourceColumnId);
+                  onAccept(proposal.sourceColumnId);
+                }}
+                aria-label={`Use it: ${column === undefined ? proposal.sourceColumnId : columnLabel(column)} for ${fieldLabel}`}
               >
                 Use it
               </Button>

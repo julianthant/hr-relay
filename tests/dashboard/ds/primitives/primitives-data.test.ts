@@ -7,7 +7,8 @@ import { RankedList } from "../../../../src/dashboard/ds/primitives/primitives-r
 import type { DsRankedItem } from "../../../../src/dashboard/ds/primitives/ranked-list-model.js";
 import { Checkbox,RadioGroup } from "../../../../src/dashboard/ds/primitives/primitives-toggles.js";
 import { SecretField } from "../../../../src/dashboard/ds/primitives/primitives-secret-field.js";
-import { Disclosure,DsBodyScope } from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { DsBodyScope } from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { Disclosure } from "../../../../src/dashboard/ds/primitives/primitives-surface.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;

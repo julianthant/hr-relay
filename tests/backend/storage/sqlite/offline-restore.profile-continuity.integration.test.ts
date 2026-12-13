@@ -318,7 +318,7 @@ describe("profile restore continuity", () => {
           { stateRoot: f.stateRoot, artifactRoot: f.admission.artifactRoot });
         const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
         seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-          transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, f.path, 2, snapshot);
+          transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, f.path, { preferredPoolIndex: 2, snapshot });
         fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, f.path);
         const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId);
         assert.ok(run); const claim = runClaim(run); assert.ok(claim);

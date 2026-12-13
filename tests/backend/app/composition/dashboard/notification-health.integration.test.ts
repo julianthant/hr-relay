@@ -355,23 +355,51 @@ describe("canonical notification producers", () => {
       expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5]]);
     } finally { releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
   });
-  it("restarts a heartbeat walk overtaken by an authority write and reuses the post-write reading", async () => {
+  it.each([
+    { control: "rejects the pre-write cache key", stale: true },
+    { control: "reuses the successful retry key", stale: false },
+  ])("2737 at 2e9ef2435a $control after an overtaking write", async ({ stale }) => {
     const f = await fixture();
     const inspect = vi.spyOn(backupInspectionWorker, "inspectBackupFileOffThread");
     try {
       seedQueuedRuns(f, 6);
+      const changeKey = f.db.changeKey.bind(f.db);
+      const opening = changeKey();
+      const keys = vi.spyOn(f.db, "changeKey").mockImplementation(() => ({ ...changeKey() }));
       const list = vi.spyOn(f.reader, "list");
       const write = yieldTurn().then(() => {
         seedRun(f, RunRecordSchema.parse({ ...QUEUED_RUN, lifecycle: { state: "running", workerId: "person-lookup-worker-1",
           claimedAt: QUEUED_RUN.envelope.enqueuedAt, heartbeatAt: QUEUED_RUN.envelope.enqueuedAt, currentNodeId: "searching" }, claimGeneration: 1 }));
         f.clock.advanceWall(60_001);
       });
-      const [, reading] = await Promise.all([write, readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock })]);
+      const read = () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock });
+      const [, reading] = await Promise.all([write, read()]);
+      const successful = changeKey();
+      expect(successful).not.toEqual(opening);
       expect(reading.leaseExpired).toBe(true);
       expect(list.mock.calls.map(([request]) => [request.limit, request.cursor?.offset])).toEqual([[5, undefined], [5, 5], [5, undefined], [5, 5]]);
       expect(inspect).toHaveBeenCalledTimes(0);
-      expect((await readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock })).leaseExpired).toBe(true);
-      expect(list).toHaveBeenCalledTimes(4);
+      for (const result of keys.mock.results) {
+        if (stale && result.type === "return") Object.assign(result.value, opening);
+      }
+      keys.mockRestore();
+      expect((await read()).leaseExpired).toBe(true);
+      expect(changeKey()).toEqual(successful);
+      const requireReuse = () => {
+        if (list.mock.calls.length !== 4) throw new Error("unchanged retry key repeated the heartbeat walk");
+      };
+      if (stale) {
+        expect(requireReuse).toThrow("unchanged retry key repeated the heartbeat walk");
+        expect(list.mock.calls.slice(4).map(([request]) => request.cursor?.offset)).toEqual([undefined, 5]);
+      } else {
+        requireReuse();
+        expect(list).toHaveBeenCalledTimes(4);
+      }
+      list.mockClear();
+      seedRun(f, runRecordOf({ seed: 8 }));
+      expect(changeKey()).not.toEqual(successful);
+      expect((await read()).leaseExpired).toBe(true);
+      expect(list.mock.calls.map(([request]) => request.cursor?.offset)).toEqual([undefined, 5]);
       expect(inspect).toHaveBeenCalledTimes(0);
     } finally { inspect.mockRestore(); releaseSeededWriteOwners(f.db, f.clock.now().toISOString()); await f.close(); }
   });

@@ -5,7 +5,10 @@ export function preloadable<Props extends object>(load: () => Promise<ComponentT
   let pending: Promise<ComponentType<Props>> | undefined;
   const preload = () => pending ??= load().then(
     component => (loaded = component),
-    (error: unknown) => { pending = undefined; throw error; },
+    (error: unknown) => {
+      pending = undefined;
+      throw error;
+    },
   );
   const Lazy = lazy(() => preload().then(component => ({ default: component })));
   function Preloadable(props: Props) {

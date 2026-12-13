@@ -40,7 +40,10 @@ function DropdownMenuRadioGroup({ onValueChange, ...props }: Omit<MenuPrimitive.
   return (
     <MenuPrimitive.RadioGroup
       data-slot="dropdown-menu-radio-group"
-      onValueChange={value => { if (typeof value !== "string") throw new Error("MENU_RADIO_VALUE_INVALID"); onValueChange?.(value); }}
+      onValueChange={value => {
+        if (typeof value !== "string") throw new Error("MENU_RADIO_VALUE_INVALID");
+        onValueChange?.(value);
+      }}
       {...props}
     />
   )

@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, SEEDED_SKIPPED_SCREENS, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, saveCheckpointTrace, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 
 const targets = {
   data: "copy" as const,
@@ -42,8 +45,8 @@ function page(visibleAfterFrames: number) {
   };
 }
 
-it("opens every screen once per pass and ends on the Queue", () => {
-  const steps = checkpointSteps(targets);
+it.each(["copy", "seeded"] as const)("opens every %s screen once per pass and ends on the Queue", data => {
+  const steps = checkpointSteps({ ...targets, data });
   expect(steps.map(entry => entry.screen).toSorted()).toEqual([...CHECKPOINT_SCREENS].toSorted());
   expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/" } } });
   expect(steps[2]?.step.open).toEqual({ url: "/?day=2026-01-08&run=22222222-2222-4222-8222-222222222222&section=review" });
@@ -57,11 +60,6 @@ it.each([
   const logs = checkpointSteps({ ...targets, data }).find(entry => entry.screen === "Run Detail with Logs");
   expect(logs?.step.ready).toBe(selector);
   expect(RUN_DETAIL_READY[data].endpoint).toBe(endpoint);
-});
-
-it("skips the OCR review screen when no review run is seeded", () => {
-  expect(checkpointSteps({ data: "seeded", logs: targets.logs }).map(entry => entry.screen)).not.toContain("OCR review");
-  expect(SEEDED_SKIPPED_SCREENS).toEqual(["OCR review"]);
 });
 
 it("times a route change in the page without the TypeScript loader's helpers", async () => {
@@ -82,17 +80,54 @@ it("fails loud when the screen never becomes ready or its control is missing", a
     .rejects.toThrow("checkpoint-screen-control-missing");
 });
 
-it("times the first day stream from its request to its response", () => {
-  const listeners = new Map<string, (url: string) => void>();
+function streamCapture() {
+  const listeners = new Map<string, (request: { url(): string }) => void>();
   let now = 100;
-  const timing = watchFirstDayStream((event, listener) => { listeners.set(event, listener); }, () => now);
-  listeners.get("request")?.("http://127.0.0.1:1/api/v1/bootstrap");
+  const readStream = watchFirstDayStream((event, listener) => { listeners.set(event, listener); }, () => now);
+  const first = { url: () => "http://127.0.0.1:1/events/v1?day=2026-01-07" };
+  const emit = (event: string, request: typeof first, at: number) => {
+    now = at;
+    listeners.get(event)?.(request);
+  };
+  return { emit, first, timing: (queueVisibleMs = now) => readStream(queueVisibleMs) };
+}
+
+it("times the first day stream from its request to its response", () => {
+  const { emit, first, timing } = streamCapture();
+  emit("request", { url: () => "http://127.0.0.1:1/api/v1/bootstrap" }, 50);
   expect(timing()).toBeUndefined();
-  listeners.get("request")?.("http://127.0.0.1:1/events/v1?day=2026-01-07");
-  now = 350;
-  listeners.get("response")?.("http://127.0.0.1:1/events/v1?day=2026-01-07");
-  now = 900;
-  listeners.get("request")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
-  listeners.get("response")?.("http://127.0.0.1:1/events/v1?day=2026-01-08");
+  emit("request", first, 100);
+  const retry = { ...first };
+  emit("request", retry, 200);
+  emit("response", retry, 250);
+  expect(timing(300)).toBeUndefined();
+  emit("response", first, 350);
+  expect(timing(350)).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
+  const next = { url: () => "http://127.0.0.1:1/events/v1?day=2026-01-08" };
+  emit("request", next, 900);
+  emit("response", next, 900);
   expect(timing()).toEqual({ requestEpochMs: 100, responseEpochMs: 350 });
+});
+
+it("leaves stream windows unmeasured when the first response arrives after Queue paint", () => {
+  const { emit, first, timing } = streamCapture();
+  emit("request", first, 100);
+  emit("response", first, 351);
+  expect(timing(350)).toBeUndefined();
+});
+
+it("saves usable trace samples only after a loss-free completion", () => {
+  const directory = mkdtempSync(join(tmpdir(), "checkpoint-trace-"));
+  const path = join(directory, "trace.json");
+  const events = [{ name: "ProfileChunk", args: { data: {
+    cpuProfile: { nodes: [{ id: 1, callFrame: { functionName: "render" } }], samples: [1] }, timeDeltas: [100],
+  } } }];
+  try {
+    expect(() => saveCheckpointTrace(path, events, { dataLossOccurred: true })).toThrow("checkpoint-trace-data-loss");
+    expect(existsSync(path)).toBe(false);
+    saveCheckpointTrace(path, events, { dataLossOccurred: false });
+    expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ traceEvents: events }));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

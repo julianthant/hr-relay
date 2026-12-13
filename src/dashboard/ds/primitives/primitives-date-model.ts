@@ -1,10 +1,17 @@
 import type { CalendarDate } from "@internationalized/date";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { cn } from "../../lib/class-names.js";
 
 type DateRangeValue = { from: string; to: string };
 export type TextDateFormat = "M/D/YYYY" | "MM/DD/YYYY";
 export type DateValueFormat = "iso" | "us";
 export type PartialYear = { date: CalendarDate; base: string; text: string };
+export type DateLabel = { text: string; hidden?: boolean; inline?: boolean };
+export type DateText = { entry?: boolean; dateFormat?: TextDateFormat; valueFormat?: DateValueFormat; errorId?: string };
+export type DateCalendarOptions = {
+  triggerLabel?: string; footer?: ReactNode | ((choose: (value: string) => void) => ReactNode); onOpenChange?: (open: boolean) => void;
+};
+export type DateRangeLabels = { from?: string; to?: string; group?: string; hideEndpoints?: boolean };
 
 export function useSyncedRange(value: DateRangeValue) {
   const [draft, setDraft] = useState<DateRangeValue>(value);
@@ -36,4 +43,29 @@ export function rangeCommittable(options: { start: CalendarDate | null; end: Cal
   if (toolbar && (!start || !end)) return false;
   if (start && end && start.compare(end) > 0) return false;
   return !outOfBounds(start, minimum, maximum) && !outOfBounds(end, minimum, maximum);
+}
+
+export function pickerTriggerLabel(label: string, triggerLabel: string | undefined, textEntry: boolean): string {
+  return triggerLabel ?? `Choose ${label.toLowerCase()}${textEntry || /date$/iu.test(label) ? "" : " date"}`;
+}
+
+export function dateInputView(options: { textEntry: boolean; hideLabel: boolean; inline: boolean; className: string | undefined; name: string | undefined; controls: string | undefined }) {
+  const { textEntry, hideLabel, inline, className, name, controls } = options;
+  return {
+    pickerName: textEntry ? undefined : name,
+    pickerClass: cn("ds-date-picker min-w-0", inline && "ds-date-picker--inline", textEntry && "ds-date-picker--text", className),
+    labelClass: cn("ds-date-label", (textEntry || hideLabel) && "sr-only"),
+    groupClass: textEntry ? "ds-date-text-group" : undefined,
+    controls,
+  };
+}
+
+export function footerNode(footer: ReactNode | ((choose: (value: string) => void) => ReactNode), choose: (value: string) => void): ReactNode {
+  return typeof footer === "function" ? footer(choose) : footer;
+}
+
+export function dateInputOptions(label: string | DateLabel, text: DateText) {
+  const { text: labelText, hidden: hideLabel = false, inline = false }: DateLabel = typeof label === "string" ? { text: label } : label;
+  const { entry: textEntry = false, dateFormat: textDateFormat = "MM/DD/YYYY", valueFormat = textEntry ? "us" : "iso", errorId } = text;
+  return { labelText, hideLabel, inline, textEntry, textDateFormat, valueFormat, errorId };
 }

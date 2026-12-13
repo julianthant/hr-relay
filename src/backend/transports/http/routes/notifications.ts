@@ -6,6 +6,9 @@ import { NotificationTargetSchema } from "../../../../models/notifications/notif
 import { SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import { createPositionedReadResponse } from "../read-reuse.js";
 import type { DashboardApp, DashboardAppDeps } from "./api-types.js";
+import { rawRouteQuery } from "./request-parameters.js";
+
+const CollectionQuerySchema = z.strictObject({ operation: NotificationCollectionOperationSchema });
 const laneJson = (body: string) => new Response(body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
 export function registerNotificationRoutes(app: DashboardApp, deps: Pick<DashboardAppDeps, "notifications">): void {
@@ -21,7 +24,7 @@ export function registerNotificationRoutes(app: DashboardApp, deps: Pick<Dashboa
   });
   app.get("/api/v1/notifications/collection", async c => {
     if (deps.notifications?.collection === undefined) throw new SectionUnavailableError("Notification collection is unavailable");
-    const operation = NotificationCollectionOperationSchema.parse(c.req.query("operation"));
+    const { operation } = CollectionQuerySchema.parse(rawRouteQuery(c.req.url));
     if (deps.notifications.lane !== undefined) return laneJson(await deps.notifications.lane.collection(c.get("requestActorId"), operation));
     c.header("Cache-Control", "no-store");
     return c.json(NotificationCollectionTargetSchema.parse(deps.notifications.collection(c.get("requestActorId"), operation)));

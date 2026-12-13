@@ -181,7 +181,10 @@ export async function requestBinary(context: TransportContext, path: string, ini
     return await fetchBinary(context, path, init, notify);
   } catch (error) {
     const failure = error instanceof DashboardClientError ? error : networkError(`${init?.method ?? "GET"} ${path}`, error);
-    if (!init?.signal?.aborted) { reportFailure(context, { path, body: { state: "error", code: failure.code } }); markDashboardErrorReported(failure); }
+    if (!init?.signal?.aborted) {
+      reportFailure(context, { path, body: { state: "error", code: failure.code } });
+      markDashboardErrorReported(failure);
+    }
     throw failure;
   }
 }

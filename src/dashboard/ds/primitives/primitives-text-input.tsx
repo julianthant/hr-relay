@@ -73,6 +73,18 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   },
 );
 
+function bindClearKey(button: HTMLButtonElement | null) {
+  if (!button) return;
+  const activate = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) button.click();
+  };
+  button.addEventListener("keydown", activate);
+  return () => button.removeEventListener("keydown", activate);
+}
+
 export const SearchInput = forwardRef<
   HTMLInputElement,
   InputHTMLAttributes<HTMLInputElement> & { onClear?: () => void; shortcut?: ReactNode; trailing?: ReactNode }
@@ -89,7 +101,7 @@ export const SearchInput = forwardRef<
         {...field}
         {...props}
       />
-      {trailing ?? <HeroSearchField.ClearButton aria-label="Clear search" excludeFromTabOrder={false} className="ds-search-clear"><X aria-hidden /></HeroSearchField.ClearButton>}
+      {trailing ?? <HeroSearchField.ClearButton ref={bindClearKey} aria-label="Clear search" excludeFromTabOrder={false} className="ds-search-clear"><X aria-hidden /></HeroSearchField.ClearButton>}
       {!value && shortcut && <span className="ds-search-shortcut">{shortcut}</span>}
       </HeroSearchField.Group>
     </HeroSearchField>

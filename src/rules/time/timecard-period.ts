@@ -1,20 +1,16 @@
-/** Pay-period ranges use the injected clock. */
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 
-/** Inclusive date window a grid-parsed month/day pair must fall inside, compared at DAY granularity. */
 export const TimecardDateRangeSchema = z.strictObject({
   start: z.date(),
   end: z.date(),
 });
 
-/** A month/day pair read directly from a visible Kronos grid row; the grid renders no year, so this is the untrusted half of every timecard date. */
 export const TimecardMonthDaySchema = z.strictObject({
   month: z.number().int().min(1).max(12),
   day: z.number().int().min(1).max(31),
 });
 
-/** First and last dates actually rendered in the selected timecard period. */
 export const VisibleTimecardMonthDaysSchema = z.strictObject({
   first: TimecardMonthDaySchema,
   last: TimecardMonthDaySchema,
@@ -25,25 +21,20 @@ export type TimecardMonthDay = z.infer<typeof TimecardMonthDaySchema>;
 export type VisibleTimecardMonthDays = z.infer<typeof VisibleTimecardMonthDaysSchema>;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A Kronos pay period is at most a month; 62 days bounds a two-month straddle. */
 const MAX_PERIOD_SPAN_DAYS = 62;
 
-/** Local-midnight timestamp for `at` (day-granularity comparisons). */
 function startOfDay(at: Date): number {
   return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 }
 
-/** Whole calendar days from `from` to `to`; a DST transition makes the raw millisecond difference 23h or 25h, so the quotient is rounded. */
 function calendarDaysBetween(from: Date, to: Date): number {
   return Math.round((startOfDay(to) - startOfDay(from)) / DAY_MS);
 }
 
-/** "MM/DD/YYYY" for error messages. */
 function describeDate(at: Date): string {
   return `${String(at.getMonth() + 1).padStart(2, "0")}/${String(at.getDate()).padStart(2, "0")}/${at.getFullYear()}`;
 }
 
-/** "MM/DD/YYYY - MM/DD/YYYY" for error messages. */
 function describeRange(range: TimecardDateRange): string {
   return `${describeDate(range.start)} - ${describeDate(range.end)}`;
 }
@@ -56,13 +47,11 @@ function assertValidDate(at: Date, label: string): void {
   if (!Number.isFinite(at.getTime())) throw new Error(`[timecard] ${label} is not a valid Date`);
 }
 
-/** Bounds-check a grid pair through its own schema, keeping the legible message that names the offending value. */
 function assertValidMonthDayBounds(value: TimecardMonthDay, label: string): void {
   if (TimecardMonthDaySchema.safeParse(value).success) return;
   throw new Error(`[timecard] impossible ${label} grid date ${value.month}/${value.day}`);
 }
 
-/** Compose a real calendar date, or `null` when JavaScript would silently roll the day into the next month. */
 function composeMonthDay(value: TimecardMonthDay, year: number): Date | null {
   const composed = new Date(year, value.month - 1, value.day);
   if (composed.getFullYear() !== year || composed.getMonth() !== value.month - 1
@@ -72,10 +61,7 @@ function composeMonthDay(value: TimecardMonthDay, year: number): Date | null {
   return composed;
 }
 
-function visibleRangeCandidate(
-  visible: VisibleTimecardMonthDays,
-  startYear: number,
-): TimecardDateRange | null {
+function visibleRangeCandidate(visible: VisibleTimecardMonthDays, startYear: number): TimecardDateRange | null {
   const firstOrdinal = visible.first.month * 100 + visible.first.day;
   const lastOrdinal = visible.last.month * 100 + visible.last.day;
   const endYear = lastOrdinal < firstOrdinal ? startYear + 1 : startYear;
@@ -87,10 +73,7 @@ function visibleRangeCandidate(
   return { start, end };
 }
 
-function requireSingleVisibleRange(
-  candidates: readonly TimecardDateRange[],
-  detail: string,
-): TimecardDateRange {
+function requireSingleVisibleRange(candidates: readonly TimecardDateRange[], detail: string): TimecardDateRange {
   const [only] = candidates;
   if (candidates.length !== 1 || only === undefined) {
     throw new Error(
@@ -100,11 +83,7 @@ function requireSingleVisibleRange(
   return only;
 }
 
-/** Resolve the exact visible current-period bounds; the period must contain the Clock's today. */
-export function resolveCurrentVisibleTimecardRange(
-  visible: VisibleTimecardMonthDays,
-  clock: Clock,
-): TimecardDateRange {
+export function resolveCurrentVisibleTimecardRange(visible: VisibleTimecardMonthDays, clock: Clock): TimecardDateRange {
   const now = clock.now();
   assertValidDate(now, "current-period reference");
   assertValidMonthDayBounds(visible.first, "first visible");
@@ -131,11 +110,7 @@ export function resolveCurrentVisibleTimecardRange(
   return requireSingleVisibleRange(candidates, "for the current pay period");
 }
 
-/** Resolve the exact previous-period bounds relative to an already verified current range. */
-export function resolvePreviousVisibleTimecardRange(
-  visible: VisibleTimecardMonthDays,
-  current: TimecardDateRange,
-): TimecardDateRange {
+export function resolvePreviousVisibleTimecardRange(visible: VisibleTimecardMonthDays, current: TimecardDateRange): TimecardDateRange {
   assertValidDate(current.start, "current range start");
   assertValidDate(current.end, "current range end");
   assertValidMonthDayBounds(visible.first, "first visible");
@@ -157,12 +132,7 @@ export function resolvePreviousVisibleTimecardRange(
   return requireSingleVisibleRange(candidates, "before the verified current pay period");
 }
 
-/** Format a grid month/day pair as MM/DD/YYYY, resolving the YEAR against the range the timecard view is actually showing; there is no reference-date default. */
-export function formatTimecardDate(
-  month: number,
-  day: number,
-  range: TimecardDateRange,
-): string {
+export function formatTimecardDate(month: number, day: number, range: TimecardDateRange): string {
   const resolved = resolveTimecardDate(month, day, range);
   if (resolved === null) {
     throw new Error(
@@ -172,12 +142,7 @@ export function formatTimecardDate(
   return resolved;
 }
 
-/** The same resolution, with the OUT-OF-WINDOW arm returned rather than thrown, so a caller auditing a whole grid can name which rows do not belong. */
-export function resolveTimecardDate(
-  month: number,
-  day: number,
-  range: TimecardDateRange,
-): string | null {
+export function resolveTimecardDate(month: number, day: number, range: TimecardDateRange): string | null {
   assertValidDate(range.start, "range start");
   assertValidDate(range.end, "range end");
   assertValidMonthDayBounds({ month, day }, "parsed");
@@ -211,26 +176,16 @@ export function resolveTimecardDate(
     : `${String(month).padStart(2, "0")}/${String(day).padStart(2, "0")}/${resolved}`;
 }
 
-/** Positive check that a displayed pay-period label actually changed after a "switch to previous period" action; a closed dropdown only proves it detached. */
-export function didPeriodLabelSwitch(
-  before: string,
-  after: string,
-  currentLabelPattern?: RegExp,
-): boolean {
+export function didPeriodLabelSwitch(before: string, after: string, currentLabelPattern?: RegExp): boolean {
   const normalizedBefore = before.trim().toLowerCase();
   const normalizedAfter = after.trim().toLowerCase();
   if (normalizedBefore.length === 0 || normalizedAfter.length === 0) return false;
   if (normalizedBefore === normalizedAfter) return false;
-  if (currentLabelPattern !== undefined && currentLabelPattern.test(after)) return false;
+  if (currentLabelPattern !== undefined && new RegExp(currentLabelPattern).test(after)) return false;
   return true;
 }
 
-/** Fail-loud wrapper: an unverifiable period switch must never be read as a switch. */
-export function assertPeriodLabelSwitched(
-  before: string,
-  after: string,
-  currentLabelPattern?: RegExp,
-): void {
+export function assertPeriodLabelSwitched(before: string, after: string, currentLabelPattern?: RegExp): void {
   if (didPeriodLabelSwitch(before, after, currentLabelPattern)) return;
   throw new Error(
     `[timecard] pay-period switch is unverified - label went from ${JSON.stringify(before)} to ${JSON.stringify(after)}`,

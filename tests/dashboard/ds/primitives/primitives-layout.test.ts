@@ -7,7 +7,8 @@ import { RankedList } from "../../../../src/dashboard/ds/primitives/primitives-r
 import { Field } from "../../../../src/dashboard/ds/primitives/primitives-field.js";
 import { SearchInput,UnitField } from "../../../../src/dashboard/ds/primitives/primitives-text-input.js";
 import { SecretField } from "../../../../src/dashboard/ds/primitives/primitives-secret-field.js";
-import { BodySection,Disclosure,DsBodyScope,FormGroup,PageHeading,ResultRow } from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { BodySection,DsBodyScope,FormGroup,PageHeading,ResultRow } from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { Disclosure } from "../../../../src/dashboard/ds/primitives/primitives-surface.js";
 
 describe("shared body and field primitives", () => {
   it("scopes the content heading and grouped rows without changing their public labels", () => {

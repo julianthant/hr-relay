@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import type { ChatGptOcrTestService } from "../../../accounts/chatgpt-ocr-test.js";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
@@ -41,8 +42,10 @@ async function waitForCompletion(completion: Promise<ChatGptSignInCompletion>, s
   finally { signal.removeEventListener("abort", abort); }
 }
 
-export function registerChatGptAccountRoutes(app: DashboardApp, deps: ChatGptAccountRouteDeps & { readonly clock: Clock }): void {
-  // Readback of the last accepted attempt only; whether it is still in flight is the service's to say.
+type AccountDeps = ChatGptAccountRouteDeps & { readonly clock: Clock };
+type AccountSession = ReturnType<typeof accountSession>;
+
+function accountSession(deps: AccountDeps) {
   let latest: { id: string; authorization: ChatGptAuthorization; completion: Promise<ChatGptSignInCompletion>;
     loggingFailure?: { cause: unknown } } | undefined;
   const service = () => {
@@ -68,60 +71,21 @@ export function registerChatGptAccountRoutes(app: DashboardApp, deps: ChatGptAcc
       });
     }
   };
+  return { service, attempt, statusBody, get latest() { return latest; }, set latest(value) { latest = value; } };
+}
+
+export function registerChatGptAccountRoutes(app: DashboardApp, deps: AccountDeps): void {
+  const session = accountSession(deps);
+  const { service, statusBody, attempt } = session;
   app.get("/api/v1/settings/chatgpt-account", async c => {
     c.header("Cache-Control", "no-store");
     return c.json(await statusBody(() => service().readStatus()));
   });
   app.use("/api/v1/settings/chatgpt-account/assistant-access", operatorMutationIngressGuard);
-  app.post("/api/v1/settings/chatgpt-account/assistant-access", async c => {
-    c.header("Cache-Control", "no-store");
-    if (deps.assistantAccess === undefined) return c.notFound();
-    const invalid = "CHATGPT_AUTH_INVALID";
-    let input: unknown;
-    try { input = await c.req.json(); } catch { return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400); }
-    const parsed = AssistantAccessChangeSchema.safeParse(input);
-    if (!parsed.success) return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400);
-    const saved = deps.assistantAccess.set(parsed.data);
-    return saved === undefined ? c.json(wireError("CHATGPT_AUTH_UNAVAILABLE", ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, false), 409)
-      : c.json(AssistantAccessViewSchema.parse(saved));
-  });
+  app.post("/api/v1/settings/chatgpt-account/assistant-access", c => saveAccess(c, deps));
   app.use("/api/v1/settings/chatgpt-account/check", operatorMutationIngressGuard);
-  app.post("/api/v1/settings/chatgpt-account/check", async c => {
-    c.header("Cache-Control", "no-store");
-    return c.json(await statusBody(async () => {
-      let input: unknown;
-      try { input = await c.req.json(); } catch { throw new ChatGptAccountError("CHATGPT_AUTH_INVALID"); }
-      const parsed = ChatGptConnectionCheckRequestSchema.safeParse(input);
-      if (!parsed.success) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
-      const ocrModel = parsed.data.fresh === true ? deps.chatGptOcrModel : undefined;
-      return service().checkStatus(c.req.raw.signal, { ...parsed.data, ...(ocrModel === undefined ? {} : { ocrModel }) });
-    }));
-  });
-  app.post("/api/v1/settings/chatgpt-account/sign-in", async c => {
-    c.header("Cache-Control", "no-store");
-    let dispatched = false;
-    try {
-      const parsed = ChatGptSignInRequestSchema.safeParse(await c.req.json());
-      if (!parsed.success) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
-      const accountService = service();
-      dispatched = true;
-      const authorization = await accountService.signIn(parsed.data), id = randomUUID();
-      const parsedResult = ChatGptSignInStartResultSchema.safeParse({ state: "started", attemptId: id, authorizationUrl: authorization.authorizationUrl, expiresAt: authorization.expiresAt });
-      if (!parsedResult.success) { await authorization.cancel(); throw new ChatGptAccountError("CHATGPT_AUTH_INVALID"); }
-      const result = parsedResult.data;
-      const current: NonNullable<typeof latest> = { id, authorization, completion: authorization.completion.then(account => ChatGptSignInCompletionSchema.parse({ state: "completed", attemptId: id, account }))
-        .catch(error => {
-          const result = failure(error, true);
-          try {
-            deps.debugEvents?.emit({ category: "http", phase: "failed", correlationId: id, area: "chatgpt-sign-in",
-              code: result.code, reason: "authorization-failed" });
-          } catch (loggingError) { current.loggingFailure = { cause: loggingError }; }
-          return ChatGptSignInCompletionSchema.parse({ ...result, attemptId: id });
-        }) };
-      latest = current;
-      return c.json(result);
-    } catch (error) { return c.json(ChatGptSignInStartResultSchema.parse(failure(error, dispatched))); }
-  });
+  app.post("/api/v1/settings/chatgpt-account/check", c => checkConnection(c, deps, session));
+  app.post("/api/v1/settings/chatgpt-account/sign-in", c => signIn(c, deps, session));
   app.get("/api/v1/settings/chatgpt-account/sign-in/:attemptId", async c => {
     c.header("Cache-Control", "no-store");
     const id = c.req.param("attemptId");
@@ -147,24 +111,79 @@ export function registerChatGptAccountRoutes(app: DashboardApp, deps: ChatGptAcc
     } catch (error) { return c.json(ChatGptCancelResultSchema.parse(failure(error, dispatched))); }
   });
   app.use("/api/v1/settings/chatgpt-account/sign-out", operatorMutationIngressGuard);
-  app.post("/api/v1/settings/chatgpt-account/sign-out", async c => {
-    c.header("Cache-Control", "no-store");
-    let dispatched = false;
-    try {
-      if (!ChatGptEmptyRequestSchema.safeParse(await c.req.json()).success) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
-      if (latest?.authorization.signingIn === true) throw new ChatGptAccountError("CHATGPT_AUTH_BUSY");
-      const accountService = service();
-      dispatched = true;
-      return c.json(ChatGptSignOutResultSchema.parse(await accountService.signOut()));
-    } catch (error) { return c.json(ChatGptSignOutResultSchema.parse(failure(error, dispatched))); }
-  });
+  app.post("/api/v1/settings/chatgpt-account/sign-out", c => signOut(c, session));
   app.use("/api/v1/settings/chatgpt-account/test-ocr", operatorMutationIngressGuard);
-  app.post("/api/v1/settings/chatgpt-account/test-ocr", async c => {
-    c.header("Cache-Control", "no-store");
-    try {
-      if (!ChatGptEmptyRequestSchema.safeParse(await c.req.json()).success) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-      if (deps.chatGptOcrTest === undefined) throw new ChatGptAccountError("CHATGPT_AUTH_UNAVAILABLE");
-      return c.json(ChatGptOcrTestResultSchema.parse(await deps.chatGptOcrTest.testOcr(c.req.raw.signal)));
-    } catch (error) { return c.json(ChatGptOcrTestResultSchema.parse(failure(error))); }
-  });
+  app.post("/api/v1/settings/chatgpt-account/test-ocr", c => testOcr(c, deps));
+}
+
+async function saveAccess(c: Context, deps: AccountDeps) {
+  c.header("Cache-Control", "no-store");
+  if (deps.assistantAccess === undefined) return c.notFound();
+  const invalid = "CHATGPT_AUTH_INVALID";
+  let input: unknown;
+  try { input = await c.req.json(); } catch { return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400); }
+  const parsed = AssistantAccessChangeSchema.safeParse(input);
+  if (!parsed.success) return c.json(wireError(invalid, ERROR_CATALOG[invalid].text, false), 400);
+  const saved = deps.assistantAccess.set(parsed.data);
+  return saved === undefined ? c.json(wireError("CHATGPT_AUTH_UNAVAILABLE", ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, false), 409)
+    : c.json(AssistantAccessViewSchema.parse(saved));
+}
+
+async function checkConnection(c: Context, deps: AccountDeps, session: AccountSession) {
+  c.header("Cache-Control", "no-store");
+  return c.json(await session.statusBody(async () => {
+    let input: unknown;
+    try { input = await c.req.json(); } catch { throw new ChatGptAccountError("CHATGPT_AUTH_INVALID"); }
+    const parsed = ChatGptConnectionCheckRequestSchema.safeParse(input);
+    if (!parsed.success) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
+    const ocrModel = parsed.data.fresh === true ? deps.chatGptOcrModel : undefined;
+    return session.service().checkStatus(c.req.raw.signal, { ...parsed.data, ...(ocrModel === undefined ? {} : { ocrModel }) });
+  }));
+}
+
+async function signIn(c: Context, deps: AccountDeps, session: AccountSession) {
+  c.header("Cache-Control", "no-store");
+  let dispatched = false;
+  try {
+    const parsed = ChatGptSignInRequestSchema.safeParse(await c.req.json());
+    if (!parsed.success) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
+    const accountService = session.service();
+    dispatched = true;
+    const authorization = await accountService.signIn(parsed.data), id = randomUUID();
+    const parsedResult = ChatGptSignInStartResultSchema.safeParse({ state: "started", attemptId: id, authorizationUrl: authorization.authorizationUrl, expiresAt: authorization.expiresAt });
+    if (!parsedResult.success) { await authorization.cancel(); throw new ChatGptAccountError("CHATGPT_AUTH_INVALID"); }
+    const result = parsedResult.data;
+    const current: NonNullable<AccountSession["latest"]> = { id, authorization, completion: authorization.completion.then(account => ChatGptSignInCompletionSchema.parse({ state: "completed", attemptId: id, account }))
+      .catch(error => {
+        const result = failure(error, true);
+        try {
+          deps.debugEvents?.emit({ category: "http", phase: "failed", correlationId: id, area: "chatgpt-sign-in",
+            code: result.code, reason: "authorization-failed" });
+        } catch (loggingError) { current.loggingFailure = { cause: loggingError }; }
+        return ChatGptSignInCompletionSchema.parse({ ...result, attemptId: id });
+      }) };
+    session.latest = current;
+    return c.json(result);
+  } catch (error) { return c.json(ChatGptSignInStartResultSchema.parse(failure(error, dispatched))); }
+}
+
+async function signOut(c: Context, session: AccountSession) {
+  c.header("Cache-Control", "no-store");
+  let dispatched = false;
+  try {
+    if (!ChatGptEmptyRequestSchema.safeParse(await c.req.json()).success) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
+    if (session.latest?.authorization.signingIn === true) throw new ChatGptAccountError("CHATGPT_AUTH_BUSY");
+    const accountService = session.service();
+    dispatched = true;
+    return c.json(ChatGptSignOutResultSchema.parse(await accountService.signOut()));
+  } catch (error) { return c.json(ChatGptSignOutResultSchema.parse(failure(error, dispatched))); }
+}
+
+async function testOcr(c: Context, deps: AccountDeps) {
+  c.header("Cache-Control", "no-store");
+  try {
+    if (!ChatGptEmptyRequestSchema.safeParse(await c.req.json()).success) throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+    if (deps.chatGptOcrTest === undefined) throw new ChatGptAccountError("CHATGPT_AUTH_UNAVAILABLE");
+    return c.json(ChatGptOcrTestResultSchema.parse(await deps.chatGptOcrTest.testOcr(c.req.raw.signal)));
+  } catch (error) { return c.json(ChatGptOcrTestResultSchema.parse(failure(error))); }
 }

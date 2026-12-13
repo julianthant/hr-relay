@@ -80,10 +80,9 @@ function auditSizes(measured: Measurements, baseline: Baseline): string[] {
     for (const [key, value] of measured[kind]) {
       const ceiling = baseline[kind][key];
       const limit = budget(kind, key);
+      if (value <= limit && ceiling === undefined) continue;
       if (value <= limit) {
-        if (ceiling !== undefined) {
-          violations.push(`${key}: measured ${value} ${units}, within the budget of ${limit} ${units}. Remove the baseline entry. ${REMEDY}`);
-        }
+        violations.push(`${key}: measured ${value} ${units}, within the budget of ${limit} ${units}. Remove the baseline entry. ${REMEDY}`);
       } else if (ceiling === undefined) {
         violations.push(`${key}: ${value} ${units} exceeds the budget of ${limit} ${units}. ${REMEDY}`);
       } else if (value !== ceiling) {

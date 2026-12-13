@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { workerSlotFromRow } from "../../../../src/backend/storage/sqlite/worker-slots.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { confirmationPublicationFromRow } from "../../../../src/models/events/confirmed-operation.js";
@@ -93,6 +93,7 @@ it("boot startup recovery, before any worker, settles the pre-restore claim of a
     CLOCK, undefined, undefined, undefined, p.credentials));
   const recoverAtStartup = p.recoverAtStartup; assert.ok(recoverAtStartup);
   await recoverAtStartup(CLOCK);
+  assert.ok(existsSync(join(p.stateRoot, ".startup-inspection.json")));
   assert.equal(world.childrenSpawned, spawnedBeforeRestore); assert.equal(originalChild.signal, "SIGKILL");
   const recovered = inspect(p.authorityPath);
   assert.ok(recovered.runRecord.lifecycle.state === "terminal" && recovered.runRecord.lifecycle.outcome === "failed", JSON.stringify(recovered.runRecord.lifecycle));

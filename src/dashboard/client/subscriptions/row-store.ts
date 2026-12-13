@@ -58,11 +58,9 @@ function withCommittedNotes(state: RowStoreState, panel: RunPanel): RunPanel {
       continue;
     }
     const { nodeId } = native;
-    if (native.attempt > panel.detail.header.attempt || (nodeId !== undefined
-      && resolveOwner(nodeId).kind !== "owned")) continue;
-    const sequence = rows.length;
-    const projected = { ...note, sequence };
-    rows.push({ kind: "note", native, logId: note.noteId, sequence, note: projected });
+    if (native.attempt > panel.detail.header.attempt || (nodeId !== undefined && resolveOwner(nodeId).kind !== "owned")) continue;
+    const projected = { ...note, sequence: rows.length };
+    rows.push({ kind: "note", native, logId: note.noteId, sequence: projected.sequence, note: projected });
     notes.push(projected);
   }
   if (rows.length === panel.logs.rows.length) return panel;
@@ -148,13 +146,14 @@ function markReopened(state: RowStoreState): void {
 }
 
 function openRun(state: RowStoreState, runId: string | undefined): void {
-  if (runId !== state.openRun) { state.committedNotes.clear(); state.panelBase = undefined; }
-  state.openRun = runId;
-  let changed = false;
-  for (const key of [...state.panels.keys()]) {
-    if (key !== runId) { state.panels.delete(key); changed = true; }
+  if (runId !== state.openRun) {
+    state.committedNotes.clear();
+    state.panelBase = undefined;
   }
-  if (changed) notify(state);
+  state.openRun = runId;
+  const stale = [...state.panels.keys()].filter(key => key !== runId);
+  for (const key of stale) state.panels.delete(key);
+  if (stale.length > 0) notify(state);
 }
 
 export function createRowStore(): RowStoreWriter {
@@ -168,7 +167,10 @@ export function createRowStore(): RowStoreWriter {
     notificationStatus: () => state.status,
     notificationList: actorId => state.inbox?.actorId === actorId ? state.inbox.list : undefined,
     settings: () => state.settings,
-    subscribe: (listener) => { state.listeners.add(listener); return () => { state.listeners.delete(listener); }; },
+    subscribe: (listener) => {
+      state.listeners.add(listener);
+      return () => { state.listeners.delete(listener); };
+    },
     apply: (rows, rowRevision) => applyRows(state, rows, rowRevision),
     applyRunNotes: update => applyRunNotes(state, update),
     applyNotification: row => applyNotification(state, row),
