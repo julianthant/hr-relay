@@ -3,7 +3,7 @@ import { FirstScreenRevealedContext, useFirstScreen, type StartupDeadline } from
 import { DashboardClientProvider } from "../../state/client-context.js";
 import { useDashboardClient } from "../../state/client-context-model.js";
 import { dsText } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { AppLockup } from "./app-lockup.js";
 import "./startup-loading.css";
 

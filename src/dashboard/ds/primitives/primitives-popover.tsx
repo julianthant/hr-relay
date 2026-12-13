@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { X } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsIcon, dsLayer, dsMotion, dsText } from "../theme/tokens.js";
 import { IconButton } from "./primitives-core.js";
 import { FloatingSurface } from "./primitives-surface.js";

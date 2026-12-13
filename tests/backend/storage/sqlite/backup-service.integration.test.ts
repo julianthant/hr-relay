@@ -40,7 +40,6 @@ describe("DB-only authority backups", () => {
   it.skipIf(process.platform === "win32")("upgrades after interrupted backup publication and retains only a verified backup for recovery", async () => {
     const f = await readyBoundEight();
     try {
-      prepareUnenrolledPredecessor(f.machine, f.claim);
       const directory = join(f.stateRoot, "backups", "authority");
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       const stage = join(directory, `.authority-${randomUUID()}.sqlite.tmp`);
