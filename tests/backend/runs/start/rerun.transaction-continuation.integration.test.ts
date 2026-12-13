@@ -92,11 +92,10 @@ async function fixture(failOn: readonly number[] = [2], selected: AnyWorkflowDes
     return defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
       scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
     });
-  }, undefined, undefined, undefined, children);
+  }, undefined, { childDescriptors: children });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID,
-    selected === commitMemoDescriptor ? undefined : WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID, memo: selected === commitMemoDescriptor ? undefined : WRITE_FIXTURE_EID }));
   if (pauseAtCommit) h.world.onCommitClick = () => {
     const active = h.fresh(source);
     requireLifecycleApplied(h.lifecycle.pause({ commandId: randomUUID(), runId: active.envelope.runId, expectedVersion: active.version }));
@@ -363,16 +362,16 @@ for (const missing of ["checkpoint", "permanent-proof"] as const) it(`refuses mi
 
 it("refuses a genuinely acknowledged predecessor repeat at recovery admission before any new occurrence", async () => {
   const h = await fixture([2, 3, 5]);
-  const initialWarning = h.proposal(h.failed, undefined, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID);
+  const initialWarning = h.proposal(h.failed, undefined, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID });
   assert.equal(initialWarning.rerun?.warnings.length, 1); assert.ok(initialWarning.rerun?.warningDigest);
-  const fresh = h.start(h.proposal(h.failed, initialWarning.rerun.warningDigest, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID));
+  const fresh = h.start(h.proposal(h.failed, initialWarning.rerun.warningDigest, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID }));
   assert.equal(fresh.envelope.continuation, undefined); assert.ok(fresh.envelope.sourceBound);
   assert.equal((await h.execute(fresh)).state, "failed");
   const beforeTransaction = h.fresh(fresh);
   assert.equal(h.database.authority.failures.listByRun(beforeTransaction.envelope.runId)[0]?.nodeId, "before");
-  const warning = h.proposal(beforeTransaction, undefined, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID);
+  const warning = h.proposal(beforeTransaction, undefined, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID });
   assert.equal(warning.rerun?.warnings.length, 1); assert.ok(warning.rerun?.warningDigest);
-  const acknowledged = h.proposal(beforeTransaction, warning.rerun.warningDigest, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID);
+  const acknowledged = h.proposal(beforeTransaction, warning.rerun.warningDigest, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID });
   h.world.probeResults.push({ state: "present", proof: { transactionId: "T123456" } });
   h.world.commitOutput = { transactionId: "T234567" };
   const repeated = h.start(acknowledged);
@@ -392,16 +391,16 @@ it("refuses a genuinely acknowledged predecessor repeat at recovery admission be
 
 it("keeps an ordinary acknowledged repeat's own occurrence proof through Pause and Resume", async () => {
   const h = await fixture([2, 3]);
-  const initialWarning = h.proposal(h.failed, undefined, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID);
+  const initialWarning = h.proposal(h.failed, undefined, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID });
   assert.equal(initialWarning.rerun?.warnings.length, 1); assert.ok(initialWarning.rerun?.warningDigest);
-  const fresh = h.start(h.proposal(h.failed, initialWarning.rerun.warningDigest, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID));
+  const fresh = h.start(h.proposal(h.failed, initialWarning.rerun.warningDigest, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID }));
   assert.equal(fresh.envelope.continuation, undefined); assert.ok(fresh.envelope.sourceBound);
   assert.equal((await h.execute(fresh)).state, "failed");
   const failedBefore = h.fresh(fresh);
   assert.equal(h.database.authority.failures.listByRun(failedBefore.envelope.runId)[0]?.nodeId, "before");
-  const warning = h.proposal(failedBefore, undefined, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID);
+  const warning = h.proposal(failedBefore, undefined, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID });
   assert.equal(warning.rerun?.warnings.length, 1); assert.ok(warning.rerun?.warningDigest);
-  const acknowledged = h.proposal(failedBefore, warning.rerun.warningDigest, false, WRITE_FIXTURE_EID, WRITE_FIXTURE_EID);
+  const acknowledged = h.proposal(failedBefore, warning.rerun.warningDigest, false, { eid: WRITE_FIXTURE_EID, memo: WRITE_FIXTURE_EID });
   h.world.probeResults.push({ state: "present", proof: { transactionId: "T123456" } });
   h.world.commitOutput = { transactionId: "T234567" };
   let repeated = h.start(acknowledged);
@@ -452,10 +451,10 @@ it("refuses own-run transaction reuse when a conditional mapping task reaches an
       scenarioIds: [...staleRead.scenarios, ...writes.corpus.scenarioIds],
       tasks: [{ id: staleRead.id, effect: staleRead.effect }, ...writes.corpus.tasks],
     });
-  }, undefined, undefined, undefined, [staleChildDescriptor], undefined, true);
+  }, undefined, { childDescriptors: [staleChildDescriptor], durableSpans: true });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()), absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID }));
   const failures = (runId: string) => JSON.stringify(h.database.authority.failures.listByRun(runId));
   const commits = () => h.world.events.filter(event => event.startsWith("commit-click:")).length;
   assert.equal((await h.execute(source)).state, "yielded-delegation", failures(source.envelope.runId));
@@ -512,10 +511,10 @@ for (const changed of [false, true]) it(`${changed ? "refuses" : "reuses"} a ret
       scenarioIds: [...sourceBoundReadContract.scenarios, ...writes.corpus.scenarioIds],
       tasks: [{ id: sourceBoundReadContract.id, effect: sourceBoundReadContract.effect }, ...writes.corpus.tasks],
     });
-  }, undefined, undefined, undefined, [sourceBoundReadDescriptor], undefined, true);
+  }, undefined, { childDescriptors: [sourceBoundReadDescriptor], durableSpans: true });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID }));
   const failures = () => JSON.stringify(h.database.authority.failures.listByRun(source.envelope.runId));
   assert.equal((await h.execute(source)).state, "yielded-delegation", failures());
   const children = h.database.authority.runs.listChildren(source.envelope.runId); assert.equal(children.length, 1);

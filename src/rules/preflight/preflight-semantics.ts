@@ -1,109 +1,16 @@
-/** Browser-safe semantic authority for preflight reports: the closed report identity, authority and feature expansion rules, with runtime mechanics kept in `runtime-dependencies.ts`. */
-import { z } from "zod";
-import { deepFreeze } from "../validation/immutability.js";
+import type { z } from "zod";
+import {
+  PREFLIGHT_CHECK_EXPECTATIONS, PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS, PreflightCheckIdSchema,
+  expectedPreflightChecks, mandatoryCapabilitiesForPreflightCheck, preflightExpectation,
+  providerChecksForFeature, providerSupportsFeature, type PreflightCheckId, type RuntimeCapability,
+} from "./preflight-expectations.js";
 
-export const RuntimeCapabilitySchema = z.enum([
-  "dashboard.serve",
-  "executor.run",
-  "workflow.kuali-fill",
-  "workflow.sharepoint-download",
-  "system.ucpath.prod",
-  "system.crm.prod",
-  "system.onbase.prod",
-  "system.kuali.prod",
-  "system.servicenow.prod",
-  "system.i9.prod",
-  "system.new-kronos.prod",
-  "system.old-kronos.prod",
-  "system.sharepoint.prod",
-  "provider.census", "provider.nominatim",
-]);
-
-export const PreflightCheckIdSchema = z.string()
-  .regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/)
-  .brand<"PreflightCheckId">();
-
-export type RuntimeCapability = z.infer<typeof RuntimeCapabilitySchema>;
-export type PreflightCheckId = z.infer<typeof PreflightCheckIdSchema>;
-
-const PreflightCheckSemanticExpectationSchema = z.strictObject({
-  id: PreflightCheckIdSchema,
-  /** Capabilities that select this check after feature expansion. */
-  selectedFor: RuntimeCapabilitySchema.array().min(1),
-  /** Requested capabilities this check must block when its result fails. */
-  mandatoryFor: RuntimeCapabilitySchema.array(),
-});
-type PreflightCheckSemanticExpectation = z.infer<typeof PreflightCheckSemanticExpectationSchema>;
-
-const SystemIds = [
-  "ucpath",
-  "crm",
-  "onbase",
-  "kuali",
-  "servicenow",
-  "i9",
-  "new-kronos",
-  "old-kronos",
-  "sharepoint",
-] as const;
-
-export const BROWSER_SESSION_CAPABILITIES = deepFreeze(SystemIds.map(system => RuntimeCapabilitySchema.parse(`system.${system}.prod`)));
-
-function expectation(
-  id: string,
-  selectedFor: readonly RuntimeCapability[],
-  mandatoryFor: readonly RuntimeCapability[],
-): PreflightCheckSemanticExpectation {
-  return PreflightCheckSemanticExpectationSchema.parse({ id, selectedFor, mandatoryFor });
-}
-
-function systemExpectations(): readonly PreflightCheckSemanticExpectation[] {
-  return SystemIds.map((system) => {
-    const capability = RuntimeCapabilitySchema.parse(`system.${system}.prod`);
-    return expectation(`endpoint.${system}.prod`, [capability], [capability]);
-  });
-}
-
-function providerExpectations(): readonly PreflightCheckSemanticExpectation[] {
-  return RuntimeCapabilitySchema.options
-    .filter((capability) => capability.startsWith("provider."))
-    .map((capability) => expectation(capability, [capability], []));
-}
-
-const PREFLIGHT_CHECK_EXPECTATIONS = deepFreeze(PreflightCheckSemanticExpectationSchema.array().parse([
-  expectation("runtime.compatibility", ["dashboard.serve", "executor.run"], ["dashboard.serve", "executor.run"]),
-  expectation("browser.assets", ["executor.run"], ["executor.run"]),
-  expectation("browser.duo-key", BROWSER_SESSION_CAPABILITIES, BROWSER_SESSION_CAPABILITIES),
-  expectation("config.valid", ["dashboard.serve", "executor.run"], ["dashboard.serve", "executor.run"]),
-  expectation("filesystem.health", ["dashboard.serve", "executor.run"], ["dashboard.serve", "executor.run"]),
-  expectation("authority.health", ["dashboard.serve", "executor.run"], ["dashboard.serve", "executor.run"]),
-  expectation("ports.available", ["dashboard.serve"], ["dashboard.serve"]),
-  expectation("fiscal.current", ["workflow.kuali-fill"], ["workflow.kuali-fill"]),
-  expectation("secrets.ucpath-sso", [
-    "system.ucpath.prod", "system.crm.prod",
-    "system.onbase.prod", "system.kuali.prod",
-    "system.servicenow.prod", "system.i9.prod",
-    "system.new-kronos.prod", "system.old-kronos.prod",
-  ], [
-    "system.ucpath.prod", "system.crm.prod",
-    "system.onbase.prod", "system.kuali.prod",
-    "system.servicenow.prod", "system.i9.prod",
-    "system.new-kronos.prod", "system.old-kronos.prod",
-  ]),
-  expectation("profile.identity", ["workflow.kuali-fill"], ["workflow.kuali-fill"]),
-  expectation("secrets.sharepoint-roster", ["workflow.sharepoint-download", "system.sharepoint.prod"], ["workflow.sharepoint-download", "system.sharepoint.prod"]),
-  ...systemExpectations(),
-  ...providerExpectations(),
-]));
-
-export const PreflightProviderFeaturesSchema = z.array(z.never()).min(1).max(2);
-
-const FeatureProviderExpansionSchema = z.strictObject({
-  feature: z.never(),
-  providerChecks: PreflightCheckIdSchema.array().min(1),
-  minimumHealthyProviders: z.number().int().positive(),
-});
-const PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS = deepFreeze(FeatureProviderExpansionSchema.array().parse([]));
+export { auditPreflightSemanticRegistry } from "./preflight-registry-audit.js";
+export {
+  BROWSER_SESSION_CAPABILITIES, PreflightCheckIdSchema, PreflightProviderFeaturesSchema, RuntimeCapabilitySchema,
+  expectedPreflightChecks, mandatoryCapabilitiesForPreflightCheck, providerChecksForFeature, providerSupportsFeature,
+  type RuntimeCapability, type PreflightCheckId,
+} from "./preflight-expectations.js";
 
 function duplicateValues(values: readonly string[]): readonly string[] {
   const seen = new Set<string>();
@@ -112,41 +19,6 @@ function duplicateValues(values: readonly string[]): readonly string[] {
     seen.add(value);
     return false;
   }))];
-}
-
-function expandedCapabilities(capabilities: readonly RuntimeCapability[]): ReadonlySet<RuntimeCapability> {
-  const expanded = new Set(capabilities);
-  for (const expansion of PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS) {
-    if (!expanded.has(expansion.feature)) continue;
-    for (const providerCheck of expansion.providerChecks) {
-      expanded.add(RuntimeCapabilitySchema.parse(providerCheck));
-    }
-  }
-  return expanded;
-}
-
-export function expectedPreflightChecks(capabilities: readonly RuntimeCapability[]): readonly PreflightCheckSemanticExpectation[] {
-  const expanded = expandedCapabilities(capabilities);
-  return PREFLIGHT_CHECK_EXPECTATIONS.filter((check) => check.selectedFor.some((capability) => expanded.has(capability)));
-}
-
-function preflightExpectation(check: PreflightCheckId): PreflightCheckSemanticExpectation | undefined {
-  return PREFLIGHT_CHECK_EXPECTATIONS.find((expectation) => expectation.id === check);
-}
-
-export function mandatoryCapabilitiesForPreflightCheck(
-  check: PreflightCheckId,
-  requestedCapabilities: readonly RuntimeCapability[],
-): readonly RuntimeCapability[] {
-  const expectation = preflightExpectation(check);
-  if (expectation === undefined) throw new Error(`unregistered preflight check ${check}`);
-  return expectation.mandatoryFor.filter((capability) => requestedCapabilities.includes(capability));
-}
-
-export function providerChecksForFeature(feature: never): readonly PreflightCheckId[] {
-  const expansion = PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS.find((candidate) => candidate.feature === feature);
-  if (expansion === undefined) throw new Error(`preflight feature ${String(feature)} has no provider expansion`);
-  return expansion.providerChecks;
 }
 
 interface PreflightResultSemanticView {
@@ -165,7 +37,53 @@ function issue(context: z.RefinementCtx, path: readonly (string | number)[], mes
   context.addIssue({ code: "custom", path: [...path], message });
 }
 
-/** Shared wire/server semantic check; structure is parsed by the owning wire first. */
+function validateBlocks(report: PreflightReportSemanticView, context: z.RefinementCtx, index: number, mandatory: readonly RuntimeCapability[]) {
+  const result = report.results[index];
+  const blocks = result.blocks;
+  if (blocks === undefined) return;
+  const duplicateBlocks = duplicateValues(blocks);
+  if (duplicateBlocks.length > 0) {
+    issue(context, ["results", index, "blocks"], `blocks contain duplicates: ${duplicateBlocks.join(", ")}`);
+  }
+  for (const capability of blocks) {
+    if (!report.requestedCapabilities.includes(capability)) {
+      issue(context, ["results", index, "blocks"], `blocked capability ${capability} was not requested`);
+    }
+    if (!mandatory.includes(capability)) {
+      issue(context, ["results", index, "blocks"], `check ${result.check} cannot block ${capability}`);
+    }
+  }
+  for (const capability of mandatory) {
+    if (!blocks.includes(capability)) {
+      issue(context, ["results", index, "blocks"], `check ${result.check} omitted blocked capability ${capability}`);
+    }
+  }
+  if (mandatory.length === 0) {
+    issue(context, ["results", index, "status"], `optional check ${result.check} cannot fail`);
+  } else if (blocks.length === mandatory.length && !blocks.every((capability, blockIndex) => capability === mandatory[blockIndex])) {
+    issue(context, ["results", index, "blocks"], `check ${result.check} blocks are not in expected authority order`);
+  }
+}
+
+function validateResults(report: PreflightReportSemanticView, context: z.RefinementCtx) {
+  for (const [index, result] of report.results.entries()) {
+    const expectation = preflightExpectation(result.check);
+    if (expectation === undefined) continue;
+    if (result.availableFor !== undefined) {
+      if (result.status !== "pass" || new Set(result.availableFor).size !== result.availableFor.length
+        || result.availableFor.some(feature => !providerChecksForFeature(feature).includes(result.check))) {
+        issue(context, ["results", index, "availableFor"], "provider feature availability contradicts its registered capabilities");
+      }
+    }
+    const mandatory = mandatoryCapabilitiesForPreflightCheck(result.check, report.requestedCapabilities);
+    if (result.status === "warning" && mandatory.length > 0) {
+      issue(context, ["results", index, "status"], `blocking check ${result.check} cannot be a warning`);
+    }
+    if (result.status !== "fail") continue;
+    validateBlocks(report, context, index, mandatory);
+  }
+}
+
 export function validatePreflightReportSemantics(report: PreflightReportSemanticView, context: z.RefinementCtx): void {
   const registered = new Set(PREFLIGHT_CHECK_EXPECTATIONS.map(({ id }) => id));
   const expected = expectedPreflightChecks(report.requestedCapabilities);
@@ -195,46 +113,7 @@ export function validatePreflightReportSemantics(report: PreflightReportSemantic
     }
   }
 
-  for (const [index, result] of report.results.entries()) {
-    const expectation = preflightExpectation(result.check);
-    if (expectation === undefined) continue;
-    if (result.availableFor !== undefined) {
-      if (result.status !== "pass" || new Set(result.availableFor).size !== result.availableFor.length
-        || result.availableFor.some(feature => !providerChecksForFeature(feature).includes(result.check))) {
-        issue(context, ["results", index, "availableFor"], "provider feature availability contradicts its registered capabilities");
-      }
-    }
-    const mandatory = mandatoryCapabilitiesForPreflightCheck(result.check, report.requestedCapabilities);
-    if (result.status === "warning" && mandatory.length > 0) {
-      issue(context, ["results", index, "status"], `blocking check ${result.check} cannot be a warning`);
-    }
-    if (result.status !== "fail") continue;
-    const blocks = result.blocks;
-    if (blocks === undefined) continue;
-    const duplicateBlocks = duplicateValues(blocks);
-    if (duplicateBlocks.length > 0) {
-      issue(context, ["results", index, "blocks"], `blocks contain duplicates: ${duplicateBlocks.join(", ")}`);
-    }
-    for (const capability of blocks) {
-      if (!report.requestedCapabilities.includes(capability)) {
-        issue(context, ["results", index, "blocks"], `blocked capability ${capability} was not requested`);
-      }
-      if (!mandatory.includes(capability)) {
-        issue(context, ["results", index, "blocks"], `check ${result.check} cannot block ${capability}`);
-      }
-    }
-    for (const capability of mandatory) {
-      if (!blocks.includes(capability)) {
-        issue(context, ["results", index, "blocks"], `check ${result.check} omitted blocked capability ${capability}`);
-      }
-    }
-    if (mandatory.length === 0) {
-      issue(context, ["results", index, "status"], `optional check ${result.check} cannot fail`);
-    } else if (blocks.length === mandatory.length && !blocks.every((capability, blockIndex) => capability === mandatory[blockIndex])) {
-      issue(context, ["results", index, "blocks"], `check ${result.check} blocks are not in expected authority order`);
-    }
-  }
-
+  validateResults(report, context);
   for (const expansion of PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS) {
     if (!report.requestedCapabilities.includes(expansion.feature)) continue;
     const providerResults = expansion.providerChecks
@@ -250,104 +129,4 @@ export function validatePreflightReportSemantics(report: PreflightReportSemantic
       );
     }
   }
-}
-
-/** A full pass certifies all declared features; a partial pass certifies only those listed. */
-export function providerSupportsFeature(
-  availableFor: readonly (never)[] | undefined,
-  feature: never,
-): boolean {
-  return availableFor === undefined || availableFor.includes(feature);
-}
-
-interface RuntimeCheckSemanticView {
-  readonly id: PreflightCheckId;
-  readonly severity: "warning" | "error";
-  readonly capabilities: readonly RuntimeCapability[];
-}
-
-interface RuntimeDependencySemanticView {
-  readonly check: PreflightCheckId;
-  readonly requirement: "blocking" | "optional";
-  readonly capabilities: readonly RuntimeCapability[];
-}
-
-interface RuntimeFeatureSemanticView {
-  readonly feature: never;
-  readonly check: PreflightCheckId;
-  readonly minimumHealthyProviders: number;
-  readonly providerCapability: string;
-}
-
-interface RuntimeProviderSemanticView {
-  readonly provider: string;
-  readonly capabilities: readonly string[];
-}
-
-interface PreflightSemanticRegistryView {
-  readonly checks: readonly RuntimeCheckSemanticView[];
-  readonly dependencies: readonly RuntimeDependencySemanticView[];
-  readonly features: readonly RuntimeFeatureSemanticView[];
-  readonly providers: readonly RuntimeProviderSemanticView[];
-}
-
-function sameOrderedValues(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
-/** Ensures the Node-only runtime registry cannot drift from browser-safe semantics in either direction. */
-export function auditPreflightSemanticRegistry(registry: PreflightSemanticRegistryView): readonly string[] {
-  const violations: string[] = [];
-  const checks = new Map(registry.checks.map((check) => [check.id, check]));
-  const expectations = new Map(PREFLIGHT_CHECK_EXPECTATIONS.map((expectation) => [expectation.id, expectation]));
-  for (const expectation of PREFLIGHT_CHECK_EXPECTATIONS) {
-    const check = checks.get(expectation.id);
-    if (check === undefined) {
-      violations.push(`preflight registry omits semantic check ${expectation.id}`);
-      continue;
-    }
-    const expectedSeverity = expectation.mandatoryFor.length === 0 ? "warning" : "error";
-    if (check.severity !== expectedSeverity) {
-      violations.push(`preflight check ${expectation.id} severity ${check.severity} contradicts ${expectedSeverity}`);
-    }
-    if (!sameOrderedValues(check.capabilities, expectation.selectedFor)) {
-      violations.push(`preflight check ${expectation.id} capabilities contradict semantic selection`);
-    }
-    const blocking = [...new Set(registry.dependencies
-      .filter((dependency) => dependency.check === expectation.id && dependency.requirement === "blocking")
-      .flatMap((dependency) => dependency.capabilities))];
-    if (!sameOrderedValues(blocking, expectation.mandatoryFor)) {
-      violations.push(`preflight check ${expectation.id} blocking authority contradicts semantic mandatory capabilities`);
-    }
-  }
-  for (const check of registry.checks) {
-    if (!expectations.has(check.id)) {
-      violations.push(`preflight registry names unmodeled semantic check ${check.id}`);
-    }
-  }
-  for (const expansion of PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS) {
-    const feature = registry.features.find((candidate) => candidate.feature === expansion.feature);
-    if (feature === undefined) {
-      violations.push(`preflight registry omits semantic feature ${String(expansion.feature)}`);
-      continue;
-    }
-    if (feature.check !== `${String(expansion.feature)}.providers`) {
-      violations.push(`preflight feature ${String(expansion.feature)} check contradicts semantic feature check`);
-    }
-    if (feature.minimumHealthyProviders !== expansion.minimumHealthyProviders) {
-      violations.push(`preflight feature ${String(expansion.feature)} minimum healthy providers contradicts semantic expectation`);
-    }
-    const providerChecks = registry.providers
-      .filter((provider) => provider.capabilities.includes(feature.providerCapability))
-      .map((provider) => PreflightCheckIdSchema.parse(`provider.${provider.provider}`));
-    if (!sameOrderedValues(providerChecks, expansion.providerChecks)) {
-      violations.push(`preflight feature ${String(expansion.feature)} provider authority contradicts semantic expansion`);
-    }
-  }
-  for (const feature of registry.features) {
-    if (!PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS.some((expectation) => expectation.feature === feature.feature)) {
-      violations.push(`preflight registry names unmodeled semantic feature ${String(feature.feature)}`);
-    }
-  }
-  return violations;
 }

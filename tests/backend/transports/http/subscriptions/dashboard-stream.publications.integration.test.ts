@@ -24,10 +24,16 @@ async function setup(options: Readonly<{ retention?: number; maxPending?: number
     notificationPublications: { subscribe: callback => { listener = callback; const close = inbox.onPublication(callback); return () => { listener = undefined; close(); }; }, project: publication => {
       projected.push(publication);
       const wire = NotificationPublicationWireSchema.parse({ sourceId: publication.sourceId, actorId: publication.notification.actorId, durable: publication.durable,
-        notification: notificationWireOf(publication.notification, world.clock.nowMs(), { state: "not-applicable" }, notificationSourceEventOf(publication.notification, { actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false })) });
+        notification: notificationWireOf(publication.notification, world.clock.nowMs(), {
+          context: { state: "not-applicable" },
+          sourceEvent: notificationSourceEventOf(publication.notification, {
+            actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false,
+          }),
+        }) });
       return { publication: wire, listed: wire.notification };
     }, target: () => STORAGE_TARGET },
-  }); hubs.push(hub);
+  });
+  hubs.push(hub);
   return { world, inbox, hub, projected, broadcast: (publication: NotificationPublication) => listener?.(publication) };
 }
 it("delivers committed publications at their own cursor with their target; a baseline or a resume at the head replays none", async () => {
@@ -126,7 +132,6 @@ it("keeps verified completion publications eligible despite the legacy no-channe
   assert.equal(publication.publication.notification.channel, "inbox");
 });
 
-/** `type`, and the cursor and source of a publication, for the order a connection is answered in. */
 const shapeOf = (envelope: DashboardStreamEnvelope): string => envelope.type === "notification-publication"
   ? `publication ${envelope.cursor} ${envelope.publication.sourceId.slice(0, 1)}` : envelope.type === "health" ? `health ${envelope.state}` : envelope.type;
 
