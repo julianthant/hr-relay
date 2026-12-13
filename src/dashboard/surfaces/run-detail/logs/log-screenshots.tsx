@@ -52,7 +52,7 @@ function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: 
     viewport.current = node;
     return attachSize(node);
   }, [attachSize]);
-  const geometry = captureGeometry(capture, pane.size, mode, zoom, rotation);
+  const geometry = captureGeometry(capture, pane.size, { mode, zoom, rotation });
   useEffect(() => { viewport.current?.scrollTo({ top: 0, left: 0 }); }, [capture.src, mode]);
   return <div ref={attach} className="log-image-viewport" role="region" aria-label={`${capture.system ?? "Capture"} screenshot image`} tabIndex={0}>
     <div className="log-image-canvas" style={{ minWidth: geometry.width + 32, minHeight: geometry.height + 32 }}><div className="log-image-stage" style={{ width: geometry.width, height: geometry.height }}>

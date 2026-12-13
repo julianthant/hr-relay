@@ -33,7 +33,7 @@ export function useCaptureViewer({ screenshots, selected, choose }: { screenshot
   const second = useElementSize();
   const capture = screenshots[selected];
   if (!capture) throw new Error("log-screenshot-selection-missing");
-  const scale = captureGeometry(capture, main.size, mode, zoom, rotation).scale;
+  const scale = captureGeometry(capture, main.size, { mode, zoom, rotation }).scale;
   const reset = (next: CaptureMode) => { setMode(next); setZoom(undefined); };
   const switchCapture = (index: number) => { choose(index); reset("width"); setRotation(0); if (index === other) setOther(index === 0 ? 1 : 0); };
   const zoomBy = (amount: number) => setZoom(Math.max(.1, Math.min(4, Math.round((zoom ?? scale) * 100 + amount * 25) / 100)));
