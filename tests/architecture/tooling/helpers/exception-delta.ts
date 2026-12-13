@@ -24,6 +24,11 @@ function listViolations(lists: Parameters<typeof listRulingFiles>[0]) {
   return [];
 }
 
+function prefetchChangedBlobs(base: string, readGit: typeof git) {
+  const sources = ["src", "scripts", "tests", "electron"].flatMap(root => [root + "/*.ts", root + "/*.tsx"]);
+  readGit(["diff", "--numstat", "--no-renames", "--diff-filter=MDT", base, "HEAD", "--", ...sources, "tests/architecture/*.json"]);
+}
+
 export function exceptionDelta(base: string, read: (path: string) => string, readGit = git) {
   const helpers = "tests/architecture/tooling/helpers/";
   let mark = performance.now();
@@ -31,6 +36,7 @@ export function exceptionDelta(base: string, read: (path: string) => string, rea
     if (base.startsWith("73601595b6")) process.stdout.write("PHASE3175 " + name + " " + (performance.now() - mark) + "\n");
     mark = performance.now();
   }
+  prefetchChangedBlobs(base, readGit);
   const changes = changedTypeScriptFiles(readGit, base);
   const violations: string[] = [];
   const lists: { path: string; source: string; added: number[] }[] = [];
