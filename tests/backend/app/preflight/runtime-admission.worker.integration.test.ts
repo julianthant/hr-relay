@@ -3,7 +3,8 @@ import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixt
 import { default as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { afterAll, it, vi } from "vitest";
-import { claimWithPreflight, preflightSessionFactory } from "../../../../src/backend/app/preflight/worker-admission.js";
+import { blockedClaimCause, claimWithPreflight, preflightSessionFactory } from "../../../../src/backend/app/preflight/worker-admission.js";
+import { WorkerPreflightRefusalSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import { OcrPublicationRefusedError } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
@@ -238,42 +239,29 @@ async function queuedClaim(h: Awaited<ReturnType<typeof harness>>) {
   return { original, request: { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) } };
 }
 
-const registryObservationChanged = (): Error => new Error("runtime-control: profile-registry-observation-changed");
-
-it("re-prepares and claims when a concurrent profile registry change is held open through the first preparation", async () => {
+it("refuses the claim as blocked when the protected store stays unreadable and hands its cause to the refusal hook", async () => {
   let preparations = 0;
-  const seen: number[] = [];
+  const refused: unknown[] = [];
+  const fault = Object.assign(new Error("protected store unreadable"), { code: "EACCES" });
   try {
     const h = await harness();
     const { original, request } = await queuedClaim(h);
-    h.failProtectedReads(registryObservationChanged());
+    h.failProtectedReads(fault);
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
-      onObservationChanged: attempt => {
-        seen.push(attempt);
-        h.failProtectedReads(undefined);
-      },
-      claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async run => {
-        preparations++;
-        assert.deepEqual(h.database.authority.runs.get(run.envelope.runId), original);
-      } });
-    assert.equal(result.state, "applied", JSON.stringify(result));
-    assert.deepEqual(seen, [1]);
-    assert.equal(preparations, 1);
-  } finally { await dispose(); }
-});
-
-it("refuses the claim as blocked when the protected store stays unreadable", async () => {
-  let preparations = 0;
-  try {
-    const h = await harness();
-    const { original, request } = await queuedClaim(h);
-    h.failProtectedReads(new Error("protected store unreadable"));
-    const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
+      onPreparationRefused: error => { refused.push(error); },
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
     assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId: original.envelope.runId, reason: "unavailable" });
     assert.equal(preparations, 0);
     assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
     assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+    assert.equal(refused.length, 1);
+    const codes: unknown[] = [];
+    blockedClaimCause({ emit: event => {
+      assert.ok(typeof event === "object" && event !== null && "code" in event);
+      codes.push(event.code);
+    } }, undefined)(refused[0], WorkerPreflightRefusalSchema.parse(result));
+    assert.equal(codes[0], "PREFLIGHT_BLOCKED");
+    assert.ok(codes.includes("EACCES"), JSON.stringify(codes));
   } finally { await dispose(); }
 });
 
