@@ -3,7 +3,6 @@ import { checkScreenTrials } from "./bench-trials.js";
 import { benchGit } from "./profile-launch.js";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import { createLedger, isArtifact, readArtifact, requireCaptures, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
 import { comparisonTable, hostLoadLine } from "./dashboard-checkpoint-compare.js";
 import { heapAttribution, heapBreakdownList, HeapProfileSchema } from "./dashboard-checkpoint-heap-report.js";
@@ -13,10 +12,10 @@ import { checkpointDataMode, type CheckpointMode } from "./dashboard-checkpoint-
 import { checkpointLaunchKinds, launchInOrder } from "./dashboard-checkpoint-order.js";
 import { runCheckpointPairs } from "./dashboard-checkpoint-pairs.js";
 import {
-  backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
+  backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, inclusiveList, laneAttribution, parseCpuProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
-import { CHECKPOINT_SCREENS, checkpointTraceFile, RUN_DETAIL_READY } from "./dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointProfileFile, RUN_DETAIL_READY } from "./dashboard-checkpoint-screens.js";
 import { CHECKPOINT_LANE_PROFILE, CHECKPOINT_PROFILE_FILE } from "./dashboard-checkpoint-serve.js";
 import { withCheckpointStore } from "./dashboard-checkpoint-store.js";
 
@@ -51,8 +50,8 @@ function attribution(profiled: CheckpointLaunch, output: string, files: readonly
     .map(entry => laneAttribution(profiled, { name: entry.id.replace(/\.cpuprofile$/u, "").replace(/^lane-/u, ""),
       profile: cpu(entry.id, readArtifact(output, entry)) }, { backendStartUs: backendProfile.startUs, checkout }));
   const browser = CHECKPOINT_SCREENS.map(screen => {
-    const trace = runBench(screen, { traceEvents: measurement(value => parseTraceProfile(z.array(z.unknown()).parse(value))) }, captured(checkpointTraceFile(screen)));
-    return inclusiveList(`${screen} first read: browser main thread`, topInclusive(trace.traceEvents, { checkout }));
+    const file = checkpointProfileFile(screen);
+    return inclusiveList(`${screen} first read: browser main thread`, topInclusive(cpu(file, captured(file)), { checkout }));
   });
   return [backend, ...lanes, ...browser, heapSection(profiled, output, files)].join("\n\n");
 }
@@ -123,7 +122,7 @@ async function reportCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" 
     backend: shape, node: process.version, ...result, profiled: undefined }, null, 2)}\n`);
   writePrivate(join(output, "checkpoint.md"), `${summary}\n`);
   process.stdout.write(`${summary}\n`);
-  process.stderr.write(`Checkpoint report, CPU profile, heap profiles and traces written to ${output}\n`);
+  process.stderr.write(`Checkpoint report, CPU profiles and heap profiles written to ${output}\n`);
   reportMissing(result.measures);
 }
 

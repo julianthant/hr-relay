@@ -53,8 +53,6 @@ function kualiReceipt() {
   }).receipt;
 }
 
-/* ── half 2: redaction ───────────────────────────────────────────────────── */
-
 const CANARIES = Object.freeze({
   password: "hunter2-CORRECT-HORSE",
   cookie: "sessionid=abc123; Path=/; HttpOnly",
@@ -130,8 +128,6 @@ describe("evidence receipt — redaction", () => {
   });
 });
 
-/* ── coverage: the registry keeps pace with the registered graphs ────────── */
-
 describe("evidence receipt — declared classification coverage", () => {
   it("classifies every leaf of every registered canonical-input sample", () => {
     for (const descriptor of RECEIPT_DESCRIPTORS) {
@@ -158,12 +154,10 @@ describe("evidence receipt — declared classification coverage", () => {
         EVIDENCE_FIELD_CLASSIFICATIONS.some((entry) => evidenceScopeKey(entry.scope) === key),
         `${descriptor.id} declares no result-field classifications, so its outputs could not be shown`,
       );
-      // The terminal dependency set must be real, or an obligation could name
-      // a node the graph does not have.
+
       assert.ok(workflowTerminalResultExecution(descriptor).dependsOn.length > 0, descriptor.id);
     }
   });
-
 
   it("declares a decision and a classification for every registered gate node", () => {
     let gateNodes = 0;
@@ -179,13 +173,12 @@ describe("evidence receipt — declared classification coverage", () => {
         const snapshot = findSnapshotApprovalDecision(String(descriptor.id), String(node.id));
         if (snapshot !== undefined) {
           assert.equal(node.result, snapshot.result);
-          for (const path of Object.keys(snapshot.result.shape)) classifyEvidenceLeaf(scope, path);
+          Object.keys(snapshot.result.shape).forEach((path) => classifyEvidenceLeaf(scope, path));
           assert.equal(findGateDecision(String(descriptor.id), String(node.id)), undefined);
           continue;
         }
         const declaration = gateDecisionFor(String(descriptor.id), String(node.id));
-        // The declared paths must classify, or the very leaves the decision is
-        // read from could not be shown beside it.
+
         classifyEvidenceLeaf(scope, declaration.decisionPath);
         if (declaration.boundEvidencePath !== undefined) {
           classifyEvidenceLeaf(scope, declaration.boundEvidencePath);

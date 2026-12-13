@@ -380,8 +380,10 @@ successful histories together and uses the newest retained artifact. Valid no-hi
 no-retained-artifact cases use the committed seed. API and download errors fail CI.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
-integration and architecture with the union of the exact CI selections. `tests/scripts/test/ci-files.test.ts`
-proves the selections give each file to exactly one job, so selected paths need no Vitest sharding.
+integration and architecture with the union of the exact CI selections.
+`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan without
+further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
+and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
 admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
@@ -443,12 +445,15 @@ The run's retained result and receipt are distinct from emitted progress events.
 
 ### 3.15 Local values and egress checks
 
-`tests/architecture/logs/redaction-surface-scan.test.ts` audits declared surface origins.
+`tests/architecture/logs/redaction-surface-scan.test.ts` checks the declared origins of each surface.
+It uses `redaction-custody.ts` for settings and workbook boundaries, `redaction-egress.ts` for
+display and provider checks, and `notification-trigger-events.ts` for event fixtures.
 Canary tests for the receipt, provenance collector, and workbook library mirror their backend modules.
 `tests/architecture/logs/no-secret-values-in-logs.test.ts` checks secret
 interpolation and diagnostic boundaries. Complete local operator evidence retains supplied values;
 provider prompts and OS notifications have separate egress restrictions. The source owners are
-`src/rules/redaction/redaction.ts`, the receipt producers under `src/backend/runs/provenance/`,
+`src/rules/redaction/redaction.ts` and its schemas in `src/rules/redaction/redaction-schemas.ts`,
+the receipt producers under `src/backend/runs/provenance/`,
 and notification producers under `src/backend/runs/notifications/`.
 
 `tests/architecture/logs/redaction-surface-scan.workbook.test.ts` pins the exact 55
@@ -642,7 +647,7 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
-Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
+Before every `fleet done --pushed` or `fleet done --prepare-metadata`, run the [draft metadata check](../../AGENTS.md#setup-commands) on the exact head you hand off.
 The `docs-impact` check compares committed changes since the merge base with `origin/development`
 to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
 including references to deleted files and both names of a renamed file. Each reference resolves to

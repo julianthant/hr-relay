@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, vi } from "vitest";
+import { testProcessImport } from "../../support/compiled-process.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
 import { assertCopyInsideTmp, closeThenDelete, copyDisposableProfile, copyWorkspace, occupiedReservedPorts, rebindControlWorkspace, rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
+
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, cpSync: vi.fn(fs.cpSync) };
+});
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -92,6 +99,34 @@ describe("prelogin rehearsal guards", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it("fences the destination before an interrupted credential copy in both modes", () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "copy-interrupted-"));
+    try {
+      const source = join(root, "source");
+      const credential = join(rebuildRuntimeIsolation.stateRoot, "machine", "duo-credentials", "fixture.json");
+      mkdirSync(dirname(join(source, credential)), { recursive: true });
+      writeFileSync(join(source, credential), "fixture authority");
+      for (const scope of ["tracker", "workspace"] as const) {
+        const target = join(root, scope);
+        mkdirSync(target);
+        const marker = join(target, DISPOSABLE_PROFILE_CLONE_MARKER);
+        vi.mocked(cpSync).mockImplementationOnce(() => {
+          assert.ok(existsSync(marker));
+          assert.equal(existsSync(join(target, credential)), false);
+          mkdirSync(dirname(join(target, credential)), { recursive: true });
+          writeFileSync(join(target, credential), readFileSync(join(source, credential)));
+          throw new Error("copy interrupted");
+        });
+        assert.throws(() => copyDisposableProfile(source, target, scope), /^Error: copy interrupted$/u);
+        assert.equal(readFileSync(join(target, credential), "utf8"), "fixture authority");
+        assert.ok(existsSync(marker));
+      }
+    } finally {
+      vi.mocked(cpSync).mockReset();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the copy when its storage owners did not close", async () => {
     const lines: string[] = [];
     const remove = vi.fn();
@@ -101,6 +136,40 @@ describe("prelogin rehearsal guards", () => {
     assert.deepEqual(lines, ["FAIL authority-source-closure-unproved", "KEPT copy closure-unproved"]);
     assert.equal(await closeThenDelete(() => undefined, () => Promise.resolve(), remove, line => { lines.push(line); }), true);
     assert.equal(remove.mock.calls.length, 1);
+  });
+
+  it("exits the CLI with a failed result while unproved closure keeps the lifetime listener open", () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "prelogin-exit-"));
+    try {
+      const source = join(root, "source");
+      for (const relative of rehearsalControlFiles) {
+        const path = join(source, relative);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify({ workspace: source }));
+      }
+      const preload = join(root, "closure.mjs");
+      writeFileSync(preload, `
+        import { Server } from "node:net";
+        import { RuntimeLifetimeLock } from "${new URL("../../../src/backend/storage/admission/lifetime-lock.ts", import.meta.url).href}";
+        import { AuthoritySourceClosureUnprovedError } from "${new URL("../../../src/backend/storage/source-closure.ts", import.meta.url).href}";
+        const listen = Server.prototype.listen;
+        Server.prototype.listen = function (port, ...args) {
+          return listen.call(this, typeof port === "number" ? 0 : port, ...args);
+        };
+        const close = RuntimeLifetimeLock.prototype.close;
+        RuntimeLifetimeLock.prototype.close = function () {
+          this.retainSourceClosure(new AuthoritySourceClosureUnprovedError([]));
+          return close.call(this);
+        };
+      `);
+      const entry = join(repositoryRoot, "scripts", "verify", "prelogin-rehearsal.ts");
+      const result = spawnSync(process.execPath, ["--import", testProcessImport(), "--import", preload, entry, "--workspace", source], {
+        encoding: "utf8", env: { ...process.env, TMPDIR: root, TEMP: root, TMP: root }, timeout: 15_000, killSignal: "SIGKILL",
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 1);
+      assert.match(result.stdout, /FAIL authority-source-closure-unproved\nKEPT copy closure-unproved/u);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("accepts a copy under the temp root and refuses any other path", () => {

@@ -18,7 +18,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 - Install with `npm ci`. In a staging or development checkout, start both services with `npm run dashboard`, the backend with `npm run backend`, or the web app with `npm run web`. A detached copy must record its branch via `npm run profile -- <branch>`.
 - Start production with `npm run dashboard:prod`. Use `npm run dashboard -- --seeded` in a task worktree and `npm run cli` for the CLI.
-- Names: `npm run names:check` before the first push and before opening a PR
+- Run `npm run names:check` before the first push and before opening a PR. Before every `fleet done --pushed` or `fleet done --prepare-metadata`, check the exact head you hand off. Set `draft` to the ticket's `pr-body.md` path and run `npm run names:check -- --draft "$draft" --branch "$(git branch --show-current)" --base development --title "$(sed -n '1s/^Title: //p' "$draft")"`. Resolve every flagged passage and rerun the check until it passes on that head. Confirm that `Closes #<n>` appears on its own line in the body. Draft mode skips that check.
 - Privacy: `npm run privacy:check` before publication
 
 ## Code style

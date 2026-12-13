@@ -72,7 +72,6 @@ const VERSION_SEVEN_DESCRIPTOR = defineWorkflowDescriptor({
   }),
 });
 
-// Flatten module roles only; preserve descriptor facts to test the bootstrap projection independently.
 function depsOf(world: DashboardWorld): BootstrapQueryDeps {
   return {
     appVersion: "0.1.0",
@@ -100,8 +99,6 @@ describe("bootstrap start-surface block", () => {
   it("serves, for every registered workflow, exactly what its descriptor declares", async () => {
     const world = await makeWorld();
     try {
-      // Re-parsed on purpose: the producer's own `.parse` is what makes this a
-      // statement about the WIRE rather than about an object literal.
       const wire = FrontendBootstrapWireSchema.parse(await buildBootstrap(depsOf(world)));
       const served = new Map(
         WorkflowBootstrapPrimitiveSchema.array().parse(wire.workflows)
@@ -140,7 +137,6 @@ describe("bootstrap start-surface block", () => {
             label: step.label,
             includedByDefault: step.includedByDefault,
             systems: systemsByStep[String(descriptor.id)]?.[step.key],
-            // Reconstruct the control union independently; calling the producer helper would compare it with itself.
             control: step.control.state === "selectable"
               ? { state: "selectable", inputField: step.control.inputField }
               : step.control.state === "omittable"
@@ -234,14 +230,17 @@ it('serves implemented saved-row and CRM starts without stale implementation ref
   const world = await makeWorld();
   try {
     const wire = await buildBootstrap(depsOf(world));
-    expect(wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === 'i9-check-start')?.start?.uploadRun?.pdfInput).toEqual({
-      documentsField: 'documents', asOfField: 'asOf', reviewerField: 'reviewerName',
-    });
-    expect(wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === 'emergency-contact')?.start?.uploadRun?.pdfInput).toEqual({
-      documentField: 'document', fileNameField: 'fileName', readingIdField: 'readingId', fixed: { roster: null, reading: { kind: 'subscription' } },
-    });
-    const uploadDryRun = (id: string) => wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === id)?.start?.uploadRun?.supportsDryRun;
-    expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start')]).toEqual([true, true]);
+    function assertPdfStarts() {
+      expect(wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === 'i9-check-start')?.start?.uploadRun?.pdfInput).toEqual({
+        documentsField: 'documents', asOfField: 'asOf', reviewerField: 'reviewerName',
+      });
+      expect(wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === 'emergency-contact')?.start?.uploadRun?.pdfInput).toEqual({
+        documentField: 'document', fileNameField: 'fileName', readingIdField: 'readingId', fixed: { roster: null, reading: { kind: 'subscription' } },
+      });
+      const uploadDryRun = (id: string) => wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === id)?.start?.uploadRun?.supportsDryRun;
+      expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start')]).toEqual([true, true]);
+    }
+    assertPdfStarts();
     const onboarding = wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === 'onboarding');
     expect(onboarding?.availability).toEqual({ state: 'available' });
     expect(onboarding?.start?.inputRun?.workbookRows).toEqual({ typeId: 'onboarding-roster', inputField: 'email' });
@@ -256,7 +255,6 @@ it('serves implemented saved-row and CRM starts without stale implementation ref
 
 {
 
-/** The wire's own vocabulary, read off the schema — never retyped. */
 function armsOf(key: "authority"): readonly string[] {
   const field = StorageAuthoritySummarySchema.shape[key];
   assert.ok(field instanceof z.ZodEnum, `${key} is expected to be a closed enum`);
@@ -302,6 +300,16 @@ function depsOf(
       ],
     }),
   };
+}
+
+async function assertReadLane(app: DashboardApp) {
+  const getMeta = vi.spyOn(AuthorityDatabase.prototype, "getMeta").mockImplementation(() => { throw new Error("main-connection read"); });
+  try {
+    const response = await app.request("/api/v1/bootstrap");
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.deepEqual(FrontendBootstrapWireSchema.parse(await response.json()).storage, { authority: "healthy" });
+    assert.equal(getMeta.mock.calls.length, 0);
+  } finally { getMeta.mockRestore(); }
 }
 
 describe("bootstrap storage summary", () => {
@@ -422,8 +430,6 @@ describe("bootstrap storage summary", () => {
       const reached = new Set<string>();
       for (const authorityReachable of [true, false]) {
         const wire = await buildBootstrap(depsOf(world, { authorityReachable }));
-        // Parsed again on purpose: the producer's own `.parse` is what makes
-        // this a statement about the WIRE and not about a literal.
         reached.add(FrontendBootstrapWireSchema.parse(wire).storage.authority);
       }
       expect([...reached].sort()).toEqual([...armsOf("authority")].sort());
@@ -450,14 +456,7 @@ describe("bootstrap storage summary", () => {
         try {
           const app: DashboardApp = new Hono();
           registerShellRoutes(app, shell);
-          // Every main-isolate AuthorityDatabase, so a shell that read meta on the main connection fails the probe.
-          const getMeta = vi.spyOn(AuthorityDatabase.prototype, "getMeta").mockImplementation(() => { throw new Error("main-connection read"); });
-          try {
-            const response = await app.request("/api/v1/bootstrap");
-            assert.equal(response.status, 200, await response.clone().text());
-            assert.deepEqual(FrontendBootstrapWireSchema.parse(await response.json()).storage, { authority: "healthy" });
-            assert.equal(getMeta.mock.calls.length, 0);
-          } finally { getMeta.mockRestore(); }
+          await assertReadLane(app);
         } finally { shell.hub.close(); await lanes.close(); }
       } finally { await world.dispose(); }
     } finally { await profiles.close(); }

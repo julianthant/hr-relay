@@ -7,7 +7,6 @@ function brandedText<Name extends string>(pattern: RegExp, description: string) 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** A named slug id with two impersonations refused: a lowercase UUID cannot be spelled as another id kind, and a bare ordinal is a position wearing a name. */
 export function slugSchema(description: string) {
   return z.string()
     .regex(SLUG_PATTERN, description)
@@ -27,18 +26,12 @@ export const EvidenceReceiptIdSchema = brandedText<"EvidenceReceiptId">(UUID_PAT
 export const DiagnosticBundleIdSchema = brandedText<"DiagnosticBundleId">(UUID_PATTERN, "bundle id must be a UUID");
 export const ConfigSnapshotIdSchema = brandedText<"ConfigSnapshotId">(UUID_PATTERN, "config snapshot id must be a UUID");
 export const ArtifactIdSchema = brandedText<"ArtifactId">(UUID_PATTERN, "artifact id must be a UUID");
-export const EvidenceEntryIdSchema = brandedText<"EvidenceEntryId">(
-  UUID_PATTERN,
-  "evidence entry id must be a UUID",
-);
+export const EvidenceEntryIdSchema = brandedText<"EvidenceEntryId">(UUID_PATTERN, "evidence entry id must be a UUID");
 const QUALIFIED_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
 export const ElementIdSchema = brandedText<"ElementId">(QUALIFIED_ID_PATTERN, "element id must be dot-qualified kebab-case");
 export const PageStateIdSchema = brandedText<"PageStateId">(QUALIFIED_ID_PATTERN, "page-state id must be dot-qualified kebab-case");
 export const ScreenIdSchema = brandedText<"ScreenId">(QUALIFIED_ID_PATTERN, "screen id must be dot-qualified kebab-case");
-export const ObservationIdSchema = brandedText<"ObservationId">(
-  QUALIFIED_ID_PATTERN,
-  "observation id must be dot-qualified kebab-case",
-);
+export const ObservationIdSchema = brandedText<"ObservationId">(QUALIFIED_ID_PATTERN, "observation id must be dot-qualified kebab-case");
 export const ScenarioIdSchema = brandedText<"ScenarioId">(
   /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)+$/,
   "scenario id must be a slash-delimited kebab-case path",
@@ -48,46 +41,33 @@ export const FixIdSchema = brandedText<"FixId">(UUID_PATTERN, "fix id must be a 
 export const NoteIdSchema = brandedText<"NoteId">(UUID_PATTERN, "note id must be a UUID");
 export const ReviewRecordIdSchema = brandedText<"ReviewRecordId">(UUID_PATTERN, "review record id must be a UUID");
 export const NotificationIdSchema = brandedText<"NotificationId">(UUID_PATTERN, "notification id must be a UUID");
-export const WriteBindingProofIdSchema = brandedText<"WriteBindingProofId">(
-  UUID_PATTERN,
-  "write-binding proof id must be a UUID",
-);
+export const WriteBindingProofIdSchema = brandedText<"WriteBindingProofId">(UUID_PATTERN, "write-binding proof id must be a UUID");
 export const LeaseIdSchema = brandedText<"LeaseId">(UUID_PATTERN, "lease id must be a UUID");
 export const DependencyIdSchema = brandedText<"DependencyId">(UUID_PATTERN, "dependency id must be a UUID");
-export const DelegationManifestIdSchema = brandedText<"DelegationManifestId">(
-  UUID_PATTERN,
-  "delegation manifest id must be a UUID",
-);
+export const DelegationManifestIdSchema = brandedText<"DelegationManifestId">(UUID_PATTERN, "delegation manifest id must be a UUID");
 export const StartPlanIdSchema = brandedText<"StartPlanId">(UUID_PATTERN, "start plan id must be a UUID");
 export const IntakeSessionIdSchema = brandedText<"IntakeSessionId">(UUID_PATTERN, "intake session id must be a UUID");
 export const IntakeManifestIdSchema = brandedText<"IntakeManifestId">(UUID_PATTERN, "intake manifest id must be a UUID");
 export const BrowserSessionIdSchema = brandedText<"BrowserSessionId">(UUID_PATTERN, "browser session id must be a UUID");
-/** A dashboard-started group of runs. */
 export const RunSessionIdSchema = brandedText<"RunSessionId">(UUID_PATTERN, "run session id must be a UUID");
 export const VersionPlanIdSchema = brandedText<"VersionPlanId">(UUID_PATTERN, "version plan id must be a UUID");
-export const VersionBumpApplicationIdSchema = brandedText<"VersionBumpApplicationId">(
-  UUID_PATTERN,
-  "version bump application id must be a UUID",
-);
+export const VersionBumpApplicationIdSchema = brandedText<"VersionBumpApplicationId">(UUID_PATTERN, "version bump application id must be a UUID");
 export const CommandAuditIdSchema = brandedText<"CommandAuditId">(UUID_PATTERN, "command audit id must be a UUID");
 export const OutboxIdSchema = brandedText<"OutboxId">(UUID_PATTERN, "outbox id must be a UUID");
 export const WriteIntentIdSchema = brandedText<"WriteIntentId">(UUID_PATTERN, "write intent id must be a UUID");
 export const WriteAttemptIdSchema = brandedText<"WriteAttemptId">(UUID_PATTERN, "write attempt id must be a UUID");
 export const RowRejectIdSchema = brandedText<"RowRejectId">(UUID_PATTERN, "row reject id must be a UUID");
 
-/** A detected source column's identity: the header AND its occurrence, never the position, so duplicates stay distinct and the id survives a reordered export. */
 export const SourceColumnIdSchema = brandedText<"SourceColumnId">(
   /^[A-Za-z0-9_-]{8,}$/,
   "source column id must be base64url text derived from the header and its occurrence",
 );
 
-/** A stable target-field path inside a workflow's intake projection; dotted camelCase, with array indices refused so a binding names a declared field, never a slot. */
 export const IntakeTargetFieldIdSchema = brandedText<"IntakeTargetFieldId">(
   /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$/,
   "intake target field id must be a dotted camelCase path",
 );
 
-/** Bind document identity to source/page/form; structural IDs cannot masquerade as run/index IDs. */
 export const StableRecordIdSchema = brandedText<"StableRecordId">(
   /^[0-9a-f]{64}#[a-z0-9]+(?:-[a-z0-9]+)*#[1-9]\d*$/,
   "stable record id must be <source-sha256>#<form-slug>#<page>",
@@ -108,7 +88,6 @@ export const WorkerIdSchema = slugText<"WorkerId">("worker id must be kebab-case
 export const GateIdSchema = slugText<"GateId">("gate id must be kebab-case");
 export const DelegationEdgeIdSchema = slugText<"DelegationEdgeId">("delegation edge id must be kebab-case");
 
-/** `<code>-<HHMMSS>-<runId4>`; the code segment is deliberately wider than the writer's current rule because this schema is a READER of durable stored ids. */
 export const TraceIdSchema = brandedText<"TraceId">(
   /^[a-z0-9]{2,4}-(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]-[0-9a-f]{4}$/,
   "trace id must be <code>-<HHMMSS>-<runId4>",
@@ -134,32 +113,12 @@ export const EID_PATTERN = /^10\d{6}$/;
 export const EidSchema = brandedText<"Eid">(EID_PATTERN, "EID must be eight digits beginning with 10");
 export const PositiveIntSchema = z.number().int().positive().brand<"PositiveInt">();
 export const NonNegativeIntSchema = z.number().int().nonnegative().brand<"NonNegativeInt">();
-export const ProjectionCursorSchema = brandedText<"ProjectionCursor">(
-  /^pc:[1-9]\d*$/,
-  "projection cursor must be pc:<positive integer>",
-);
+export const ProjectionCursorSchema = brandedText<"ProjectionCursor">(/^pc:[1-9]\d*$/, "projection cursor must be pc:<positive integer>");
 
-export const BrowserSystemIdSchema = z.enum([
-  "ucpath",
-  "crm",
-  "onbase",
-  "kuali",
-  "servicenow",
-  "i9",
-  "new-kronos",
-  "old-kronos",
-  "sharepoint",
-]);
+export const BrowserSystemIdSchema = z.enum(["ucpath", "crm", "onbase", "kuali", "servicenow", "i9", "new-kronos", "old-kronos", "sharepoint"]);
 export const ServiceSystemIdSchema = z.enum(["extraction", "normalization", "ocr", "roster", "workbooks"]);
 export const SystemIdSchema = z.union([BrowserSystemIdSchema, ServiceSystemIdSchema]);
-export const ProviderCapabilityIdSchema = z.enum([
-  "ocr.extract",
-  "ocr.approved-snapshot",
-  "ocr.review",
-  "geocode.census",
-  "geocode.nominatim",
-  "workbooks.library",
-]);
+export const ProviderCapabilityIdSchema = z.enum(["ocr.extract", "ocr.approved-snapshot", "ocr.review", "geocode.census", "geocode.nominatim", "workbooks.library"]);
 
 export const TaskStoreIdSchema = z.union([
   SystemIdSchema,

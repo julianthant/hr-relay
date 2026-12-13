@@ -169,8 +169,8 @@ function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof
     operator: "local-operator", log: h.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
   const resolve = (id: string) => id === contactSaveMember.descriptor.id ? contactSaveMember.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined;
-  const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts }, database, path, resolve,
-    undefined, { workbooks, resources: (_reader, run) => ({ providers: {
+  const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts },
+    database, path, { resolve, options: { workbooks, resources: (_reader, run) => ({ providers: {
       configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID }, adapters: {
         "ocr.approved-snapshot": { capability: "ocr.approved-snapshot", async invoke(_request, options) {
           state.providerCalls++;
@@ -184,7 +184,7 @@ function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof
           references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
             readFields: command => runWorkbooks.readReferenceFields(run, command) } }) }),
       },
-    } }) });
+    } }) } });
   return { execution, workbooks, reference };
 }
 

@@ -37,7 +37,7 @@ const _artifactsOnlyTask = defineTask(artifactsOnlyContract, {
   },
 });
 
-const wiredTask = createWiredCapabilityTask(wiredContract, FIXTURE_BYTES, PAYLOAD, byteLength, () => observed);
+const wiredTask = createWiredCapabilityTask({ wiredContract, FIXTURE_BYTES, PAYLOAD, byteLength }, () => observed);
 const wiredDescriptor = fixtureDescriptor("wiring-wired", "ww", wiredContract);
 
 function registryFor(task: typeof _providersOnlyTask | typeof _artifactsOnlyTask | typeof wiredTask) {
@@ -101,14 +101,10 @@ describe("executor capability wiring, wired", () => {
     const outcome = await executeClaimedRun(deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "done");
 
-    // The task saw the REAL wired capabilities: the writer round-tripped the
-    // exact bytes, and the provider answer arrived through admission.
     assert.equal(observed.artifactBytes, FIXTURE_BYTES.byteLength);
     assert.equal(observed.artifactSha?.length, 64);
     assert.equal(observed.providerState, "produced");
 
-    // Exactly one adapter call, carrying the task's payload under the declared
-    // capability — the client added nothing and dropped nothing.
     const calls = adapter.calls();
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0]?.request, { capability: "geocode.census", payload: PAYLOAD });
