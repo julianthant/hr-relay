@@ -1,7 +1,7 @@
 import { Session } from "node:inspector";
 import { z } from "zod";
 import { createLedger, requestCapture, requireCaptures, saveProfile, type Capture, type CaptureContext, type Ledger } from "./dashboard-checkpoint-captures.js";
-import { HeapProfileSchema } from "./dashboard-checkpoint-heap-report.js";
+import { hasOnlyMissingNodeSamples } from "./dashboard-checkpoint-heap-report.js";
 
 const readStepBytes = 16 * 1024 * 1024;
 const captureStepBytes = 64 * 1024 * 1024;
@@ -69,8 +69,7 @@ type ProfileRequest = (deliver: (profile: unknown) => void) => void;
 
 function collectProfile(directory: string, entry: Capture, request: ProfileRequest, attempt = 1): void {
   request(profile => {
-    const retry = profile !== undefined && attempt < profileAttempts && !HeapProfileSchema.safeParse(profile).success;
-    if (retry) collectProfile(directory, entry, request, attempt + 1);
+    if (attempt < profileAttempts && hasOnlyMissingNodeSamples(profile)) collectProfile(directory, entry, request, attempt + 1);
     else saveProfile(directory, entry, profile);
   });
 }
