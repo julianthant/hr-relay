@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { sourceLabel } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { rerunIdentifierFacts, rerunMembershipDetailFacts, rerunStage } from "../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import {
   abbreviated, manifestFacts, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage,
-  rerunIdentifierFacts, rerunMembershipDetailFacts, rerunStage, sourceLabel,
-} from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+} from "../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { FIXTURE_INTAKE_RERUN, FIXTURE_INTAKE_VALIDATED } from "../../../support/fixtures/dashboard/fixture-intake.js";
 
