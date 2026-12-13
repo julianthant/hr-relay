@@ -297,34 +297,48 @@ for (const invalidation of ["model", "account", "signal"] as const) it(`refuses 
   } finally { await retirement; await w.close(); }
 });
 it("refuses a complete reply above 80k before committing parts that fit the storage budget", async () => {
-  const w = await world(); try {
-    const input = w.request(); w.personLabel("x");
+  const w = await world();
+  try {
+    const input = w.request();
+    w.personLabel("x");
     w.script.push(call(), body => {
-      const output = body.input.at(-1); assert.ok(output && "type" in output && output.type === "function_call_output");
+      const output = body.input.at(-1);
+      assert.ok(output && "type" in output && output.type === "function_call_output");
       const { person } = z.strictObject({ person: z.string() }).parse(JSON.parse(output.output));
       return message(person.repeat(276));
     });
     w.onBindings(async () => {
       const view = await w.service().conversation(input.conversationId), recording = view?.messages[0]?.payload.recording;
-      assert.equal(recording?.kind, "accepted-turn"); if (recording?.kind !== "accepted-turn") assert.fail();
+      assert.equal(recording?.kind, "accepted-turn");
+      if (recording?.kind !== "accepted-turn") assert.fail();
       const table = createAssistantReferenceTable(recording.acceptedTurn.ordinal);
       const reference = table.issue("P", w.run().envelope.runId, "x", { expand: EXECUTOR_EID, version: w.run().version });
       const parts = resolveAssistantReply(reference.repeat(276), table, [assistantPersonBinding(table, reference, w.run())]);
       const stored = { parts, recording: { kind: "reply", acceptedMessageId: input.messageId } };
       const complete = { parts, acceptedTurn: recording.acceptedTurn, usage: { state: "measured", callCount: 2, inputTokens: 8, outputTokens: 4, totalTokens: 12 } };
-      assert.ok(Buffer.byteLength(JSON.stringify(parts)) < 80_000); assert.ok(Buffer.byteLength(JSON.stringify(stored)) < 80_000);
+      assert.ok(Buffer.byteLength(JSON.stringify(parts)) < 80_000);
+      assert.ok(Buffer.byteLength(JSON.stringify(stored)) < 80_000);
       assert.ok(Buffer.byteLength(JSON.stringify(complete)) > 80_000);
-      assert.equal(AssistantReplyPartsSchema.safeParse(parts).success, true); assert.equal(AssistantM1MessagePayloadSchema.safeParse(stored).success, true);
+      assert.equal(AssistantReplyPartsSchema.safeParse(parts).success, true);
+      assert.equal(AssistantM1MessagePayloadSchema.safeParse(stored).success, true);
       assert.equal(AssistantReplySchema.safeParse(complete).success, false);
     });
     const refusal = result(AssistantM1RespondEnvelopeSchema.parse(await w.send(input)));
-    assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
-    assert.equal(refusal.reason, "ASSISTANT_LIMIT"); assert.equal(refusal.canRetry, false);
+    assert.equal(refusal.state, "no-reply");
+    if (refusal.state !== "no-reply") assert.fail();
+    assert.equal(refusal.reason, "ASSISTANT_LIMIT");
+    assert.equal(refusal.canRetry, false);
     assert.deepEqual(refusal.turn?.usage, { state: "measured", callCount: 2, inputTokens: 8, outputTokens: 4, totalTokens: 12 });
-    const stored = await w.service().conversation(input.conversationId); assert.ok(stored);
-    assert.equal(stored.messages.length, 1); assert.equal(stored.messages[0]?.delivery, "refused");
-    assert.equal(w.counts().posts, 2); assert.equal(w.counts().usageAttempts, 1); assert.equal(w.usageEvents().length, 1);
-  } finally { await w.close(); }
+    const stored = await w.service().conversation(input.conversationId);
+    assert.ok(stored);
+    assert.equal(stored.messages.length, 1);
+    assert.equal(stored.messages[0]?.delivery, "refused");
+    assert.equal(w.counts().posts, 2);
+    assert.equal(w.counts().usageAttempts, 1);
+    assert.equal(w.usageEvents().length, 1);
+  } finally {
+    await w.close();
+  }
 });
 it.each([
   ["synchronous", false], ["synchronous", true], ["asynchronous", false], ["asynchronous", true],
