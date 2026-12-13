@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector";
 import { tmpdir } from "node:os";
@@ -30,11 +29,6 @@ const frame = { functionName: "(root)", url: "", lineNumber: 0, columnNumber: 0 
 const cpu = { startTime: 1, endTime: 2, samples: [1], timeDeltas: [1], nodes: [{ id: 1, callFrame: frame }] };
 const allocated = (size: number) => ({ head: { id: 1, callFrame: frame, selfSize: size, children: [] }, samples: [{ nodeId: 1, ordinal: 1, size }] });
 const heap = allocated(1);
-const traceEvents = [
-  { pid: 1, id: 1, name: "Profile", args: { data: { startTime: 1 } } },
-  { pid: 1, id: 1, name: "ProfileChunk", args: { data: { cpuProfile: { nodes: cpu.nodes, samples: [1] }, timeDeltas: [1] } } },
-  { pid: 1, id: 1, name: "ProfileChunk", args: { data: { endTime: 2 } } },
-];
 const outputs: string[] = [];
 afterEach(() => {
   vi.useRealTimers();
@@ -181,17 +175,14 @@ async function launch(directory: string, scenario: string) {
   return { reads, longTasks: [], dayStream: { requestEpochMs: 102, responseEpochMs: 103 } };
 }
 
-function traceBrowser(scenario: string) {
+function profileBrowser(scenario: string) {
   const ended = Promise.withResolvers<void>();
   const closed = vi.fn();
-  const cdp = Object.assign(new EventEmitter(), { send(method: string) {
-    if (method === "Tracing.end") {
-      cdp.emit("Tracing.dataCollected", { value: traceEvents });
-      if (!scenario.startsWith("unfinished")) cdp.emit("Tracing.tracingComplete", { dataLossOccurred: false });
-      ended.resolve();
-    }
-    return Promise.resolve();
-  } });
+  const cdp = { send: vi.fn((method: string) => {
+    if (method !== "Profiler.stop") return Promise.resolve({});
+    ended.resolve();
+    return scenario.startsWith("unfinished") ? new Promise(() => undefined) : Promise.resolve({ profile: cpu });
+  }) };
   const locator = { first: () => ({ waitFor: vi.fn() }), waitFor: vi.fn() };
   const page = {
     setDefaultTimeout: vi.fn(), on: vi.fn(), goto: vi.fn(), locator: () => locator, getByRole: () => ({ click: vi.fn() }),
@@ -211,12 +202,12 @@ function run(scenario: string) {
   const output = mkdtempSync(join(tmpdir(), "checkpoint-run-"));
   outputs.push(output);
   if (scenario === "stale output") writeFileSync(join(output, "lane-search-99.cpuprofile"), JSON.stringify(cpu));
-  const trace = traceBrowser(scenario);
+  const profiler = profileBrowser(scenario);
   const stop = new AbortController();
   const result = runCheckpointCommand({ kind: "copy", profile: "development" }, {
     shape: "tsx", output, runs: 1, warmReads: 1, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]),
   });
-  return { output, result, stop, ...trace };
+  return { output, result, stop, ...profiler };
 }
 
 it("keeps the main counters sampled with ready and peak RSS before Inspector replies", async () => {
@@ -291,17 +282,16 @@ it.each(["no lane", "exited"])("ignores valid leftover profiles for %s", async s
   if (scenario === "exited") expect(report).toContain("Read lane search-1");
 });
 
-it.each(["abort", "timeout"])("cleans up a trace without completion on %s before writing reports", async reason => {
+it.each(["abort", "timeout"])("cleans up a screen profile without a stop reply on %s before writing reports", async reason => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { output, result, stop, cdp, ended, closed } = run(`unfinished ${reason}`);
   await Promise.race([ended, result]);
-  const failure = expect(result).rejects.toThrow("checkpoint-trace-incomplete: trace-queue.json");
+  const failure = expect(result).rejects.toThrow("checkpoint-screen-profile-incomplete: queue.cpuprofile");
   if (reason === "abort") stop.abort();
   else await vi.advanceTimersByTimeAsync(60_000);
   await failure;
   expect(closed).toHaveBeenCalledOnce();
-  expect(cdp.listenerCount("Tracing.tracingComplete")).toBe(0);
-  expect(cdp.listenerCount("Tracing.dataCollected")).toBe(0);
+  expect(cdp.send.mock.calls.map(([method]) => method)).toEqual(["Profiler.enable", "Profiler.start", "Profiler.stop"]);
   expect(existsSync(join(output, "report.json"))).toBe(false);
   expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
 });
