@@ -34,8 +34,8 @@ interface NativeCaptureMasks {
 }
 type CaptureWindow = Window & { __relayCapture?: CaptureState; __relayCaptureSecrets?: { observer: MutationObserver; seen: boolean; restore: () => void } };
 
-async function waitForPaint(frame: Frame): Promise<void> {
-  const painted = await frame.waitForFunction(() => new Promise<boolean>(resolve => {
+async function waitForPaint(page: Page): Promise<void> {
+  const painted = await page.waitForFunction(() => new Promise<boolean>(resolve => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
   }), undefined, { timeout: CAPTURE.paintTimeoutMs });
   await painted.dispose();
@@ -116,7 +116,7 @@ async function captureWithNativeMasks(page: Page, mask: (frame: Frame) => Locato
         applied.push({ frame, handle });
       } finally { await Promise.all(elements.map(element => element.dispose())); }
     }
-    await Promise.all(applied.map(({ frame }) => waitForPaint(frame)));
+    if (applied.length > 0) await waitForPaint(page);
     await assertMasked();
     assertFrameSet();
     const result = await capture();
@@ -447,7 +447,7 @@ export async function captureFullPage(page: Page, options: Readonly<{
       assertCurrent();
       const moved = await page.evaluate(([left, top]) => (window as CaptureWindow).__relayCapture!.scroll(left, top), [left, top] as const);
       assertCurrent();
-      if (moved) await waitForPaint(page.mainFrame());
+      if (moved) await waitForPaint(page);
     };
     const readGeometry = async (): Promise<BandGeometry> => {
       assertCurrent();
