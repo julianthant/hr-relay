@@ -360,8 +360,9 @@ OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only
 neither has a public start surface. Their retained proofs live at `ocr/steps/source-pages/step.ts`
 and `ocr-page/steps/read-page/step.ts` and enter `STEP_PROOF_MODULES` through their registrations.
 
-`src/workflows/ocr/steps/source-pages/step.ts` also owns the generic approved-record graph builder: one awaited
-OCR child, authenticated snapshot retrieval, then ordered member delegation. Target, selection
+`src/workflows/ocr/steps/source-pages/source-pages-approved.ts` implements `buildApprovedOcrRecords`.
+The step re-exports the builder. It awaits one OCR child, retrieves the authenticated snapshot
+and delegates to members in order. Target, selection
 policy and member mapping belong to each consuming workflow. `src/workflows/emergency-contact/`
 uses it for the PDF operation; `src/workflows/emergency-contact-member/` authenticates the approved
 OCR record and native child lineage before contact acquisition, then owns one employee's contact
