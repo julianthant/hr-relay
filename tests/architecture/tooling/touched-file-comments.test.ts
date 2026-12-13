@@ -246,3 +246,14 @@ it.each([
   expect(check([], [target], "")).toEqual([expect.stringContaining("missing enforcement reference")]);
   expect(check([], [target], `${draft}\n${draft}`)).toEqual([expect.stringContaining("multiple enforcement references")]);
 });
+
+it("distinguishes lint IDs with identical settings and excludes disabled rules", () => {
+  const path = ".oxlintrc.json";
+  const before = '{"rules":{"no-debugger":"error"}}';
+  const after = '{"rules":{"no-console":"error","no-debugger":"error","no-alert":"off"}}';
+  const read = draftGit(path, before, after);
+  const check = (id: string) => draftProblems(read, "base", `${citation}lint ${path} | ${id}`, "HEAD");
+  expect(check("no-console")).toEqual([]);
+  expect(check("no-debugger")).toHaveLength(1);
+  expect(check("no-alert")).toHaveLength(1);
+});
