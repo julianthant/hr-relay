@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsElev, dsLayer, dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 import { useEntered, useRegisterModal } from "./overlay-model.js";
 

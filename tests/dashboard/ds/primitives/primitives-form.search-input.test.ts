@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
-import { SearchInput } from "../../../../src/dashboard/ds/primitives/primitives-form.js";
+import { SearchInput } from "../../../../src/dashboard/ds/primitives/primitives-text-input.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 

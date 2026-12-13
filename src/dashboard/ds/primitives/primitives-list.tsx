@@ -1,6 +1,6 @@
 import { EmptyState as HeroEmptyState } from "@heroui/react";
 import type { ReactNode } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsRadius, dsText } from "../theme/tokens.js";
 
 export function MetaLine({

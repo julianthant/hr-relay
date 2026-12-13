@@ -31,16 +31,17 @@ export {
   BareButton,
   ButtonLink,
   IconButton,
-  Badge,
-  CountBadge,
-  Chip,
+  VisuallyHidden,
+} from "./primitives/primitives-core.js";
+export { Badge, CountBadge } from "./primitives/primitives-badge.js";
+export { Chip } from "./primitives/primitives-chip.js";
+export {
   Kbd,
   Spinner,
   DelayedSpinner,
   Skeleton,
   Separator,
-  VisuallyHidden,
-} from "./primitives/primitives-core.js";
+} from "./primitives/primitives-atoms.js";
 export { SKELETON_WAIT_MS, useSkeletonWait } from "./primitives/skeleton-wait-model.js";
 export { NavRow } from "./primitives/nav-row.js";
 export type { DsNavRowProps } from "./primitives/nav-row.js";
@@ -49,9 +50,9 @@ export type {
   DsButtonLinkProps,
   DsButtonVariant,
   DsIconButtonProps,
-  DsBadgeProps,
-  DsChipProps,
 } from "./primitives/primitives-core.js";
+export type { DsBadgeProps } from "./primitives/primitives-badge.js";
+export type { DsChipProps } from "./primitives/primitives-chip.js";
 
 export { DS_STATUS, DS_STATUS_ORDER, dsStatusText, dsStatusAccessibleName } from "./primitives/status-model.js";
 export { StatusPill, StatusDot, StatusIcon } from "./primitives/primitives-status.js";
@@ -74,26 +75,19 @@ export {
   PanelFooter,
 } from "./primitives/primitives-panel.js";
 
-export {
-  Field,
-  useFieldControl,
-  Input,
-  PathControl,
-  Textarea,
-  Select,
-  Checkbox,
-  RadioGroup,
-  Switch,
-  SearchInput,
-  UnitField,
-  SecretField,
-  ValueField,
-  LockedValue,
-  Dropzone,
-} from "./primitives/primitives-form.js";
-export type { UnitFieldProps, SecretFieldProps } from "./primitives/primitives-form.js";
+export { Field } from "./primitives/primitives-field.js";
+export { useFieldControl } from "./primitives/field-control-model.js";
+export { Input, Textarea, SearchInput, UnitField } from "./primitives/primitives-text-input.js";
+export type { UnitFieldProps } from "./primitives/primitives-text-input.js";
+export { SecretField } from "./primitives/primitives-secret-field.js";
+export type { SecretFieldProps } from "./primitives/primitives-secret-field.js";
+export { Select } from "./primitives/primitives-select.js";
+export { Checkbox, RadioGroup, Switch } from "./primitives/primitives-toggles.js";
+export { PathControl, ValueField, LockedValue } from "./primitives/primitives-value.js";
+export { Dropzone } from "./primitives/primitives-form.js";
 
-export { Calendar, DateInput, DateInput as DatePicker, DateRangeInput, RangeCalendar } from "./primitives/primitives-date.js";
+export { DateInput, DateInput as DatePicker, DateRangeInput } from "./primitives/primitives-date.js";
+export { Calendar, RangeCalendar } from "./primitives/primitives-calendar.js";
 export { ChoicePicker, SegmentedChoice } from "./primitives/primitives-choice.js";
 export { ToggleGroup, ToggleGroupItem } from "./primitives/base-toggle-group.js";
 
@@ -107,20 +101,16 @@ export { useDsModalOpen } from "./primitives/overlay-model.js";
 export type { DsDialogSize } from "./primitives/primitives-overlay.js";
 export type { DsToast } from "./primitives/toast-model.js";
 
-export {
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
-  ProgressBar,
-  TimelineSteps,
-  KeyValueList,
-  RankedList,
-} from "./primitives/primitives-data.js";
-export type { DsRankedItem, DsSortDirection, DsStep, DsStepState } from "./primitives/primitives-data.js";
+export { Table, THead, TBody, TR, TH, TD } from "./primitives/primitives-data.js";
+export type { DsSortDirection } from "./primitives/primitives-data.js";
+export { ProgressBar } from "./primitives/primitives-progress.js";
+export { TimelineSteps } from "./primitives/primitives-timeline.js";
+export type { DsStep, DsStepState } from "./primitives/primitives-timeline.js";
+export { KeyValueList } from "./primitives/primitives-key-value.js";
+export { RankedList } from "./primitives/primitives-ranked-list.js";
+export type { DsRankedItem } from "./primitives/ranked-list-model.js";
 
 export { InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton } from './primitives/input-group.js';
 export { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel,
-  DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from './primitives/dropdown-menu.js';
+  DropdownMenuItem, DropdownMenuItemCopy } from './primitives/dropdown-menu.js';
+export { DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from './primitives/dropdown-menu-selection.js';
