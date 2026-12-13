@@ -203,7 +203,9 @@ export function topInclusive(profile: SampledProfile, options: {
       const key = JSON.stringify([functionName, url, lineNumber, columnNumber]);
       if (name === undefined || seen.has(key)) continue;
       seen.add(key);
-      totals.set(key, { name, micros: (totals.get(key)?.micros ?? 0) + delta });
+      const total = totals.get(key);
+      if (total === undefined) totals.set(key, { name, micros: delta });
+      else total.micros += delta;
     }
   });
   return [...totals.values()].sort((a, b) => b.micros - a.micros).slice(0, limit).map(({ name, micros }) => ({ name, ms: Math.round(micros / 100) / 10 }));
