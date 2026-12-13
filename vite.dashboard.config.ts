@@ -15,8 +15,8 @@ import {
 
 prepareWindowsObserverPolicy(import.meta.dirname);
 
-import { previewRuntimeFromEnvironment, previewViteCacheDirectory } from "./src/backend/app/config/launch-workspace.js";
-import { rebuildRuntimeIsolation } from "./src/backend/app/config/runtime-isolation.js";
+import { previewRuntimeFromEnvironment, previewViteCacheDirectory, runtimeBranch } from "./src/backend/app/config/launch-workspace.js";
+import { rebuildRuntimeIsolation, runtimeProfile } from "./src/backend/app/config/runtime-isolation.js";
 import { PreviewRuntimeRefusedError } from "./src/models/config/define-runtime-isolation.js";
 
 const previewRuntime = previewRuntimeFromEnvironment();
@@ -30,7 +30,9 @@ if (previewRuntime !== undefined && ownerNonce === undefined) throw new PreviewR
 const previewCache = previewRuntime !== undefined && ownerNonce !== undefined ? previewViteCacheDirectory(ownerNonce) : undefined;
 
 export function dashboardConfig(outDir = resolve(import.meta.dirname, "dist/dashboard"), ref?: string) {
-const buildStamp = readDashboardBuildStamp(import.meta.dirname, ref);
+const installedBranch = previewRuntime === undefined && ownerNonce !== undefined && runtimeProfile !== "production"
+  ? runtimeBranch?.binding.branch ?? runtimeProfile : undefined;
+const buildStamp = readDashboardBuildStamp(import.meta.dirname, ref ?? installedBranch);
 return defineConfig({
   root: "src/dashboard",
   ...(previewCache === undefined ? {} : { envDir: false, cacheDir: previewCache }),

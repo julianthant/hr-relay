@@ -546,15 +546,14 @@ migrated names without reading their values. It reports retired canary names wit
 and `HRAUTO_ACTIVITY_PERSON_PSEUDONYM_KEY_GENERATION` receive the exact retired protected-setting
 refusal with removal as the remedy. Other migrated names receive the Settings remedy.
 
-`workerBootstrapEnvironment` copies only `HRAUTO_HOST_PRIMARY_DISPLAY` and
+`workerBootstrapEnvironment` preserves launch bindings and copies `HRAUTO_HOST_PRIMARY_DISPLAY` and
 `WORKER_PROCESS_MECHANIC_KEYS`: `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`, `SystemRoot`, `WINDIR`,
 `COMSPEC`, `PATHEXT`, `LANG`, `LC_ALL`, and `TZ`. `NODE_OPTIONS` and arbitrary parent bindings are
 excluded. Development worker launches add `RELAY_DEV_DEBUG_MIRROR=1` explicitly after filtering;
 production worker launches omit it even when the parent has it. Workers read operational credentials from the store themselves.
 The `secrets-single-source` architecture guard owns registered credential and environment access.
 `windowsLocalApplicationData()` in `secrets.ts` alone reads `LOCALAPPDATA`, registered as a
-direct-identifier `host-storage` authority. It is read only by Windows host selection and is excluded
-from worker bootstrap keys; workers receive the admitted workspace over genuine IPC. Config paths
+direct-identifier `host-storage` authority. It is read only by Windows host selection and reaches workers only for disposable or branch launches. Workers receive the admitted workspace over genuine IPC. Config paths
 supplied with an admitted state/artifact pair are derived from that pair without resolving host
 workspace authority again; source asset paths remain repository-owned.
 
@@ -597,6 +596,12 @@ lock, launcher lock and frontend. Folder names start with `branch-` and use up t
 lowercase ASCII letters, digits, underscores and hyphens. Colliding names are refused. An
 exclusive directory lock serializes changes. A rename publishes the validated registry in one
 step. Unreadable, invalid or unknown versions stop the command.
+
+The dashboard launcher sets `RELAY_RUNTIME_PROFILE` to `branch:<branch>` and sends the
+registered ID and binding together in `RELAY_BRANCH_BINDING`. Backend, worker and Vite startup
+check the branch, ID, folder and all four ports against the registry, require both ownership
+and disposable markers, and refuse pending removal. The runtime class stays `development`.
+Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
 installation and owner records. The disposable clone marker stays in place. The copy retains
