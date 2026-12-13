@@ -5,7 +5,9 @@ import { PreflightAdmissionRefusal, PreflightObservationChangedError, type Prefl
 import { preflightRunnerTimeout } from "../../../models/preflight/preflight.js";
 import type { WorkerPreflightRefusal } from "../../../models/preflight/preflight-contract.js";
 import type { RuntimePreflight } from "./runtime-admission.js";
-import { emitFaultWithCauses, type DebugEventEmitter } from "../../logs/debug-events.js";
+import { randomUUID } from "node:crypto";
+import type { DebugEventEmitter } from "../../logs/debug-events.js";
+import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 
 export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelope"]["runId"]): WorkerPreflightRefusal | undefined {
   const timeout = preflightRunnerTimeout(error);
@@ -22,11 +24,13 @@ export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelo
     ...(runId === undefined ? {} : { runId }), ...(summary === undefined || summary === "" ? {} : { summary }) };
 }
 
-type FaultScope = Parameters<typeof emitFaultWithCauses>[3]["scope"];
+type FaultScope = Parameters<DebugEventEmitter["emit"]>[1];
 export function blockedClaimCause(debugEvents: DebugEventEmitter, scope: FaultScope) {
   return (error: unknown, refusal: WorkerPreflightRefusal): void => {
     if (refusal.code !== "PREFLIGHT_BLOCKED" || refusal.reason !== "unavailable") return;
-    emitFaultWithCauses(debugEvents, undefined, error, { category: "worker", area: "worker-runtime", code: refusal.code, reason: "operation-refused", scope });
+    const causes = serializeErrorCauses(error).slice(1).map(cause => cause.code);
+    const code = causes.find(cause => cause !== "INTERNAL_FAILURE") ?? causes[0] ?? "INTERNAL_FAILURE";
+    debugEvents.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), area: "worker-runtime", code, reason: "operation-refused" }, scope);
   };
 }
 
