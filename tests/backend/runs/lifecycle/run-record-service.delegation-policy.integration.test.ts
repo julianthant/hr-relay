@@ -481,7 +481,8 @@ it("refuses a real awaited child outcome after canonical cancellation revokes th
       observed++;
       assert.equal(f.execution.kernel.execute(f.cancel()).state, "applied");
       return value;
-    } } }, { run: claimed.run, claim: { workerId: owner.workerId, claimGeneration: claimed.run.claimGeneration }, signal: world.SIGNAL }), { browserMode: claimed.run.envelope.browserMode, screenshotContext: {
+    } } }, { run: claimed.run, claim: { workerId: owner.workerId, claimGeneration: claimed.run.claimGeneration },
+      signal: world.SIGNAL }), { browserMode: claimed.run.envelope.browserMode, screenshotContext: {
       runId: claimed.run.envelope.runId, descriptorFingerprint: claimed.run.envelope.contractFingerprint,
       ...(claimed.run.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: claimed.run.envelope.captureBrowserScreenshots }),
     } });

@@ -63,8 +63,8 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     { manifestPath: "backups/authority/fixture.sqlite.manifest.json", sha256: "e".repeat(64), authorityGeneration: 0 });
   return {
     "upgrade.forStoppedProfileUpgrade": [],
-    "upgrade.forStoppedProfileLayout": [null, profileId, null, null, hostFacts],
-    "upgrade.forStartupProfileUpgrade": [null, profileId, null, null, hostFacts],
+    "upgrade.forStoppedProfileLayout": [{ browserClosure: null, profileId, restore: null, clock: null, hostFacts }],
+    "upgrade.forStartupProfileUpgrade": [{ browserClosure: null, profileId, restore: null, clock: null, hostFacts }],
     "upgrade.assertStoppedAuthorityBackup": [path, processLockRoot],
     "checks.isFlatBackup": [],
     "checks.isInstallation": [],
@@ -288,7 +288,7 @@ it("grants a ready predecessor's stopped upgrade, migration and authority backup
   const operation = fixture.acquireRestore();
   let owner: RuntimeAdmission | undefined;
   try {
-    const ready = await fixture.machine.upgrade.forStoppedProfileUpgrade(browserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const ready = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     owner = ready;
     assert.equal(ready.upgrade.assertReadyStoppedProfileUpgradeOwner(fixture.machine), "manual");
     assert.throws(() => ready.upgrade.assertReadyStoppedProfileLayoutOwner(fixture.machine), { message: stoppedUpgradeOwnerRequired });
@@ -313,7 +313,7 @@ it("grants startup and layout owners their own stopped profile purposes", async 
   const machine = RuntimeAdmission.issue.fromInstallationLease(lease);
   try {
     await withOfflineMaintenance(machine, async operation => {
-      const startup = await machine.upgrade.forStartupProfileUpgrade(browserClosure, id, operation, systemClock, hostFacts);
+      const startup = await machine.upgrade.forStartupProfileUpgrade({ browserClosure, profileId: id, restore: operation, clock: systemClock, hostFacts });
       try {
         assert.equal(startup.upgrade.assertReadyStoppedProfileUpgradeOwner(machine), "startup");
         startup.upgrade.assertStartupUpgradeLease(lease);
@@ -322,7 +322,7 @@ it("grants startup and layout owners their own stopped profile purposes", async 
         await startup.upgrade.completeStartupUpgradeLogout();
       } finally { startup.release(); }
       await assert.rejects(startup.upgrade.completeStartupUpgradeLogout(), { message: releasedAdmission });
-      const layout = await machine.upgrade.forStoppedProfileLayout(browserClosure, id, operation, systemClock, hostFacts);
+      const layout = await machine.upgrade.forStoppedProfileLayout({ browserClosure, profileId: id, restore: operation, clock: systemClock, hostFacts });
       try {
         layout.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
         assert.throws(() => layout.upgrade.assertReadyStoppedProfileUpgradeOwner(machine), { message: stoppedUpgradeOwnerRequired });

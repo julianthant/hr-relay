@@ -41,7 +41,8 @@ type WarningRequest = {
 type WarningSource = WarningRequest & { run: RunRecord; older: boolean };
 
 export function buildRerunPlan(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, source: RerunSource,
-  { planned, acknowledgment, stepOmissions, schemaReader }: { planned: readonly PlannedRun[], acknowledgment?: string, stepOmissions?: StepOmissions, schemaReader?: EvidenceSchemaReader }): RerunPlan {
+  { planned, acknowledgment, stepOmissions, schemaReader }: { planned: readonly PlannedRun[],
+    acknowledgment?: string, stepOmissions?: StepOmissions, schemaReader?: EvidenceSchemaReader }): RerunPlan {
   return buildWarnings({ repositories, descriptor, source, entry: planned[0], acknowledgment, stepOmissions,
     plannedLength: planned.length, schemaReader: rerunEvidenceReader(schemaReader) });
 }

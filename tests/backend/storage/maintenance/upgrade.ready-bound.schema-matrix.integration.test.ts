@@ -121,7 +121,7 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
     await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
     const restore = f.acquireRestore();
     try {
-      const stopped = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+      const stopped = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
       try {
         const directory = join(f.stateRoot, "backups", "authority");
         const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));

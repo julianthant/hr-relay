@@ -33,7 +33,6 @@ const SELECTION: LogSelection = { workflowLabel: "Separations",
   row: { ...mockRow, runId: RunIdSchema.parse(RUN), attempt: 2, rowRevision: RowRevisionSchema.parse(REVISION) } };
 const TRACE = SELECTION.row.traceId;
 
-/** A value as the wire carries it: a field set to `undefined` is absent. */
 const wire = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 const native = (order: number, change: Fields = {}): Fields => ({ eventId: uuid(order), order, runId: RUN, attempt: 2, traceId: TRACE,
   nodeId: "first", spanPath: `run/${String(order)}`, ...change });
@@ -59,7 +58,6 @@ interface PanelChange {
   readonly logs?: Fields;
   readonly sections?: Fields;
 }
-/** A run panel every check accepts, with the named parts replaced. The wire schemas accept each changed panel. */
 function panel({ detail, steps = STEPS, events = [event(3)], rows = [noteRow(1), fenceRow()], logs, sections = {} }: PanelChange = {}): RunLogSnapshot {
   return {
     detail: RunDetailWireSchema.parse(wire({ runId: RUN, rowRevision: REVISION, panelKind: "run", header: header(), timeline: { steps, events },
@@ -81,10 +79,8 @@ const foreignWrites = () => panel({ sections: { "workbook-writes": { runId: OTHE
 
 const referenceNative = (change: Fields = {}): Fields => native(10, { nodeId: undefined, spanPath: TRACE, ...change });
 const { choice: servedChoice } = workbookReferenceChoice(REVISION, RUN, TRACE);
-/** A roster choice Relay cannot offer yet: it has no gate on the timeline. */
 const unavailableChoice = (change: Fields = {}) => panel({ sections: { "workbook-writes": { runId: RUN, operations: [], referenceChoices: [{ ...servedChoice,
   native: referenceNative(change), resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }] } } });
-/** A roster choice waiting on its open gate. */
 const openChoice = (detail: Fields = {}, gateEvent: Fields = {}, change: Fields = {}) => panel({
   detail: { gate: openGate("choose-roster-row"), ...detail },
   events: [event(10, referenceNative({ nodeId: "choose-roster-row", ...change }), { categoryKey: "choose-roster-row", state: "blocked", ...gateEvent })],
@@ -143,7 +139,6 @@ const ACCEPTED: readonly (readonly [name: string, snapshot: () => RunLogSnapshot
     events: [event(3, native(3), { categoryKey: undefined })] }))],
 ];
 
-/** Faults the panel checks refuse before the joined snapshot is validated. */
 const LOG_PANEL_CASES: readonly Case[] = [
   ["captures are available but not declared", () => panel({ detail: { captures: { state: "available", artifactCount: 1 } } }), "RUN_CAPTURE_CAPABILITY_MISMATCH"],
   ["captures are declared but absent", () => panel({ detail: { availableSections: ["logs", "captures"] } }), "RUN_CAPTURE_CAPABILITY_MISMATCH"],
@@ -168,7 +163,6 @@ const SECTION_CASES: readonly Case[] = [
 
 const noteOfAnotherRun = (): RunLogSnapshot => {
   const base = panel();
-  // The page schema refuses this note too, so the fault goes in after parsing.
   return { ...base, logs: { ...base.logs, rows: base.logs.rows?.map(row => row.kind === "note" ? { ...row, note: { ...row.note, runId: RunIdSchema.parse(OTHER_RUN) } } : row) } };
 };
 
@@ -236,7 +230,6 @@ const DECISION_CASES: readonly Case[] = [
   ["a failure's node differs from its native identity", () => failure({ native: failureNative({ nodeId: "first" }) }), "RUN_LOG_FAILURE_IDENTITY_MISMATCH"],
 ];
 
-/** Faults `readRunLogs` refuses earlier, so only a snapshot handed straight to the projection reaches these checks. */
 const PROJECTION_CASES: readonly Case[] = [
   ["the log belongs to another run", () => panel({ rows: [], logs: { runId: OTHER_RUN } }), "RUN_LOG_NATIVE_IDENTITY_MISMATCH"],
   ["a row's trace differs from its native identity", () => panel({ rows: [fenceRow({ traceId: OTHER_TRACE })] }), "RUN_LOG_ROW_IDENTITY_MISMATCH"],
@@ -255,7 +248,6 @@ describe("readRunLogs", () => {
     await assert.rejects(() => read(clientOf(snapshot())), refusal(code));
   });
 
-  // Each panel also has no steps, which the later snapshot check refuses: only the section's own check can give this code.
   for (const [name, snapshot, code] of SECTION_CASES) it(`refuses a section before its log when ${name}`, async () => {
     await assert.rejects(() => read(clientOf(withoutSteps(snapshot()))), refusal(code));
   });
@@ -289,8 +281,10 @@ describe("readRunLogs", () => {
     const nextCursor = { state: "present", value: `lc:${"a".repeat(64)}:5` };
     const first = clientOf(panel({ logs: { nextCursor } }));
     const next = clientOf(panel({ rows: [], logs: { nextCursor } }));
-    await assert.rejects(() => read({ ...first, runSection: async (runId, name, cursor) => cursor === undefined ? first.runSection(runId, name) : write }), refusal("RUN_SECTION_IDENTITY_MISMATCH"));
-    await assert.rejects(() => read({ ...first, runSection: async (runId, name, cursor) => (cursor === undefined ? first : next).runSection(runId, name) }), refusal("RUN_LOG_CURSOR_REPEATED"));
+    await assert.rejects(() => read({ ...first, runSection: async (runId, name, { cursor } = {}) =>
+      cursor === undefined ? first.runSection(runId, name) : write }), refusal("RUN_SECTION_IDENTITY_MISMATCH"));
+    await assert.rejects(() => read({ ...first, runSection: async (runId, name, { cursor } = {}) =>
+      (cursor === undefined ? first : next).runSection(runId, name) }), refusal("RUN_LOG_CURSOR_REPEATED"));
   });
 });
 

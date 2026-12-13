@@ -65,7 +65,8 @@ async function stoppedReadFlatQueuedRunCancellation(path: string) {
   return readFlatQueuedRunCancellation(path);
 }
 
-async function stoppedCancelQueuedRunsNative6(options: { browserClosure: ProfileBrowserClosure, lease: InstallationLease, restore: OfflineMaintenanceOperation, expectedDigest: string, clock: Clock }) {
+async function stoppedCancelQueuedRunsNative6(options: { browserClosure: ProfileBrowserClosure,
+  lease: InstallationLease, restore: OfflineMaintenanceOperation, expectedDigest: string, clock: Clock }) {
   const { browserClosure, lease, restore, expectedDigest, clock } = options;
   return cancelQueuedRunsNative6({ browserClosure, lease, restore, expectedDigest, clock });
 }
@@ -106,7 +107,9 @@ function stoppedInspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
   return inspectEvidenceSchemaUpgrade(admission, descriptors, registeredPersonEvidencePlans(admission));
 }
 
-function stoppedConvertEvidenceSchemas(inspectEvidence: typeof inspectEvidenceSchemaUpgrade, options: { admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], processLockRoot: string, clock: Clock, expectedFingerprint: string, backup: VerifiedBackup, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup }): void {
+function stoppedConvertEvidenceSchemas(inspectEvidence: typeof inspectEvidenceSchemaUpgrade, options: { admission: RuntimeAdmission,
+  descriptors: readonly AnyWorkflowDescriptor[], processLockRoot: string, clock: Clock, expectedFingerprint: string,
+  backup: VerifiedBackup, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup }): void {
   const { admission, descriptors, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = options;
   convertEvidenceSchemas({ admission, descriptors, processLockRoot, clock, expectedFingerprint, backup, verifyBackup,
     inspect: inspectEvidence });
@@ -117,13 +120,15 @@ function inspectBoundStoppedUpgrade(options: { admission: RuntimeAdmission, path
   return inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
 }
 
-function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup }) {
+function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string,
+  processLockRoot: string, clock: Clock, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup }) {
   const { admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = options;
   return upgradeStopped({ admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup },
     inspectUpgrade);
 }
 
-function stoppedCompactStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expected: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }> }): "compacted" | "failed" | undefined {
+function stoppedCompactStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string,
+  processLockRoot: string, clock: Clock, expected: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }> }): "compacted" | "failed" | undefined {
   const { admission, path, processLockRoot, clock, expected } = options;
   return compactStopped({ admission, path, processLockRoot, clock, expected }, inspectUpgrade);
 }

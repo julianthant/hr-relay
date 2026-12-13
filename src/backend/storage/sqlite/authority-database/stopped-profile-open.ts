@@ -112,7 +112,8 @@ function stoppedConvertStartupUpgradeLogout(access: StoppedOpenAccess, admission
   });
 }
 
-async function resumeBoundPendingLogout(access: StoppedOpenAccess, options: { machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices, clock?: Clock }): Promise<LogoutContext> {
+async function resumeBoundPendingLogout(access: StoppedOpenAccess, options: { machine: RuntimeAdmission,
+  input: LogoutOperation, services: PendingLogoutServices, clock?: Clock }): Promise<LogoutContext> {
   const { machine, input, services, clock = systemClock } = options;
   return resumePendingLogout({ machine, input, services }, clock, openLogoutInspection.bind(undefined, access));
 }

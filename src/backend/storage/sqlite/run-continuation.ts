@@ -93,7 +93,8 @@ export function readContinuationGate(repositories: ContinuationRepositories, env
 
 export function retainedCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints">, envelope: RunEnvelope,
   reference: NonNullable<RunEnvelope["continuation"]>["checkpoints"][number]) {
-  const row = repositories.runCheckpoints.get({ workflowId: envelope.workflow, itemId: envelope.itemId, nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration, runId: reference.runId });
+  const row = repositories.runCheckpoints.get({ workflowId: envelope.workflow, itemId: envelope.itemId,
+    nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration, runId: reference.runId });
   if (row === undefined || row.runId !== reference.runId || continuationEvidenceDigest(row) !== reference.digest) throw new RunContinuationRefusedError("run-continuation-checkpoint-unavailable");
   return row;
 }

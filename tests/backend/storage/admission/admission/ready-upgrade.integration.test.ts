@@ -21,7 +21,7 @@ it("keeps a ready upgrade owner revoked when a mismatched source check lands rig
     return result;
   });
   try {
-    const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     try {
       assert.ok(fingerprint);
       const qualified = fingerprint;
@@ -40,7 +40,7 @@ it("checks machine liveness after the offline-maintenance checks and before the 
   const offline = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOfflineMaintenance");
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
   try {
-    const owner = await fixture.machine.upgrade.forStartupProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const owner = await fixture.machine.upgrade.forStartupProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     owner.release();
     const firstOffline = Math.min(...offline.mock.invocationCallOrder);
     const firstRead = sql.mock.invocationCallOrder.find(order => order > firstOffline);

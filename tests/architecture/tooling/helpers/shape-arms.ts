@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import ts from "typescript";
 
 export const SHAPE_ARM_RULES = {
+  restTupleParams: "shape/rest-tuple-params",
   failureDefault: "shape/failure-default",
   genericFileName: "shape/generic-file-name",
   valueExports: "shape/value-exports",
@@ -279,18 +279,19 @@ function exceedsRestLimit(node: ts.SignatureDeclaration, checker: ts.TypeChecker
 }
 
 export function restTupleFindings(cwd: string, files: readonly string[]): Record<string, number> {
-  const paths = files.filter(file => /\.[cm]?tsx?$/u.test(file) && readFileSync(resolve(cwd, file), "utf8").includes("..."));
-  const program = ts.createProgram(paths.map(file => resolve(cwd, file)), {
+  const program = ts.createProgram(files.map(file => resolve(cwd, file)), {
     jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
     paths: { "@/*": [resolve(cwd, "src/dashboard/*")] }, strict: true, target: ts.ScriptTarget.ES2024, types: [],
   });
-  const checker = program.getTypeChecker();
-  const findings: Record<string, number> = {};
-  for (const file of paths) {
+  const checker = program.getTypeChecker(), findings: Record<string, number> = {};
+  for (const file of files) {
     const source = program.getSourceFile(resolve(cwd, file));
     if (!source) throw new Error(`Cannot scan rest parameters in ${file}.`);
     function visit(node: ts.Node): void {
-      if (ts.isFunctionLike(node) && exceedsRestLimit(node, checker)) findings[file] = (findings[file] ?? 0) + 1;
+      if (ts.isFunctionLike(node) && "body" in node && node.body && exceedsRestLimit(node, checker)) {
+        const key = node.name ? `${file}#${node.name.getText(source)}` : file;
+        findings[key] = (findings[key] ?? 0) + 1;
+      }
       ts.forEachChild(node, visit);
     }
     visit(source);

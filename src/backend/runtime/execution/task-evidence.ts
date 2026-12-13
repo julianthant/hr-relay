@@ -43,7 +43,8 @@ function childUpstreamEvidenceFor(env: TaskEnvironment, nodeId: NodeId) {
   const inspect = (record: RunResultRecord, dependency: RunResultRecord["dependencies"][number], depth: number) => {
     if (dependency.state === "resolved") {
       const address = dependency.checkpoint;
-      const checkpoint = deps.authority.authority.runCheckpoints.get({ workflowId: address.workflowId, itemId: address.itemId, nodeId: dependency.nodeId, attempt: address.attempt, claimGeneration: address.claimGeneration });
+      const checkpoint = deps.authority.authority.runCheckpoints.get({ workflowId: address.workflowId,
+        itemId: address.itemId, nodeId: dependency.nodeId, attempt: address.attempt, claimGeneration: address.claimGeneration });
       if (checkpoint === undefined || checkpoints.length >= 256) throw new Error("child-upstream-checkpoint-unavailable-or-limit");
       if (!checkpoints.some(retained => canonicalJsonStringify(retained) === canonicalJsonStringify(checkpoint))) checkpoints.push(checkpoint);
     }

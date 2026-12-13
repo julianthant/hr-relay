@@ -545,7 +545,7 @@ async function prepareApplicationDataWorkspace(dependencies: StartupPersonStoreD
         const sources: Array<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }> = [], profiles: FixedLayoutActivation[] = [];
         const operation = machine.machine.maintenanceOperation();
         for (const profileId of machine.machine.readStartupProfileIds()) {
-          const admission = await machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, hostFacts);
+          const admission = await machine.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure, profileId, restore: operation, clock, hostFacts });
           owned.push(admission);
           const processLockRoot = join(sourceWorkspace, rebuildRuntimeIsolation.processLockRoot);
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, processLockRoot);

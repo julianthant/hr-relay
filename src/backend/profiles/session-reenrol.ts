@@ -84,13 +84,15 @@ export async function startDuoReenrol(ctx: SessionContext, token: string, operat
   return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
 }
 
-export function confirmDuoReenrol(ctx: SessionContext, { token, operationId, method, attemptId }: { token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string }): DuoReenrolState {
+export function confirmDuoReenrol(ctx: SessionContext, { token, operationId, method, attemptId }: {
+  token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string }): DuoReenrolState {
   withProfileLock(ctx.machineRoot, () => requireReenrol(ctx, token, operationId));
   ctx.onboarding.confirm(operationId, method, attemptId);
   return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);
 }
 
-export async function cancelDuoReenrolAttempt(ctx: SessionContext, { token, operationId, method, attemptId }: { token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string }): Promise<DuoReenrolState> {
+export async function cancelDuoReenrolAttempt(ctx: SessionContext, { token, operationId, method, attemptId }: {
+  token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string }): Promise<DuoReenrolState> {
   withProfileLock(ctx.machineRoot, () => requireReenrol(ctx, token, operationId));
   await ctx.onboarding.cancelAttempt(operationId, method, attemptId).catch(retainOnboardingBrowserFailure);
   return reenrolState(ctx, requireReenrol(ctx, token, operationId).operation);

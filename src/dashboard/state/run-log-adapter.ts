@@ -73,7 +73,7 @@ const PANEL_SECTIONS: readonly string[] = ["captures", "identity-gate", "parked-
 
 export async function readRunLogs(client: RunReads, selection: LogSelection, signal: AbortSignal): Promise<RunLogSnapshot> {
   const { row } = selection;
-  const firstPage = client.runSection(row.runId, "logs", undefined, signal).catch((error: unknown) => ({ error }));
+  const firstPage = client.runSection(row.runId, "logs", { signal }).catch((error: unknown) => ({ error }));
   const detail = await client.runDetail(row.runId, signal);
   if (detail.runId !== row.runId || detail.rowRevision < row.rowRevision || detail.header.traceId !== row.traceId
     || detail.header.attempt !== row.attempt || detail.header.workflowId !== row.workflowId) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
@@ -90,7 +90,7 @@ export async function readRunLogs(client: RunReads, selection: LogSelection, sig
     const cursor = logs.nextCursor.value;
     if (cursors.has(cursor)) throw new RunLogIdentityError("RUN_LOG_CURSOR_REPEATED");
     cursors.add(cursor);
-    const next = await client.runSection(row.runId, "logs", cursor, signal);
+    const next = await client.runSection(row.runId, "logs", { cursor, signal });
     if (next.section !== "logs") throw new RunLogIdentityError("RUN_SECTION_IDENTITY_MISMATCH");
     logs = appendLogPage(logs, cursor, next.payload);
   }
@@ -98,7 +98,7 @@ export async function readRunLogs(client: RunReads, selection: LogSelection, sig
   signal.throwIfAborted();
   const sections = await Promise.all(detail.availableSections.filter(name => PANEL_SECTIONS.includes(name)
     && (name !== "captures" || detail.captures?.state === "available"))
-    .map(name => client.runSection(row.runId, name, undefined, signal)));
+    .map(name => client.runSection(row.runId, name, { signal })));
   const snapshot = checkRunPanelSections(row, detail, logs, sections, unavailableEvidence);
   if (detail.rowRevision > row.rowRevision) throw new RunLogSelectionBehindError(snapshot);
   return snapshot;

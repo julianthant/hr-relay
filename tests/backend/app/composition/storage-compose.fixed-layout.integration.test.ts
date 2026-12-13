@@ -125,10 +125,12 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
       const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
       try {
         if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-          await assert.rejects(stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
+          await assert.rejects(stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+            profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts }),
             /fixed-layout-current-schema-required/u);
         } else {
-          const source = await stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
+          const source = await stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+            profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts });
           try {
             assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
             assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);

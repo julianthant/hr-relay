@@ -184,7 +184,8 @@ type SyntheticStopped = Omit<typeof RealAuthorityDatabase.stopped,
   inspectExistingReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.stopped.inspectExistingReadOnly>): ReturnType<typeof RealAuthorityDatabase.stopped.inspectExistingReadOnly>;
   inspectAuthorityReadIdentityReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly>): ReturnType<typeof RealAuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly>;
   inspectSpanRunAuthorityReadOnly(...args: WithoutAdmission<typeof RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>): ReturnType<typeof RealAuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly>;
-  inspectTimelineReadOnly(options: Omit<Parameters<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>[0], "admission">): ReturnType<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>;
+  inspectTimelineReadOnly(options: Omit<Parameters<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>[0],
+    "admission">): ReturnType<typeof RealAuthorityDatabase.stopped.inspectTimelineReadOnly>;
 };
 type SyntheticAuthorityStatic = Omit<typeof RealAuthorityDatabase, "open" | "stopped"> & {
   open(...args: WithoutAdmission<typeof RealAuthorityDatabase.open>): RealAuthorityDatabase;

@@ -96,7 +96,7 @@ it("confines the issued READY purpose and its verified backup copy to their exac
   const f = await readyBoundEight(), restore = f.acquireRestore();
   let owner: RuntimeAdmission | undefined;
   try {
-    const issued = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+    const issued = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
     owner = issued;
     assert.equal(owner.checks.isProfileInitialization(), false);
     assert.throws(() => issued.checks.assertProfileInitialization(), { message: "profile-initialization-authority-required" });
@@ -131,13 +131,18 @@ it("refuses malformed or foreign profile selectors and copied, foreign or releas
   const f = await readyBoundEight(), foreign = await readyBoundEight(), restore = f.acquireRestore(), other = foreign.acquireRestore();
   try {
     const before = storageTree(f.stateRoot);
-    // @ts-expect-error The runtime boundary must also refuse an untyped selector.
-    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, { profileId: f.claim }, restore, systemClock, hostFacts), /Invalid input: expected string/u);
-    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, { ...restore }, systemClock, hostFacts), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
-    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, other, systemClock, hostFacts), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
-    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, foreign.claim, restore, systemClock, hostFacts), { message: "profile-storage-claim-unregistered" });
+    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure,
+      // @ts-expect-error The runtime boundary must also refuse an untyped selector.
+      profileId: { profileId: f.claim }, restore, clock: systemClock, hostFacts }), /Invalid input: expected string/u);
+    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure,
+      profileId: f.claim, restore: { ...restore }, clock: systemClock, hostFacts }), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
+    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure,
+      profileId: f.claim, restore: other, clock: systemClock, hostFacts }), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
+    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure,
+      profileId: foreign.claim, restore, clock: systemClock, hostFacts }), { message: "profile-storage-claim-unregistered" });
     restore.release();
-    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
+    await assert.rejects(f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure,
+      profileId: f.claim, restore, clock: systemClock, hostFacts }), { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE" });
     assert.deepEqual(storageTree(f.stateRoot), before);
   } finally { restore.release(); other.release(); await foreign.close(); await f.close(); }
 });
@@ -250,7 +255,7 @@ it.each([8, 11, 12, 13, 14, 15, 16, 19, 20] as const)("automatically upgrades sc
 
 it("revokes the exact READY purpose on same-byte main-file substitution", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const before = readFileSync(f.path), replacement = join(f.stateRoot, "replacement.sqlite");
     copyFileSync(f.path, replacement); renameSync(replacement, f.path);
@@ -261,11 +266,12 @@ it("revokes the exact READY purpose on same-byte main-file substitution", async 
 
 it("requires a real verified own backup before changing the ready source schema", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock });
     const before = storageTree(f.stateRoot);
-    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock, expectedFingerprint: inspection.authorityContentFingerprint }),
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path: f.path,
+      processLockRoot: f.processLockRoot, clock: systemClock, expectedFingerprint: inspection.authorityContentFingerprint }),
       { message: "upgrade-verified-backup-required" });
     assert.deepEqual(storageTree(f.stateRoot), before);
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
@@ -273,7 +279,8 @@ it("requires a real verified own backup before changing the ready source schema"
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     const backedBefore = storageTree(f.stateRoot);
     assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock,
-      expectedFingerprint: inspection.authorityContentFingerprint, backup: { ...verified, manifest: { ...verified.manifest, sha256: FingerprintSchema.parse("0".repeat(64)) } }, verifyBackup: verifyStoppedBackupManifestAtPath }),
+      expectedFingerprint: inspection.authorityContentFingerprint, backup: { ...verified, manifest: { ...verified.manifest,
+        sha256: FingerprintSchema.parse("0".repeat(64)) } }, verifyBackup: verifyStoppedBackupManifestAtPath }),
     { message: "profile-stopped-upgrade-backup-changed" });
     assert.deepEqual(storageTree(f.stateRoot), backedBefore);
     const original = readFileSync(verified.backupPath), sourceBefore = rawEight(f.path);
@@ -289,7 +296,7 @@ it("requires a real verified own backup before changing the ready source schema"
 
 it("refuses changed source content inside the real migration transaction and cannot revive its purpose", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock });
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
@@ -313,7 +320,7 @@ it("refuses changed source content inside the real migration transaction and can
 
 it("revokes READY custody on a same-byte key replacement even after exact original custody returns", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   const key = join(f.machine.stateRoot, "machine", "credential-keys", `${f.binding.profileId}.json`);
   const saved = join(f.workspace, "owned-key-preimage");
   let moved = false;
@@ -333,7 +340,7 @@ it("revokes READY custody on a same-byte key replacement even after exact origin
 
 it("excludes registry session mutation while READY maintenance custody is held", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const before = storageTree(f.stateRoot), registry = f.machine.readProfileRegistry();
     assert.throws(() => f.machine.machine.publishProfileRegistry(registry, { ...registry, activeProfileId: null, sessionGeneration: registry.sessionGeneration + 1 }), /offline-maintenance-busy/u);
@@ -345,7 +352,7 @@ it("excludes registry session mutation while READY maintenance custody is held",
 
 it("refuses loss of the authenticated canonical head instead of treating it as a default", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   const head = join(f.machine.stateRoot, "machine", "credential-keys", `${f.binding.profileId}.json`), saved = join(f.workspace, "owned-head-preimage");
   let moved = false;
   try {
@@ -362,7 +369,7 @@ it("refuses loss of the authenticated canonical head instead of treating it as a
 
 it("excludes a new signup operation while READY maintenance custody is held", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const before = storageTree(f.stateRoot);
     const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor(`${randomUUID()}@example.invalid`);
@@ -377,7 +384,7 @@ it("excludes a new signup operation while READY maintenance custody is held", as
 
 it("cannot recreate a ready source removed after real stopped inspection and before native writable open", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   const saved = join(f.workspace, "owned-source-preimage");
   const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase);
   let crossed = false;
@@ -418,7 +425,7 @@ it("refuses an unowned copy before issuing any READY migration or backup authori
 
 it("revokes READY custody on exact artifact-root ancestry substitution", async () => {
   const f = await readyBoundEight(), restore = f.acquireRestore();
-  const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+  const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   const artifacts = join(f.stateRoot, "artifacts"), saved = join(f.workspace, "owned-artifacts-preimage");
   let moved = false;
   try {

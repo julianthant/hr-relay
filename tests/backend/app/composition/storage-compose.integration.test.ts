@@ -380,7 +380,8 @@ afterEach(_afterEachFixture0);
     assert.equal(applied.exitCode, 0, applied.output);
     assert.deepEqual(JSON.parse(applied.output), { ...JSON.parse(plan.output), state: "initialized" });
     const admission = admissions.get(p.repoRoot); assert.ok(admission);
-    withStoppedProfileMaintenanceSync(admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: stopped, path: p.authorityPath, processLockRoot: join_m0(p.repoRoot, rebuildRuntimeIsolation.processLockRoot), clock: CLOCK }));
+    withStoppedProfileMaintenanceSync(admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: stopped,
+      path: p.authorityPath, processLockRoot: join_m0(p.repoRoot, rebuildRuntimeIsolation.processLockRoot), clock: CLOCK }));
     const database = new DatabaseSync(p.authorityPath, { readOnly: true });
     try { assert.deepEqual(database.prepare("SELECT * FROM settings").all(), []); }
     finally { database.close(); }
@@ -661,5 +662,4 @@ try {
   await rehearsal.cleanup();
 }
 });
-
 }

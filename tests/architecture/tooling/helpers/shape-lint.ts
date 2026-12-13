@@ -11,6 +11,7 @@ import {
   hasGenericFileName,
   isValueExportFile,
   reactComponentFindings,
+  restTupleFindings,
   SHAPE_ARM_RULES,
   SHAPE_RULE_FIXES,
   valueExportExcess,
@@ -69,10 +70,12 @@ function visibleShapeFiles(cwd: string): string[] {
 
 export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Baseline {
   const measured = runOxlint(cwd);
+  const restCandidates: string[] = [];
   const genericFileNames: Record<string, number> = {};
   const defaults: Record<string, number> = {};
   const valueExports: Record<string, number> = {};
   for (const file of files) {
+    if (/^(src|tests|scripts|electron)\/.*\.[cm]?tsx?$/u.test(file) && readFileSync(join(cwd, file), "utf8").includes("...")) restCandidates.push(file);
     if (hasGenericFileName(file)) genericFileNames[file] = 1;
     if (/^scripts\/(bench|test)\/.*\.[cm]?[jt]sx?$/u.test(file)) {
       const count = failureDefaults(file, readFileSync(join(cwd, file), "utf8"));
@@ -84,6 +87,7 @@ export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Basel
   }
   return {
     ...measured,
+    [SHAPE_ARM_RULES.restTupleParams]: restTupleFindings(cwd, restCandidates),
     ...reactComponentFindings(cwd, files),
     ...effectAndTimerFindings(cwd, files, (path) => readFileSync(path, "utf8")),
     [SHAPE_ARM_RULES.failureDefault]: defaults,

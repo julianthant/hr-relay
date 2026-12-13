@@ -24,7 +24,7 @@ import { captureProfileAccess, type ProfileAccess } from "./profile-access.js";
 import { settingsUpgradeMembers } from "./settings-upgrade.js";
 
 type Purpose = ReadyProfileUpgrade["purpose"];
-type ReadyArgs = [ProfileBrowserClosure, string, OfflineMaintenanceOperation, Clock, HostConfigFacts];
+type ReadyArgs = { browserClosure: ProfileBrowserClosure; profileId: string; restore: OfflineMaintenanceOperation; clock: Clock; hostFacts: HostConfigFacts };
 type ReadyInput = Readonly<{ browserClosure: ProfileBrowserClosure; profileId: string | undefined; restore: OfflineMaintenanceOperation | undefined;
   clock: Clock | undefined; hostFacts: HostConfigFacts | undefined; purpose: Purpose }>;
 type ReadySource = Readonly<{ lease: ExclusiveInstallationLease; claim: ProfileAccess | undefined; workspace: string; processLockRoot: string;
@@ -36,7 +36,7 @@ type Inspection = Readonly<{ admission: RuntimeAdmission; source: ReadySource; p
 
 type StoppedProfileUpgrade = {
   (): RuntimeAdmission;
-  (...args: ReadyArgs): Promise<RuntimeAdmission>;
+  (args: ReadyArgs): Promise<RuntimeAdmission>;
 };
 
 function conversionUpgrade(self: RuntimeAdmission): RuntimeAdmission {
@@ -53,15 +53,15 @@ function conversionUpgrade(self: RuntimeAdmission): RuntimeAdmission {
 }
 
 function readyInput(args: ReadyArgs, purpose: Purpose): ReadyInput {
-  const [browserClosure, profileId, restore, clock, hostFacts] = args;
+  const { browserClosure, profileId, restore, clock, hostFacts } = args;
   return { browserClosure, profileId, restore, clock, hostFacts, purpose };
 }
 
 function stoppedProfileUpgrade(self: RuntimeAdmission, issue: IssueAdmission): StoppedProfileUpgrade {
   function upgrade(): RuntimeAdmission;
-  function upgrade(...args: ReadyArgs): Promise<RuntimeAdmission>;
-  function upgrade(...args: [] | ReadyArgs): RuntimeAdmission | Promise<RuntimeAdmission> {
-    return args.length === 0 ? conversionUpgrade(self) : readyStoppedProfileUpgrade(self, issue, readyInput(args, "manual"));
+  function upgrade(args: ReadyArgs): Promise<RuntimeAdmission>;
+  function upgrade(...args: [] | [ReadyArgs]): RuntimeAdmission | Promise<RuntimeAdmission> {
+    return args.length === 0 ? conversionUpgrade(self) : readyStoppedProfileUpgrade(self, issue, readyInput(args[0], "manual"));
   }
   return upgrade;
 }
@@ -236,7 +236,7 @@ function assertProfileMigration(self: RuntimeAdmission, path: string, sourceVers
 export type AdmissionUpgrade = ReturnType<typeof createUpgrade>;
 
 export function createUpgrade(self: RuntimeAdmission, issue: IssueAdmission) {
-  const ready = (purpose: Purpose) => (...args: ReadyArgs) => readyStoppedProfileUpgrade(self, issue, readyInput(args, purpose));
+  const ready = (purpose: Purpose) => (args: ReadyArgs) => readyStoppedProfileUpgrade(self, issue, readyInput(args, purpose));
   const upgrade = {
     forStoppedProfileUpgrade: stoppedProfileUpgrade(self, issue),
     forStoppedProfileLayout: ready("layout"),

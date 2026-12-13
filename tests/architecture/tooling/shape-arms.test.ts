@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
-import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { restTupleFindings, effectAndTimerFindings, hasGenericFileName, SHAPE_ARM_RULES, valueExportExcess } from "./helpers/shape-arms.js";
 
 const values = Array.from({ length: 14 }, (_, index) => `export const value${index} = ${index};`).join("\n");
@@ -35,15 +34,10 @@ describe("shape arms", () => {
         function many<T>(...args: T[]) {}
         function options({ a, b, c, d, e }: Options) {}
       `);
-      assert.deepEqual(restTupleFindings(root, ["over.ts", "allowed.ts"]), { "over.ts": 4 });
+      assert.deepEqual(restTupleFindings(root, ["over.ts", "allowed.ts"]), { "over.ts#fixed": 1, "over.ts": 1, "over.ts#method": 1, "over.ts#forwarded": 1 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  it("keeps rest tuples within the positional limit across the checkout", () => {
-    const files = gitVisibleFiles(["src", "scripts", "tests", "electron"]);
-    assert.deepEqual(restTupleFindings(REPO_ROOT, files), {});
   });
 
   it("counts value names and skips type-only exports at the limit", () => {

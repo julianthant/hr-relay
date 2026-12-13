@@ -33,7 +33,8 @@ async function sessionBackupFixture() {
     const operation = bound.machine.machine.acquireOfflineMaintenance();
     operation.consume();
     try {
-      const owner = await bound.machine.upgrade.forStartupProfileUpgrade(profileBrowserClosure, bound.admission.profileBinding.profileId, operation, clock, { primaryDisplay: null });
+      const owner = await bound.machine.upgrade.forStartupProfileUpgrade({ browserClosure: profileBrowserClosure,
+        profileId: bound.admission.profileBinding.profileId, restore: operation, clock, hostFacts: { primaryDisplay: null } });
       owner.release();
     } finally { operation.release(); }
   };

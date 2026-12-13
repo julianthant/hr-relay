@@ -79,7 +79,8 @@ describe("served Logs wiring", () => {
   it("reads exact detail and every immutable log cursor", async () => {
     const cursor = `lc:${"a".repeat(64)}:1`;
     const seen: string[] = [];
-    const client = { runDetail: async () => detail(), artifactUrl: (id: string) => `/artifacts/${id}`, runSection: async (_run: string, section: string, token?: string) => {
+    const client = { runDetail: async () => detail(), artifactUrl: (id: string) => `/artifacts/${id}`,
+      runSection: async (_run: string, section: string, { cursor: token }: { cursor?: string } = {}) => {
       seen.push(`${section}:${token ?? "initial"}`);
       const payload = token === undefined ? page(RUN, 0, cursor) : page(RUN, 1);
       return RunDetailSectionResponseSchema.parse({ section: "logs", payload });

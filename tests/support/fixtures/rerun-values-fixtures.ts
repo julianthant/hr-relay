@@ -129,8 +129,10 @@ type RerunFixtureScope = {
   disposers: (() => void | Promise<void>)[];
 };
 
-function launchWithProfile(profiles: RerunFixtureScope["profiles"], ...args: Parameters<typeof createLaunchHarness>) {
-  return createLaunchHarness(args[0], args[1], args[2], profiles.create);
+type LaunchArgs = Parameters<typeof createLaunchHarness>;
+function launchWithProfile(profiles: RerunFixtureScope["profiles"], { enqueue, initializeRuntime,
+  selection }: { enqueue?: LaunchArgs[0]; initializeRuntime?: LaunchArgs[1]; selection?: LaunchArgs[2] } = {}) {
+  return createLaunchHarness(enqueue, initializeRuntime, selection, profiles.create);
 }
 
 async function startHarness({ profiles, disposers }: RerunFixtureScope, writes = false, attribution = false, dependency = false) {

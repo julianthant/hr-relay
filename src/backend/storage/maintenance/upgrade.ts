@@ -111,7 +111,8 @@ export async function upgradeStorage(browserClosure: ProfileBrowserClosure, admi
         const manifest=backupReport.manifests.at(-1);
         if(manifest===undefined)throw new Error("upgrade-verified-backup-required");
         const backup=verifyStoppedBackupManifestAtPath(admission,join(input.stateRoot,"backups","authority",`${manifest.backupFileName}.manifest.json`));
-        AuthorityDatabase.stopped.upgradeStopped({ admission,path,processLockRoot: input.processLockRoot,clock,expectedFingerprint: inspection.authorityContentFingerprint,backup,verifyBackup: verifyStoppedBackupManifestAtPath });
+        AuthorityDatabase.stopped.upgradeStopped({ admission,path,processLockRoot: input.processLockRoot,clock,
+          expectedFingerprint: inspection.authorityContentFingerprint,backup,verifyBackup: verifyStoppedBackupManifestAtPath });
         requireStopped(admission,input,clock);
         const upgraded=inspectAuthorityBackupReadOnly(admission,path);
         return report("upgraded",failedCompaction(AuthorityDatabase.stopped.compactStopped({ admission,path,processLockRoot: input.processLockRoot,clock,expected: upgraded })));
@@ -217,8 +218,8 @@ async function upgradeRegisteredProfile(browserClosure: ProfileBrowserClosure, m
   try {
     onStage?.("admission");
     const admissionClosure = input.plan ? browserClosure : reconcileBackupsAfterBrowserClosure(browserClosure, machine, restore);
-    admission = await (purpose === "startup" ? machine.upgrade.forStartupProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts)
-      : machine.upgrade.forStoppedProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts));
+    admission = await (purpose === "startup" ? machine.upgrade.forStartupProfileUpgrade({ browserClosure: admissionClosure, profileId: claim, restore, clock, hostFacts: input.hostFacts })
+      : machine.upgrade.forStoppedProfileUpgrade({ browserClosure: admissionClosure, profileId: claim, restore, clock, hostFacts: input.hostFacts }));
     result = await runReadyProfileUpgrade(browserClosure, machine, admission, processLockRoot, restore, input, clock, onStage);
   } catch (error) { primary = { error }; }
   if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) throw retainAuthoritySourceClosure([primary.error], { ...(admission === undefined ? {} : { admission }), restore });
@@ -273,7 +274,8 @@ async function runReadyProfileUpgrade(browserClosure: ProfileBrowserClosure, mac
   const verified = await verifyBackupManifestAtPath(owner, manifestPath);
   revalidate(verified);
   onStage?.("migration");
-  AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path, processLockRoot, clock, expectedFingerprint: initial.authorityContentFingerprint, backup: verified, verifyBackup: verifyStoppedBackupManifestAtPath });
+  AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path, processLockRoot, clock,
+    expectedFingerprint: initial.authorityContentFingerprint, backup: verified, verifyBackup: verifyStoppedBackupManifestAtPath });
   onStage?.("readback");
   const current = inspect();
   if (current.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || current.authorityGeneration !== initial.authorityGeneration
@@ -286,7 +288,6 @@ async function runReadyProfileUpgrade(browserClosure: ProfileBrowserClosure, mac
 }
 
 type StoppedMachineControl = ReturnType<RuntimeAdmission["machine"]["beginStoppedMachineControlUpgrade"]>;
-
 export async function upgradeStoppedMachineControl(machine: RuntimeAdmission, input: Readonly<{ plan: boolean; hostFacts: HostConfigFacts }>, clock: Clock,
   composeInventory: (input: Readonly<{ claim: ReturnType<StoppedMachineControl["profileInventory"]>; hostFacts: HostConfigFacts; clock: Clock }>) => { readonly proof: Parameters<StoppedMachineControl["recordProfileInventory"]>[1]; dispose(): void }, createProbe: BrowserProfileProbeFactory) {
   requireRuntimeAdmission(machine).checks.assertExclusive();
@@ -323,7 +324,6 @@ export async function upgradeStoppedMachineControl(machine: RuntimeAdmission, in
   if (result === undefined) throw new Error("profile-control-upgrade-readback-failed");
   return result;
 }
-
 export function releaseStoppedMachineControlUpgrade(control: { release(): void } | undefined, restore: OfflineMaintenanceOperation, ownsRestore: boolean,
   held: Readonly<{ primary?: { readonly error: unknown }; inventories?: readonly { dispose(): void }[]; admission?: RuntimeAdmission }> = {}): void {
   const retain = (errors: readonly unknown[]): never => {

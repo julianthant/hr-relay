@@ -399,7 +399,8 @@ export async function compositionHarness(options: Readonly<{
     profile: opened.profile, path: opened.path, closeController,
     ucpath, kuali, database, clock, emitter, ids, sequencer,
     bound: <Result>(work: () => Promise<Result>): Promise<Result> =>
-      withBoundRunConfigFingerprint(manager, COMPOSITION_CONFIG_FINGERPRINT, work, { browserMode: "headless", screenshotContext: { runId: COMPOSITION_RUN_ID, descriptorFingerprint: separationsDescriptor.contractFingerprint } }),
+      withBoundRunConfigFingerprint(manager, COMPOSITION_CONFIG_FINGERPRINT, work, { browserMode: "headless",
+        screenshotContext: { runId: COMPOSITION_RUN_ID, descriptorFingerprint: separationsDescriptor.contractFingerprint } }),
     dispose: async (): Promise<void> => {
       await closeController(); await opened.close();
     },
@@ -441,7 +442,6 @@ export function compositionClaimRunning(
   if (running.state !== "applied") throw new Error("running transition failed");
   return { run: running.run, claim };
 }
-
 export function compositionContext(
   run: RunRecord,
   claim: { workerId: string; claimGeneration: number },

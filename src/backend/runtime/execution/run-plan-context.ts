@@ -111,7 +111,8 @@ function recheckInputs(context: RunExecutionContext, startIndex: number | undefi
         if (payload.kind === "checkpoint-replayed" && eventId !== lifecycleCommandId("timeline-checkpoint-replayed", {
           runId, nodeId: reference.nodeId, claimGeneration: payload.claimGeneration,
         })) throw new RunContinuationRefusedError("paypath-recheck-replay-identity-mismatch");
-        const record = repositories.runCheckpoints.get({ workflowId: descriptor.id, itemId: envelope.itemId, nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
+        const record = repositories.runCheckpoints.get({ workflowId: descriptor.id, itemId: envelope.itemId,
+          nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
         if (record === undefined || canonicalJsonStringify(timelineCheckpointReference(record)) !== canonicalJsonStringify(reference)) {
           throw new RunContinuationRefusedError("paypath-recheck-checkpoint-unavailable");
         }
