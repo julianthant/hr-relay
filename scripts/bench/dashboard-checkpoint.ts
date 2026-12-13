@@ -13,7 +13,7 @@ Profiles every dashboard screen on one private clone of the stopped copy, or wit
 Development store: one first-use launch, --runs timed restarts, one relaunch and one profiled restart. Each quit hands
 its backup to the detached finisher, as the installed app does, every launch starts after the previous finisher has exited, and every launch and finisher share one lifetime lock port.
 Prints the checkpoint table and writes the report, the backend, read-lane and finisher CPU profiles, the backend heap
-profiles and one browser trace per screen to the output directory.
+profiles and one browser CPU profile per screen to the output directory.
 With --base and --head, builds each commit in its own temporary worktree, seeds one store per commit at the same size,
 interleaves --runs pairs of timed launches and prints one before/after table.`;
 
