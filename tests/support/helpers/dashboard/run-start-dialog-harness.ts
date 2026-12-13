@@ -95,12 +95,8 @@ function dialogSession(fixtures: ReturnType<typeof dialogFixtures>) {
         catalog,
         panelWorkflowId: catalogue.panelWorkflowId,
         actorId: ACTOR_ID,
-        rerunSource: catalogue.rerunSource,
-        rerunInOneClick: catalogue.rerunInOneClick,
+        rerun: catalogue.rerunSource === undefined ? undefined : { source: catalogue.rerunSource, oneClick: catalogue.rerunInOneClick },
         onApplied,
-        onOpenIntake: (workflowId: string, intakeSessionId: string) => {
-          intakeHandoffs.push({ workflowId, intakeSessionId });
-        },
         ...extra,
       }) }),
     }) }));
