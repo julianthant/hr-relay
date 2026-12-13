@@ -129,11 +129,12 @@ it("counts a recovered change-page failure before render even when the next publ
   probe.step(provedModelStep, { ...input, step: () => false });
   expect(events).toEqual(["failed", "failed", "failed"]);
   const scanFailures = events.length;
-  probe.step(provedModelStep, { ...input, step() { probe.begin(); return false; },
-    outbox: [{ state: "live", seq: 1, acknowledged: 1, removed: [], views: [{ key: "notifications", body: "{}", pinned: true }] }] });
+  probe.step(provedModelStep, { ...input, step() {
+    probe.begin();
+    return false;
+  }, outbox: [{ state: "live", seq: 1, acknowledged: 1, removed: [], views: [{ key: "notifications", body: "{}", pinned: true }] }] });
   expect(events).toEqual(["failed", "failed", "failed", expect.objectContaining({ cached: false })]);
-  expect(summarizeG4("A", [{ ...run, metrics: { ...run.metrics, scanFailures } }],
-    admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
+  expect(summarizeG4("A", [{ ...run, metrics: { ...run.metrics, scanFailures } }], admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
 });
 
 it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
@@ -146,10 +147,7 @@ it("installs worker exit diagnostics in the compiled G4 worker launch and bootst
 
 it("refuses overlap counts contributed by different clicks", () => {
   const outside = { start: 401, end: 901 };
-  const split = { ...run, contention: [
-    { ...sample, search: outside },
-    { ...sample, calendar: outside },
-  ] };
+  const split = { ...run, contention: [{ ...sample, search: outside }, { ...sample, calendar: outside }] };
   expect(summarizeG4("A", [split], admitG2Evidence(receipt, commit, "development")))
     .toMatchObject({ verdict: "inconclusive",
       summaries: [{ overlap: { search: 1, calendar: 1, settings: 2, sse: 2 }, scanOverlap: 2, workloadOverlap: 0 }] });
@@ -171,7 +169,10 @@ it("drains a failed model refresh queued at the finish boundary before deciding 
     expect(measured).toEqual({ scans: [scan], scanFailures: 1 });
     const metrics = { ...run.metrics, ...measured };
     expect(summarizeG4("A", [{ ...run, metrics }], admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
-  } finally { worker.close(); events.close(); }
+  } finally {
+    worker.close();
+    events.close();
+  }
 });
 
 it("requires a notification model refresh to run during the shared workload interval", () => {

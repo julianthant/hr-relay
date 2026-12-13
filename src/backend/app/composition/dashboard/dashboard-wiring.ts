@@ -111,7 +111,10 @@ function safety(ctx: SupervisedDashboard, artifacts: ReturnType<typeof prepareAr
 }
 
 function dashboardShell(ctx: DashboardServices) {
-  const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors, assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot, notificationInbox, notifications, notificationObserver, runDetailDeps, logWriter, settingsBoundary, settingsChanges, preflightAuthority, startupCleanups, requiredClosure } = ctx;
+  const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors } = ctx;
+  const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot } = ctx;
+  const { notificationInbox, notifications, notificationObserver, runDetailDeps, logWriter } = ctx;
+  const { settingsBoundary, settingsChanges, preflightAuthority, startupCleanups, requiredClosure } = ctx;
   const shell = composeShell({ workbookCompatibility: workflows => workbookLibrary.compatibility(workflows), database, readLanes, projection, activity: reports, readActivityDocument, clock, ids, artifacts, descriptors,
     actorLabel: () => {
       assertCurrent();

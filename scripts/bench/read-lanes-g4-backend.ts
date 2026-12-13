@@ -56,7 +56,11 @@ export function collectNotificationRefreshes(events: ReturnType<typeof notificat
     else scans.push(G4ProbeSchema.shape.scans.element.parse(data));
   };
   return {
-    start() { scans = []; scanFailures = 0; pending = Promise.withResolvers(); },
+    start() {
+      scans = [];
+      scanFailures = 0;
+      pending = Promise.withResolvers();
+    },
     finish() {
       if (pending === undefined) throw new Error("read-lanes-g4-probe-not-started");
       events.postMessage("drain");
@@ -76,7 +80,8 @@ export async function serveG4(lanes: readonly string[], workspace: string, logPu
   const hook = withG4Routes(lanes, logPush, readHostUrl);
   process.on("message", (message: unknown) => {
     if (message === "g4-start") {
-      probe.start(); measuring = true;
+      probe.start();
+      measuring = true;
       histogram.reset(); histogram.enable();
       process.send?.({ type: "g4-started" });
     } else if (message === "g4-finish") {

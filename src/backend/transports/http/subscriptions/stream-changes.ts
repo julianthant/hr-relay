@@ -52,7 +52,10 @@ function subscribeModel(sources: ChangeSources, publications: Extract<DashboardS
       for (const subscriber of sources.subscribers) subscriber.reset({ type: "reset-required", reason: "cursor-expired", cursor });
     });
   });
-  return () => { owner.abort(); unsubscribe(); };
+  return () => {
+    owner.abort();
+    unsubscribe();
+  };
 }
 
 export function subscribePublications(deps: DashboardStreamHubDeps, sources: ChangeSources) {

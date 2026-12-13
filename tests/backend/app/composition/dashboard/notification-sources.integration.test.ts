@@ -190,7 +190,10 @@ describe("canonical notification producers", () => {
       expect(await current()).toMatchObject({ sources: { diagnostics: ["NOTIFICATION_RECEIPT_MISSING"] } });
       f.db.authority.evidenceReceipts.insert(receiptOf(run, 3));
       expect(await current()).toMatchObject({ sources: { observations: [{ event: { kind: "verified-done" } }], diagnostics: [] } });
-    } finally { await lanes.close(); await f.close(); }
+    } finally {
+      await lanes.close();
+      await f.close();
+    }
   });
   it("measures model delivery and reuse alongside an interactive navigation read after dashboard startup", async () => {
     const f = await fixture();
