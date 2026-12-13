@@ -340,9 +340,9 @@ function syncArtifactDirectory(root: string): void {
 
 const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
 
-function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, publishing = false) {
+function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: "stage" | "reclaim" | "publish" = "publish") {
   admission.checks.assertArtifactRoot(path);
-  return inspectOwnedStoredFile(path, digest, publishing);
+  return inspectOwnedStoredFile(path, digest, purpose === "publish");
 }
 
 function readDiagnosticBytes(descriptor: number, size: number) {
@@ -385,7 +385,7 @@ const diagnosticStageName = /^([a-f0-9]{64})\.([1-9][0-9]*)\.([a-f0-9-]{36})\.(o
 function inspectDiagnosticStage(admission: RuntimeAdmission, path: string) {
   const match = diagnosticStageName.exec(path.slice(path.lastIndexOf("/") + 1));
   if (match === null) throw new Error("diagnostic-stage-name-invalid");
-  return { ...inspectStoredFile(admission, path, match[1]), retention: match[4] };
+  return { ...inspectStoredFile(admission, path, match[1], "stage"), retention: match[4] };
 }
 function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {
   admission.assertReadable();
@@ -426,7 +426,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   const inventory = stages.map(stage => {
     const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
     let final: ReturnType<typeof inspectStoredFile> | undefined;
-    try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256); }
+    try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim"); }
     catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
     const retained = referenced(final?.ref ?? stage.ref);
     const protectedPending = !retained && pinnedDigests.has(stage.ref.sha256);
@@ -442,7 +442,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   for (const { stage, final, finalPath, retained, protectedPending } of inventory) {
     if (protectedPending) continue;
     if (final !== undefined && !retained && !removedFinals.has(finalPath)) {
-      const current = inspectStoredFile(admission, finalPath, stage.ref.sha256);
+      const current = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim");
       if (current.device !== final.device || current.inode !== final.inode || current.storedDigest !== final.storedDigest) throw new Error("diagnostic-final-custody-changed");
       assertOwner();
       unlinkSync(finalPath);
@@ -539,7 +539,7 @@ export function createContentAddressedArtifactWriter(
           try { linkSync(path, finalPath); published = true; }
           catch (error) {
             if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-            const winner = inspectStoredFile(admission, finalPath, digest, true);
+            const winner = inspectStoredFile(admission, finalPath, digest);
             assertMatchingMediaType(winner, metadata);
             result = winner.ref;
             published = true;
