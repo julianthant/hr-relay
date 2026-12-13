@@ -386,7 +386,11 @@ describe("approved Person Lookup scenarios", () => {
     const factory = { ...harness.sessions.factory, async open(input: Parameters<typeof harness.sessions.factory.open>[0]) {
       const resource = await harness.sessions.factory.open(input);
       if (input.system !== (system === "crm" ? "crm" : "ucpath")) return resource;
-      return { ...resource, authentication: { authenticate: async () => { recordBrowserAction("session", `${input.system}.login`); if (system === "duo") throw new DuoTerminalRefusalError("ucpath", "synthetic rejection", "https://example.invalid/login"); throw new BrowserLoginError(input.system, "sso-submit", "synthetic rejection", "https://example.invalid/login"); } } };
+      return { ...resource, authentication: { authenticate: async () => {
+        recordBrowserAction("session", `${input.system}.login`);
+        if (system === "duo") throw new DuoTerminalRefusalError("ucpath", "synthetic rejection", "https://example.invalid/login");
+        throw new BrowserLoginError(input.system, "sso-submit", "synthetic rejection", { observedUrl: "https://example.invalid/login" });
+      } } };
     } };
     const events: unknown[] = [];
     const sessions = new (await import("../../../src/backend/runtime/workers/worker-sessions.js")).WorkerSessionManager({

@@ -6,7 +6,6 @@ import {
 import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.js";
 import { newKronosDriver } from "../driver-declaration.js";
 
-
 export const readSeparationTimecardTask = defineTask(
   newKronosDriver,
   NewKronosReadSeparationTimecard,
@@ -18,19 +17,12 @@ export const readSeparationTimecardTask = defineTask(
         rangeStart: input.rangeStart,
         rangeEnd: input.rangeEnd,
       }).catch((error: unknown) => {
-        if (error instanceof Error && "code" in error) {
-          if (error.code === "subject-mismatch") {
-            return ctx.fail(error.code, error.message, { subject: input.emplId, cause: error });
-          }
-          if (error.code === "timecard-unreadable") {
-            return ctx.fail(error.code, error.message, { cause: error });
-          }
-        }
+        if (!(error instanceof Error && "code" in error)) throw error;
+        if (error.code === "subject-mismatch") return ctx.fail(error.code, error.message, { subject: input.emplId, cause: error });
+        if (error.code === "timecard-unreadable") return ctx.fail(error.code, error.message, { cause: error });
         throw error;
       });
 
-      // S37: the timecard displaying a different person is the wrong-person
-      // control, and it fails with BOTH identities named.
       if (!read.subject.matches || read.subject.observedEmployeeId !== input.emplId) {
         return ctx.fail(
           "subject-mismatch",
@@ -48,7 +40,6 @@ export const readSeparationTimecardTask = defineTask(
           { subject: input.emplId },
         );
       }
-      // S40: the grid is only meaningful on the window it is proved to show.
       if (read.range.requestedStart !== read.range.observedStart
         || read.range.requestedEnd !== read.range.observedEnd) {
         return ctx.fail(
@@ -60,11 +51,7 @@ export const readSeparationTimecardTask = defineTask(
         );
       }
 
-      const output = ReadSeparationTimecardOutputSchema.parse({
-        subject: read.subject,
-        range: read.range,
-        grid: read.grid,
-      });
+      const output = ReadSeparationTimecardOutputSchema.parse({ subject: read.subject, range: read.range, grid: read.grid });
       ctx.recordData([
         { direction: "read", field: "subject", value: output.subject },
         { direction: "read", field: "range", value: output.range },

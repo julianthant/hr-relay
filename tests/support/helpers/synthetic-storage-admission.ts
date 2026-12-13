@@ -120,8 +120,8 @@ export function createCredentialStore(options: Omit<Parameters<typeof realCreate
 
 
 export async function composeTestDataCommand(isolation: Parameters<typeof realComposeTestDataCommand>[1],
-  args: Parameters<typeof realComposeTestDataCommand>[2], root: Parameters<typeof realComposeTestDataCommand>[3],
-  dependencies: Parameters<typeof realComposeTestDataCommand>[4]) {
+  args: Parameters<typeof realComposeTestDataCommand>[2], root: string,
+  dependencies: Parameters<typeof realComposeTestDataCommand>[3]["dependencies"]) {
   const { composeTestDataCommand: realComposeTestDataCommand } = await import("../../../src/backend/app/test-data/compose.js");
-  return realComposeTestDataCommand(syntheticStateRoot(resolve(root,isolation.stateRoot)),isolation,args,root,dependencies);
+  return realComposeTestDataCommand(syntheticStateRoot(resolve(root, isolation.stateRoot)), isolation, args, { repoRoot: root, dependencies });
 }

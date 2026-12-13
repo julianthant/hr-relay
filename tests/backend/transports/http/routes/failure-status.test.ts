@@ -59,7 +59,7 @@ describe("failureStatus", () => {
       { error: new CommandBrowserClosureError([new Error(privateDetail)]), status: 500 },
       { error: new SharePointDownloadError("SHAREPOINT_LINK_UNSUPPORTED"), status: 400 },
       { error: new SharePointDownloadError("SHAREPOINT_DOWNLOAD_TOO_LARGE"), status: 409 },
-      { error: new BrowserLoginError("sharepoint", "verify-landing", privateDetail, "https://relay-audit-fixture-two-1.sharepoint.com/private?key=private"), status: 409 },
+      { error: new BrowserLoginError("sharepoint", "verify-landing", privateDetail, { observedUrl: "https://relay-audit-fixture-two-1.sharepoint.com/private?key=private" }), status: 409 },
     ];
     for (const { error, status } of cases) {
       const result = failureStatus(error);
@@ -128,7 +128,6 @@ describe("failureStatus", () => {
     const degraded = failureStatus(new ProjectionDegradedError("the fold refuses to serve counts"));
     assert.equal(degraded.status, 500);
     assert.equal(degraded.body.code, "PROJECTION_DEGRADED");
-    // A guarded rebuild can clear it.
     assert.equal(degraded.body.retryable, true);
   });
 
@@ -160,7 +159,6 @@ describe("failureStatus", () => {
       status: 500,
       body: { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message, retryable: false },
     });
-    // Identical prose cannot promote a generic corruption to physical absence.
     assert.equal(failureStatus(new DiagnosticBundleCorruptError(message)).body.code, "DIAGNOSTIC_BUNDLE_CORRUPT");
   });
 
