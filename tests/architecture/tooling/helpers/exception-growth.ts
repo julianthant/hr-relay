@@ -132,14 +132,28 @@ function shapeFindings(path: string, source: string) {
   return findings;
 }
 
-export function auditShapeChanges(path: string, before: string, after: string): string[] {
-  const previous = shapeFindings(path, before);
-  return shapeFindings(path, after).filter(finding => {
-    const index = previous.indexOf(finding);
-    if (index < 0) return true;
-    previous.splice(index, 1);
-    return false;
-  }).map(finding => `${path}: ${finding}`);
+export interface SourceChange {
+  path: string;
+  before: string;
+  after: string;
+}
+
+function consume(findings: string[], finding: string) {
+  const index = findings.indexOf(finding);
+  if (index < 0) return false;
+  findings.splice(index, 1);
+  return true;
+}
+
+export function auditShapeDelta(changes: readonly SourceChange[]) {
+  const removed: string[] = [];
+  const additions = changes.flatMap(({ path, before, after }) => {
+    const previous = shapeFindings(path, before);
+    const added = shapeFindings(path, after).filter(finding => !consume(previous, finding));
+    removed.push(...previous.filter(finding => !finding.startsWith("fixture re-export ")));
+    return added.map(finding => ({ path, finding }));
+  });
+  return additions.filter(({ finding }) => !consume(removed, finding)).map(({ path, finding }) => path + ": " + finding);
 }
 
 interface ListChange {

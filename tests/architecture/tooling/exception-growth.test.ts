@@ -7,7 +7,7 @@ import inventory from "../../../docs/guard-inventory.json" with { type: "json" }
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import { rulings } from "./helpers/exception-entries.js";
-import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeChanges, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
+import { auditGrowth, auditInventory, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
 import { changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
 
@@ -16,6 +16,10 @@ const sql = "tests/architecture/storage/fixtures/table-sql-owner/exceptions.json
 const shape = helpers + "shape-baseline.json";
 const ruling = "https://github.com/julianthant/hr-relay/issues/123#issuecomment-456";
 const read = (path: string) => readFileSync(join(REPO_ROOT, path), "utf8");
+
+function auditShapeChanges(path: string, before: string, after: string) {
+  return auditShapeDelta([{ path, before, after }]);
+}
 
 function sqlSource(tables: Record<string, number>) {
   return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
@@ -320,18 +324,21 @@ describe("exception growth", () => {
     const violations: string[] = [];
     const lists: { path: string; source: string; added: number[] }[] = [];
     const before = (path: string) => git(["show", `${base}:${path}`]).toString();
+    const deleted = git(["diff", "--no-renames", "--name-only", "-z", "--diff-filter=D", base, "HEAD",
+      "--", "src/", "scripts/", "tests/", "electron/"]).toString().split("\0").filter(path => /\.tsx?$/u.test(path));
+    const delta = deleted.map(path => ({ path, before: before(path), after: "" }));
     const ledger = helpers + "exception-rulings.json";
     const prior = git(["ls-tree", "--name-only", base, "--", ledger]).length ? rulings.parse(JSON.parse(before(ledger))) : [];
     const permits = rulings.parse(JSON.parse(read(ledger))).filter(row => !prior.some(old => old.ruling === row.ruling));
     for (const { path, status } of changes) {
       const old = status === "A" ? "" : before(path);
       const source = read(path);
-      violations.push(...auditShapeChanges(path, old, source));
+      delta.push({ path, before: old, after: source });
       if (!path.startsWith("tests/architecture/")) continue;
       lists.push({ path, source, added: addedLines(base, path) });
       if (path.endsWith("/reviewed-catch-defaults.ts")) violations.push(...auditGrowth(path, old, source, permits));
     }
-    violations.push(...listViolations(lists));
+    violations.push(...auditShapeDelta(delta), ...listViolations(lists));
     const json = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
       .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
     for (const path of json) {
