@@ -4,7 +4,7 @@ import {
   backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
   SEEDED_BUNDLE_RSS_TARGETS, topInclusive, type CheckpointLaunch,
 } from "../../../scripts/bench/dashboard-checkpoint-report.js";
-import { outOfOrderCpuProfile } from "../../support/fixtures/bench/out-of-order-cpu-profile.js";
+import { outOfOrderCpuProfile, v8TraceEvents, v8TraceWithTextLine } from "../../support/fixtures/bench/out-of-order-cpu-profile.js";
 
 const checkout = "/checkout";
 const frame = (functionName: string, url = "") => ({ functionName, url, lineNumber: 9, columnNumber: 4 });
@@ -35,8 +35,7 @@ it("limits inclusive time to a window and to own code", () => {
 });
 
 it("refuses a profile whose child node is missing", () => {
-  expect(() => parseCpuProfile({ ...cpuProfile, nodes: [{ id: 1, callFrame: frame("(root)"), children: [7] }] }))
-    .toThrow("checkpoint-profile-child-missing");
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes: [{ id: 1, callFrame: frame("(root)"), children: [7] }] })).toThrow("checkpoint-profile-child-missing");
 });
 
 it("refuses a missing CPU time delta while retaining a measured zero", () => {
@@ -60,6 +59,11 @@ it("orders out-of-order samples by timestamp and attributes only non-negative in
   expect(profile.samples.map(({ atUs, delta }) => [atUs, delta])).toEqual([[1_001_000, 1000], [1_003_000, 2000], [1_005_000, 2000], [1_008_000, 3000]]);
   expect(topInclusive(profile, { checkout })).toEqual([{ name: "serve (src/backend/serve.ts:10:5)", ms: 8 }, { name: "step (src/backend/step.ts:10:5)", ms: 4 }]);
   expect(() => parseCpuProfile({ ...outOfOrderCpuProfile, endTime: 1_007_000 })).toThrow("checkpoint-profile-sample-after-end: timeDeltas[3]");
+});
+
+it("parses a V8-shaped trace whose nodes omit unknown positions and keeps those nodes apart in attribution", () => {
+  expect(topInclusive(parseTraceProfile(v8TraceEvents), { checkout })).toEqual([{ name: "render (src/app.tsx:10:5)", ms: 3.5 }, { name: "render (src/app.tsx:0:0)", ms: 0.5 }]);
+  expect(() => parseTraceProfile(v8TraceWithTextLine)).toThrow("checkpoint-trace-chunk-invalid");
 });
 
 it("refuses an empty backend CPU capture", () => {
