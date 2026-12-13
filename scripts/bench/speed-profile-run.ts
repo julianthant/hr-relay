@@ -1,3 +1,4 @@
+import { createLedger } from "./dashboard-checkpoint-captures.js";
 import { checkpointServe, freeLockPort, trackLoad, walkLaunch, type LaunchInput, type ServeEntry } from "./dashboard-checkpoint-launch.js";
 import { checkpointMeasures, type CheckpointLaunch } from "./dashboard-checkpoint-report.js";
 import { CHECKPOINT_SCREENS } from "./dashboard-checkpoint-screens.js";
@@ -49,7 +50,7 @@ async function launchesFor(store: CheckpointStore, plan: Plan) {
 async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry) {
   const { options, runs, signal, samples } = plan;
   const wants = (key: Metric) => options.metrics.includes(key);
-  const base = { ...store, serve, signal, lockPort: await freeLockPort(), warmReads: 3, output: store.workspace };
+  const base = { ...store, captures: createLedger(), serve, signal, lockPort: await freeLockPort(), warmReads: 3, output: store.workspace };
   const launch = async (input: LaunchInput) => (await walkLaunch(input)).finish();
   const idle = wants("idle-cpu") || wants("idle-stall");
   const first: Samples = {};

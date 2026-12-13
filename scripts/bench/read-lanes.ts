@@ -28,7 +28,7 @@ type CopyProfile = z.infer<typeof CopyProfileSchema>;
 
 export function summarizeShape(shape: Shape, runs: readonly Run[]) {
   const range = (select: (run: Run) => number) => [Math.min(...runs.map(select)), Math.max(...runs.map(select))];
-  const limiters = g2Limiters(runs);
+  const limiters = g2Limiters(shape, runs);
   if (runs.some(run => run.model !== undefined && (run.model.coldStalls.peakMs > 20 || run.model.rebuild.peakMs > 20))) limiters.push("model-stall");
   return { shape, lanes: LANES[shape], runCount: runs.length, verdict: limiters.length === 0 ? "pass" : "fail", limiters,
     ranges: { readyMs: range(run => run.readyMs), addedRssMiB: range(run => run.addedRssBytes / 1024 / 1024) }, limits: G2_LIMITS };
