@@ -31,10 +31,7 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (pending !== undefined) return;
-    const previous = actionFocus.current;
-    if (previous && !previous.isConnected && document.activeElement === document.body) {
-      region.current?.querySelector<HTMLElement>("a,button:not([data-destructive])")?.focus();
-    }
+    if (actionFocus.current?.isConnected === false && document.activeElement === document.body) region.current?.querySelector<HTMLElement>("a,button:not([data-destructive])")?.focus();
     actionFocus.current = null;
   }, [accountState, pending]);
   const run = async (action: PendingAction, work: () => Promise<void>, failed: (current: boolean) => void) => {
@@ -48,10 +45,7 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
     try { await work(); }
     catch { if (mounted.current) failed(request === actionEpoch.current); }
     finally {
-      if (request === actionEpoch.current) {
-        locked.current = false;
-        if (mounted.current) setPending(undefined);
-      }
+      if (request === actionEpoch.current) { locked.current = false; if (mounted.current) setPending(undefined); }
     }
   };
   const actions: AccountActions = { pending, error, disconnectError, confirm: () => setConfirming(true),

@@ -20,7 +20,7 @@ export function composerEnterAction(shortcut: PersonPreferences['sendShortcut'],
   if (shortcut === 'enter') return modified ? 'new-line' : 'send';
   return modified ? 'send' : 'native';
 }
-type Submitted = { version: number; text: string; files: readonly AssistantFile[] };
+type Submitted = readonly [version: number, text: string, files: readonly AssistantFile[]];
 
 function useComposerPopup(menu: ComposerMenu | null) {
   const popup = useRef<HTMLDivElement>(null);
@@ -50,9 +50,7 @@ function useTextareaHeight(text: string) {
   return textarea;
 }
 
-type Settlement = Readonly<{ settlementKey: string | undefined; text: string; files: readonly AssistantFile[]; clear: () => void }>;
-
-function useSettlement({ settlementKey, text, files, clear }: Settlement) {
+function useSettlement(settlementKey: string | undefined, text: string, files: readonly AssistantFile[], clear: () => void) {
   const draftVersion = useRef(0);
   const submitted = useRef<Submitted | undefined>(undefined);
   const settled = useRef(settlementKey);
@@ -61,9 +59,9 @@ function useSettlement({ settlementKey, text, files, clear }: Settlement) {
     if (settled.current === settlementKey) return;
     settled.current = settlementKey;
     const sent = submitted.current; submitted.current = undefined;
-    if (sent && sent.version === draftVersion.current && sent.text === text && sent.files === files) clear();
+    if (sent?.[0] === draftVersion.current && sent[1] === text && sent[2] === files) clear();
   }, [settlementKey, text, files, clear]);
-  return { draftVersion, submitted };
+  return [draftVersion, submitted] as const;
 }
 
 type ComposerInput = { settlementKey?: string; onSend: (value: ComposerValue) => Promise<boolean>; initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean };
@@ -82,17 +80,17 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, fu
   const popup = useComposerPopup(menu);
   const sending = useRef(false);
   const clear = useCallback(() => { setText(''); setFiles([]); setMenu(null); }, []);
-  const { draftVersion, submitted } = useSettlement({ settlementKey, text, files, clear });
+  const [draftVersion, submitted] = useSettlement(settlementKey, text, files, clear);
   async function send() {
     if (!text.trim() || sending.current) return;
     sending.current = true;
-    const sent = { version: draftVersion.current, text, files };
-    submitted.current = sent;
+    const version = draftVersion.current;
+    submitted.current = [version, text, files];
     try {
       if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode })) {
         submitted.current = undefined;
-        if (sent.version === draftVersion.current) { setText(''); setMenu(null); }
-        if (sent.files.length) setFiles(current => current.filter(file => !sent.files.some(submittedFile => submittedFile.id === file.id)));
+        if (version === draftVersion.current) { setText(''); setMenu(null); }
+        if (files.length) setFiles(current => current.filter(file => !files.some(sent => sent.id === file.id)));
       }
     } finally { sending.current = false; }
   }
@@ -121,5 +119,5 @@ export function useAttachments(composer: Composer) {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not attach the file. Try again.'); }
     finally { setAttaching(false); composer.textarea.current?.focus(); }
   }
-  return { error, attaching, sources, attach };
+  return [error, attaching, sources, attach] as const;
 }

@@ -28,7 +28,8 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
   const [displayed, code] = account.state === "unavailable" ? [account.account ?? account, account.code ?? ""] : [account, undefined];
   const renewalRefused = code === "CHATGPT_RENEWAL_REFUSED";
   const held = displayed !== account && displayed.state !== "signed-out";
-  const expired = displayed.state === "expired" && (error ?? disconnectError) === undefined && (code === undefined || renewalRefused || code === "CHATGPT_ACCOUNT_EXPIRED");
+  const ended = () => (error ?? disconnectError) === undefined && (code === undefined || renewalRefused || code === "CHATGPT_ACCOUNT_EXPIRED");
+  const expired = displayed.state === "expired" && ended();
   const plan = displayed.state === "connected" ? displayed.planUsage : undefined;
   const signingIn = displayed.state === "signing-in";
   const failure = expired ? undefined : accountFailure(account, port, actions, held);
@@ -52,17 +53,20 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
     if (signingIn || erroring || renewalRefused || !expired && (held || plan !== undefined && plan !== "disabled")) return null;
     return button(expired ? "Reconnect" : displayed.state === "sign-in-expired" ? "Sign in" : "Connect", signIn, "sign-in");
   };
+  const recovery = () => <>
+    {failure !== undefined && (erroring || held) && button("Retry", failure[1])}
+    {displayed.state === "signing-in" && <>
+      {displayed.authorizationUrl !== undefined && link("Reopen sign-in page", displayed.authorizationUrl)}
+      {button("Cancel", actions.cancel, "cancel")}
+    </>}
+  </>;
+  const session = () => <>
+    {plan !== undefined && plan !== "disabled" && link("Manage usage", CHATGPT_USAGE_URL, <ExternalLink aria-hidden className={dsIcon.sm} />)}
+    {(plan !== undefined && displayed === account || expired && renewalRefused) && button("Disconnect", actions.confirm, "sign-out")}
+    {connect()}
+  </>;
   return <ResultRow className={FIT} controlWidth="wide" label="ChatGPT" description={description()}
-    value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
-      {failure !== undefined && (erroring || held) && button("Retry", failure[1])}
-      {displayed.state === "signing-in" && <>
-        {displayed.authorizationUrl !== undefined && link("Reopen sign-in page", displayed.authorizationUrl)}
-        {button("Cancel", actions.cancel, "cancel")}
-      </>}
-      {plan !== undefined && plan !== "disabled" && link("Manage usage", CHATGPT_USAGE_URL, <ExternalLink aria-hidden className={dsIcon.sm} />)}
-      {(plan !== undefined && displayed === account || expired && renewalRefused) && button("Disconnect", actions.confirm, "sign-out")}
-      {connect()}
-    </div>} />;
+    value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">{recovery()}{session()}</div>} />;
 }
 
 function AssistantAccessRow({ access, port, mounted }: { access: AssistantAccessView; port: ChatGptAccountPort; mounted: RefObject<boolean> }) {
