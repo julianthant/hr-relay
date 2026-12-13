@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
+import { branchProfilePorts, runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import isolationJson from "../../../config/runtime-isolation.json" with { type: "json" };
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
 import {
@@ -81,7 +81,8 @@ function fixtureViolations(root: string): string[] {
 
 describe("operational isolation", () => {
   it("pins two runtimes that share no resource on this machine", () => {
-    assert.equal(isolation.schemaVersion, 3);
+    assert.equal(isolation.schemaVersion, 4);
+    assert.deepEqual(branchProfilePorts, isolationJson.branchProfiles);
     assert.deepEqual(runtimeProfiles, isolationJson.profiles);
     const ports = Object.values(runtimeProfiles).flatMap(profile => [profile.backendPort, profile.frontendPort, profile.lockPort, profile.launcherLockPort]);
     assert.equal(new Set([...ports, isolation.legacy.backendPort, isolation.legacy.frontendPort]).size, ports.length + 2);
@@ -116,7 +117,6 @@ describe("operational isolation", () => {
       const config = isolation.rebuild.runtimeConfig;
       assert.ok(config);
 
-      // A drifted literal is not the declared runtime.
       write(root, config.module, readFileSync(join(root, config.module), "utf8")
         .replace(JSON.stringify(isolation.rebuild.stateRoot), JSON.stringify(".tracker-drift")));
       assert.match(fixtureViolations(root).join("\n"), /exact isolated values/);
@@ -127,7 +127,6 @@ describe("operational isolation", () => {
       assert.match(fixtureViolations(root).join("\n"), /exact isolated values/);
       seedValidRuntime(root);
 
-      // A locally shadowed factory is not the imported factory.
       write(root, config.module, [
         `function ${config.factory}<T>(value: T): T { return value; }`,
         readFileSync(join(root, config.module), "utf8"),
@@ -135,7 +134,6 @@ describe("operational isolation", () => {
       assert.match(fixtureViolations(root).join("\n"), /exact isolated values/);
       seedValidRuntime(root);
 
-      // A non-exported binding is not a durable declaration.
       write(root, config.module, readFileSync(join(root, config.module), "utf8")
         .replace(`export const ${config.exportName}`, `const ${config.exportName}`));
       assert.match(fixtureViolations(root).join("\n"), /exact isolated values/);
@@ -147,7 +145,6 @@ describe("operational isolation", () => {
       const config = isolation.rebuild.runtimeConfig;
       assert.ok(config);
 
-      // Mention without invocation.
       write(root, "src/cli.ts", [
         `import { ${config.exportName} } from "./backend/app/config/runtime-isolation.js";`,
         'import { startRebuildRuntime } from "./backend/app/composition/runtime-composition.js";',
@@ -157,7 +154,6 @@ describe("operational isolation", () => {
       assert.match(fixtureViolations(root).join("\n"), /must export runCli with one direct factory call/);
       seedValidRuntime(root);
 
-      // A call hidden inside the wrong exported function is not the declared runner.
       write(root, "src/cli.ts", [
         `import { ${config.exportName} } from "./backend/app/config/runtime-isolation.js";`,
         'import { startRebuildRuntime } from "./backend/app/composition/runtime-composition.js";',
@@ -167,7 +163,6 @@ describe("operational isolation", () => {
       assert.match(fixtureViolations(root).join("\n"), /must export runCli with one direct factory call/);
       seedValidRuntime(root);
 
-      // The wrong binding argument path.
       write(root, "src/cli.ts", [
         `import { ${config.exportName} } from "./backend/app/config/runtime-isolation.js";`,
         'import { startRebuildRuntime } from "./backend/app/composition/runtime-composition.js";',
