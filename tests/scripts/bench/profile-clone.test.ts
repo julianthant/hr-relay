@@ -10,6 +10,10 @@ import { copyDisposableProfile } from "../../../scripts/verify/prelogin-rehearsa
 import { AuthoritySourceClosureUnprovedError } from "../../../src/backend/storage/source-closure.js";
 import { testProcessImport } from "../../support/compiled-process.js";
 
+vi.mock("../../../scripts/bench/bench-workspace.js", async original => ({
+  ...await original<typeof import("../../../scripts/bench/bench-workspace.js")>(),
+  benchSnapshot: () => join(realpathSync(tmpdir()), "source"),
+}));
 vi.mock("../../../src/backend/app/config/runtime-isolation.js", () => ({
   applicationDataWorkspace: () => realpathSync(tmpdir()),
   disposableProfileWorkspace: undefined,
@@ -42,6 +46,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 function temporaryBenchRoot() {
   const scratch = mkdtempDisposableSync(join(realpathSync(tmpdir()), "bench-clone-test-"));
   for (const variable of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(variable, scratch.path);
+  mkdirSync(join(scratch.path, "source"));
+  writeFileSync(join(scratch.path, "source.owner.json"), JSON.stringify({ pid: process.pid }));
   return scratch;
 }
 
