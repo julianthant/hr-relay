@@ -384,6 +384,14 @@ it("profiles 450 real modified paths", () => {
   expect(problems).toEqual([]);
   profile.parse = profile.scan = profile.reads = 0;
   const start = performance.now();
-  const violations = auditChanges((args, input) => args[0] === "diff" ? diff : git(args, input), base, kept);
-  console.info("[DEBUG-3211]", JSON.stringify({ ...profile, ledger, total: performance.now() - start, violations: violations.length }));
+  let prefetch = 0;
+  const violations = auditChanges((args, input) => {
+    if (args[0] !== "diff") return git(args, input);
+    if (!args.includes("--numstat")) return diff;
+    const fetchStart = performance.now();
+    const result = git([...args.slice(0, args.indexOf("--") + 1), ...paths]);
+    prefetch = performance.now() - fetchStart;
+    return result;
+  }, base, kept);
+  console.info("[DEBUG-3211]", JSON.stringify({ ...profile, prefetch, ledger, total: performance.now() - start, violations: violations.length }));
 });
