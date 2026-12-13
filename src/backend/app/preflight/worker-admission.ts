@@ -5,6 +5,7 @@ import { PreflightAdmissionRefusal, PreflightObservationChangedError, type Prefl
 import { preflightRunnerTimeout } from "../../../models/preflight/preflight.js";
 import type { WorkerPreflightRefusal } from "../../../models/preflight/preflight-contract.js";
 import type { RuntimePreflight } from "./runtime-admission.js";
+import { emitFaultWithCauses, type DebugEventEmitter } from "../../logs/debug-events.js";
 
 export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelope"]["runId"]): WorkerPreflightRefusal | undefined {
   const timeout = preflightRunnerTimeout(error);
@@ -21,6 +22,14 @@ export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelo
     ...(runId === undefined ? {} : { runId }), ...(summary === undefined || summary === "" ? {} : { summary }) };
 }
 
+type FaultScope = Parameters<typeof emitFaultWithCauses>[3]["scope"];
+export function blockedClaimCause(debugEvents: DebugEventEmitter, scope: FaultScope) {
+  return (error: unknown, refusal: WorkerPreflightRefusal): void => {
+    if (refusal.code !== "PREFLIGHT_BLOCKED" || refusal.reason !== "unavailable") return;
+    emitFaultWithCauses(debugEvents, undefined, error, { category: "worker", area: "worker-runtime", code: refusal.code, reason: "operation-refused", scope });
+  };
+}
+
 class PreparationRequired extends Error {
   constructor(readonly scope: PreflightAdmissionScope, readonly run: RunRecord) { super("Selected run needs preflight preparation."); }
 }
@@ -32,6 +41,7 @@ export async function claimWithPreflight(input: Readonly<{
   beforeConfirmedWrite?(): Promise<void>;
   candidateCurrent(run: RunRecord): boolean;
   onObservationChanged?(attempt: number): void;
+  onPreparationRefused?(error: unknown, refusal: WorkerPreflightRefusal): void;
 }>): Promise<RunMutationOutcome | WorkerPreflightRefusal> {
   let prepared: Readonly<{ runId: string; version: number }> | undefined;
   let lastPreparation: "lost-race" | "refused" | undefined;
@@ -77,6 +87,7 @@ export async function claimWithPreflight(input: Readonly<{
         }
         if (refusal === undefined) throw preparationError;
         lastPreparation = "refused";
+        input.onPreparationRefused?.(preparationError, refusal);
         if (refusal.code === "PREFLIGHT_BLOCKED" || refusal.code === "PREFLIGHT_TIMEOUT" || attempt === CLAIM_ATTEMPTS - 1) return refusal;
         input.onObservationChanged?.(attempt + 1);
       }

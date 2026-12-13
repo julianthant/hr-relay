@@ -25,7 +25,7 @@ import { ActorIdSchema, BrowserSystemIdSchema, CommandIdSchema, LOCAL_OPERATOR_A
   type PositiveInt, type RunId, type WorkerId, type WorkflowId } from "../../../rules/identity/ids.js";
 import { composeRuntimePreflight } from "../preflight/runtime-admission.js";
 import type { RuntimePreflightRunnerFactory } from "../preflight/runtime-runners.js";
-import { claimWithPreflight, workerPreflightRefusal } from "../preflight/worker-admission.js";
+import { blockedClaimCause, claimWithPreflight, workerPreflightRefusal } from "../preflight/worker-admission.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { createWorkerChildControls } from "../../runtime/workers/worker-browser-control.js";
 import { checkParkedWrite, requireParkedWriteCheckTarget } from "../../runtime/writes/write-recovery.js";
@@ -508,7 +508,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         claimNext: (request, sessions) => {
           assertCurrent();
           return claimWithPreflight({ preflight: runtimePreflight, signal: stopController.signal,
-          ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
+          ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }), onPreparationRefused: blockedClaimCause(debugEvents, { kind: "worker", workerId }),
           onObservationChanged: attempt => { log.warn("preflight observation changed during claim; re-preparing", { workerId, attempt }); },
           candidateCurrent: run => database.authority.runs.get(run.envelope.runId)?.version === run.version,
           prepareRun: async (run, signal) => {
