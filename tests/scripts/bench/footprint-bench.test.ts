@@ -132,10 +132,11 @@ Auxiliary data:
     const duplicate = { ...trial, samples: [...trial.samples, trial.samples[0]] };
     expect(() => footprintRepeatability([trial, duplicate, trial])).toThrow("footprint-sample-missing");
     const absent = browserTrial(0, 0, 0, 0);
-    absent.samples[0].processes.pop();
     expect(footprintRepeatability([trial, absent, trial]).measures).toContainEqual(expect.objectContaining({
       key: "idle after ready / dashboard Chromium (renderer) / privateBytes", ordered: [0, 0, 0],
     }));
+    absent.samples[0].processes.pop();
+    expect(() => footprintRepeatability([trial, absent, trial])).toThrow("idle after ready / dashboard Chromium (renderer)");
     expect(() => footprintRepeatability([])).toThrow("footprint-sample-missing");
   });
 

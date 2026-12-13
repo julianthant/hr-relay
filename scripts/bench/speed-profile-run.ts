@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { runBench, trials } from "./bench-result.js";
+import { checkScreenTrials } from "./bench-trials.js";
 import { createLedger } from "./dashboard-checkpoint-captures.js";
 import { checkpointServe, freeLockPort, trackLoad, walkLaunch, type LaunchInput, type ServeEntry } from "./dashboard-checkpoint-launch.js";
 import { checkpointMeasures, type CheckpointLaunch } from "./dashboard-checkpoint-report.js";
@@ -22,11 +25,16 @@ function reportRows(metrics: Metric[], launches: CheckpointLaunch[], samples: Sa
     return result;
   };
   for (const [metric, name] of Object.entries(checkpointNames)) Reflect.set(samples, metric, values(name));
-  if (samples["day-snapshot"]?.length !== launches.length) samples["day-snapshot"] = [];
+
   samples.click = launches.flatMap(launch => launch.reads.filter(read => read.screen === "Assistant" && read.read === "warm").map(read => read.ms));
   return metrics.flatMap(metric => {
     if (metric === "first-read" || metric === "warm-read") return CHECKPOINT_SCREENS.map(screen =>
       speedRow(metric, values(`${screen} ${metric.replace("-", " ")}`), screen));
+    if (metric !== "upgrade-admission" || !noPendingUpgrade) {
+      const variable = metric === "upgrade-admission" || metric === "authority-open" || metric === "list-turn";
+      const count = metric === "settings-build" ? 20 : metric.startsWith("idle-") ? 1 : metric === "click" ? launches.length * 3 : launches.length;
+      runBench(metric, { samples: variable ? z.array(z.number()).min(1) : trials(count) }, { samples: samples[metric] });
+    }
     return [speedRow(metric, samples[metric], undefined, noPendingUpgrade)];
   });
 }
@@ -47,7 +55,7 @@ async function launchesFor(store: CheckpointStore, plan: Plan) {
     } },
       plan, { entry, execArgv: [], packaged: true }));
   }
-  return runSeries(store, plan, await checkpointServe("bundle", "private", process.pid, speedPatch));
+  return runSeries(store, plan, await checkpointServe("bundle", process.pid, speedPatch));
 }
 
 async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry) {
@@ -65,12 +73,13 @@ async function runSeries(store: CheckpointStore, plan: Plan, serve: ServeEntry) 
   }
   const launches: CheckpointLaunch[] = [];
   for (let index = 0; index < runs; index++) {
-    const speed = new SpeedSession(samples, { idle: false, day: wants("day-snapshot"), entry: wants("entry-evaluation") });
+    const speed = new SpeedSession(samples, { metrics: options.metrics, idle: false, day: wants("day-snapshot"), entry: wants("entry-evaluation") });
     const next = await launch({ ...base, kind: "timed", speed });
     (samples.restart ??= []).push(next.probe.readyEpochMs - previous.probe.quitEpochMs);
     launches.push(next);
     previous = next;
   }
+  checkScreenTrials(launches, runs, 3);
   if (needsLogPush(options)) {
     for (let index = 0; index < runs; index++) {
       signal.throwIfAborted();

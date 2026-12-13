@@ -5,7 +5,7 @@ import { measureSpeed } from "../../../scripts/bench/speed-profile-run.js";
 const targets = vi.hoisted(() => vi.fn(() => { throw new Error("checkpoint-review-run-missing"); }));
 vi.mock("../../../scripts/bench/dashboard-checkpoint-targets.js", () => ({ readCheckpointTargets: targets }));
 vi.mock("../../../scripts/bench/profile-clone.js", () => ({
-  withBenchProfileClone: (_profile: string, use: (workspace: string, retain: () => void,
+  withBenchClone: (_profile: string, use: (workspace: string, retain: () => void,
     prepared: { stateRoot: string; activeProfileId: string }) => Promise<unknown>, observe?: () => void) => {
     observe?.();
     return use("copy", vi.fn(), { stateRoot: "empty", activeProfileId: "signed-in" });
