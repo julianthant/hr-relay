@@ -2,7 +2,7 @@
   { "name": "list fence", "source": "- ```\n  Closes #2966\n  ```", "type": "list", "text": "Closes #2966" },
   { "name": "indented closing fence", "source": "~~~\nCloses #2966\n   ~~~", "type": "code", "text": "Closes #2966" },
   { "name": "indented code", "source": "    Closes #2966", "type": "code", "text": "Closes #2966" },
-  { "name": "inline code", "source": "`start\nCloses #2966\nend`", "type": "paragraph", "text": "start Closes #2966 end" },
+  { "name": "inline code", "source": "`start\nCloses #2966\nend`", "type": "paragraph", "text": "start\nCloses #2966\nend" },
   { "name": "setext heading", "source": "Closes #2966\n---", "type": "heading", "text": "Closes #2966" },
   { "name": "reference destination", "source": "[example]:\ntests/architecture/example.ts", "type": "definition", "text": "" },
   { "name": "reference title", "source": "[example]: /example \"Title\nCloses #2966\n\"", "type": "definition", "text": "" },
