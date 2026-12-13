@@ -17,12 +17,11 @@ import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvir
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
-import { resolveCheckoutProfile } from "../dev/checkout-profile.js";
+import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
 import { assertCopySigninTarget, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
 import { CopySigninError } from "./copy-signin-credentials.js";
 
 const profile = "development";
-const ports = runtimeProfiles[profile];
 const repository = fileURLToPath(new URL("../..", import.meta.url));
 
 export function checkoutGit(checkout: string, args: readonly string[]): string {
@@ -30,6 +29,17 @@ export function checkoutGit(checkout: string, args: readonly string[]): string {
 }
 
 function developmentCopyCheckout(namedProfile: string | undefined) {
+  if (namedProfile !== undefined && namedProfile !== profile && namedProfile !== "staging") {
+    const selected = resolveCheckoutProfile(repository);
+    if (selected.branch?.binding.branch !== namedProfile || checkoutGit(repository, ["status", "--porcelain"]) !== "") {
+      throw new CopySigninError("copy-signin-profile-mismatch");
+    }
+    return { checkout: repository, branch: selected.branch };
+  }
+  return installedDevelopmentCheckout(namedProfile);
+}
+
+function installedDevelopmentCheckout(namedProfile: string | undefined) {
   const checkout = join(userInfo().homedir, "Projects", "hr-relay-dev");
   const commonDir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
   if (realpathSync(checkout) !== checkout || !lstatSync(join(checkout, ".git")).isFile()
@@ -38,11 +48,23 @@ function developmentCopyCheckout(namedProfile: string | undefined) {
     || checkoutGit(checkout, ["status", "--porcelain"]) !== "") {
     throw new CopySigninError("copy-signin-headless-worktree-refused");
   }
-  const branchProfile = resolveCheckoutProfile(checkout);
-  if (branchProfile !== profile || namedProfile !== undefined && namedProfile !== branchProfile) {
+  const { profile: branchProfile, branch } = resolveCheckoutProfile(checkout);
+  if (branch !== undefined || branchProfile !== profile || namedProfile !== undefined && namedProfile !== branchProfile) {
     throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${branchProfile}`);
   }
-  return { checkout, branchProfile };
+  return { checkout, branch };
+}
+
+type CopyTarget = Readonly<{ branch: CheckoutProfile["branch"]; ports: Readonly<{ backendPort: number; frontendPort: number; lockPort: number }>; workspace: string }>;
+
+function copyTarget(branch: CheckoutProfile["branch"]): CopyTarget {
+  if (branch === undefined) return { branch, ports: runtimeProfiles[profile], workspace: applicationDataWorkspace(undefined, profile) };
+  return { branch, ports: branch.binding, workspace: branch.workspace };
+}
+
+export function headlessChildEnvironment(parent: NodeJS.ProcessEnv | undefined, branch: CheckoutProfile["branch"], nonce: string): NodeJS.ProcessEnv {
+  const selected = workerBootstrapEnvironment(parent, { [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(branch) });
+  return { ...selected, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
 }
 
 function enrolledRow(registry: ProfileRegistryDocument) {
@@ -54,8 +76,8 @@ function enrolledRow(registry: ProfileRegistryDocument) {
   return { row, installationId };
 }
 
-async function enrolledProfile(workspace: string, beforeStart?: (profile: CopyProfile) => void) {
-  assertCopySigninTarget(profile, workspace, ports);
+async function enrolledProfile({ branch, ports, workspace }: CopyTarget, beforeStart?: (profile: CopyProfile) => void) {
+  assertCopySigninTarget(profile, workspace, ports, branch);
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
     const admission = acquireEntrypointAdmission(workspace, "shared", lock);
@@ -89,13 +111,13 @@ export interface HeadlessCopySession extends CopyProfile {
   readonly signal: AbortSignal;
 }
 
-function dashboardProcesses(checkout: string, branchProfile: typeof profile, parent?: AbortSignal) {
+function dashboardProcesses(checkout: string, { branch, ports }: CopyTarget, parent?: AbortSignal) {
   const stop = new AbortController();
   const signal = parent === undefined ? stop.signal : AbortSignal.any([parent, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
-  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: branchProfile, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
+  const env = headlessChildEnvironment(undefined, branch, nonce);
   const children: { process: ReturnType<typeof spawn>; closed: Promise<boolean> }[] = [];
-  return { checkout, branchProfile, env, children, signal, stop, nonce, stopping: false };
+  return { checkout, ports, env, children, signal, stop, nonce, stopping: false };
 }
 
 type Processes = ReturnType<typeof dashboardProcesses>;
@@ -127,7 +149,7 @@ async function startDashboard(processes: Processes, backendEntry: string, viteEn
   const { signal, stop, nonce } = processes;
   signal.throwIfAborted();
   const preload = backendPreload === undefined ? [] : ["--import", backendPreload.href];
-  const backend = launch(processes, ["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", processes.branchProfile], true);
+  const backend = launch(processes, ["--conditions=development", "--import", "tsx", ...preload, backendEntry, "--owned-backend", profile], true);
   const ready = Promise.withResolvers<void>();
   backend.child.on("message", (message: unknown) => {
     if (message === null || typeof message !== "object" || !("type" in message)) return;
@@ -137,10 +159,10 @@ async function startDashboard(processes: Processes, backendEntry: string, viteEn
   await Promise.race([ready.promise, backend.closed.then(() => { signal.throwIfAborted(); throw stopped(); })]);
   signal.throwIfAborted();
   launch(processes, [viteEntry, "--config", "vite.dashboard.config.ts"]);
-  await waitForFrontend(ports.frontendPort, nonce, signal);
+  await waitForFrontend(processes.ports.frontendPort, nonce, signal);
 }
 
-async function signInPage(context: BrowserContext, origin: string, selected: CopyProfile, { signal, branchProfile }: Processes) {
+async function signInPage(context: BrowserContext, origin: string, selected: CopyProfile, { signal }: Processes) {
   await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort("blockedbyclient"));
   await context.routeWebSocket(/.*/u, socket => {
     if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
@@ -167,7 +189,7 @@ async function signInPage(context: BrowserContext, origin: string, selected: Cop
     }
     return state;
   };
-  await driveCopySignin(branchProfile, {
+  await driveCopySignin(profile, {
     async readProfileSession() { return check(await dashboard.readProfileSession()); },
     async resumeProfile() { return check(await dashboard.resumeProfile()); },
     async signInProfile(request) { return check(await dashboard.signInProfile(request)); },
@@ -204,11 +226,11 @@ type HeadlessCopyOptions = {
 
 export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySession) => Promise<T>, options: HeadlessCopyOptions = {}, namedProfile?: string): Promise<T> {
   options.signal?.throwIfAborted();
-  const { checkout, branchProfile } = developmentCopyCheckout(namedProfile);
-  const workspace = applicationDataWorkspace(undefined, branchProfile);
-  const selected = await enrolledProfile(workspace, options.beforeStart);
+  const { checkout, branch } = developmentCopyCheckout(namedProfile);
+  const target = copyTarget(branch), { ports, workspace } = target;
+  const selected = await enrolledProfile(target, options.beforeStart);
   const { backendEntry, viteEntry, head } = checkedCheckout(checkout, options.expectedSha);
-  const processes = dashboardProcesses(checkout, branchProfile, options.signal);
+  const processes = dashboardProcesses(checkout, target, options.signal);
   const { signal, stop, children } = processes;
   const halt = () => haltDashboard(processes);
   signal.addEventListener("abort", halt, { once: true });
