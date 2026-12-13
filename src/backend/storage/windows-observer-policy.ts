@@ -8,6 +8,9 @@ const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 const fixedInputs = new Set([
   "src/backend/storage/private-path.ts", "src/backend/storage/windows-private-path.ts", "src/backend/storage/source-closure.ts",
   "src/models/failures/boundary-failure.ts", "src/models/failures/error-catalog.ts", "src/rules/identity/ids.ts",
+  "src/models/failures/error-catalog-assistant.ts", "src/models/failures/error-catalog-entry.ts",
+  "src/models/failures/error-catalog-profile.ts", "src/models/failures/error-catalog-run.ts",
+  "src/models/failures/error-catalog-storage.ts", "src/models/failures/error-catalog-task.ts",
   "scripts/build/windows-observer-policy.ts", "package.json", "package-lock.json", "node_modules/esbuild/package.json",
 ]);
 const inputPath = z.string().refine(path => fixedInputs.has(path)
@@ -18,7 +21,6 @@ const metadataSchema = z.strictObject({
   inputs: z.array(z.strictObject({ path: inputPath, digest: z.string().regex(/^[a-f0-9]{64}$/u) })).min(1),
 });
 
-// The source build asset is separate from its locator and metadata.
 export function windowsObserverPolicyPrelude(observer: "snapshot" | "binding"): string {
   try {
     const root = realpathSync(resolve(import.meta.dirname, "../../.."));
