@@ -46,7 +46,7 @@ function logs(detail: RunDetailWire, version: number = detail.rowRevision) {
     attachment: unused, settings: unused, facts: unused };
   const tool = runsPlugin(deps, id => id).tools.find(candidate => candidate.name === "read_run_logs");
   assert.ok(tool?.kind === "read");
-  const references = createAssistantReferenceTable(3), run = references.issue("R", detail.runId, "selected run", detail.runId, version);
+  const references = createAssistantReferenceTable(3), run = references.issue("R", detail.runId, "selected run", { expand: detail.runId, version });
   const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
     operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
   return { read: async (last: number) => tool.output.parse(await tool.invoke({ run, last }, context)) };
@@ -80,7 +80,7 @@ it("reads only the strict UCPath check result for the selected run revision", as
   };
   const tool = runsPlugin(deps, id => id).tools.find(candidate => candidate.name === "read_run");
   assert.ok(tool?.kind === "read");
-  const references = createAssistantReferenceTable(3), run = references.issue("R", detail.runId, "selected run", detail.runId, detail.rowRevision);
+  const references = createAssistantReferenceTable(3), run = references.issue("R", detail.runId, "selected run", { expand: detail.runId, version: detail.rowRevision });
   const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
     operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
   const read = async () => {
