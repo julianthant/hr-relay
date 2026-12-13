@@ -36,3 +36,26 @@ export function fixedExceptionDelta() {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
+
+export function replayDelta() {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-replay-"));
+  const base = "73601595b6546f4d61f4cd1dd6f35a7bae368942";
+  const head = "4e9c2de19b6c81e25f31fb84989101703414b80f";
+  const times = new Map<string, number>();
+  const readGit: typeof git = (args, input) => {
+    const start = performance.now();
+    const data = execFileSync("git", args, { cwd, input, maxBuffer: 128 * 1024 * 1024 });
+    const key = args.includes("-U0") ? "patch" : args[0];
+    times.set(key, (times.get(key) ?? 0) + performance.now() - start);
+    return data;
+  };
+  execFileSync("git", ["worktree", "add", "--quiet", "--detach", cwd, head]);
+  try {
+    const start = performance.now();
+    const findings = exceptionDelta(base, path => readFileSync(join(cwd, path), "utf8"), readGit);
+    process.stdout.write("REPLAY3175 " + JSON.stringify({ total: performance.now() - start, git: Object.fromEntries(times), findings }) + "\n");
+    return findings;
+  } finally {
+    execFileSync("git", ["worktree", "remove", "--force", cwd]);
+  }
+}
