@@ -167,7 +167,7 @@ function readSkipList(root: string): SkipList {
   const entries = skipListSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/platform-skips.json"), "utf8")));
   for (const { file, title, platform } of entries) {
     let titles = list.get(file);
-    if (!titles) list.set(file, titles = new Map());
+    if (!titles) list.set(file, titles = new Map<typeof title, typeof platform>());
     if (titles.has(title)) throw new Error(`Duplicate platform skip: ${file}: ${title}`);
     titles.set(title, platform);
   }
