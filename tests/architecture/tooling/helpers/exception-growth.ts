@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import ts from "typescript";
+import { z } from "zod";
 import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl, type SourceChange } from "./exception-entries.js";
 
 export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
@@ -6,8 +8,57 @@ export function auditGrowth(path: string, before: string, after: string, ledger:
   return compareEntries(path, exceptionEntries(path, before), exceptionEntries(path, after), ledger);
 }
 
-export function auditModuleGrowth(before: string, after: string, targets: Parameters<typeof moduleEntries>[2], ledger: unknown) {
-  const { prior, current } = moduleEntries(before, after, targets);
+function catchSources(path: string, text: string) {
+  const sources = new Map<string, { kind: string; statements: string[] }>();
+  const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  function visit(node: ts.Node) {
+    if (ts.isTryStatement(node) && node.catchClause) {
+      record(node, "try", [...node.tryBlock.statements, ...node.catchClause.block.statements]);
+    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "catch") {
+      const handler = node.arguments[0];
+      if (handler && (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler))) {
+        record(node, "promise", ts.isBlock(handler.body) ? handler.body.statements : [handler.body]);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  function record(node: ts.Node, kind: string, body: readonly ts.Node[]) {
+    const hash = createHash("sha256").update(node.getText()).digest("hex");
+    const statements = body.filter(item => ts.isExpressionStatement(item) || ts.isVariableStatement(item));
+    sources.set(JSON.stringify([path, kind, hash]), { kind, statements: [hash, ...statements.map(item => item.getText())] });
+  }
+  visit(tree);
+  return sources;
+}
+
+const catchKey = z.array(z.string()).length(3);
+
+function changedCatches(delta: readonly SourceChange[], pins: Map<string, number>, side: "before" | "after") {
+  const paths = new Set([...pins.keys()].map(id => catchKey.parse(JSON.parse(id))[0]));
+  return delta.filter(change => paths.has(change.path)).flatMap(change => {
+    const source = catchSources(change.path, change[side]);
+    const other = catchSources(change.path, side === "before" ? change.after : change.before);
+    return [...source].filter(([id]) => pins.has(id) && !other.has(id));
+  });
+}
+
+export function auditCatchGrowth(path: string, change: { before: string; after: string; delta: readonly SourceChange[] }, ledger: unknown) {
+  const prior = exceptionEntries(path, change.before);
+  const current = exceptionEntries(path, change.after);
+  const removed = changedCatches(change.delta, prior, "before").filter(([id]) => !current.has(id));
+  for (const [id, next] of changedCatches(change.delta, current, "after")) {
+    if (prior.has(id)) continue;
+    const index = removed.findIndex(([key, old]) => prior.get(key) === current.get(id) && old.kind === next.kind
+      && old.statements.some(statement => next.statements.includes(statement)));
+    if (index < 0) continue;
+    removed.splice(index, 1);
+    current.delete(id);
+  }
+  return compareEntries(path, prior, current, ledger);
+}
+
+export function auditModuleGrowth(before: string, after: string, scope: Parameters<typeof moduleEntries>[2], ledger: unknown) {
+  const { prior, current } = moduleEntries(before, after, scope);
   return compareEntries("tests/architecture/tooling/helpers/module-interfaces.json", prior, current, ledger);
 }
 

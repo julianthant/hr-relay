@@ -183,6 +183,8 @@ describe("exception growth", () => {
     assert.equal(audit(register(moved, row("extra.ts", original))).length, 1);
     assert.equal(audit(register(row("new.ts", changed, 2))).length, 1);
     assert.equal(audit(register(row("new.ts", "unrelated"))).length, 1);
+    delta[1].after = "try { different(); } catch { return false; }";
+    assert.equal(audit(register(row("new.ts", delta[1].after))).length, 1);
   });
 
   it("requires a fresh link when an assertion ruling changes identity", () => {
@@ -373,8 +375,9 @@ describe("exception growth", () => {
       delta.push({ path, before: old, after: source });
       if (!path.startsWith("tests/architecture/")) continue;
       lists.push({ path, source, added: addedLines(base, path) });
-      if (path.endsWith("/reviewed-catch-defaults.ts")) violations.push(...auditGrowth(path, old, source, permits));
     }
+    const register = delta.find(change => change.path === helpers + "reviewed-catch-defaults.ts");
+    if (register?.after) violations.push(...auditCatchGrowth(register.path, { ...register, delta }, permits));
     violations.push(...auditShapeDelta(delta), ...listViolations(lists));
     const json = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
       .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
