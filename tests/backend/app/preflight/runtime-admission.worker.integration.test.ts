@@ -228,9 +228,11 @@ it("returns a blocked refusal when preparation cannot verify readiness", async (
 });
 
 async function queuedClaim(h: Awaited<ReturnType<typeof harness>>) {
-  await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress);
+  await h.plans.prepare?.(h.ingress, signal());
+  const plan = h.plans.plan(h.ingress);
   assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
-  const original = h.database.authority.runs.listByWorkflow(plan.workflowId)[0]; assert.ok(original);
+  const original = h.database.authority.runs.listByWorkflow(plan.workflowId)[0];
+  assert.ok(original);
   const { workerId } = testAdmittedWorker(h.database, h.clock, { path: join(h.stateRoot, "state.db"),
     workflow: plan.workflowId, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
   return { original, request: { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) } };
@@ -246,13 +248,17 @@ it("re-prepares and claims when a concurrent profile registry change is held ope
     const { original, request } = await queuedClaim(h);
     h.failProtectedReads(registryObservationChanged());
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
-      onObservationChanged: attempt => { seen.push(attempt); h.failProtectedReads(undefined); },
+      onObservationChanged: attempt => {
+        seen.push(attempt);
+        h.failProtectedReads(undefined);
+      },
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async run => {
         preparations++;
         assert.deepEqual(h.database.authority.runs.get(run.envelope.runId), original);
       } });
     assert.equal(result.state, "applied", JSON.stringify(result));
-    assert.deepEqual(seen, [1]); assert.equal(preparations, 1);
+    assert.deepEqual(seen, [1]);
+    assert.equal(preparations, 1);
   } finally { await dispose(); }
 });
 

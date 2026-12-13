@@ -59,9 +59,13 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
   const repoRoot = profile.workspace;
   let protectedRecord = initialProtectedStoreRecord(), protectedFault: Error | undefined;
   const faults = new Set<string>(); const probes: string[] = []; let supportMissing = false;
+  const readProtected = () => {
+    if (protectedFault !== undefined) throw protectedFault;
+    return protectedRecord;
+  };
   const freshPreflight = () => composeRuntimePreflight({ admission: profile.admission, credentials: boundProfileCredentials(profile.admission),
     database, clock, repoRoot, isolation: rebuildRuntimeIsolation, descriptors,
-    descriptorSetHash: personLookupDescriptor.contractFingerprint, protectedSecrets: { read: () => { if (protectedFault !== undefined) throw protectedFault; return protectedRecord; } }, environment: {}, duo,
+    descriptorSetHash: personLookupDescriptor.contractFingerprint, protectedSecrets: { read: readProtected }, environment: {}, duo,
     runnerFactory: input => {
       const available = healthyRuntimePreflightRunners(input);
       const missing = supportMissing ? createRuntimePreflightRunners(input).find(runner => runner.check === "browser.duo-key") : undefined;
