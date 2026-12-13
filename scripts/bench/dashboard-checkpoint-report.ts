@@ -19,9 +19,10 @@ const TraceEventSchema = z.strictObject({
   args: z.unknown(), cat: z.string().optional(), ph: z.string().optional(), tid: z.int().optional(), ts: z.number().optional(), tts: z.number().optional(),
 });
 const TraceStartSchema = z.strictObject({ data: z.strictObject({ startTime: z.number().nonnegative(), source: z.string().optional() }) });
+const traceFrameDefaults = { url: z.string().default(""), lineNumber: z.int().default(-1), columnNumber: z.int().default(-1) };
 const TraceNodeSchema = z.strictObject({
   id: z.int().positive(), parent: z.int().positive().optional(), deoptReason: z.string().optional(),
-  callFrame: z.strictObject({ functionName: z.string(), url: z.string().default(""), lineNumber: z.int().default(-1), columnNumber: z.int().default(-1), scriptId: z.int().optional(), codeType: z.string().optional() }),
+  callFrame: z.strictObject({ functionName: z.string(), ...traceFrameDefaults, scriptId: z.int().optional(), codeType: z.string().optional() }),
 });
 const TraceChunkSchema = z.strictObject({ data: z.union([
   z.strictObject({

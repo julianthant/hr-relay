@@ -106,15 +106,15 @@ it.each([
 });
 
 it.each([
-  ["function name", { url: "", lineNumber: 0, columnNumber: 0 }],
-  ["URL", { functionName: "", lineNumber: 0, columnNumber: 0 }],
-  ["line", { functionName: "", url: "", columnNumber: 0 }],
-  ["column", { functionName: "", url: "", lineNumber: 0 }],
-] as const)("refuses a sampled frame missing its %s", (_reason, callFrame) => {
+  ["function name", { url: "", lineNumber: 0, columnNumber: 0 }, "checkpoint-trace-chunk-invalid"],
+  ["URL", { functionName: "", lineNumber: 0, columnNumber: 0 }, { functionName: "", url: "", lineNumber: 0, columnNumber: 0 }],
+  ["line", { functionName: "", url: "", columnNumber: 0 }, { functionName: "", url: "", lineNumber: -1, columnNumber: 0 }],
+  ["column", { functionName: "", url: "", lineNumber: 0 }, { functionName: "", url: "", lineNumber: 0, columnNumber: -1 }],
+] as const)("refuses an Inspector frame missing its %s and defaults only a trace frame's absent position", (_reason, callFrame, trace) => {
   const nodes = [{ id: 1, callFrame: frame("(root)"), children: [2] }, { id: 2, callFrame }];
   expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [2], timeDeltas: [100] })).toThrow("checkpoint-profile-invalid");
-  const child = traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame }] } });
-  expect(() => parseTraceProfile([header, root, child, sampleChunk])).toThrow("checkpoint-trace-chunk-invalid");
+  const parse = () => parseTraceProfile([header, root, traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame }] } }), sampleChunk]);
+  if (typeof trace === "string") expect(parse).toThrow(trace); else expect(parse().samples[0]?.stack.callFrame).toEqual(trace);
 });
 
 it("rejects undeclared Inspector fields while retaining explicit anonymous frames", () => {
