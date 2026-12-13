@@ -176,6 +176,24 @@ describe("exception growth", () => {
     assert.throws(() => auditGrowth(file, "[]", row("a", "invalid"), []));
   });
 
+  it("transfers private access only with the removed import of that target", () => {
+    const target = "src/private.ts";
+    const manifest = (...privateImporters: string[]) => JSON.stringify({ frozenReexportFiles: [],
+      modules: [{ folder: "src", interfaces: [], private: [target], privateImporters, frozenImports: [] }] });
+    const before = manifest("src/old.ts");
+    const statement = 'import { work } from "./private.js";';
+    const delta = [
+      { path: "src/old.ts", before: statement, after: "" },
+      { path: "src/new.ts", before: "", after: statement },
+    ];
+    const audit = (...callers: string[]) => auditModuleGrowth(before, manifest(...callers), { targets: [target], delta }, []);
+    assert.deepEqual(audit("src/new.ts"), []);
+    assert.equal(audit("src/new.ts", "src/extra.ts").length, 1);
+    assert.equal(audit("src/old.ts", "src/new.ts").length, 1);
+    delta[0].after = statement;
+    assert.equal(audit("src/new.ts").length, 1);
+  });
+
   it("tracks caller transfers between private targets and folder-wide access", () => {
     const targets = ["src/installation/a.ts", "src/flat-worker-custody.ts"];
     const row = (target: string, privateImporters?: string[]) => ({
