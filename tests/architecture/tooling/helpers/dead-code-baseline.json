@@ -76,7 +76,7 @@
     "src/dashboard/ds/primitives/run-list.tsx": 1,
     "src/dashboard/ds/theme/theme.ts": 1,
     "src/dashboard/ds/theme/tokens.ts": 2,
-    "src/dashboard/ds/ui.tsx": 27,
+    "src/dashboard/ds/ui.tsx": 21,
     "src/dashboard/state/person-preferences-model.ts": 1,
     "src/dashboard/surfaces/activity/analytics-model.ts": 1,
     "src/dashboard/surfaces/explorer/explorer-spec.ts": 2,

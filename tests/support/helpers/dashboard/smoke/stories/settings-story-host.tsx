@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { useDashboardClient, useDashboardCommandExecutor } from "../../../../../../src/dashboard/state/client-context-model.js";
-import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AppearanceSettings } from "../../../../../../src/dashboard/surfaces/settings/general/appearance-settings.js";
 import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/settings/general/ui-settings-records-general-paths.js";

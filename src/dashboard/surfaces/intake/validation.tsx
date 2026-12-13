@@ -4,9 +4,10 @@ import type { z } from "zod";
 import type { RowRejectSchema } from "../../../models/intake/manifest.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import {
-  Badge, Button, dsIcon, dsText, EmptyState, Field, Input, MetaLine, Panel, SectionLabel, Switch,
+  Badge, Button, EmptyState, Field, Input, MetaLine, Panel, SectionLabel, Switch,
   Table, TBody, TD, TH, THead, TR, Well,
 } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import {

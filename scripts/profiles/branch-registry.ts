@@ -1,32 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
-import { branchFolder, branchProfilePorts, BranchProfileSchema } from "../../src/models/config/define-runtime-isolation.js";
-
-export class BranchProfileRefusedError extends Error {
-  constructor(reason: string, options?: ErrorOptions) {
-    super(reason, options);
-    this.name = "BranchProfileRefusedError";
-  }
-}
-
-const RowSchema = z.strictObject({ id: z.uuid(), binding: BranchProfileSchema, removing: z.literal(true).optional() });
-export type BranchRow = z.infer<typeof RowSchema>;
-const RegistrySchema = z.strictObject({ schemaVersion: z.literal(1), profiles: z.array(RowSchema) })
-  .refine(({ profiles }) => new Set(profiles.map(row => row.binding.folder)).size === profiles.length
-    && new Set(profiles.map(row => row.binding.backendPort)).size === profiles.length
-    && new Set(profiles.map(row => row.id)).size === profiles.length);
-
-export function readRegistry(root: string): BranchRow[] {
-  const path = join(root, "registry.json");
-  try {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    if (file === undefined) return [];
-    if (!file.isFile() || file.nlink !== 1) throw new Error("unsafe registry file");
-    return RegistrySchema.parse(JSON.parse(readFileSync(path, "utf8"))).profiles;
-  } catch (cause) { throw new BranchProfileRefusedError("branch-registry-invalid", { cause }); }
-}
+import { branchFolder, branchProfilePorts } from "../../src/models/config/define-runtime-isolation.js";
+import { BranchProfileRefusedError, RegistrySchema, RowSchema, type BranchRow } from "../../src/backend/app/config/branch-registry.js";
 
 export function writeRegistry(root: string, profiles: BranchRow[]): void {
   const bytes = JSON.stringify(RegistrySchema.parse({ schemaVersion: 1, profiles }));

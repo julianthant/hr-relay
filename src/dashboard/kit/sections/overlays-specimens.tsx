@@ -6,8 +6,9 @@ import {
   BulletList, Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Kbd,
-  Popover, PopoverContent, PopoverTrigger, SearchInput, Select, Switch, dsBorder, dsFocus, dsIcon, dsRadius, dsText,
+  Popover, PopoverContent, PopoverTrigger, SearchInput, Select, Switch,
 } from "../../ds/ui.js";
+import { dsBorder, dsFocus, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
 
 export function ContextMenuSpecimen() {
   return (

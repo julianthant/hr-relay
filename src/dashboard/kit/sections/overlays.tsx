@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
   Banner, Button, ConfirmDialog, Dialog, DialogBody, DialogContent, DialogFooter, Drawer, DrawerContent, Field, Input,
-  KeyValueList, StatusPill, TimelineSteps, Tooltip, Well, dsText, useToasts,
+  KeyValueList, StatusPill, TimelineSteps, Tooltip, Well,
 } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 import { Row, Section } from "./section.js";
 import { SAMPLE_STEPS } from "./specimens.js";
 import { ContextMenuSpecimen, KitMenus, KitRows, PopoverSpecimens, SearchSpecimen } from "./overlays-specimens.js";

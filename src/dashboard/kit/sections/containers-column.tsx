@@ -18,8 +18,8 @@ import {
   SectionLabel,
   StatusPill,
   Well,
-  dsText,
 } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 
 const CHIP_ROW_SPECIMEN: { label: string; value: string }[] = [
   { label: "wage", value: "$18.50/hr" },
