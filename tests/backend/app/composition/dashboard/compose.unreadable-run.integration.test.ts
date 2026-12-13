@@ -151,13 +151,26 @@ async function expectModelServes(model: ReadModel, runs: { readonly damaged: str
 }
 
 async function expectHttpServes(baseUrl: string, runs: { readonly damaged: string; readonly healthy: readonly string[] }) {
-  const client = createDashboardClient({ baseUrl });
+  const statuses = new Map<string, number>();
+  const client = createDashboardClient({ baseUrl, async fetchImpl(url, init) {
+    const response = await fetch(url, init);
+    statuses.set(url, response.status);
+    return response;
+  } });
   await vi.waitFor(async () => {
     const rows = (await client.dashboardDay(DAY)).queueSurfaces;
     expect(rows.map(row => row.runId)).toEqual(expect.arrayContaining([...runs.healthy]));
     expect(rows.find(row => row.runId === runs.damaged)).toMatchObject({ title: "Run unreadable", actions: [], availableSections: [] });
   }, { timeout: 10_000 });
-  for (const id of runs.healthy) await expect(client.runDetail(id)).resolves.toMatchObject({ runId: id });
+  for (const path of [`/api/v1/runs/${runs.damaged}`, `/api/v1/runs/panels?ids=${runs.damaged}`]) {
+    const response = await fetch(`${baseUrl}${path}`);
+    expect(await response.text(), path).toContain("RUN_UNREADABLE");
+    expect(response.status, path).toBe(409);
+  }
+  for (const id of runs.healthy) {
+    await expect(client.runDetail(id)).resolves.toMatchObject({ runId: id });
+    expect(statuses.get(`${baseUrl}/api/v1/runs/${id}`)).toBe(200);
+  }
   const query = { q: "", scope: "all" as const, facets: {}, limit: 50 };
   const page = await client.searchRuns(query);
   await expect(client.exportSearchMetadata({ format: "csv", selection: { kind: "search", query,
@@ -170,11 +183,6 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
   expect(unreadable).toMatchObject({ id: runs.damaged });
   expect(unreadable).not.toHaveProperty("target");
   expect(activity.find(row => row.id === runs.healthy[0])).toMatchObject({ target: { kind: "run", runId: runs.healthy[0] } });
-  for (const path of [`/api/v1/runs/${runs.damaged}`, `/api/v1/runs/panels?ids=${runs.damaged}`]) {
-    const response = await fetch(`${baseUrl}${path}`);
-    expect(await response.text(), path).toContain("RUN_UNREADABLE");
-    expect(response.status, path).toBe(409);
-  }
 }
 
 it.each([false, true])("composes the dashboard over a confined run and keeps every healthy run served (archive=%s)", async archive => {
