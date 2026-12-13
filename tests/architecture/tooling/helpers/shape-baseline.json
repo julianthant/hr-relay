@@ -119,7 +119,7 @@
     "src/backend/storage/maintenance/evidence-schema-upgrade.ts": 1,
     "src/backend/storage/maintenance/existing-data-backup-files.ts": 2,
     "src/backend/storage/maintenance/existing-data-backup.ts": 1,
-    "src/backend/storage/maintenance/fixed-layout.ts": 6,
+    "src/backend/storage/maintenance/fixed-layout.ts": 5,
     "src/backend/storage/maintenance/flat-start-clean.ts": 1,
     "src/backend/storage/maintenance/isolated-library-import.ts": 1,
     "src/backend/storage/maintenance/process-closure.ts": 1,
