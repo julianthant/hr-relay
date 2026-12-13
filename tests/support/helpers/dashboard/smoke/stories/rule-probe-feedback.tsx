@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button, useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { Button } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
 
 export function ToastOverSessions() {

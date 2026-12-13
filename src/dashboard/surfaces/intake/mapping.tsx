@@ -8,8 +8,6 @@ import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import {
   Badge,
   Button,
-  dsIcon,
-  dsText,
   EmptyState,
   LockedValue,
   MetaLine,
@@ -21,6 +19,7 @@ import {
   THead,
   TR,
 } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { columnLabel, lockReason, sourceLabel, suggestionProposalText, type DetectedColumn } from "./intake-model.js";
 

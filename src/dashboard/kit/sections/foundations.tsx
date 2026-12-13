@@ -1,5 +1,6 @@
 import { cn } from "../../lib/class-names.js";
-import { Panel, PanelBody, PanelHeader, dsText } from "../../ds/ui.js";
+import { Panel, PanelBody, PanelHeader } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 import { Section } from "./section.js";
 
 /* ----------------------------------------------------------- Foundations */

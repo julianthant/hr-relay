@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
-import { Dialog, DialogBody, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageBreadcrumbs, PageHeading, dsIcon } from '../../../ds/ui.js';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageBreadcrumbs, PageHeading } from '../../../ds/ui.js';
+import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
 import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
