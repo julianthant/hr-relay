@@ -1,4 +1,4 @@
-import { fileStatus } from "../file-identity.js";
+import { bindLayoutDatabase, layoutWitnessRewrites } from "./fixed-layout-witness.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { lstatSync,readdirSync } from "node:fs";
 import { dirname,isAbsolute,join,relative,resolve,sep } from "node:path";
@@ -307,7 +307,7 @@ export function assertFixedLayoutConfiguring(intent: FixedLayoutIntent): void {
     const path = `profiles/${profile.profileId}/state.db`, before = intent.data.find(row => row.path === path), after = data.find(row => row.path === path);
     if (before?.kind !== "file" || after?.kind !== "file" || after.device !== before.device || after.inode !== before.inode || after.mode !== before.mode) throw new Error("fixed-layout-person-file-changed");
   }
-  const bindings = fixedLayoutBindingEntries(intent);
+  const bindings = [...fixedLayoutBindingEntries(intent), ...intent.profiles.flatMap(plan => layoutWitnessRewrites(intent, plan))];
   assertFixedLayoutEntries(intent.data.filter(row => !mutable.has(row.path)), data.filter(row => !mutable.has(row.path)), bindings.filter(row => row.tree === "data"), true);
   assertFixedLayoutEntries(intent.control, fixedLayoutEntries(join(target, "control")), bindings.filter(row => row.tree === "control"), true);
   readFixedLayoutIntent(intent.targetWorkspace);
@@ -343,7 +343,7 @@ function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMa
   if (journal?.phase !== "configuring") throw new Error("fixed-layout-publication-required");
   const journalIdentity = canonicalJsonStringify(journal);
   assertCanonicalProfileBinding(plan.authorityPath, binding);
-  const physical = fileStatus(plan.authorityPath);
+  const assertDatabase = bindLayoutDatabase(plan.authorityPath);
   const ancestry = new Map<string, DirectoryIdentity>();
   const assertHeld = () => {
     machine.checks.assertExclusive(); machine.machine.assertOfflineMaintenance(operation);
@@ -352,9 +352,7 @@ function issueFixedLayoutProfile(machine: RuntimeAdmission, operation: OfflineMa
       || canonicalJsonStringify(current.profiles.find(profile => profile.profileId === binding.profileId)) !== canonicalJsonStringify(plan)
       || canonicalJsonStringify(machine.readProfileRegistry()) !== canonicalJsonStringify(registry)
       || !noSymlinkAncestry(stateRoot, ancestry) || !noSymlinkAncestry(artifactRoot, ancestry)) throw new Error("fixed-layout-claim-changed");
-    const observed = fileStatus(plan.authorityPath, true);
-    if (observed === undefined || !observed.isFile() || observed.isSymbolicLink() || privateFileNumber(observed.nlink) !== 1
-      || observed.dev !== physical.dev || observed.ino !== physical.ino || observed.mode !== physical.mode || observed.uid !== physical.uid) throw new Error("fixed-layout-database-changed");
+    assertDatabase();
   };
   assertHeld(); proveProfileRootsUnused([stateRoot]); assertHeld();
   const claim = Object.freeze(FixedLayoutProfileClaimSchema.parse({ operationId: operation.operationId, profileId: binding.profileId }));
