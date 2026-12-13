@@ -2,46 +2,45 @@ import { readWithDeadline } from "../../../client/read-deadline.js";
 import { ChatGptAuthorizationUrlSchema } from "../../../../models/dashboard/chatgpt-account.js";
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import type { ChatGptAuthorizationWindow } from "./chatgpt-account-model.js";
-import { completeSignIn } from "./chatgpt-account-reads.js";
-import { accept, checkCompleted, closePopup, isCurrent, notifyAccount, problem, reconcileProblem, scheduleSignInExpiry, shownState, signingIn, type ServedAccount } from "./chatgpt-account-served.js";
+import { checkCompleted, completeSignIn } from "./chatgpt-account-reads.js";
+import { accept, begin, closePopup, finish, isCurrent, problem, queryAccount, reconcileProblem, scheduleSignInExpiry, signingIn, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
 
 type SignInInput = { readonly usePlan: boolean };
 
+function pendingAccount(m: ServedAccount) {
+  return m.snapshot.state === "unavailable" ? m.snapshot.account : m.snapshot;
+}
+
 function requestSignOut(m: ServedAccount) {
-  return readWithDeadline(signal => m.client.signOutChatGpt(signal), "CHATGPT_AUTH_UNAVAILABLE");
+  return readWithDeadline(signal => m.client.signOutChatGpt(signal), UNAVAILABLE);
 }
 
 async function reread(m: ServedAccount, request: number): Promise<void> {
   try {
-    const account = (await m.queryStatus()).account;
+    const account = await queryAccount(m);
     if (isCurrent(m, request) && account.state !== "signing-in") accept(m, account);
   } catch { return; }
 }
 
-async function forgetExpired(m: ServedAccount, request: number): Promise<boolean> {
-  const ended = await requestSignOut(m);
-  if (!isCurrent(m, request)) return false;
-  if (ended.state !== "signed-out") { await reconcileProblem(m, request, ended.code, ended.state); return false; }
-  accept(m, { state: "signed-out" });
-  return true;
-}
-
-async function abandonAttempt(m: ServedAccount, attemptId: string, request: number): Promise<void> {
-  const cancelled = await m.client.cancelChatGptSignIn(attemptId);
-  if (!isCurrent(m, request)) return;
-  if (cancelled.state === "cancelled") problem(m, "refused", "CHATGPT_AUTH_CANCELLED");
-  else await reconcileProblem(m, request);
-}
-
-async function startSignIn(m: ServedAccount, input: SignInInput, request: number, { popup, reconnecting }: { popup: ChatGptAuthorizationWindow; reconnecting: boolean }): Promise<void> {
-  if (reconnecting && !await forgetExpired(m, request)) return;
+async function startSignIn(m: ServedAccount, input: SignInInput, request: number, popup: ChatGptAuthorizationWindow): Promise<void> {
+  if (pendingAccount(m)?.state === "expired") {
+    const ended = await requestSignOut(m);
+    if (!isCurrent(m, request)) return;
+    if (ended.state !== "signed-out") { await reconcileProblem(m, request, ended.code, ended.state); return; }
+    accept(m, { state: "signed-out" });
+  }
   const result = await m.client.startChatGptSignIn(input);
   if (!isCurrent(m, request)) return;
   if (result.state === "refused") { problem(m, "refused", result.code); return; }
   if (result.state === "uncertain") { await reconcileProblem(m, request, result.code); return; }
   try { popup.navigate(ChatGptAuthorizationUrlSchema.parse(result.authorizationUrl)); }
-  catch { await abandonAttempt(m, result.attemptId, request); return; }
-  signingIn(m, { attemptId: result.attemptId, expiresAt: result.expiresAt, authorizationUrl: result.authorizationUrl }, request);
+  catch {
+    const cancelled = await m.client.cancelChatGptSignIn(result.attemptId);
+    if (cancelled.state !== "cancelled") await reconcileProblem(m, request);
+    else if (isCurrent(m, request)) problem(m, "refused", "CHATGPT_AUTH_CANCELLED");
+    return;
+  }
+  signingIn(m, result, request);
   await completeSignIn(m, result, request);
 }
 
@@ -49,25 +48,23 @@ export async function signInAccount(m: ServedAccount, input: SignInInput): Promi
   if (m.disposed || m.busy || m.resource.state === "loading") return;
   let popup: ChatGptAuthorizationWindow | undefined;
   try { popup = m.open(); }
-  catch { problem(m, "refused", "CHATGPT_AUTH_UNAVAILABLE"); return; }
-  if (popup === undefined) { problem(m, "refused", "CHATGPT_AUTH_UNAVAILABLE"); return; }
-  m.ownedPopup = popup;
-  const reconnecting = shownState(m) === "expired";
-  m.expiry.clear();
-  m.busy = true; notifyAccount(m);
-  const request = ++m.epoch;
-  try { await startSignIn(m, input, request, { popup, reconnecting }); }
+  catch { problem(m, "refused"); return; }
+  if (popup === undefined) { problem(m, "refused"); return; }
+  m.popup = popup;
+  m.expiry();
+  const request = begin(m);
+  try { await startSignIn(m, input, request, popup); }
   catch { await reconcileProblem(m, request); }
   finally {
-    if (m.ownedPopup === popup) closePopup(m);
-    if (isCurrent(m, request)) { m.busy = false; notifyAccount(m); }
+    if (m.popup === popup) closePopup(m);
+    finish(m, request);
   }
 }
 
 export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode | undefined> {
-  if (m.disposed || m.busy || shownState(m) !== "connected" && shownState(m) !== "expired") return undefined;
-  const request = ++m.epoch;
-  m.busy = true; notifyAccount(m);
+  const shown = pendingAccount(m)?.state;
+  if (m.disposed || m.busy || shown !== "connected" && shown !== "expired") return undefined;
+  const request = begin(m);
   try {
     const result = await requestSignOut(m);
     if (!isCurrent(m, request)) return undefined;
@@ -76,38 +73,34 @@ export async function signOutAccount(m: ServedAccount): Promise<ErrorCatalogCode
     return result.code;
   } catch {
     await reread(m, request);
-    return "CHATGPT_AUTH_UNAVAILABLE";
-  } finally { if (isCurrent(m, request)) { m.busy = false; notifyAccount(m); } }
+    return UNAVAILABLE;
+  } finally { finish(m, request); }
 }
 
 async function afterCancelled(m: ServedAccount, request: number): Promise<void> {
   closePopup(m);
-  const account = (await m.queryStatus()).account;
+  const account = await queryAccount(m);
   if (!isCurrent(m, request)) return;
-  if (account.state === "signing-in") problem(m, "uncertain", "CHATGPT_AUTH_UNAVAILABLE", account);
+  if (account.state === "signing-in") problem(m, "uncertain", UNAVAILABLE, account);
   else if (account.state === "signed-out") accept(m, account);
   else await checkCompleted(m, request);
 }
 
 export async function cancelAccountSignIn(m: ServedAccount): Promise<void> {
-  const pending = m.snapshot.state === "unavailable" ? m.snapshot.account : m.snapshot;
+  const pending = pendingAccount(m);
   if (m.disposed || m.cancelling !== undefined || pending?.state !== "signing-in") return;
-  const attemptId = pending.attemptId;
-  const request = ++m.epoch;
-  m.cancelling = request;
-  m.completionController?.abort();
+  m.controller?.abort();
   m.refreshing = undefined;
+  const request = m.cancelling = begin(m);
   scheduleSignInExpiry(m, pending.expiresAt, request);
-  m.busy = true; notifyAccount(m);
   try {
-    const result = await readWithDeadline(signal => m.client.cancelChatGptSignIn(attemptId, signal), "CHATGPT_AUTH_UNAVAILABLE");
+    const result = await readWithDeadline(signal => m.client.cancelChatGptSignIn(pending.attemptId, signal), UNAVAILABLE);
     if (!isCurrent(m, request)) return;
     if (result.state === "cancelled") await afterCancelled(m, request);
-    else if (result.state === "uncertain") await reconcileProblem(m, request, result.code);
-    else await reconcileProblem(m, request, result.code, "refused");
+    else await reconcileProblem(m, request, result.code, result.state);
   } catch { await reconcileProblem(m, request); }
   finally {
     if (m.cancelling === request) m.cancelling = undefined;
-    if (isCurrent(m, request)) { m.busy = false; notifyAccount(m); }
+    finish(m, request);
   }
 }

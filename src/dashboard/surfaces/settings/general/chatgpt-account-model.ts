@@ -6,7 +6,7 @@ import { systemClock } from "../../../../rules/time/clock.js";
 import { createContext, useSyncExternalStore } from "react";
 import { cancelAccountSignIn, signInAccount, signOutAccount } from "./chatgpt-account-commands.js";
 import { refreshAccount } from "./chatgpt-account-reads.js";
-import { closePopup, createServedAccount, notifyAccount, type ExpiryTimer, type ServedAccount } from "./chatgpt-account-served.js";
+import { closePopup, notifyAccount, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
 
 export type ChatGptAccountSnapshot =
   | { readonly state: "loading" }
@@ -88,7 +88,7 @@ function createAssistantAccessState(client: ChatGptAccountQueries, active: () =>
   };
   const queryStatus = async (signal?: AbortSignal) => {
     const started = version;
-    const status = await readWithDeadline(() => client.chatGptAccount(), "CHATGPT_AUTH_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal);
+    const status = await readWithDeadline(() => client.chatGptAccount(), UNAVAILABLE, CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal);
     if (!saving && started === version) publish(status.assistantAccess);
     return status;
   };
@@ -104,38 +104,39 @@ function createAssistantAccessState(client: ChatGptAccountQueries, active: () =>
   return { queryStatus, getAssistantAccess: () => view, chooseAssistantAccess };
 }
 
-function expiryTimer(): ExpiryTimer {
+function expiryTimer(): ServedAccount["expiry"] {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return { set: (run, delayMs) => { clearTimeout(timer); timer = setTimeout(run, delayMs); }, clear: () => clearTimeout(timer) };
-}
-
-function subscribeAccount(m: ServedAccount, listener: () => void): () => void {
-  m.listeners.add(listener);
-  if (!m.loaded && !m.busy && m.listeners.size === 1) { m.loaded = true; void refreshAccount(m); }
-  return () => { m.listeners.delete(listener); };
-}
-
-function disposeAccount(m: ServedAccount): void {
-  m.disposed = true;
-  ++m.epoch;
-  m.completionController?.abort();
-  closePopup(m);
-  m.expiry.clear();
-  m.listeners.clear();
+  return (run, delayMs) => {
+    clearTimeout(timer);
+    if (run !== undefined) timer = setTimeout(run, delayMs);
+  };
 }
 
 export function createServedChatGptAccountPort(client: ChatGptAccountQueries, options: {
   readonly open?: () => ChatGptAuthorizationWindow | undefined;
   readonly nowMs?: () => number;
 } = {}): ChatGptAccountPort & { refresh(): Promise<void>; dispose(): void; getResource(): ChatGptAccountResource; getChecking(): boolean } {
+  const refresh = (): Promise<void> => refreshAccount(m);
   const { queryStatus, ...assistantAccess } = createAssistantAccessState(client, () => !m.disposed, () => notifyAccount(m));
-  const m: ServedAccount = createServedAccount({ client, open: () => (options.open ?? openChatGptAuthorizationWindow)(), nowMs: options.nowMs ?? (() => systemClock.nowMs()), expiry: expiryTimer(), queryStatus, refresh: (): Promise<void> => refreshAccount(m) });
+  const m: ServedAccount = { client, open: () => (options.open ?? openChatGptAuthorizationWindow)(), nowMs: options.nowMs ?? (() => systemClock.nowMs()), expiry: expiryTimer(), queryStatus, refresh,
+    listeners: new Set(), snapshot: { state: "loading" }, resource: { state: "loading" }, epoch: 0 };
   return {
     mode: "live", getSnapshot: () => m.snapshot, getResource: (): ChatGptAccountResource => m.resource.state === "loaded" && (m.busy || m.refreshing !== undefined) ? { state: "loading" } : m.resource,
     getChecking: () => m.checking === m.epoch, ...assistantAccess,
-    subscribe: listener => subscribeAccount(m, listener),
-    refresh: () => refreshAccount(m),
-    dispose: () => disposeAccount(m),
+    subscribe: listener => {
+      m.listeners.add(listener);
+      if (!m.loaded && !m.busy && m.listeners.size === 1) { m.loaded = true; void refresh(); }
+      return () => { m.listeners.delete(listener); };
+    },
+    refresh,
+    dispose: () => {
+      m.disposed = true;
+      ++m.epoch;
+      m.controller?.abort();
+      closePopup(m);
+      m.expiry();
+      m.listeners.clear();
+    },
     signIn: input => signInAccount(m, input),
     signOut: () => signOutAccount(m),
     cancelSignIn: () => cancelAccountSignIn(m),
