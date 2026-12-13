@@ -11,6 +11,7 @@ import { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 export { CloneDashboardReadySchema };
 
 export async function serveCloneDashboard(workspace: string, options: { shutdownBackup?: ShutdownBackup; lockPort?: number } = {}): Promise<void> {
+  const { lockPort = 0 } = options;
   const send = process.send?.bind(process);
   const seeded = basename(workspace).startsWith(SEEDED_STORE_PREFIX);
   if (send === undefined || dirname(workspace) !== realpathSync(tmpdir())
@@ -27,7 +28,7 @@ export async function serveCloneDashboard(workspace: string, options: { shutdown
   await refuseBenchKeychainWrites();
   try {
     await runSecureEnvironmentBootstrap(["cli", "dashboard", "--prod"], {
-      acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(options.lockPort ?? 0),
+      acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(lockPort),
       runCli: cloneDashboardCli(send, options.shutdownBackup),
     });
   } finally { if (process.connected) process.disconnect?.(); }
