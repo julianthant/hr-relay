@@ -17,7 +17,7 @@ import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, migrationTableNames, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { createBoundProfileFixture, boundProfileCredentials, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture, boundProfileCredentials, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { restoreSchema20CompletionFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -236,6 +236,7 @@ for (const selected of ["held", "none", "healthy"] as const) it(`holds one perso
 
 async function schema20Profile() {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
+  prepareUnenrolledPredecessor(f.machine, f.admission.profileBinding.profileId);
   const native = new DatabaseSync(f.path);
   try { native.exec("BEGIN EXCLUSIVE"); restoreSchema20CompletionFixture(native); native.exec("COMMIT"); } finally { native.close(); }
   return { f, clock };

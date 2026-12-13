@@ -6,7 +6,7 @@ poolFactsForWorkflow as poolFactsForWorkflow_m0,
 sessionMembershipForWorker as sessionMembershipForWorker_m0,
 sessionPoolGroupFor as sessionPoolGroupFor_m0,
 workerBrowserView as workerBrowserView_m0
-} from "../../../../src/dashboard/surfaces/shell/shell-model.js";
+} from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
 import { DashboardDayWireSchema as DashboardDayWireSchema_m0,type DashboardDayWire as DashboardDayWire_m0 } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m0,uuidOf as uuidOf_m0 } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 
@@ -26,7 +26,7 @@ import { WorkflowCountWireSchema as WorkflowCountWireSchema_m1 } from "../../../
 import assert_m2 from "node:assert/strict";
 import { describe as describe_m2,it as it_m2 } from "vitest";
 import { WORKER_STOP_REASON_LABEL as WORKER_STOP_REASON_LABEL_m2 } from "../../../../src/dashboard/surfaces/sessions/worker-stop-reason-label.js";
-import { WORKER_TONE as WORKER_TONE_m2 } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
+import { WORKER_TONE as WORKER_TONE_m2 } from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
 
 
 

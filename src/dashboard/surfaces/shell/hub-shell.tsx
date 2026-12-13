@@ -9,9 +9,10 @@ import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assis
 import { chatAge, chatListView, createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import "./hub-shell.css";
-import { useDashboardClient } from '../../state/client-context.js';
+import { useDashboardClient } from '../../state/client-context-model.js';
 import { FirstScreenRevealedContext, STARTUP_READ_DEADLINE_MS } from '../../app/startup/first-screen.js';
-import { CodeLoading, preloadable } from '../../lib/preloadable.js';
+import { CodeLoading } from '../../lib/code-loading.js';
+import { preloadable } from '../../lib/preloadable.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';
 import { useAssistantHistory, type AssistantHistory } from '../assistant/assistant-history-model.js';
 import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';

@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { z } from "zod";
 import { createLedger, isArtifact, readArtifact, requireCaptures, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
 import { comparisonTable, hostLoadLine } from "./dashboard-checkpoint-compare.js";
+import { heapAttribution, heapBreakdownList, HeapProfileSchema } from "./dashboard-checkpoint-heap-report.js";
 import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
 import { checkpointServe, freeLockPort, trackLoad, walkLaunch, type LaunchInput } from "./dashboard-checkpoint-launch.js";
 import { checkpointDataMode, type CheckpointMode } from "./dashboard-checkpoint-options.js";
 import { checkpointLaunchKinds, launchInOrder } from "./dashboard-checkpoint-order.js";
 import { runCheckpointPairs } from "./dashboard-checkpoint-pairs.js";
 import {
-  backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, heapAttribution, heapBreakdownList, HeapProfileSchema, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
+  backendAttribution, checkpointMeasures, SEEDED_BUNDLE_RSS_TARGETS, checkpointTable, inclusiveList, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure, topInclusive,
   type CheckpointLaunch,
 } from "./dashboard-checkpoint-report.js";
 import { CHECKPOINT_SCREENS, checkpointTraceFile, RUN_DETAIL_READY } from "./dashboard-checkpoint-screens.js";
@@ -88,7 +89,7 @@ async function runCheckpoint(mode: Exclude<CheckpointMode, { kind: "compare" }>,
   const serve = await checkpointServe(options.shape, mode.kind === "copy" ? mode.profile : "private");
   const stopLoad = trackLoad();
   try {
-    const launches = await withCheckpointStore(mode, async store => launchAll({ captures, serve, ...store, warmReads: options.warmReads, output: options.output,
+    const launches = await withCheckpointStore(mode, async store => launchAll({ captures, serve, ...store, targets: await store.targets(), warmReads: options.warmReads, output: options.output,
       signal: options.signal, lockPort: await freeLockPort() }, options.runs));
     const measures = checkpointMeasures(launches.filter(launch => launch.kind === "timed"), CHECKPOINT_SCREENS, measureOptions(mode, options.shape)).map(summarizeMeasure);
     const [firstUse, relaunch, profiled] = (["first-use", "relaunch", "profiled"] as const).map(kind => launches.find(launch => launch.kind === kind));

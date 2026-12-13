@@ -14,7 +14,7 @@ poolMemberWorkerId,
 poolSlotIsUnmet,
 type SessionPoolGroup,
 type WorkerCardWire,
-} from "../../../../src/dashboard/surfaces/shell/shell-model.js";
+} from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
 import { WorkerCardWireSchema, DashboardDayWireSchema,type DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
 import { WorkerSlotRecordSchema,workerPoolMember } from "../../../../src/models/run/worker-slot.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -23,7 +23,6 @@ import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-da
 
 const ACTOR = { actorId: "local-operator", source: "session-panel" } as const;
 
-/** Every fixture card is what the STRICT day schema produced, never a hand-built object. */
 function parsedCard(source: WorkerCardWire, overrides: Readonly<Record<string, unknown>>): WorkerCardWire {
   const workflowId = WorkflowIdSchema.parse(overrides.workflowId ?? source.workflowId), workerId = WorkerIdSchema.parse(overrides.workerId ?? source.workerId);
   const ordinal = poolIndexOfWorkerId(workflowId, workerId);
@@ -32,7 +31,6 @@ function parsedCard(source: WorkerCardWire, overrides: Readonly<Record<string, u
     member: { ...source.member, workflowId, workerId, ordinal, poolIndex: ordinal } });
 }
 
-/** One live card, cloned off the real wire fixture so no case can express a card authority refuses. */
 function cardOf(overrides: Readonly<Record<string, unknown>>): WorkerCardWire {
   const live = FIXTURE_DAY_WIRE.workerCards.find((card) => card.state !== "failed");
   if (live === undefined) throw new Error("the wire fixture needs one non-terminal worker card");
@@ -198,7 +196,6 @@ describe("a plan names the exact members it will stop", () => {
     assert.deepEqual(intent.excess.map((member) => member.workerId), [
       "person-lookup-worker-2",
     ]);
-    // The running flag comes from the served member.
     assert.deepEqual(intent.excess.map((member) => member.running), [true]);
   });
 

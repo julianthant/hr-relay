@@ -8,7 +8,7 @@ import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import type { CommandExecutionOptions } from "../../../app/commands/command-executor.js";
 import { readWithDeadline } from "../../../client/read-deadline.js";
 import { settingsRowAt } from "../../../client/subscriptions/row-store.js";
-import { useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { SettingsReadSuperseded,useSettingsRead } from "../../../state/settings-read-model.js";
 import { useProtectedSettings } from "../providers/settings-protected-model.js";
 import { routePresentation } from "../routes/settings-routes-model.js";

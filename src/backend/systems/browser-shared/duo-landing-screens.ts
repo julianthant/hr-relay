@@ -51,9 +51,9 @@ type LandingWait = Readonly<{ deadline: number; isWaiting: () => boolean; ownCli
 
 export function duoTerminalRefusal(system: BrowserSystemId, context: Pick<SystemLoginContext, "config">,
   duoUrl: string, failure: Readonly<{ options?: ErrorOptions; title?: string }> = {}): BrowserLoginError {
-  const { options, title } = failure, detail = ERROR_CATALOG.DUO_TERMINAL_REFUSAL.text;
-  if (context.config.features.duoWebAuthn) return new DuoTerminalRefusalError(system, detail, duoUrl, options, title);
-  return new BrowserLoginError(system, "duo-clearance", detail, duoUrl, options, "DUO_TERMINAL_REFUSAL");
+  const { options } = failure, detail = ERROR_CATALOG.DUO_TERMINAL_REFUSAL.text;
+  if (context.config.features.duoWebAuthn) return new DuoTerminalRefusalError(system, detail, duoUrl, failure);
+  return new BrowserLoginError(system, "duo-clearance", detail, { observedUrl: duoUrl, options, code: "DUO_TERMINAL_REFUSAL" });
 }
 
 const pending = (): Promise<never> => new Promise<never>(() => undefined);
@@ -81,7 +81,7 @@ async function observeDuoTrustPrompt(system: BrowserSystemId, context: SystemLog
       context.assertCurrent();
       recordBrowserAction("clicked", "duo.trust-browser");
     } catch (error) {
-      throw new BrowserLoginError(system, "duo-clearance", "the Duo device trust control could not be clicked", "", { cause: error });
+      throw new BrowserLoginError(system, "duo-clearance", "the Duo device trust control could not be clicked", { observedUrl: "", options: { cause: error } });
     }
   })();
   ownClick(click);
@@ -122,7 +122,7 @@ async function observeDuoPushChoice(system: BrowserSystemId, context: SystemLogi
       context.assertCurrent();
       recordBrowserAction("clicked", "duo.push");
     } catch (error) {
-      throw new BrowserLoginError(system, "duo-clearance", "Duo Push could not be chosen", "", { cause: error });
+      throw new BrowserLoginError(system, "duo-clearance", "Duo Push could not be chosen", { observedUrl: "", options: { cause: error } });
     }
   })();
   wait.ownClick(click);

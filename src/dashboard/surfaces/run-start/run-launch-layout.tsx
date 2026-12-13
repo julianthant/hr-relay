@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { SegmentedChoice, Switch, dsFg, dsText } from "../../ds/ui.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 
 /** A row's choice. While a start is out it draws the chosen value as plain text: the pill has no switched-off look. */
 export function RunChoice<T extends string>({ locked, label, value, options, onChange }: {

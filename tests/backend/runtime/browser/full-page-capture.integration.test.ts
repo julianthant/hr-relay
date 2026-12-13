@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { chromium, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { assertChildFrameCaptureMasks, content, hiddenPasswordForm, html, pixel, readCapturePng } from "../../../support/helpers/browser/full-page-capture.js";
 import { captureFullPage, FullPageCaptureRestoreError } from "../../../../src/backend/runtime/browser/full-page-capture.js";
 
@@ -32,6 +32,31 @@ async function image(page: Page) {
 }
 
 describe("whole-page capture", () => {
+  it.each([1, 2, 3])("stops preparation when ownership expires after request %i", async request => {
+    await withPage(content, async page => {
+      const evaluations = vi.spyOn(page, "evaluate");
+      const resize = page.setViewportSize.bind(page);
+      let preparing = false;
+      page.setViewportSize = async size => {
+        await resize(size);
+        evaluations.mockClear();
+        preparing = true;
+      };
+      const revoked = new Error("capture ownership revoked");
+      await assert.rejects(captureFullPage(page, {
+        assertCurrent() {
+          if (!preparing || evaluations.mock.calls.length < request) return;
+          assert.equal(evaluations.mock.calls.length, request);
+          throw revoked;
+        },
+        assertSafe: async () => {}, afterCapture: async () => {},
+        secretControls: 'input[type="password"]', mask: () => [],
+      }), revoked);
+      assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+      assert.equal(await page.evaluate(() => "__relayCaptureSecrets" in window), false);
+    });
+  });
+
   it("captures a native viewport at the evidence size and leaves it under window control", async () => {
     const context = await browser.newContext({ viewport: null });
     try {
@@ -127,7 +152,6 @@ describe("whole-page capture", () => {
     });
   });
   it("captures a fixed-width grid viewport that scrolls on both axes, as the Kronos timecard does", async () => {
-    // New Kronos renders its timecard in an Angular ui-grid: a pinned date viewport beside a data viewport wider than its box.
     const quadrants = '<div style="display:grid;grid-template-columns:1200px 1200px;grid-template-rows:1200px 1200px">'
       + '<div style="background:rgb(210,20,30)"></div><div style="background:rgb(20,210,30)"></div>'
       + '<div style="background:rgb(20,30,210)"></div><div style="background:rgb(230,200,20)"></div></div>';
@@ -220,7 +244,6 @@ describe("whole-page capture", () => {
     });
   });
   it("captures to the bottom of a scroller clipped at a sub-pixel offset, as the Kronos timecard grid is", async () => {
-    // The page cannot scroll the grid's 120.1875px top to zero, so its clipped height is fractional while clientHeight rounds up.
     const grid = '<div style="height:120.1875px"></div><div style="height:700px;overflow:auto">'
       + '<div style="height:2000px;background:rgb(210,20,30)"></div><div style="height:191px;background:rgb(20,30,210)"></div></div>';
     await withPage(grid, async page => {
@@ -231,7 +254,6 @@ describe("whole-page capture", () => {
     });
   });
   it("captures through the tsx loader the dashboard runs on", async () => {
-    // Vitest compiles without keepNames; tsx wraps named inner functions in a __name helper the page realm lacks (live run 6).
     const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
       import { chromium } from "playwright";
       import { captureFullPage } from "./src/backend/runtime/browser/full-page-capture.ts";
