@@ -243,13 +243,12 @@ function executableRuntimeBinding(
     addViolation(output, "runtime-binding", repoRoot, configFactoryFile, "runtime config factory module is missing");
   }
   const source = parse(configFile);
-  const importsFactory = hasExactNamedImport(
-    source,
-    configFile,
-    configFactoryFile,
-    config.factoryExport,
-    config.factory,
-  );
+
+  const importsFactory = hasExactNamedImport(source, configFile, configFactoryFile, config.factoryExport, config.factory);
+  const importsBinding = hasExactNamedImport(source, configFile,
+    resolve(repoRoot, "src/backend/app/config/launch-workspace.ts"), "runtimeBranch", "runtimeBranch")
+    && !hasTopLevelValueDeclaration(source, "runtimeBranch");
+
   const profileAccessor = "readRuntimeProfile";
   const selectsProfile = hasExactNamedImport(source, configFile, resolve(repoRoot, "src/models/config/secrets.ts"), profileAccessor, profileAccessor)
     && !hasTopLevelValueDeclaration(source, profileAccessor)
@@ -274,7 +273,8 @@ function executableRuntimeBinding(
         || !declaration.initializer || !ts.isCallExpression(declaration.initializer)
         || !ts.isIdentifier(declaration.initializer.expression)
         || declaration.initializer.expression.text !== config.factory
-        || declaration.initializer.arguments.length !== 2
+        || declaration.initializer.arguments.length !== 3
+        || declaration.initializer.arguments[2]?.getText(source) !== "runtimeBranch"
         || declaration.initializer.arguments[1]?.getText(source) !== "runtimeProfile") continue;
       const argument = declaration.initializer.arguments[0];
       if (!argument || !ts.isObjectLiteralExpression(argument)) continue;
@@ -305,7 +305,7 @@ function executableRuntimeBinding(
   };
   const boundKeys = Object.keys(bound ?? {}).sort();
   const expectedKeys = Object.keys(expected).sort();
-  const exactBinding = selectsProfile && importsFactory && !factoryIsShadowed && boundShapeExact
+  const exactBinding = importsBinding && selectsProfile && importsFactory && !factoryIsShadowed && boundShapeExact
     && boundPropertyCount === expectedKeys.length
     && JSON.stringify(boundKeys) === JSON.stringify(expectedKeys)
     && expectedKeys.every((key) => bound?.[key] === expected[key as keyof typeof expected]);
