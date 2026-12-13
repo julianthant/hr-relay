@@ -449,13 +449,9 @@ export function runRecordOf(input: SeedRunInput): RunRecord {
       attempt: input.attempt ?? 1,
       enqueuedAt,
     },
-    input: input.runInput ?? {
-      raw: { emplId: "10873698" },
-      parsed: {
-        schemaHash: HASH_B, protectedBindings: [],
-        value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } },
-      ingressSchemaHash: HASH_A,
-    },
+    input: input.runInput ?? { raw: { emplId: "10873698" }, ingressSchemaHash: HASH_A,
+      parsed: { schemaHash: HASH_B, protectedBindings: [],
+        value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } } },
     lifecycle,
     claimGeneration,
     ...(completion === undefined ? {} : {completion}),

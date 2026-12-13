@@ -261,7 +261,7 @@
     "tests/support/helpers/assistant-scenario.ts": 412,
     "tests/support/helpers/backend/authority-accounting-world.ts": 717,
     "tests/support/helpers/backend/command-kernel-harness.ts": 354,
-    "tests/support/helpers/backend/dashboard-harness.ts": 700,
+    "tests/support/helpers/backend/dashboard-harness.ts": 696,
     "tests/support/helpers/backend/run-record-service-world.ts": 329,
     "tests/support/helpers/backend/storage-restore-world.ts": 352,
     "tests/support/helpers/backend/worker-composition-world.ts": 317,
