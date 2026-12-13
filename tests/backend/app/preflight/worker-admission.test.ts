@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { preflightSessionFactory, workerPreflightRefusal } from "../../../../src/backend/app/preflight/worker-admission.js";
+import { blockedClaimCause, preflightSessionFactory, workerPreflightRefusal } from "../../../../src/backend/app/preflight/worker-admission.js";
 import type { RuntimePreflight } from "../../../../src/backend/app/preflight/runtime-admission.js";
 import { PreflightAdmissionRefusal, type PreflightAdmissionScope } from "../../../../src/rules/preflight/preflight-admission.js";
 import type { WorkerBrowserSessionFactory } from "../../../../src/workflow-kit/session.js";
@@ -16,4 +16,15 @@ it.each([true, false, undefined])("keeps the shared browser host flag (%s) that 
   const factory: WorkerBrowserSessionFactory = { open: unused, probeProfile: unused, ...(shared === undefined ? {} : { sharedBrowserHost: shared }) };
   const wrapped = preflightSessionFactory(factory, {} as RuntimePreflight, {} as PreflightAdmissionScope);
   assert.equal(wrapped.sharedBrowserHost, shared);
+});
+
+it.each([
+  { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", reason: "blocked" },
+  { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", reason: "scope-mismatch" },
+  { state: "preflight-refused", code: "PREFLIGHT_OBSERVATION_CHANGED" },
+  { state: "preflight-refused", code: "PREFLIGHT_TIMEOUT", summary: "browser.assets" },
+] as const)("emits no claim cause for a $code refusal with reason $reason", refusal => {
+  const emitted: unknown[] = [];
+  blockedClaimCause({ emit: event => { emitted.push(event); } }, undefined)(new Error("synthetic cause"), refusal);
+  assert.deepEqual(emitted, []);
 });

@@ -3,7 +3,7 @@ import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixt
 import { default as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { afterAll, it, vi } from "vitest";
-import { claimWithPreflight, preflightSessionFactory } from "../../../../src/backend/app/preflight/worker-admission.js";
+import { blockedClaimCause, claimWithPreflight, preflightSessionFactory } from "../../../../src/backend/app/preflight/worker-admission.js";
 import { OcrPublicationRefusedError } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
@@ -226,6 +226,48 @@ it("returns a blocked refusal when preparation cannot verify readiness", async (
     assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
   } finally { await dispose(); }
 });
+
+async function queuedClaim(h: Awaited<ReturnType<typeof harness>>) {
+  await h.plans.prepare?.(h.ingress, signal());
+  const plan = h.plans.plan(h.ingress);
+  assert.equal(h.kernel.execute(h.command(plan)).state, "applied");
+  const original = h.database.authority.runs.listByWorkflow(plan.workflowId)[0];
+  assert.ok(original);
+  const { workerId } = testAdmittedWorker(h.database, h.clock, { path: join(h.stateRoot, "state.db"),
+    workflow: plan.workflowId, poolIndex: 1, browserSystems: ["ucpath", "crm"] });
+  return { original, request: { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) } };
+}
+
+it("refuses the claim as blocked when the protected store stays unreadable and reports only its cause code", async () => {
+  let preparations = 0;
+  const events: unknown[] = [];
+  const fault = Object.assign(new Error("protected store unreadable at /private/state"), { code: "EACCES" });
+  try {
+    const h = await harness();
+    const { original, request } = await queuedClaim(h);
+    h.failProtectedReads(fault);
+    const scope = { kind: "worker" as const, workerId: request.workerId };
+    const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.preflight, signal: signal(),
+      onPreparationRefused: blockedClaimCause({ emit: (event, eventScope) => { events.push({ event, eventScope }); } }, scope),
+      claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
+    assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId: original.envelope.runId, reason: "unavailable" });
+    assert.equal(preparations, 0);
+    assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
+    assert.equal(h.database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+    assert.equal(events.length, 1, JSON.stringify(events));
+    assert.deepEqual(events[0], { eventScope: scope, event: { category: "worker", phase: "failed", correlationId: correlationOf(events[0]),
+      area: "worker-runtime", code: "EACCES", reason: "operation-refused" } });
+    assert.doesNotMatch(JSON.stringify(events), /\/private|protected store unreadable|\.ts/u);
+  } finally { await dispose(); }
+});
+
+function correlationOf(entry: unknown): unknown {
+  assert.ok(typeof entry === "object" && entry !== null && "event" in entry);
+  const { event } = entry;
+  assert.ok(typeof event === "object" && event !== null && "correlationId" in event);
+  assert.match(String(event.correlationId), /^[0-9a-f-]{36}$/u);
+  return event.correlationId;
+}
 
 it("reports none eligible when another actor takes the selected run while detectors fail to verify readiness", async () => {
   let armed = false, takeRun: () => void = () => undefined;
