@@ -18,6 +18,7 @@ import { createTimelineEmitter } from "../../src/backend/storage/events/timeline
 import { openLogDatabases } from "../../src/backend/storage/sqlite/profile-local-databases.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { createWorkbookLibraryService } from "../../src/backend/workbooks/workbook-library-service.js";
+import { workerPoolVersion } from "../../src/models/run/worker-pool.js";
 import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../src/models/workflows/ocr/roster.js";
 import { ActorIdSchema, LOCAL_OPERATOR_ACTOR_ID as requestedBy, WorkerIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock as clock } from "../../src/rules/time/clock.js";
@@ -67,8 +68,8 @@ function start(database: AuthorityDatabase, lifecycle: RunRecordService, submiss
 function admit(database: AuthorityDatabase, workflow: string) {
   return database.withAuthorityTransaction(({ workerPools, workerSlots }) => {
     const pool = workerPools.get(workflow);
-    assert.equal(pool?.desiredWorkers ?? 0, 0);
-    const plan = workerPools.plan({ workflow, expectedVersion: pool?.version ?? 0, desiredWorkers: 1, requestedBy, now: now() });
+    if (pool !== undefined) assert.equal(pool.desiredWorkers, 0);
+    const plan = workerPools.plan({ workflow, expectedVersion: workerPoolVersion(pool), desiredWorkers: 1, requestedBy, now: now() });
     assert.equal(plan.state, "applied");
     return WorkerIdSchema.parse(workerSlots.allocate({ workflow, poolIndex: 1, now: now() }).workerId);
   });
