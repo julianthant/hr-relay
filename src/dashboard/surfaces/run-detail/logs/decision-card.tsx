@@ -27,8 +27,8 @@ type DecisionCardProps = {
   onConfirm?: () => void; onCancel?: () => void; children?: ReactNode;
 };
 
-export function DecisionCard({ title, context, state, confirm = {}, answered, preview = false, inline = false, onConfirm, onCancel, children }: DecisionCardProps) {
-  const { label = "Confirm", disabled = false, none = false, extra } = confirm;
+export function DecisionCard({ title, context, state, confirm = {}, answered, preview, inline, onConfirm, onCancel, children }: DecisionCardProps) {
+  const { label = "Confirm", disabled = false, none, extra } = confirm;
   const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap gap-2">
     {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
     {extra}
