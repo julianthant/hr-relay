@@ -74,7 +74,8 @@ const RAIL = {
 } satisfies Record<RailState, Story>;
 
 type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
-const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({ title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
+const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
+  title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop} day={changed ? "2026-10-29" : "2026-10-30"} today="2026-10-30" onDay={noop}
     sort={changed ? "oldest" : "attention"} order={changed ? "oldest" : "newest"} onSort={noop} active={changed ? ["failed"] : ["all"]} counts={[]} onFilter={noop} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
@@ -92,7 +93,9 @@ const HEADER = {
 
 type ToggleState = "off" | "on" | "off-hover" | "on-hover" | "focus" | "locked-on" | "disabled-off" | "disabled-on";
 const toggle = (title: string, checked: boolean, disabled: boolean | "locked", play?: Story["play"]): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><Panel><PanelBody className="p-[var(--ds-space-base)]"><Switch label="Dry run" checked={checked} disabled={disabled !== false} locked={disabled === "locked"} onCheckedChange={noop} /></PanelBody></Panel></StoryFrame> });
+  render: () => <StoryFrame><Panel><PanelBody className="p-[var(--ds-space-base)]">
+    <Switch label="Dry run" checked={checked} disabled={disabled !== false} locked={disabled === "locked"} onCheckedChange={noop} />
+  </PanelBody></Panel></StoryFrame> });
 const point: Story["play"] = page => page.locator(".ds-switch-row").hover();
 const TOGGLE = {
   off: toggle("A toggle that is off", false, false), on: toggle("A toggle that is on: blue track, white knob", true, false),

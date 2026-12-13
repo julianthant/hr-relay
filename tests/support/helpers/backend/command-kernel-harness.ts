@@ -3,7 +3,7 @@ import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-rec
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { testRunContinuation } from "../../fixtures/run-lifecycle-fixtures.js";
-import { writeFixtureDescriptor } from "../../fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../../fixtures/write-sequencer-descriptors.js";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

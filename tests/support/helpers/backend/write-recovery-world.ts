@@ -1,14 +1,12 @@
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { retainAuthoritySourceClosure } from '../../../../src/backend/storage/source-closure.js';
 import assert from "node:assert/strict";
-
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "../admission-fixture.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { RunRecordService,runContinuationPort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { type WorkerSessionManager } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
-
 import { type RunRecord } from "../../../../src/models/run/record.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { manualClock,type TestClock } from "../../../../src/rules/time/clock.js";
@@ -17,7 +15,16 @@ import { NO_INTAKE_PROJECTIONS,UNWIRED_INTAKE_PARSER } from "../../fixtures/inta
 import { CONFIG_SNAPSHOT,UUID_5,UUID_6,UUID_7,UUID_8 } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { testRunContinuation, testAdmittedWorker, testWorkerLifetime } from "../../fixtures/run-lifecycle-fixtures.js";
-import {WRITE_FIXTURE_ITEM_ID,WRITE_FIXTURE_KEY,WRITE_FIXTURE_KEY_DIGEST,WRITE_FIXTURE_NODE_ID,WRITE_FIXTURE_NOW,WRITE_FIXTURE_OBSERVATION,WRITE_FIXTURE_RUN_ID,WRITE_FIXTURE_STAGED_STATE,WRITE_FIXTURE_WORKER_ID,WRITE_FIXTURE_WORKFLOW_ID,buildWriteFixtureRegistry,createWriteFixtureWorld,writeFixtureDescriptor,writeFixtureQueuedRun,writeFixtureSessionManager,writeFixtureSessions,type WriteFixtureWorld } from "../../fixtures/write-sequencer-fixtures.js";
+import {
+  WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW,
+  WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_WORKER_ID,
+  WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../fixtures/write-sequencer-contracts.js";
+import {
+  buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions,
+  type WriteFixtureWorld,
+} from "../../fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../fixtures/write-sequencer-descriptors.js";
 import { ManualScheduler,type SessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import { boundFixtureWorker, detachBoundFixtureWorkers } from "../synthetic-database-admission.js";
@@ -52,24 +59,65 @@ function recordSessions(world: WriteFixtureWorld) {
   return { spied, opened };
 }
 
+interface RecoveryOwner {
+  profile?: BoundProfileStorageFixture; database?: AuthorityDatabase;
+  worker?: ReturnType<typeof testAdmittedWorker>;
+  manager?: WorkerSessionManager;
+  world?: WriteFixtureWorld;
+  primary?: unknown; failure?: Error;
+}
+
+function recoveryStore(profile: BoundProfileStorageFixture, clock: TestClock, held: RecoveryOwner, disposers: (() => void | Promise<void>)[]) {
+  const open = () => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-recovery-test" }, clock);
+  let database = open();
+  held.database = database;
+  let disposeAttempted = false, disposeFailure: Error | undefined;
+  disposers.push(async () => {
+    if (held.failure !== undefined) throw held.failure;
+    if (disposeAttempted && disposeFailure !== undefined) throw disposeFailure;
+    if (disposeAttempted) return;
+    disposeAttempted = true;
+    try {
+      await held.manager?.closeAll("worker-stop");
+      detachBoundFixtureWorkers(database);
+      database.close();
+      await profile.close();
+    } catch (error) {
+      held.primary = error;
+      disposeFailure = retainAuthoritySourceClosure([error], { admission: held });
+      held.failure = disposeFailure;
+      retainedWriteRecoveryOwners.add(held);
+      throw held.failure;
+    }
+  });
+  return {
+    get database() { return database; },
+    restart: () => {
+      try {
+        database.close();
+        database = open();
+        held.database = database;
+      } catch (error) {
+        held.primary = error;
+        retainedWriteRecoveryOwners.add(held);
+        held.failure = retainAuthoritySourceClosure([error], { admission: held });
+        throw held.failure;
+      }
+    },
+  };
+}
+
 function recoveryHarness(profileFixture: () => Promise<BoundProfileStorageFixture>, disposers: (() => void | Promise<void>)[]) {
   async function harness(): Promise<Harness> {
-    const held: { profile?: BoundProfileStorageFixture; database?: AuthorityDatabase; worker?: ReturnType<typeof testAdmittedWorker>; manager?: WorkerSessionManager; world?: WriteFixtureWorld; primary?: unknown; failure?: Error } = {};
+    const held: RecoveryOwner = {};
     retainedWriteRecoveryOwners.add(held);
     try {
       const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
-      const profile = await profileFixture(); held.profile = profile;
+      const profile = await profileFixture();
+      held.profile = profile;
 
-      const open=()=>AuthorityDatabase.open({path:profile.path,busyTimeoutMs:250,migrationOwner:"write-recovery-test"},clock);
-      let database=open(); held.database = database;
-      let disposeAttempted = false, disposeFailure: Error | undefined;
-      disposers.push(async () => {
-        if (held.failure !== undefined) throw held.failure;
-        if (disposeAttempted) { if (disposeFailure !== undefined) throw disposeFailure; return; }
-        disposeAttempted = true;
-        try { await held.manager?.closeAll("worker-stop"); detachBoundFixtureWorkers(database); database.close(); await profile.close(); }
-        catch (error) { held.primary = error; disposeFailure = retainAuthoritySourceClosure([error], { admission: held }); held.failure = disposeFailure; retainedWriteRecoveryOwners.add(held); throw disposeFailure; }
-      });
+      const store = recoveryStore(profile, clock, held, disposers);
+      const { database } = store;
       database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       const admitted = testAdmittedWorker(database, clock, { path: profile.path, workflow: WRITE_FIXTURE_WORKFLOW_ID, poolIndex: 1, browserSystems: ["ucpath"] });
       held.worker = admitted;
@@ -79,18 +127,20 @@ function recoveryHarness(profileFixture: () => Promise<BoundProfileStorageFixtur
       assert.equal(slot.workflow, WRITE_FIXTURE_WORKFLOW_ID);
       assert.equal(slot.poolIndex, 1);
       assert.equal(slot.ordinal, 1);
-      const world = createWriteFixtureWorld(); held.world = world;
+      const world = createWriteFixtureWorld();
+      held.world = world;
       const registry = buildWriteFixtureRegistry(world);
       const { spied, opened } = recordSessions(world);
       const scheduler = new ManualScheduler(clock);
       const manager = await writeFixtureSessionManager(spied, registry, clock, { duoCeremony: {
-        openGate: input => duoCeremonyGatesOver(database, clock, scheduler).openGate(input),
-      } }); held.manager = manager;
+        openGate: input => duoCeremonyGatesOver(store.database, clock, scheduler).openGate(input),
+      } });
+      held.manager = manager;
       const ids = sequentialIdFactory("c");
       retainedWriteRecoveryOwners.delete(held);
       return {
-        world, workerId: slot.workerId, get database(){return database;}, clock, manager, ids,
-        restart:()=>{try { database.close(); database=open(); held.database=database; } catch(error) { held.primary=error; retainedWriteRecoveryOwners.add(held); held.failure=retainAuthoritySourceClosure([error], { admission: held }); throw held.failure; }},
+        world, workerId: slot.workerId, get database() { return store.database; }, clock, manager, ids,
+        restart: store.restart,
         openedFingerprints: () => Object.freeze([...opened]),
       };
     } catch(error) { held.primary=error; held.failure=retainAuthoritySourceClosure([error], { admission: held }); throw held.failure; }
@@ -225,23 +275,19 @@ export function createWriteRecoveryTestWorld(profileFixture: () => Promise<Bound
     const h = await harness();
     const executor = createWriteResolutionExecutor({
       continuation: testRunContinuation(h.database, h.clock),
-      descriptors: {
-        resolve: (workflowId) =>
-          String(descriptor.id) === workflowId ? descriptor : undefined,
-      },
+      descriptors: { resolve: workflowId => String(descriptor.id) === workflowId ? descriptor : undefined },
       ids: h.ids
     });
     const makeKernel=()=>{
-    const lifecycle = new RunRecordService({database:h.database,clock:h.clock,ids:h.ids,publishQueued:()=>{}});
-    const unused=():never=>{throw new Error("unused operator resolution port");};
-    const kernel=createCommandKernel({authority:h.database,lifecycle,clock:h.clock,ids:h.ids,appVersion:"1.0.0",
-      descriptors:{resolve:workflow=>workflow===String(descriptor.id)?descriptor:undefined},
-      configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
-      intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
-      workerRuntime:{pool:unusedWorkerPool(unused)},
-      writeResolution:createWriteResolutionExecutor({continuation:runContinuationPort(lifecycle),
-        descriptors:{resolve:workflow=>workflow===String(descriptor.id)?descriptor:undefined},ids:h.ids })});
-    return kernel;
+      const lifecycle = new RunRecordService({database:h.database,clock:h.clock,ids:h.ids,publishQueued:()=>{}});
+      const unused=():never=>{throw new Error("unused operator resolution port");};
+      return createCommandKernel({authority:h.database,lifecycle,clock:h.clock,ids:h.ids,appVersion:"1.0.0",
+        descriptors:{resolve:workflow=>workflow===String(descriptor.id)?descriptor:undefined},
+        configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
+        intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
+        workerRuntime:{pool:unusedWorkerPool(unused)},
+        writeResolution:createWriteResolutionExecutor({continuation:runContinuationPort(lifecycle),
+          descriptors:{resolve:workflow=>workflow===String(descriptor.id)?descriptor:undefined},ids:h.ids })});
     };
     return { h, executor, kernel:makeKernel(),makeKernel };
   }

@@ -123,7 +123,9 @@ async function refuseStageClose(context: RootContext, fault: Error) {
   let launches = 0;
   let failure: unknown, descriptor: number | undefined, stagePath: string | undefined, stageIdentity: fs.Stats | undefined, stageBytes: Buffer | undefined;
   let boundaryHits = 0;
-  const late = roots.beginLaunch(owner); late.opened(); const registryBefore = fs.readFileSync(registryPath);
+  const late = roots.beginLaunch(owner);
+  late.opened();
+  const registryBefore = fs.readFileSync(registryPath);
   const second = { ...owner, profileDirectory: join(profileRoot, "w1", "ucpath") };
   fs.closeSync = fd => {
     const info = fs.fstatSync(fd);
@@ -181,7 +183,8 @@ async function refuseRemoval(context: RootContext, fault: Error) {
   let effects = 0;
   try { await roots.withUnused(profileDirectory, options(launcher), async ({ remove }) => { effects++; remove(); }, owner); }
   catch (error) { failure = error; }
-  const contextClosed = native.contextClosed(); assert.equal(launches, 1);
+  const contextClosed = native.contextClosed();
+  assert.equal(launches, 1);
   assert.equal(effects, input.scenario === "browser-root-rm-refusal" ? 1 : 0);
   const retained = document().roots[0]; assert.ok(retained?.native);
   assert.deepEqual(retained.launch, row.launch); assert.deepEqual(retained.owner, row.owner);

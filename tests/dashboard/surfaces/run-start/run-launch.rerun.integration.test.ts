@@ -1,15 +1,15 @@
+// @vitest-environment jsdom
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { launchDescriptor, launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 import { createMountedRerunWorld } from "../../../support/helpers/dashboard/mounted-rerun-world.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
 import { z } from "zod";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
-import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createPlSeparationsReadinessWorld } from "../../../support/helpers/dashboard/pl-separations-readiness-world.js";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 

@@ -14,7 +14,8 @@ CommandResultSchema,
 RunDisplayNameSchema,
 commandEffectClass,
 } from "../../../src/rules/commands/commands.js";
-import { COMMAND_FIXTURES,HASH_A,NOW,UUID_1,UUID_2,UUID_3 } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-command-fixtures.js";
+import { HASH_A, NOW, UUID_1, UUID_2, UUID_3 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 
 const CURRENT_COMMAND_FIXTURES: readonly unknown[] = Object.freeze([
   { commandId: UUID_3, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard",

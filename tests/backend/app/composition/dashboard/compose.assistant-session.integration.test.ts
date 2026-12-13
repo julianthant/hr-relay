@@ -83,7 +83,8 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
     const openChat = async () => {
-      const history = await createAssistantHistory(client as Required<typeof client>, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, new AbortController().signal);
+      const history = await createAssistantHistory(client as Required<typeof client>, { getItem: () => null, removeItem() {} },
+        context.admission.profileBinding.profileId, new AbortController().signal);
       if (history.chats.read().length === 0) await history.chats.create();
       const chatId = history.chats.selectedId?.() ?? history.chats.read()[0]?.id; assert.ok(chatId);
       return { history, chatId };

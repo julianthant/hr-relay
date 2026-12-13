@@ -14,7 +14,14 @@ import { type RunRecord } from "../../../../src/models/run/record.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
-import { buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode, type WriteFixtureWorld } from "../../fixtures/write-sequencer-fixtures.js";
+import {
+  buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions,
+  type WriteFixtureWorld,
+} from "../../fixtures/write-sequencer-fixtures.js";
+import {
+  WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../fixtures/write-sequencer-descriptors.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { AuthorityWriteCommitHooks, SlowOperationHook } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
@@ -77,7 +84,11 @@ async function openSequencer(options: SequencerOptions, held: HeldOwner, dispose
       releaseSeededWriteOwners(database, clock.now().toISOString());
       database.close(); await profile.close(); retainedWriteSequencerOwners.delete(held);
     }
-    catch (error) { held.primary ??= { error }; held.failure = retainAuthoritySourceClosure(held.primary.error === error ? [error] : [held.primary.error, error], { admission: held }); throw held.failure; }
+    catch (error) {
+      held.primary ??= { error };
+      held.failure = retainAuthoritySourceClosure(held.primary.error === error ? [error] : [held.primary.error, error], { admission: held });
+      throw held.failure;
+    }
   });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const admitWorker = (poolIndex: number): void => {
@@ -150,7 +161,8 @@ async function sequencerHarness(options: SequencerOptions, disposers: (() => voi
         if (context.trigger.boundary === options.captureFailure
           || context.trigger.boundary === "step" && role === options.captureFailure) throw new Error("synthetic capture failure");
       } },
-    }); held.manager = manager;
+    });
+    held.manager = manager;
     const { emitter, spanSink } = sequencerEmitter(options, database, world);
     const ids = sequentialIdFactory("c");
     const scheduler = new ManualScheduler(clock);

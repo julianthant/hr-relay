@@ -44,7 +44,8 @@ function caught(work: () => unknown): unknown {
   try { work(); } catch (error) { return error; }
   assert.fail("expected retained source failure");
 }
-async function assertRetained(admission: RuntimeAdmissionType, machine: RuntimeAdmissionType, owner: { assertHeld(): void; close?: () => Promise<void>; assertRuntimeAvailable(): void }, { failure, source, stateRoot }: { failure: unknown; source: unknown; stateRoot: string }) {
+async function assertRetained(admission: RuntimeAdmissionType, machine: RuntimeAdmissionType, owner: { assertHeld(): void; close?: () => Promise<void>; assertRuntimeAvailable(): void },
+  { failure, source, stateRoot }: { failure: unknown; source: unknown; stateRoot: string }) {
   assert.equal(hasUnprovedSourceClosure(failure), true);
   for (let attempt = 0; attempt < 2; attempt++) {
     assert.equal(hasUnprovedSourceClosure(caught(() => admission.release())), true);

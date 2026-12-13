@@ -11,7 +11,7 @@ import { TimelineAppendSchema } from "../../../src/models/events/timeline.js";
 import { AuthoritySchemaVersionError } from "../../../src/backend/storage/sqlite/authority-errors.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
-import { inventoryRowOrder } from "../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../support/fixtures/storage/historical-recent-schema.js";
 import { insertMeasuredSearchRun } from "../../support/helpers/backend/cross-date-search-harness.js";
 import { foundationFixture } from "../../support/helpers/database-foundation/fixtures.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";

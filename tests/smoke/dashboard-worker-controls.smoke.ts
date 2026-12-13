@@ -98,7 +98,10 @@ function installCommands(page: Page, slot: { workflow: string; workerId: string 
     } else throw new Error(`Unexpected worker command ${request.type}`);
     if (state.reply === undefined) throw new Error("Unexpected extra worker command");
     const accepted = await state.reply.promise;
-    if (accepted) { state.added = request.type === "plan-worker-count"; state.version += 1; }
+    if (accepted) {
+      state.added = request.type === "plan-worker-count";
+      state.version += 1;
+    }
     await route.fulfill({ json: CommandResultSchema.parse(accepted
       ? { state: "applied", commandId: request.commandId, affectedTargets: request.type === "plan-worker-count"
         ? [{ family: "worker-pool", workflowId: slot.workflow }] : [{ family: "worker-browser", workerId: slot.workerId }] }

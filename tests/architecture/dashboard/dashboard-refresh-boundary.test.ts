@@ -72,9 +72,18 @@ export function refreshBoundaryViolations(fileName: string, text: string): strin
   }
   function checkDeclaration(s: ts.Statement): void {
     if (!exported(s)) return;
-    if (ts.isEnumDeclaration(s)) { out.push(`\`${s.name.text}\`: an exported enum is a runtime object`); return; }
-    if (ts.isFunctionDeclaration(s) && s.name) { judgeValue(s.name.text, s, "function"); return; }
-    if (ts.isClassDeclaration(s) && s.name) { judgeValue(s.name.text, s, "class"); return; }
+    if (ts.isEnumDeclaration(s)) {
+      out.push(`\`${s.name.text}\`: an exported enum is a runtime object`);
+      return;
+    }
+    if (ts.isFunctionDeclaration(s) && s.name) {
+      judgeValue(s.name.text, s, "function");
+      return;
+    }
+    if (ts.isClassDeclaration(s) && s.name) {
+      judgeValue(s.name.text, s, "class");
+      return;
+    }
     if (!ts.isVariableStatement(s)) return;
     for (const d of s.declarationList.declarations) {
       if (ts.isIdentifier(d.name)) judgeValue(d.name.text, s, "const");
@@ -83,7 +92,10 @@ export function refreshBoundaryViolations(fileName: string, text: string): strin
   }
   for (const s of sf.statements) {
     if (ts.isExportAssignment(s)) { out.push("default export"); continue; }
-    if (ts.isExportDeclaration(s)) { checkExport(s); continue; }
+    if (ts.isExportDeclaration(s)) {
+      checkExport(s);
+      continue;
+    }
     checkDeclaration(s);
   }
   const visit = (node: ts.Node): void => {

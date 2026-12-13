@@ -8,7 +8,8 @@ import { boundProfileCredentials } from "../../../support/helpers/admission-fixt
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation.js";
-import { CONFIG_SNAPSHOT, COMMAND_FIXTURES, NOTIFICATION, NOW, UUID_1, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { CONFIG_SNAPSHOT, NOTIFICATION, NOW, UUID_1, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { completionFromAuthorization } from "../../../../src/models/run/completion.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -23,7 +24,6 @@ import { plantOldBuildArtifact } from "../../../support/helpers/storage/old-buil
 import {
   CURRENT_AUTHORITY_SCHEMA_VERSION,
 } from "../../../../src/backend/storage/sqlite/migrations.js";
-
 function processLockRoot(root: string): string { return join(fixtureFor(root).workspace, rebuildRuntimeIsolation.processLockRoot); }
 function renewAfterRestore(path: string): void {
   const profile = fixtureFor(path), old = profile.admission;

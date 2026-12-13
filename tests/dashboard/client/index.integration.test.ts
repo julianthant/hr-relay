@@ -33,7 +33,7 @@ import { BASELINE_JPEG_BASE64 as BASELINE_JPEG_BASE64_m1 } from "../../support/f
 import { readImageGeometry as readImageGeometry_m1 } from "../../support/fixtures/image-geometry.js";
 import { fictionalSeparationDocument as fictionalSeparationDocument_m5,reconcileFictionalSeparation as reconcileFictionalSeparation_m5 } from "../../support/fixtures/plan1-separation-operation.js";
 import { mappedTransactionHarness as mappedTransactionHarness_m3,rerunValuesDeps as rerunValuesDeps_m3,rerunValuesHarness as rerunValuesHarness_m3 } from "../../support/fixtures/rerun-values-fixtures.js";
-import { absentProbeEvidence as absentProbeEvidence_m3 } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence as absentProbeEvidence_m3 } from "../../support/fixtures/write-sequencer-contracts.js";
 import { makeWorld as makeWorld_m3 } from "../../support/helpers/backend/dashboard-harness.js";
 import { MOCK_DIST_DIR as MOCK_DIST_DIR_m1 } from "../../support/helpers/dashboard/served-fixtures/bundle.js";
 import { diagnosticGalleryOrigin as diagnosticGalleryOrigin_m2 } from "../../support/helpers/dashboard/served-fixtures/diagnostic-gallery-origin.js";

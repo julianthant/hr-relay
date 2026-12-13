@@ -446,7 +446,8 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
         const assertTableRows = (table: string, previous: (typeof before)[string]) => {
           if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, pause_state: null })));
           else if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), previous.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-          else if (table === "database_upgrades" || move && ["commands", "command_audits", "settings_snapshots"].includes(table)) assert.deepEqual(after[table]?.slice(0, previous.length).map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
+          else if (table === "database_upgrades" || move && ["commands", "command_audits", "settings_snapshots"].includes(table))
+            assert.deepEqual(after[table]?.slice(0, previous.length).map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
           else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), previous.map(row => ({ ...row })));
         };
         for (const [table, previous] of Object.entries(before)) {

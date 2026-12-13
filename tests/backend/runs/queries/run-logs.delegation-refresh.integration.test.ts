@@ -6,7 +6,8 @@ import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/reco
 import { makeWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, writeFixtureTraversalDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureTraversalDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const { harness, cleanup } = createDryRunPreviewResultTestWorld();
 afterEach(cleanup);

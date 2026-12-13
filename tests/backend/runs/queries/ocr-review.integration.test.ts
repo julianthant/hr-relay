@@ -64,7 +64,8 @@ it("projects editable native records, persists corrections/exclusions and freeze
     new URL(url).pathname.endsWith("/review") ? { section: "review", payload: read() } : f.sources.commandResult(f.run.envelope.runId, request.commandId)) });
   assert.equal((await verifyOcrReviewEffect(client, request)).state, "matched");
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "conflict");
-  const current = read(); assert.ok(current.ocr?.editing?.state === "available");
+  const current = read();
+  assert.ok(current.ocr?.editing?.state === "available");
   assert.ok(current.ocr.editing.runVersion > initial.ocr.editing.runVersion);
   assert.equal(current.ocr.revision.revision, 2);
   assert.deepEqual(current.ocr.revision.seed, evidence);

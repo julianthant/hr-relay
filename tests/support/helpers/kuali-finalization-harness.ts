@@ -19,7 +19,12 @@ import { taskStoreRegistry } from "../../../src/backend/app/registries/task-regi
 import { separationsKualiFinalizationDescriptor } from "./registered-workflows.js";
 import { FIXTURE_SESSION_ACQUIRE_MS, ManualScheduler, recordingEmitter, recordingLogger, sessionFactoryHarness } from "./phase1f-executor-harness.js";
 import { sequentialIdFactory } from "../fixtures/phase1f-run-fixtures.js";
-import { FINALIZATION_ACTION_ID, FINALIZATION_DOCUMENT, FINALIZATION_EID, FINALIZATION_NAME, FINALIZATION_TRANSACTION_NUMBER, FINALIZATION_EMPL_RECORD, FINALIZATION_WORKFLOW_ID, FINALIZATION_NODE, FINALIZATION_WORKER_ID, FINALIZATION_RUN_ID, FINALIZATION_NOW, FINALIZATION_CONFIG_FINGERPRINT, FINALIZATION_VARIABLES, FINALIZATION_NAME_SEARCH_OUTPUT, FINALIZATION_JOB_SUMMARY_READ, finalizationQueuedRun } from "./kuali-finalization-data.js";
+import {
+  FINALIZATION_ACTION_ID, FINALIZATION_DOCUMENT, FINALIZATION_EID, FINALIZATION_NAME,
+  FINALIZATION_TRANSACTION_NUMBER, FINALIZATION_EMPL_RECORD, FINALIZATION_WORKFLOW_ID, FINALIZATION_NODE,
+  FINALIZATION_WORKER_ID, FINALIZATION_RUN_ID, FINALIZATION_NOW, FINALIZATION_CONFIG_FINGERPRINT,
+  FINALIZATION_VARIABLES, FINALIZATION_NAME_SEARCH_OUTPUT, FINALIZATION_JOB_SUMMARY_READ, finalizationQueuedRun,
+} from "./kuali-finalization-data.js";
 
 export interface FinalizationHarness {
   readonly profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
@@ -133,7 +138,13 @@ function finalizationSequencer(database: AuthorityDatabase, clock: TestClock, ma
   return { emitter, ids, sequencer };
 }
 
-type FinalizationOwner = { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; manager?: WorkerSessionManager; primary?: { error: unknown }; failure?: Error };
+type FinalizationOwner = {
+  profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>;
+  database?: AuthorityDatabase;
+  manager?: WorkerSessionManager;
+  primary?: { error: unknown };
+  failure?: Error;
+};
 
 function ownedHarness(held: FinalizationOwner, resources: Omit<FinalizationHarness, "bound" | "dispose" | "closeController" | "path">): FinalizationHarness {
   const { database, profile, clock, sessions: manager } = resources;

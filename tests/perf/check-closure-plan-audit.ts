@@ -94,7 +94,10 @@ function auditCase(database: DatabaseSync, kind: ChangeKind, { scans, routes, ti
     if (kind.singleton?.search_state === "ready") database.prepare("UPDATE database_states SET search_generation=? WHERE id=1").run(ready.search_generation);
   }
   const cursor = logCursor(database), singleton = readSingletonImage(database);
-  if (!applyChange(database, kind)) { timings.push(`${kind.kind}: skipped (no ${kind.tables.join("/")} rows in the ${kind.store} store)`); return; }
+  if (!applyChange(database, kind)) {
+    timings.push(`${kind.kind}: skipped (no ${kind.tables.join("/")} rows in the ${kind.store} store)`);
+    return;
+  }
   const entries = readAuthorityChanges(database, cursor), singletonKeys = singletonChangeKeys(singleton, readSingletonImage(database));
   const scopedStart = systemClock.monotonicMs();
   const traced = traceSqliteStatements(() => validateAuthorityChanges(database, entries, singletonKeys));

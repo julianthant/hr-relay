@@ -40,7 +40,10 @@ function onbaseState(options: OnbaseOptions, getPage: () => Page) {
     },
     click({ name, scope, index }: LocatorQuery) {
       actions.push(`click:${name}`);
-      if (name === "Import Document" || name === "Document Retrieval") { mode = name === "Import Document" ? "import" : "retrieval"; searched = options.staleResults === true; }
+      if (name === "Import Document" || name === "Document Retrieval") {
+        mode = name === "Import Document" ? "import" : "retrieval";
+        searched = options.staleResults === true;
+      }
       if (name === "Remove") queued.splice(index, 1);
       if (name === "Clear Keywords") for (const name of ["UCPath ID", "Last Name", "First Name", "Document Name", "Department Name", "Department Code", "Vice Chancellor", "Vice Chancellor Code"]) fields.delete(`form:${name}`);
       if (name === "Keyset Lookup") modal = true;
@@ -68,9 +71,13 @@ class LocatorQuery {
     this.enabledOnly = location.enabledOnly ?? false;
     this.alternative = location.alternative;
   }
-  getByRole(role: string, input: { name?: string | RegExp } = {}) { return new Locator(this.state, input.name === undefined ? role : String(input.name), this.name === "row" ? `row:${this.index}` : this.scope, { index: this.index }); }
+  getByRole(role: string, input: { name?: string | RegExp } = {}) {
+    return new Locator(this.state, input.name === undefined ? role : String(input.name), this.name === "row" ? `row:${this.index}` : this.scope, { index: this.index });
+  }
   locator(selector: string) { return new Locator(this.state, selector === "option:checked" ? `selected:${this.name}` : selector, this.scope); }
-  filter(input: { hasText?: string; has?: unknown }) { return new Locator(this.state, this.name, this.scope, { index: this.index, text: input.hasText === undefined ? this.text : [...this.text, input.hasText] }); }
+  filter(input: { hasText?: string; has?: unknown }) {
+    return new Locator(this.state, this.name, this.scope, { index: this.index, text: input.hasText === undefined ? this.text : [...this.text, input.hasText] });
+  }
   nth(index: number): Locator {
     const { text, enabledOnly, alternative } = this;
     return new Locator(this.state, this.name, this.scope, { index, text, enabledOnly, alternative });
@@ -96,10 +103,20 @@ class LocatorQuery {
 
 class Locator extends LocatorQuery {
   async inputValue() { return this.state.fields.get(`${this.scope}:${this.name}`) ?? ""; }
-  async fill(value: string) { if (this.name !== this.state.options.ignoredFilter) this.state.fields.set(`${this.scope}:${this.name}`, value); this.state.actions.push(`fill:${this.scope}:${this.name}`); }
-  async selectOption(input: { label: string }) { this.state.fields.set(`${this.scope}:${this.name}`, input.label); this.state.actions.push(`select:${input.label}`); return [input.label]; }
+  async fill(value: string) {
+    if (this.name !== this.state.options.ignoredFilter) this.state.fields.set(`${this.scope}:${this.name}`, value);
+    this.state.actions.push(`fill:${this.scope}:${this.name}`);
+  }
+  async selectOption(input: { label: string }) {
+    this.state.fields.set(`${this.scope}:${this.name}`, input.label);
+    this.state.actions.push(`select:${input.label}`);
+    return [input.label];
+  }
   async click() { this.state.click(this); }
-  async setInputFiles(file: { name: string; buffer: Buffer }) { this.state.queued.push(file); this.state.actions.push("upload"); }
+  async setInputFiles(file: { name: string; buffer: Buffer }) {
+    this.state.queued.push(file);
+    this.state.actions.push("upload");
+  }
   page() { return this.state.getPage(); }
   async elementHandle() {
     if (this.name === "Import") return fakeCommitHandle(() => this.click());
@@ -115,12 +132,21 @@ class Locator extends LocatorQuery {
   }
   async innerText() { return `${this.state.saved.length + (this.state.options.incomplete ? 1 : 0)} documents found`; }
   async allTextContents() {
-    if (this.name.startsWith("selected:")) { const selected = this.state.fields.get(`${this.scope}:${this.name.slice(9)}`); return selected === undefined ? [] : [selected]; }
+    if (this.name.startsWith("selected:")) {
+      const selected = this.state.fields.get(`${this.scope}:${this.name.slice(9)}`);
+      return selected === undefined ? [] : [selected];
+    }
     if (this.name === "columnheader") return this.state.headers;
-    const row = this.state.saved[this.index]; assert.ok(row);
+    const row = this.state.saved[this.index];
+    assert.ok(row);
     return [row.id, ONBASE_DOCUMENT_TYPE, row.eid, ONBASE_DOCUMENT_NAME, "Download"];
   }
-  async getAttribute(name: string) { assert.equal(name, "href"); const row = this.state.saved[this.index]; assert.ok(row); return row.href ?? `/251ids/download.pdf?id=${row.id}`; }
+  async getAttribute(name: string) {
+    assert.equal(name, "href");
+    const row = this.state.saved[this.index];
+    assert.ok(row);
+    return row.href ?? `/251ids/download.pdf?id=${row.id}`;
+  }
 }
 
 export function fakeOnbasePage(options: OnbaseOptions = {}) {

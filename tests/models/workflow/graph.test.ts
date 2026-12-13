@@ -29,8 +29,8 @@ import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety-primitives.js";
 import type { TransactionOutcome } from "../../../src/rules/write-safety/write-safety-primitives.js";
 import { flow } from "../../../src/workflow-kit/flow.js";
-import { WriteFixtureCommit } from "../../support/fixtures/write-sequencer-fixtures.js";
-import { WriteFixtureProofSchema } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { WriteFixtureCommit } from "../../support/fixtures/write-sequencer-contracts.js";
+import { WriteFixtureProofSchema } from "../../support/fixtures/write-sequencer-contracts.js";
 
 {
 

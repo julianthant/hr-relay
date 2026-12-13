@@ -94,7 +94,8 @@ async function queueUpgradeRun(database: AuthorityDatabase, profile: UpgradeProf
     configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint,
     resolvedInstance, input: { ...QUEUED_RUN.input,
       ...(workbookEvidence?.owner === "run" || workbookEvidence?.owner === "terminal-run"
-        ? { workbookReferences: [{ schemaHash: FingerprintSchema.parse(workbookEvidence.schemaHash), value: workbookEvidence.value ?? workbookReferenceValue }] } : {}) }, priority: "bulk", shape: "single", dryRun: true,
+        ? { workbookReferences: [{ schemaHash: FingerprintSchema.parse(workbookEvidence.schemaHash),
+          value: workbookEvidence.value ?? workbookReferenceValue }] } : {}) }, priority: "bulk", shape: "single", dryRun: true,
     runtimeConfig: selectRunRuntime(database.authority) }));
   assert.equal(run.lifecycle.state, "queued");
   if (workbookEvidence?.owner === "terminal-run") {

@@ -42,7 +42,8 @@ function withoutTriggers(raw: DatabaseSync, triggers: Record<string, SQLOutputVa
 }
 
 it("retains exact same-clock confirmed operations through authenticated deletion and reopen without inventing delivery or disclosure",async ()=>{
-  const w=await historyWorld();try{
+  const w=await historyWorld();
+  try{
     const first=w.commit(501,{instance:"prod"});const second=w.commit(502,{instance:"test",confirmedAt:first.confirmedAt});
     const live=w.history.query(range);assert.equal(live.rows.length,2);
     assert.equal(new Set(live.rows.map(row=>row.operationId)).size,2);
@@ -102,7 +103,8 @@ it("retains exact same-clock confirmed operations through authenticated deletion
 });
 
 it.each(["missing-live-delivery", "publication-proof", "attempt-owner"] as const)("refuses %s before a nonmatching history filter without read effects", async fault => {
-  const w=await historyWorld();try{
+  const w=await historyWorld();
+  try{
     const fixture=w.commit(511);
     const generation=w.database.getMeta().authorityGeneration;
     const eventId=w.history.query(range).rows[0].eventId;

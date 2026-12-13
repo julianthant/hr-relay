@@ -4,7 +4,7 @@ import { describe,expect,it } from "vitest";
 import { acceptsRecheckTransactionId,authenticateAuditedParkedWriteResolution,authenticateParkedWriteResolution } from "../../../src/rules/write-safety/parked-resolution.js";
 import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-authority-reason.js";
 import { HASH_A,HASH_B,LATER,NOW,UUID_5,UUID_6,WRITE_ATTEMPT,WRITE_INTENT_ATTEMPTING } from "../../support/fixtures/phase1c-contract-fixtures.js";
-import { absentProbeEvidence } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../support/fixtures/write-sequencer-contracts.js";
 const reason=deriveWriteAuthorityReason("recovery-probe-unknown","probe","offline indeterminate probe");
 const attempt={...WRITE_ATTEMPT,outcome:{state:"parked",code:"unknown",message:"offline indeterminate probe",authorityReason:reason},recordedAt:NOW};
 const binding={commandId:UUID_5,auditId:UUID_6,writeIntentId:attempt.writeIntentId,writeAttemptId:attempt.writeAttemptId,

@@ -83,7 +83,8 @@ function assertAddedRecordPreview(f: Fixture, recordId: string) {
   assert.equal(members.length, 1);
   const member = members[0]; assert.ok(member);
   const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
-  assert.equal(input.record.recordId, recordId); assert.equal(input.record.assertedEid, "10800001");
+  assert.equal(input.record.recordId, recordId);
+  assert.equal(input.record.assertedEid, "10800001");
   assert.deepEqual(input.record.provenance?.pages, [{ pageKind: "emergency-contact", sourcePage: 1 }]);
   const result = repositories.runResults.get(member.envelope.runId); assert.ok(result);
   const memberPreview = RunDelegatedDryRunPreviewResultSchema.parse(result.result.value);

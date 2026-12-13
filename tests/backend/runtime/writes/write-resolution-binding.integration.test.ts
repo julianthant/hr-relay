@@ -41,29 +41,17 @@ type WriteIntentRecord,
 } from "../../../../src/rules/write-safety/write-safety.js";
 import { CONFIG_SNAPSHOT, UUID_5,UUID_6,UUID_7,UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
-WriteFixtureCommit,
-WriteFixturePrepare,
-WRITE_FIXTURE_EID,
-WRITE_FIXTURE_ITEM_ID,
-WRITE_FIXTURE_KEY,
-WRITE_FIXTURE_KEY_DIGEST,
-WRITE_FIXTURE_MOVED_EID,
-WRITE_FIXTURE_MOVED_FINGERPRINT,
-WRITE_FIXTURE_NODE_ID,
-WRITE_FIXTURE_NOW,
-WRITE_FIXTURE_OBSERVATION,
-WRITE_FIXTURE_RUN_ID,
-WRITE_FIXTURE_STAGED_STATE,
-WRITE_FIXTURE_WORKFLOW_ID,
-writeFixtureDescriptor,
-writeFixtureDescriptorAfterUnrelatedEdit,
-writeFixtureDescriptorAtVersion2,
-writeFixtureDescriptorWithDependencyAfterUnrelatedEdit,
-writeFixtureDescriptorWithMovedKey,
-writeFixtureDescriptorWithMovedKeySameContract,
-writeFixtureQueuedRun,
-writeFixtureSaveDescriptorAfterUnrelatedEdit,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY,
+  WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION,
+  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import {
+  WRITE_FIXTURE_MOVED_EID, WRITE_FIXTURE_MOVED_FINGERPRINT, writeFixtureDescriptor,
+  writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureDescriptorAtVersion2,
+  writeFixtureDescriptorWithDependencyAfterUnrelatedEdit, writeFixtureDescriptorWithMovedKey,
+  writeFixtureDescriptorWithMovedKeySameContract, writeFixtureQueuedRun,
+  writeFixtureSaveDescriptorAfterUnrelatedEdit,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { openBoundDatabaseFixture, createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { COMPOSITION_EID, COMPOSITION_EFFECTIVE_DATE, TERMINATION_NODE, compositionNode } from "../../../support/helpers/separations-composition-fixtures.js";
 import { UcpathTerminationTargetSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";

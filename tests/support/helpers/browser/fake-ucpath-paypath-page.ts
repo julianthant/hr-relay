@@ -3,7 +3,7 @@ import type { Page } from "playwright";
 
 const HEADER = (field: string) => `[id*="${field}"]:not([id^="win0div"]):not(input):not(select):not(label):visible`;
 
-export type FakePayPathOutcome = "record" | "already-dated" | "alert" | "no-results" | "grid" | "nothing";
+type FakePayPathOutcome = "record" | "already-dated" | "alert" | "no-results" | "grid" | "nothing";
 
 type PayPathOptions = Readonly<{
   outcome?: FakePayPathOutcome; alertText?: string; name?: string; nameCount?: number; headerEmplId?: string; ambiguousPositionNumber?: boolean;
@@ -83,10 +83,16 @@ function payPathControls(state: ReturnType<typeof payPathState>, getPage: () => 
         return state.outcome === "already-dated" ? "text" : options.missing === box ? "none" : "input";
       },
       waitFor: async (wait?: { state?: string }) => {
-        if (wait?.state === "detached") { if (!(key === "save" && state.saved && options.alertAfterSave === undefined && options.saveStays !== true)) throw new Error(`Timeout waiting for ${key} to detach`); return; }
+        if (wait?.state === "detached") {
+          if (!(key === "save" && state.saved && options.alertAfterSave === undefined && options.saveStays !== true)) throw new Error(`Timeout waiting for ${key} to detach`);
+          return;
+        }
         if (wait?.state === "hidden" ? shown() : !shown()) throw new Error(`Timeout waiting for ${key}`);
       },
-      press: async (keyName: string) => { actions.push(`press:${key}=${keyName}`); state.press(key); },
+      press: async (keyName: string) => {
+        actions.push(`press:${key}=${keyName}`);
+        state.press(key);
+      },
       innerText: async () => key === "alert-text" ? state.alertText ?? "" : values[key] ?? "",
       inputValue: async () => values[key] ?? "",
       fill: async (value: string) => state.fill(key, value),

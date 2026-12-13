@@ -8,28 +8,10 @@ import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/a
 import { predecessorRunRecordFromRow, runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../../src/models/run/record.js";
 
-import { restoreSchema56LogTables, dropRunSearchFts, restoreSchema37WorkbookPayloads, dropSchema36WorkbookSyncStatusColumn, restoreSchema53ActorSources, embedWorkbookPayloads, dropListIndexObjects } from "./historical-recent-schema.js";
-
-export {
-  moveWorkbookPayloads,
-  withCurrentWorkbookLayout,
-  restoreSchema56LogTables,
-  restoreSchema54WatchLinks,
-  restoreSchema52RunWatches,
-  restoreSchema51AssistantAttachments,
-  restoreSchema50AssistantExecution,
-  restoreSchema49AssistantChains,
-  restoreSchema46AssistantEdits,
-  dropRunSearchFts,
-  inventoryRowOrder,
-  restoreSchema45RunSearch,
-  restoreSchema43AssistantPayloads,
-  restoreSchema42AssistantStorage,
-  restoreSchema40OcrSearchTerms,
-  restoreSchema39ListIndexes,
-  restoreSchema38DebugEvents,
-  restoreSchema37WorkbookPayloads,
-  dropSchema36WorkbookSyncStatusColumn,
+import {
+  restoreSchema56LogTables, dropRunSearchFts, restoreSchema37WorkbookPayloads,
+  dropSchema36WorkbookSyncStatusColumn, restoreSchema53ActorSources, embedWorkbookPayloads,
+  dropListIndexObjects,
 } from "./historical-recent-schema.js";
 
 function restoreSchema32CommandTable(database: DatabaseSync): void {

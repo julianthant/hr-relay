@@ -3,29 +3,24 @@ import { defaultRuntimePaths } from "../../../src/backend/app/config/runtime-pat
 import { ConfigSchema } from "../../../src/models/config/schema.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
-import { deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
 
-import { UUID_1, UUID_2, UUID_3, UUID_4, UUID_5, UUID_6, UUID_7, UUID_8, HASH_A, HASH_B, HASH_C, NOW, LATER, LATEST, IDEMPOTENCY_KEY, IDEMPOTENCY_KEY_DIGEST } from "./phase1c-command-fixtures.js";
-
-export {
-  UUID_1,
-  UUID_2,
-  UUID_3,
-  UUID_4,
-  UUID_5,
-  UUID_6,
-  UUID_7,
-  UUID_8,
-  HASH_A,
-  HASH_B,
-  HASH_C,
-  NOW,
-  LATER,
-  LATEST,
-  IDEMPOTENCY_KEY,
-  IDEMPOTENCY_KEY_DIGEST,
-  COMMAND_FIXTURES,
-} from "./phase1c-command-fixtures.js";
+export const UUID_1 = "11111111-1111-4111-8111-111111111111";
+export const UUID_2 = "22222222-2222-4222-8222-222222222222";
+export const UUID_3 = "33333333-3333-4333-8333-333333333333";
+export const UUID_4 = "44444444-4444-4444-8444-444444444444";
+export const UUID_5 = "55555555-5555-4555-8555-555555555555";
+export const UUID_6 = "66666666-6666-4666-8666-666666666666";
+export const UUID_7 = "77777777-7777-4777-8777-777777777777";
+export const UUID_8 = "88888888-8888-4888-8888-888888888888";
+export const HASH_A = "a".repeat(64);
+export const HASH_B = "b".repeat(64);
+export const HASH_C = "c".repeat(64);
+export const NOW = "2026-07-31T17:00:00.000Z";
+export const LATER = "2026-07-31T17:01:00.000Z";
+export const LATEST = "2026-07-31T17:02:00.000Z";
+export const IDEMPOTENCY_KEY = "10101010|termination|2026-08-01";
+export const IDEMPOTENCY_KEY_DIGEST = deriveIdempotencyKeyDigest("ucpath", IDEMPOTENCY_KEY);
 
 export const SUBJECT_EVIDENCE = {
   kind: "person",

@@ -37,7 +37,8 @@ import { failureStatus } from "../../../src/backend/transports/http/routes/failu
 import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
 import { sourceBoundHarness } from "./integration/source-bound-fixtures.js";
 import { sourceBoundReadContract, sourceBoundReadStores } from "./source-bound-read-fixtures.js";
-import { WriteFixturePrepare, WriteFixtureCommit, buildWriteFixtureRegistry, absentProbeEvidence } from "./write-sequencer-fixtures.js";
+import { WriteFixturePrepare, WriteFixtureCommit, absentProbeEvidence } from "./write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "./write-sequencer-fixtures.js";
 import { createRowStore } from "../../../src/dashboard/client/index.js";
 
 const Input = z.strictObject({ eid: EidSchema, memo: z.string().optional() });
@@ -110,7 +111,8 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
   const app = launchApp(h);
   const { client, submissions, finalCommands, loseResponse } = launchClient(app);
   const { launch, binding } = launchBinding(h, client, descriptor);
-  return { ...h, get queueRoots() { return h.queueRoots; }, get descriptor() { return h.descriptor; }, get workflow() { return currentWorkflow(); }, app, client, launch, binding, submissions, finalCommands, loseResponse,
+  return { ...h, get queueRoots() { return h.queueRoots; }, get descriptor() { return h.descriptor; },
+    get workflow() { return currentWorkflow(); }, app, client, launch, binding, submissions, finalCommands, loseResponse,
     async completeSource(dryRun = false) {
       await h.planner.prepare?.({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun }, new AbortController().signal);
       const run = h.start(h.proposal(undefined, undefined, dryRun)); h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));

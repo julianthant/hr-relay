@@ -8,7 +8,7 @@ import { EidSchema } from "../../src/rules/identity/ids.js";
 import { flow } from "../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor, defineWorkflowStep, workflowDryRunSupport } from "../../src/workflow-kit/workflow.js";
 import { namedFileOutputContract } from "../support/fixtures/named-file-output-workflow.js";
-import { WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare } from "../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare } from "../support/fixtures/write-sequencer-contracts.js";
 
 const Input = z.strictObject({ eid: EidSchema });
 const stopBeforePublish = { dryRun: "stop-before-publish" } as const;

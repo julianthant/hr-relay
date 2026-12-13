@@ -461,14 +461,16 @@ it("bins the enqueue instant and refuses a timezone mismatch before an indexed d
 });
 
 it("puts the summary day and Analytics buckets on the Pacific day when the machine zone is not Pacific",async ()=>{
-  const f=await foundationFixture({ profileFixture: profileFixtures.create }),prior=process.env.TZ;try{
+  const f=await foundationFixture({ profileFixture: profileFixtures.create }),prior=process.env.TZ;
+  try{
     process.env.TZ="UTC";
     assertPacificDay(f);
   }finally{if(prior===undefined)delete process.env.TZ;else process.env.TZ=prior;await f.dispose();}
 });
 
 it("folds real summary rows into inclusive DST-day boundaries, distinct repeated hours, and known-zero days",async ()=>{
-  const f=await foundationFixture({ profileFixture: profileFixtures.create });try{
+  const f=await foundationFixture({ profileFixture: profileFixtures.create });
+  try{
     assertDaylightSavingDays(f);
   }finally{await f.dispose();}
 });

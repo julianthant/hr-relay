@@ -102,7 +102,8 @@ function harnessFactory<Profile extends BoundProfileStorageFixture>(setup: Retur
     const authority = await openAuthorityHarness(profileFixture, { existing: options.existingProfile === true });
     authorityHarnesses.set(authority.database, authority);
     const sessions = options.sessions ?? happySessionHarness();
-    const manager = await sessionManagerFor(sessions, authority.clock, undefined, { duoCeremony: duoCeremonyGatesOver(authority.database, authority.clock), screenshotCapture: options.screenshotCapture });
+    const manager = await sessionManagerFor(sessions, authority.clock, undefined, { duoCeremony: duoCeremonyGatesOver(authority.database, authority.clock),
+      screenshotCapture: options.screenshotCapture });
     let sessionsClosed = false;
     const closeSessions = async () => { await manager.closeAll("worker-stop"); sessionsClosed = true; };
     sessionClosures.add(closeSessions);

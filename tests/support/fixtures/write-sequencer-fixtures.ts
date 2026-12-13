@@ -12,27 +12,12 @@ import { assertSequencerMintedMutationCapability } from "../../../src/backend/ru
 import { recordBrowserAction } from "../../../src/backend/systems/browser-shared/action-notes.js";
 import { FIXTURE_SESSION_ACQUIRE_MS, ManualScheduler, recordingLogger, sessionFactoryHarness, type SessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
 
-import { WRITE_FIXTURE_EID, WRITE_FIXTURE_SCENARIO, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_SECRET_CANARY, WriteFixtureProofSchema, ProbeOutputSchema, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit, WriteFixtureVerify, WriteFixtureSaveCommit, WRITE_FIXTURE_NOW } from "./write-sequencer-contracts.js";
-
-export {
-  WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_SCENARIO,
-  WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_NODE_ID,
-  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_FINGERPRINT,
-  WRITE_FIXTURE_SECRET_CANARY, WriteFixtureProofSchema, ambiguousProbeVerdict, unknownProbeVerdict,
-  absentProbeEvidence, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit,
-  WRITE_FIXTURE_IMPL_FINGERPRINT, WriteFixtureVerify, WriteFixtureSaveCommit, WRITE_FIXTURE_TASK_IDS,
+import {
+  WRITE_FIXTURE_EID, WRITE_FIXTURE_SCENARIO, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_WORKFLOW_ID,
+  WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_SECRET_CANARY, WriteFixtureProofSchema, ProbeOutputSchema,
+  WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit, WriteFixtureVerify, WriteFixtureSaveCommit,
   WRITE_FIXTURE_NOW,
 } from "./write-sequencer-contracts.js";
-
-export {
-  writeFixtureDescriptor, writeFixtureTraversalDescriptor, writeFixtureOmittableDescriptor,
-  writeFixtureMemoDescriptor, writeFixtureDocumentDescriptor, writeFixtureParallelDescriptor,
-  writeFixtureDescriptorWithoutDryRunArm, defineAuthoredDryRunDescriptor, writeFixtureSaveDescriptor,
-  WRITE_FIXTURE_MOVED_FINGERPRINT, WRITE_FIXTURE_MOVED_EID, writeFixtureDescriptorAfterUnrelatedEdit,
-  writeFixtureDescriptorWithMovedKey, writeFixtureDescriptorWithMovedKeySameContract,
-  writeFixtureDescriptorWithDependencyAfterUnrelatedEdit, writeFixtureDescriptorAtVersion2,
-  writeFixtureSaveDescriptorAfterUnrelatedEdit, writeFixtureTransactionNode, writeFixtureQueuedRun,
-} from "./write-sequencer-descriptors.js";
 
 export interface WriteFixtureDriver {
   readonly system: "ucpath";

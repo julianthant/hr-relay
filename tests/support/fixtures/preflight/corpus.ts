@@ -102,7 +102,8 @@ export async function executePreflightCorpus(transform?: (runners: readonly Pref
   const spawn = vi.spyOn(childProcess,"spawn").mockImplementation(()=>{actionCount++;throw new Error("Corpus attempted a process launch");});
   const fetch = vi.spyOn(globalThis,"fetch").mockImplementation(()=>{externalCommitCount++;throw new Error("Corpus attempted an external request");});
   async function executeCase(entry: Case, create: Parameters<typeof runtimeFixture>[1]) {
-    const f=await runtimeFixture(entry.dependency.capabilities, create);let undo:(()=>Promise<void>|void)|undefined;
+    const f=await runtimeFixture(entry.dependency.capabilities, create);
+    let undo:(()=>Promise<void>|void)|undefined;
     try {
       selectProvider(f, entry);
       assert.equal((await f.report()).results.every(result=>result.status==="pass"||result.status==="warning"),true,"healthy control failed");
@@ -159,7 +160,8 @@ const replace = (path: string, value: string): (()=>void) => { const previous = 
 
 function injectRuntime(root: string, id: string) {
   if (id === "runtime.node") {
-    const pkgPath=join(root,"package.json"); const lockPath=join(root,"package-lock.json");
+    const pkgPath=join(root,"package.json");
+    const lockPath=join(root,"package-lock.json");
     const pkg=z.object({engines:z.object({node:z.string()})}).loose().parse(JSON.parse(readFileSync(pkgPath,"utf8")));
     const lock=z.object({packages:z.object({"":z.object({engines:z.object({node:z.string()})}).loose()}).loose()}).loose().parse(JSON.parse(readFileSync(lockPath,"utf8")));
     pkg.engines.node=">=99.0.0"; lock.packages[""].engines.node=">=99.0.0";
@@ -170,7 +172,8 @@ function injectRuntime(root: string, id: string) {
 
 function selectProvider(f: Awaited<ReturnType<typeof runtimeFixture>>, entry: Case) {
   const feature=FEATURE_RUNTIME_SPECS.find(candidate=>candidate.dependency===entry.dependency.id);
-  if(feature!==undefined) for(const key of Object.keys(f.input.providerAvailability)) if(key.endsWith(`/${feature.providerCapability}`))Reflect.set(f.input.providerAvailability,key,key.startsWith(`${entry.variant}/`));
+  if(feature!==undefined) for(const key of Object.keys(f.input.providerAvailability))
+    if(key.endsWith(`/${feature.providerCapability}`))Reflect.set(f.input.providerAvailability,key,key.startsWith(`${entry.variant}/`));
 }
 
 function injectStorage(f: Awaited<ReturnType<typeof runtimeFixture>>, entry: Case) {

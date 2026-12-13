@@ -8,7 +8,13 @@ import { foldTrustGate } from "../../../support/helpers/backend/trust-authority-
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { absentProbeEvidence, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureDescriptorWithMovedKey } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  absentProbeEvidence, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW,
+  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import {
+  writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureDescriptorWithMovedKey,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { closePersonLookupReceiptDatabase, openPersonLookupReceiptDatabase } from "../../../support/helpers/backend/person-lookup-receipt-database.js";
 import { deriveRunEvidenceReceipt, type ReceiptBuildInput } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";

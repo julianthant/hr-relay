@@ -16,11 +16,15 @@ import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/f
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testRunContinuation, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, ambiguousProbeVerdict, createWriteFixtureWorld, unknownProbeVerdict, writeFixtureDescriptor,
-  writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode,
-  WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
-  WriteFixtureCommit, writeFixtureDescriptorAfterUnrelatedEdit, WriteFixtureProofSchema, writeFixtureQueuedRun,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID,
+  WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
+  WriteFixtureProofSchema,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  writeFixtureDescriptor, writeFixtureTransactionNode, writeFixtureDescriptorAfterUnrelatedEdit,
+  writeFixtureQueuedRun,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import {
   buildProtectedDocumentWriteFixtureRegistry, ProtectedDocumentFixtureCommit, protectedDocumentFixtureKey,
 } from "../../../support/fixtures/write-sequencer-protected-document-fixtures.js";

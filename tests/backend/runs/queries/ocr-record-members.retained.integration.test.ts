@@ -178,7 +178,8 @@ for (const dryRun of [false, true]) {
       assert.throws(() => f.database.withAuthorityReadSnapshot(() => requireCurrentOcrSnapshot(f.database.authority, f.canonical.lifecycle, input.approval, currentRegistry)), /OCR_REVIEW_REFUSED/u);
     };
     assertRetainedPresentation();
-    const readQuery = (repositories: AuthorityRepositories) => f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: repositories, reader: f.canonical.lifecycle }, settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), currentResolve));
+    const readQuery = (repositories: AuthorityRepositories) => f.database.withAuthorityReadSnapshot(() =>
+      readQueueRecordMembers({ repositories: repositories, reader: f.canonical.lifecycle }, settledParent, f.database.authority.runs.listChildren(f.parentRun.envelope.runId), currentResolve));
     const readWith = (groups: typeof authorityBefore.groups) => readQuery({ ...f.database.authority,
       dependencies: { ...f.database.authority.dependencies, groups: (...args) => args[0] === f.parentRun.envelope.runId ? groups : f.database.authority.dependencies.groups(...args) } });
     const foreignRecordId = StableRecordIdSchema.parse(`${"f".repeat(64)}#emergency-contact#1`);

@@ -40,7 +40,8 @@ it("serves every readable definition with its ordered steps and every declared t
           const outcomes = review.steps[index]?.blocks.flatMap(block => block.kind === "decision" ? block.outcomes : []).filter(outcome => outcome.value === code) ?? [];
           assert.ok(outcomes.length > 0, `${entry.id}/${node.id}/${code}`);
           for (const outcome of outcomes) assert.deepEqual([outcome.label, outcome.then, outcome.stops],
-            [operatorFailureLabel(failureCodeFromTaskCode(code)), `${operatorFailureSentence(failureCodeFromTaskCode(code))} ${declaration?.review?.outcomes?.find(outcome => outcome.value === code)?.then ?? "The run stops with a failure card."}`, true], `${entry.id}/${node.id}/${code}`);
+            [operatorFailureLabel(failureCodeFromTaskCode(code)),
+              `${operatorFailureSentence(failureCodeFromTaskCode(code))} ${declaration?.review?.outcomes?.find(outcome => outcome.value === code)?.then ?? "The run stops with a failure card."}`, true], `${entry.id}/${node.id}/${code}`);
         }
       });
     }

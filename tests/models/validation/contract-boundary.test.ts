@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { z } from "zod";
-import { auditContractBoundarySchema, assertBooleanSelectionField, assertSchemaOwnsPath, assertSchemaOffersPath, contractCollectionFieldLeaves, contractCollectionFieldOptions, contractSchemaLeaves, contractSchemaLeavesForModes } from "../../../src/models/validation/contract-boundary.js";
+import {
+  auditContractBoundarySchema, assertBooleanSelectionField, assertSchemaOwnsPath, assertSchemaOffersPath,
+  contractCollectionFieldLeaves, contractCollectionFieldOptions, contractSchemaLeaves,
+  contractSchemaLeavesForModes,
+} from "../../../src/models/validation/contract-boundary.js";
 
 const paths = (schema: z.core.$ZodType): readonly string[] =>
   contractSchemaLeaves(schema).map((leaf) => leaf.path);

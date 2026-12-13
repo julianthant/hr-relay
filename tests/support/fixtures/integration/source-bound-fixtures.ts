@@ -30,8 +30,9 @@ import { NOW } from "../phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../phase1f-run-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../helpers/phase1f-executor-harness.js";
 import { seedSyntheticRuntimeConfig, singleAppliedRunId } from "../operator-command-fixtures.js";
-import { writeFixtureDescriptor, createWriteFixtureWorld, buildWriteFixtureRegistry, writeFixtureSessions,
-  writeFixtureSessionManager, WRITE_FIXTURE_EID } from "../write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../write-sequencer-descriptors.js";
+import { createWriteFixtureWorld, buildWriteFixtureRegistry, writeFixtureSessions, writeFixtureSessionManager } from "../write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID } from "../write-sequencer-contracts.js";
 
 const retainedSourceBoundFixtureOwners = new Set<object>();
 

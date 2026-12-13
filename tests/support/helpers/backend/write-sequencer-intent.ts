@@ -1,7 +1,9 @@
 import { UUID_5, UUID_6, UUID_7, UUID_8 } from "../../fixtures/phase1c-contract-fixtures.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
-import { WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
-  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST } from "../../fixtures/write-sequencer-fixtures.js";
+import {
+  WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
+  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST,
+} from "../../fixtures/write-sequencer-contracts.js";
 
 function foreignBindingProof(runId: string, leaseId: string) {
   return {

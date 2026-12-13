@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { StagedPageDiscardedError, WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
 const { harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();

@@ -80,7 +80,10 @@ function creationControls(state: ReturnType<typeof creationState>, getPage: () =
         if (value === undefined) throw new Error(`unexpected fixture field ${name}`);
         return value;
       },
-      innerText: async () => { if (kind !== "worksite") throw new Error("unexpected fixture text read"); return state.selectedWorksite; },
+      innerText: async () => {
+        if (kind !== "worksite") throw new Error("unexpected fixture text read");
+        return state.selectedWorksite;
+      },
       fill: async (value: string) => { if (!fields.has(name)) throw new Error(`unexpected fixture fill ${name}`); fields.set(name, value); actions.push(`fill:${name}`); },
       check: async () => { if (kind !== "radio") throw new Error("unexpected fixture checkbox"); actions.push("remote:section1"); },
       evaluate: async (operation: (element: { style: { display: string } }) => unknown) => operation({ style: { display: "block" } }),

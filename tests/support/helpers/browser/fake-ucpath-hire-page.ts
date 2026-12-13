@@ -63,7 +63,11 @@ function hireText(state: HireState, key: string) {
 
 function rowText(state: HireState, key: string) {
   const { visibleRowCount, records, options, returned, fields } = state;
-  return key === "counter" ? `1-${String(visibleRowCount())} of ${String(records.length)}` : key.startsWith("row-name:") ? records[Number(key.slice(9))]?.displayedName : key.startsWith("row-id:") ? options.driftAfterDetail && returned ? "T009999999" : records[Number(key.slice(7))]?.transactionId : key === "name-operator-selected" ? "begins with" : key === "reason-selected" ? fields.get("reason") : fields.get(key);
+  return key === "counter" ? `1-${String(visibleRowCount())} of ${String(records.length)}`
+    : key.startsWith("row-name:") ? records[Number(key.slice(9))]?.displayedName
+    : key.startsWith("row-id:") ? options.driftAfterDetail && returned ? "T009999999" : records[Number(key.slice(7))]?.transactionId
+    : key === "name-operator-selected" ? "begins with"
+    : key === "reason-selected" ? fields.get("reason") : fields.get(key);
 }
 
 function hireControls(state: HireState, getPage: () => Page) {
@@ -84,7 +88,11 @@ function hireControls(state: HireState, getPage: () => Page) {
         const value = state.view === "detail" ? Object.entries(persisted).find(([field]) => field === key)?.[1] ?? fields.get(key) : fields.get(key);
         if (value === undefined) throw new Error(`Unexpected hire input ${key}`); return value;
       },
-      innerText: async () => { const value = hireText(state, key); if (value === undefined) throw new Error(`Unexpected hire text ${key}`); return value; },
+      innerText: async () => {
+        const value = hireText(state, key);
+        if (value === undefined) throw new Error(`Unexpected hire text ${key}`);
+        return value;
+      },
       fill: async (value: string) => {
         if (!fields.has(key)) throw new Error(`Unexpected hire fill ${key}`);
         fields.set(key, value); actions.push(`fill:${key}`);

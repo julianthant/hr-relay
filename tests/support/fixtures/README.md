@@ -91,8 +91,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
 | `fixtures/named-file-output-workflow.ts` | shared named file output contract and descriptor for native publication and receipt coverage |
 | `fixtures/operator-command-fixtures.ts` | operator command fixtures |
-| `fixtures/phase1c-command-fixtures.ts` | Command examples and their shared identifiers |
-| `fixtures/phase1c-contract-fixtures.ts` | phase1c contract fixtures |
+| `fixtures/phase1c-command-fixtures.ts` | Command examples |
+| `fixtures/phase1c-contract-fixtures.ts` | Shared identifiers and contract fixtures |
 | `fixtures/phase1f-run-fixtures.ts` | phase1f run fixtures |
 | `fixtures/plan1-browser-operation.ts` | plan1 browser operation |
 | `fixtures/plan1-operation-workflows.ts` | plan1 operation workflows |
