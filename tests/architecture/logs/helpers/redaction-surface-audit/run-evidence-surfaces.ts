@@ -82,7 +82,7 @@ export const runEvidenceCatalog: {
       { surface: "durable/evidence-receipt", path: "observations[].reason", origin: "repository-authored" },
       { surface: "durable/evidence-receipt", path: "output[].reason", origin: "repository-authored" },
       { surface: "durable/evidence-receipt", path: "warnings[].summary", origin: "external-text",
-        exception: "src/backend/runs/provenance/evidence-receipt.ts copies `failure.summary` into the uncertainty warning; the receipt inherits the failure record's exception, not a second one." },
+        exception: "src/backend/runs/provenance/receipt-entries.ts copies `failure.summary` into the uncertainty warning; the receipt inherits the failure record's exception, not a second one." },
     ],
     durableDiagnosticWarnings: [
       { surface: "durable/diagnostic-bundle", path: "redaction.warnings[]", origin: "repository-authored" },
