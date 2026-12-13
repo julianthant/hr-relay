@@ -232,6 +232,8 @@ describe("full-suite run command", () => {
     ` });
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
+    expect(stderr.mock.calls.join("")).toContain("Vitest reported 5 run error(s)");
+    expect(stderr.mock.calls.join("")).not.toContain(`${green}: gated: skipped`);
     for (const title of ["parked", "unfinished", "disabled", "dynamic", "suite > hidden"]) {
       expect(stderr.mock.calls.join("")).toContain(`${green}: ${title}: skipped`);
     }
