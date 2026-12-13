@@ -20,6 +20,7 @@ import { createProfileVerifiers } from "../../../storage/configuration/verifier-
 import { ensureChildDirectory } from "../../../storage/configuration/credential-safe-file.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
+import { runtimeBranch } from "../../config/launch-workspace.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
@@ -62,7 +63,7 @@ type Environment = ReturnType<typeof applicationEnvironment>;
 
 function validateCopy(input: DashboardComposeInput, machine: Environment["machine"], installedWorkspace: string) {
   if (input.copySignin !== undefined) {
-    const profile = input.copySignin.profile, ports = runtimeProfiles[profile];
+    const profile = input.copySignin.profile, ports = runtimeBranch?.binding ?? runtimeProfiles[profile];
     const workspace = applicationDataWorkspace(undefined, profile);
     const wrongPorts = () => input.isolation.backendPort !== ports.backendPort || input.isolation.frontendPort !== ports.frontendPort || input.lifetimeLock.port !== ports.lockPort;
     if (runtimeProfile === "production" || profile !== runtimeProfile || input.backendPortOverride !== undefined || input.frontendPortOverride !== undefined

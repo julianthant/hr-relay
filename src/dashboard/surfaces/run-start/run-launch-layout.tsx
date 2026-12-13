@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { SegmentedChoice, Switch, dsFg, dsText } from "../../ds/ui.js";
+import { SegmentedChoice, Switch } from "../../ds/ui.js";
+import { dsFg, dsText } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { cn } from "../../lib/class-names.js";

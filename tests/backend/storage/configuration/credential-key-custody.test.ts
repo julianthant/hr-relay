@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
@@ -81,6 +81,36 @@ it("passes only the fake keychain into a child with a stripped environment", () 
   } finally { entry.deletePassword(); }
 });
 
+it("keeps bound copy sign-in keys in the fixture workspace without opening the OS keychain", async () => {
+  const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-fixture-keychain-test-"));
+  const account = randomUUID();
+  const get = vi.spyOn(FakeKeyringEntry.prototype, "getPassword");
+  const set = vi.spyOn(FakeKeyringEntry.prototype, "setPassword");
+  const remove = vi.spyOn(FakeKeyringEntry.prototype, "deletePassword");
+  try {
+    vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+    vi.resetModules();
+    const { useCopySigninFixtureWorkspace } = await import("../../../../src/backend/app/config/runtime-isolation.js");
+    useCopySigninFixtureWorkspace(workspace);
+    const { selectedCredentialSecretStore } = await import("../../../../src/backend/storage/configuration/credential-key-custody.js");
+    const store = selectedCredentialSecretStore();
+    store.set(account, "synthetic-key");
+    const file = join(workspace, ".tracker", "fixture-keychain", createHash("sha256").update(account).digest("hex"));
+    assert.equal(readFileSync(file, "utf8"), "synthetic-key");
+    assert.equal(store.get(account), "synthetic-key");
+    store.delete(account);
+    assert.equal(store.get(account), null);
+    assert.deepEqual([get.mock.calls, set.mock.calls, remove.mock.calls], [[], [], []]);
+  } finally {
+    get.mockRestore();
+    set.mockRestore();
+    remove.mockRestore();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 it("lets a disposable copy read the source key but refuses write and delete attempts", async () => {
   const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-upgrade-keychain-test-"));
   const { identity } = fixture();
@@ -102,6 +132,37 @@ it("lets a disposable copy read the source key but refuses write and delete atte
     assert.equal(store.get(account), original);
     assert.equal(entry.getPassword(), original);
   } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    entry.deletePassword();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+it("lets a validated branch read the source key but refuses write and delete attempts", async () => {
+  const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-branch-keychain-test-"));
+  const { identity } = fixture();
+  const account = `development:${identity.installationId}:${identity.profileId}`;
+  const entry = new FakeKeyringEntry("Relay", account);
+  const original = Buffer.alloc(32, 9).toString("base64");
+  entry.setPassword(original);
+  try {
+    vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+    vi.resetModules();
+    vi.doMock("../../../../src/backend/app/config/launch-workspace.js", async actual => ({
+      ...await actual<typeof import("../../../../src/backend/app/config/launch-workspace.js")>(),
+      runtimeBranch: { id: randomUUID(), workspace, binding: { branch: "task/demo", profile: "development", folder: "branch-task-demo",
+        backendPort: 18000, lockPort: 18001, launcherLockPort: 18002, frontendPort: 18003 } },
+    }));
+    const { credentialKeyCustody, selectedCredentialSecretStore } = await import("../../../../src/backend/storage/configuration/credential-key-custody.js");
+    const store = selectedCredentialSecretStore();
+    const metadata = { ...identity, schemaVersion: 2, keyDigest: createHash("sha256").update(Buffer.from(original, "base64")).digest("hex") };
+    assert.equal(store.get(account), original);
+    assert.throws(() => store.set(account, "replacement"), { code: "CREDENTIAL_KEYCHAIN_READ_ONLY" });
+    assert.throws(() => credentialKeyCustody.delete(metadata), { code: "CREDENTIAL_KEYCHAIN_READ_ONLY" });
+    assert.equal(entry.getPassword(), original);
+  } finally {
+    vi.doUnmock("../../../../src/backend/app/config/launch-workspace.js");
     vi.unstubAllEnvs();
     vi.resetModules();
     entry.deletePassword();

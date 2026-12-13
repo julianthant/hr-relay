@@ -4,8 +4,6 @@ import {
   Badge,
   Banner,
   Button,
-  dsIcon,
-  dsText,
   EmptyState,
   IconButton,
   KeyValueList,
@@ -19,6 +17,7 @@ import {
   THead,
   TR,
 } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { abbreviated, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage, type ManifestStageRow } from "./intake-stage-model.js";
 import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";

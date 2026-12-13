@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
 import { ArrowDownUp, CalendarDays, ListFilter, Plus, Settings2 } from "lucide-react";
-import { BareButton, Calendar, IconButton, Tooltip, dsFocus } from "../../ds/ui.js";
+import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
+import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,
