@@ -27,7 +27,7 @@ function reportRows(metrics: Metric[], launches: CheckpointLaunch[], samples: Sa
   return metrics.flatMap(metric => {
     if (metric === "first-read" || metric === "warm-read") return CHECKPOINT_SCREENS.map(screen =>
       speedRow(metric, values(`${screen} ${metric.replace("-", " ")}`), screen));
-    return [speedRow(metric, samples[metric] ?? [], undefined, noPendingUpgrade)];
+    return [speedRow(metric, samples[metric], undefined, noPendingUpgrade)];
   });
 }
 
