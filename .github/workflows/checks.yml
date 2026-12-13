@@ -28,14 +28,29 @@ jobs:
   changes:
     runs-on: ubuntu-slim
     outputs:
+      development: ${{ steps.merge.outputs.development }}
       plan: ${{ steps.select.outputs.plan }}
       smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # The fast plan diffs against development history; blobs past the checkout load on demand.
           fetch-depth: ${{ inputs.kind != 'fast' && 1 || 0 }}
           filter: ${{ inputs.kind == 'fast' && 'blob:none' || '' }}
+      - &task-merge
+        name: Check out the task merged with development
+        id: merge
+        if: inputs.kind == 'fast' && github.event_name == 'push' && startsWith(github.ref_name, 'task/')
+        env:
+          DEVELOPMENT: ${{ github.job == 'changes' && 'origin/development' || needs.changes.outputs.development }}
+        run: |
+          base=$(git rev-parse --verify "${DEVELOPMENT}^{commit}")
+          echo "development=$base" >> "$GITHUB_OUTPUT"
+          echo "Task merge with development at \`$base\`" >> "$GITHUB_STEP_SUMMARY"
+          git update-ref refs/remotes/origin/development "$base"
+          if ! git -c user.name=CI -c user.email=ci@example.invalid merge --no-ff --no-edit "$base"; then
+            echo "::error::Task merge failed. Merge development into your task branch and push again."
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -127,7 +142,7 @@ jobs:
             }
             appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(scheduled)}\n`);
           '
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         if: github.event_name != 'workflow_dispatch'
         with:
@@ -180,6 +195,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -200,7 +219,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || github.event_name == 'push' && '0' || '1' }}
+          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -227,6 +248,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -235,6 +260,7 @@ jobs:
       - run: npm run privacy:check
 
   red-on-base:
+    needs: changes
     name: red-on-base
     if: ${{ inputs.kind == 'fast' && github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-latest
@@ -245,6 +271,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -268,8 +295,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && '0' || '1' }}
-          filter: ${{ matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && 'blob:none' || '' }}
+          fetch-depth: ${{ (github.event_name == 'push' || (matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development')) && '0' || '1' }}
+          filter: ${{ (github.event_name == 'push' || (matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development')) && 'blob:none' || '' }}
+      - *task-merge
       - name: Select the source-size baseline
         if: matrix.suite == 'architecture'
         run: git config --local relay.sizeCeilingsBase "$SIZE_CEILINGS_BASE"
@@ -287,7 +315,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
-      # ubuntu-24.04 already has Chromium's libraries. --with-deps only apt-installs extra fonts, and azure.archive.ubuntu.com stalls those debs.
       - name: Install Chromium
         if: matrix.suite == 'integration'
         run: npx playwright install chromium
@@ -350,7 +377,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.plan).macos }}
     steps:
-      # Spotlight indexing competes with the tests for the runner's three CPUs.
       - name: Disable Spotlight indexing
         continue-on-error: true
         run: sudo mdutil -a -i off
@@ -392,7 +418,6 @@ jobs:
         if: ${{ !cancelled() && matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).integration }}
         env:
           SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        # Samples machine state every 5s so a stalled proof shows whether memory, CPU or the RAM disk ran out.
         run: |
           ( while true; do
               echo "[machine] $(date -u +%T) load=$(sysctl -n vm.loadavg) $(memory_pressure | tail -1) tmp-free=$(df -m "$TMPDIR" | awk 'NR==2{print $4}')MB"
@@ -577,6 +602,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version

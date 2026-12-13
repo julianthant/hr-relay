@@ -31,6 +31,10 @@ the operator; red required checks prevent merging.
 ## Workflows and checks
 
 `Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes.
+Task CI tests the pushed head merged with `origin/development`. The `changes` job pins the
+development commit at checkout and records its SHA in the job summary. Each fast check uses
+that same commit even if development advances during the run. If the merge conflicts, merge
+development into the task branch, resolve the conflicts and push again.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
