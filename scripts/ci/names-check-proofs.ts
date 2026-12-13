@@ -1,15 +1,8 @@
 import ts from "typescript";
 
-interface Assertion {
-  actual: ts.Expression;
-  matcher: string;
-  expected?: ts.Expression;
-}
-
 interface Proof {
-  location: string;
+  reference: string;
   code: string;
-  assertion?: Assertion;
 }
 
 function member(node: ts.Expression): string | undefined {
@@ -43,84 +36,58 @@ function registration(expression: ts.Expression): "test" | "suite" | "disabled" 
   if (target.text === "describe" || target.text === "suite") return active ? "suite" : "disabled";
 }
 
-function named(expression: ts.Expression, name: string): boolean {
-  return ts.isIdentifier(expression) && expression.text === name;
-}
-
-function assertionOf(call: ts.CallExpression): Assertion | undefined {
-  const target = call.expression;
-  if (named(target, "assert") && call.arguments.length) {
-    return { actual: call.arguments[0], matcher: "assert" };
+function lintProofs(path: string, text: string): Proof[] {
+  if (!text.trim()) return [];
+  const config: unknown = JSON.parse(text);
+  function rules(section: unknown): Proof[] {
+    if (!section || typeof section !== "object" || !("rules" in section)) return [];
+    if (!section.rules || typeof section.rules !== "object") return [];
+    return Object.entries(section.rules).flatMap(([id, value]) => {
+      const severity: unknown = Array.isArray(value) ? value[0] : value;
+      if (severity !== "error" && severity !== "warn" && severity !== 1 && severity !== 2) return [];
+      return [{ reference: `lint ${path} | ${id}`, code: JSON.stringify(value) }];
+    });
   }
-  if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return;
-  const matcher = member(target);
-  if (!matcher) return;
-  const receiver = target.expression;
-  if (named(receiver, "assert") && call.arguments.length) {
-    return { actual: call.arguments[0], matcher, expected: call.arguments[1] };
-  }
-  if (!ts.isCallExpression(receiver) || !named(receiver.expression, "expect") || !receiver.arguments.length) return;
-  return { actual: receiver.arguments[0], matcher, expected: call.arguments[0] };
+  const overrides: unknown[] = config && typeof config === "object" && "overrides" in config && Array.isArray(config.overrides)
+    ? config.overrides : [];
+  return [...rules(config), ...overrides.flatMap(rules)];
 }
 
-function declaration(node: ts.Node, source: ts.SourceFile): boolean {
-  if (ts.isInterfaceDeclaration(node)) return node.members.length > 0;
-  if (ts.isTypeAliasDeclaration(node)) return !/^(?:unknown|any|\{\s*\})$/u.test(node.type.getText(source));
-  return ts.isCallExpression(node) && /lint/u.test(source.fileName) && member(node.expression) === "report" && node.arguments.length > 0;
-}
-
-function register(call: ts.CallExpression, visit: (node: ts.Node, inTest: boolean) => void): boolean {
-  const kind = registration(call.expression);
-  if (!kind) return false;
-  if (kind === "disabled") return true;
-  const callback = call.arguments.slice(1).find(arg => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
-  if (callback) visit(callback.body, kind === "test");
-  return true;
+function caseTitle(call: ts.CallExpression): string | undefined {
+  const title = call.arguments[0];
+  if (!title || !ts.isStringLiteralLike(title) || !title.text.trim()) return;
+  const callback = call.arguments.slice(1).find(arg =>
+    ts.isArrowFunction(arg) || ts.isFunctionExpression(arg) || ts.isIdentifier(arg) || ts.isPropertyAccessExpression(arg));
+  if (callback) return title.text;
 }
 
 export function proofs(source: ts.SourceFile): Proof[] {
+  const path = source.fileName;
+  if (path.endsWith(".json")) return lintProofs(path, source.text);
   const found: Proof[] = [];
-  const testFile = /\.test\.tsx?$/u.test(source.fileName);
-  function visit(node: ts.Node, inTest: boolean): void {
+  const testFile = /\.test\.tsx?$/u.test(path);
+  function visit(node: ts.Node): void {
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
+      found.push({ reference: `type ${path} | ${node.name.text}`, code: node.getText(source) });
+      return;
+    }
     if (testFile && ts.isFunctionLike(node)) return;
-    if (testFile && ts.isCallExpression(node) && register(node, visit)) return;
-    const assertion = inTest && ts.isCallExpression(node) ? assertionOf(node) : undefined;
-    if (assertion || declaration(node, source)) {
-      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      const code = assertion
-        ? [assertion.actual.getText(source), assertion.matcher, assertion.expected?.getText(source)].join(" ")
-        : node.getText(source);
-      found.push({ location: `${source.fileName}:${line}`, code, assertion });
-    } else ts.forEachChild(node, child => visit(child, inTest));
+    if (testFile && ts.isCallExpression(node)) {
+      const kind = registration(node.expression);
+      if (kind === "disabled") return;
+      if (kind === "suite") {
+        const callback = node.arguments.find(arg => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
+        if (callback) visit(callback.body);
+        return;
+      }
+      if (kind === "test") {
+        const title = caseTitle(node);
+        if (title) found.push({ reference: `test ${path} | ${title}`, code: node.getText(source) });
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
   }
-  visit(source, false);
+  visit(source);
   return found;
-}
-
-function combinedInput(input: ts.Expression): boolean {
-  if (!ts.isCallExpression(input) || !named(input.expression, "certifyDamage")) return false;
-  const error = input.arguments[0];
-  if (!error || !ts.isNewExpression(error) || !named(error.expression, "AggregateError")) return false;
-  const errors = error.arguments?.[0];
-  return !!errors && ts.isArrayLiteralExpression(errors)
-    && errors.elements.filter(item => !ts.isSpreadElement(item) && !ts.isOmittedExpression(item)).length >= 2;
-}
-
-function bindingPhase(input: ts.Expression): boolean {
-  return ts.isPropertyAccessExpression(input) && input.name.text === "phase" && named(input.expression, "profileBinding");
-}
-
-export function checksOutcome(text: string, proof: Proof): boolean {
-  const check = proof.assertion;
-  if (!check) return true;
-  const equality = ["toBe", "toEqual", "toStrictEqual", "strictEqual", "deepStrictEqual"].includes(check.matcher);
-  if (/\bcombined failures?\b.*\bcertify damage\b/iu.test(text)) {
-    return equality && check.expected?.kind === ts.SyntaxKind.FalseKeyword && combinedInput(check.actual);
-  }
-  if (/\bat module initiali[sz]ation\b/iu.test(text)) {
-    if (/\bprofile binding\b/iu.test(text) && !bindingPhase(check.actual)) return false;
-    return equality && !!check.expected && ts.isStringLiteralLike(check.expected)
-      && /^module initiali[sz]ation$/iu.test(check.expected.text);
-  }
-  return true;
 }

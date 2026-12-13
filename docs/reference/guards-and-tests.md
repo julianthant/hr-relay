@@ -479,25 +479,26 @@ must match the approved path and exact text in
 The same scan checks removed requirements, including deleted files, block comments and
 consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
-the Task PR body. Use the original comment block's starting line, the sentence with whitespace
-collapsed and the starting line of the changed assertion, type declaration or lint report.
+the Task PR body. Give the original block's starting line, the sentence with whitespace
+collapsed and one reference. Repeat the reference on each line if it covers several requirements.
 
 ```text
-Obligation: src/example.ts:4 | Save before loading the module. | tests/example.test.ts:12
+Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
+Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
+Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
 ```
 
-The architecture check looks for changed enforcement. The Task metadata check also verifies
-the exact citation. Run `npm run names:check -- --closing-line < pr-body.md` with a draft
-that includes the closing line. Both checks compare the topic head with its development
-merge base. When passing a branch name locally, check out that branch first.
-In a shallow PR merge checkout the command fetches the parents’ history first.
+Use the exact literal case title from the test registration, the type alias or interface name,
+or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
+use the title template. The case, declaration or rule setting must exist at the topic head and
+change against the development merge base. Moving it within the file does not count.
+Disabled tests and suites do not count. Reviewers judge whether the cited change enforces the requirement.
 
-The check reads direct assertions in registered test callbacks, including parameterized cases.
-Test titles, failure messages, disabled suites and uncalled helpers cannot supply proof.
-For combined failures, pass an aggregate with at least two explicit errors to `certifyDamage`
-and assert that the result is false. For profile binding, check that `profileBinding.phase`
-equals `"module initialization"`. Historical prose and descriptive table legends can use
-“before” or “after” without requiring enforcement. Reviewers verify the remaining semantics.
+The architecture check looks for changed candidates on push. The Task metadata check verifies
+each reference against those candidates. Run `npm run names:check -- --closing-line < pr-body.md`
+with a draft that includes the closing line. When passing a branch name locally, check out that
+branch first. In a shallow PR merge checkout the command fetches the parents’ history first.
+Historical prose and descriptive table legends can use “before” or “after” without requiring enforcement.
 
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title

@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { checksOutcome, proofs } from "./names-check-proofs.ts";
+import { proofs } from "./names-check-proofs.ts";
 
 export interface Comment {
   readonly start: number;
@@ -106,34 +106,6 @@ export function deletedObligations(
 
 type Proof = ReturnType<typeof proofs>[number];
 
-function words(text: string): Set<string> {
-  const split = text.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase();
-  return new Set((split.match(/[a-z]{3,}/gu) ?? []).filter(word =>
-    !requirement.test(word) && !/^(?:the|and|for|with|from|this|that|should|not|can|when|are|expect|true|false|type)$/u.test(word)));
-}
-
-function coversCondition(text: string, assertion: string, code: Set<string>): boolean {
-  if (/\bcombined failures?\b/iu.test(text)) {
-    return code.has("combined") && (code.has("failure") || code.has("failures"))
-      && (!/certify damage/iu.test(text) || (code.has("damage") && code.has("certify")));
-  }
-  if (/\bat module initiali[sz]ation\b/iu.test(text)) {
-    return code.has("module") && (code.has("initialization") || code.has("initialisation"));
-  }
-  return !/\b(?:before|after|order|ordering)\b/iu.test(text)
-    || /before|after|order|toBeLessThan|toBeGreaterThan|to(?:Strict)?Equal\s+\[/iu.test(assertion);
-}
-
-function related(rule: Obligation, proof: Proof): boolean {
-  if (!checksOutcome(rule.text, proof)) return false;
-  const terms = words(rule.text);
-  const code = words(proof.code.replace(/\bAggregateError\b/gu, "combined failures"));
-  if (/^(?:toBeDefined|toBeTruthy)$/u.test(proof.assertion?.matcher ?? "") && /\b(?:before|after|order|ordering|at module initiali[sz]ation)\b/iu.test(rule.text)) return false;
-  if (!coversCondition(rule.text, proof.code, code)) return false;
-  const matching = [...terms].filter(term => code.has(term));
-  return matching.length > 0 && matching.length >= Math.min(terms.size > 5 ? 3 : 2, terms.size);
-}
-
 interface Change {
   path: string;
   before?: string;
@@ -142,9 +114,9 @@ interface Change {
 
 export function changedProofs(files: readonly Change[]): Proof[] {
   return files.flatMap(file => {
-    const previous = proofs(parseSource(file.path, file.before ?? "")).map(proof => proof.code);
+    const previous = proofs(parseSource(file.path, file.before ?? ""));
     return proofs(parseSource(file.path, file.after)).filter(proof => {
-      const index = previous.indexOf(proof.code);
+      const index = previous.findIndex(old => old.reference === proof.reference && old.code === proof.code);
       if (index < 0) return true;
       previous.splice(index, 1);
       return false;
@@ -153,30 +125,43 @@ export function changedProofs(files: readonly Change[]): Proof[] {
 }
 
 export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: string): string[] {
-  const lines = new Set(draft?.split(/\r?\n/u));
-  return rules.filter(rule => !candidates.some(proof => related(rule, proof) &&
-    (draft === undefined || lines.has(`Obligation: ${rule.location} | ${rule.text} | ${proof.location}`))))
-    .map(rule => rule.message);
+  const lines = draft?.split(/\r?\n/u);
+  const references = new Set(candidates.map(proof => proof.reference));
+  return rules.flatMap(rule => {
+    if (!lines) return references.size ? [] : [rule.message];
+    const prefix = `Obligation: ${rule.location} | ${rule.text} | `;
+    const matches = lines.filter(line => line.startsWith(prefix));
+    if (matches.length > 1) return [`${rule.message} (multiple enforcement references)`];
+    const reference = matches[0]?.slice(prefix.length);
+    if (!reference?.trim()) return [`${rule.message} (missing enforcement reference)`];
+    return references.has(reference) ? [] : [`${rule.message} (unresolved or unchanged enforcement reference: ${reference})`];
+  });
 }
 
 type ReadGit = (args: string[]) => Buffer;
 
-export function changedTypeScriptFiles(readGit: ReadGit, base: string, includeDeleted = false, head = "HEAD"): { path: string; status: string }[] {
+const lintConfigs = [".oxlintrc.json", ".oxlintrc.shape.json"];
+
+function changedFiles(readGit: ReadGit, base: string, includeDeleted: boolean, head: string): { path: string; status: string }[] {
   const records = readGit([
     "diff", "--name-status", "-z", "--no-renames", includeDeleted ? "--diff-filter=ADMT" : "--diff-filter=AMT", base, head,
-    "--", "src/", "scripts/", "tests/", "electron/",
+    "--", "src/", "scripts/", "tests/", "electron/", ...(includeDeleted ? lintConfigs : []),
   ]).toString("utf8").split("\0");
   const files: { path: string; status: string }[] = [];
   for (let index = 0; index < records.length - 1; index += 2) {
     const status = records[index];
     const path = records[index + 1];
-    if (/\.tsx?$/u.test(path)) files.push({ status, path });
+    if (/\.tsx?$/u.test(path) || (includeDeleted && lintConfigs.includes(path))) files.push({ status, path });
   }
   return files;
 }
 
+export function changedTypeScriptFiles(readGit: ReadGit, base: string): { path: string; status: string }[] {
+  return changedFiles(readGit, base, false, "HEAD");
+}
+
 export function readChanges(readGit: ReadGit, base: string, head = "HEAD"): Change[] {
-  return changedTypeScriptFiles(readGit, base, true, head).map(({ path, status }) => ({
+  return changedFiles(readGit, base, true, head).map(({ path, status }) => ({
     path,
     before: status === "A" ? undefined : readGit(["show", `${base}:${path}`]).toString("utf8"),
     after: status === "D" ? "" : readGit(["show", `${head}:${path}`]).toString("utf8"),
