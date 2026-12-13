@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { heapAttribution, heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { heapAttribution, HeapProfileSchema, heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { heapProfileReadWhileSampling } from "../../support/fixtures/bench/v8-heap-sampling-profile.js";
 
 const checkout = "/checkout";
 const MiB = 1024 * 1024;
@@ -27,4 +28,16 @@ it("titles each heap profile with its moment, thread and sampled size", () => {
   expect(text.split("\n").slice(0, 3)).toEqual([
     "**Live heap at ready, main: 12.0 MiB sampled**", "Own code, inclusive:", "- 9.0 MiB `load (src/backend/store.ts:10:5)`",
   ]);
+});
+
+it("accepts a V8 heap profile whose samples moved while the tree was read", () => {
+  expect(heapSites(heapProfileReadWhileSampling, checkout).totalBytes).toBe(820_760);
+});
+
+it.each([
+  ["duplicate node", { ...heapProfile, head: { ...heapProfile.head, children: [...heapProfile.head.children, { ...heapProfile.head.children[1] }] } }, "duplicate heap node 4"],
+  ["duplicate ordinal", { ...heapProfile, samples: [...heapProfile.samples, heapProfile.samples[0]] }, "duplicate heap sample 0"],
+  ["empty sample list", { ...heapProfile, samples: [] }, "samples"],
+] as const)("refuses a structurally broken heap profile with a %s", (_reason, profile, error) => {
+  expect(() => HeapProfileSchema.parse(profile)).toThrow(error);
 });
