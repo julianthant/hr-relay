@@ -32,7 +32,7 @@ function resolveWorkflowDescriptor(
   return found;
 }
 
-export function composeRuntimePreflight(input: Readonly<{
+type RuntimeInput = Readonly<{
   admission?: RuntimeAdmission;
   duo?: DuoSigningSource;
   credentials: CredentialStore;
@@ -42,7 +42,9 @@ export function composeRuntimePreflight(input: Readonly<{
   descriptorSetHash: string; protectedSecrets: ProtectedSecretSource;
   environment: Readonly<Record<string, string | undefined>>;
   runnerFactory?: RuntimePreflightRunnerFactory;
-}>) {
+}>;
+
+function detectors(input: RuntimeInput) {
   const { database, clock } = input;
   const runtimeAdmission = requireRuntimeAdmission(input.admission);
   assertCredentialStoreOwner(input.credentials, runtimeAdmission);
@@ -79,10 +81,11 @@ export function composeRuntimePreflight(input: Readonly<{
       },
     });
   };
-  const admission = createPreflightAdmission({
-    clock, scheduler, validate: scope => { readConfig(scope); }, observationIdentity, runners,
-  });
-  const prepareSession = async (scope: PreflightAdmissionScope, system: BrowserSystemId, signal: AbortSignal): Promise<void> => {
+  return { readConfig, scheduler, observationIdentity, runners, database, clock };
+}
+
+function sessionPreparation({ readConfig, scheduler, observationIdentity, runners, clock }: ReturnType<typeof detectors>) {
+  return async (scope: PreflightAdmissionScope, system: BrowserSystemId, signal: AbortSignal): Promise<void> => {
     const capability = RuntimeCapabilitySchema.parse(`system.${system}.prod`);
     if (!scope.requestedCapabilities.includes(capability)) {
       throw new PreflightAdmissionRefusal("scope-mismatch", "Browser request differs from its admitted preflight scope.");
@@ -108,6 +111,15 @@ export function composeRuntimePreflight(input: Readonly<{
       throw new PreflightAdmissionRefusal("unavailable", "Session detectors could not verify readiness.", { cause: error });
     }
   };
+}
+
+export function composeRuntimePreflight(input: RuntimeInput) {
+  const checks = detectors(input);
+  const { readConfig, scheduler, observationIdentity, runners, database, clock } = checks;
+  const admission = createPreflightAdmission({
+    clock, scheduler, validate: scope => { readConfig(scope); }, observationIdentity, runners,
+  });
+  const prepareSession = sessionPreparation(checks);
   const descriptor = (workflowId: string): AnyWorkflowDescriptor => resolveWorkflowDescriptor(input.descriptors, workflowId);
   const currentScope = (workflowId?: string, requestedInstance?: InstanceSelection): PreflightAdmissionScope => {
     if (requestedInstance !== undefined && Object.values(requestedInstance).includes("test")) {

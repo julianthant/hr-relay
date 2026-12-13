@@ -17,6 +17,32 @@ import {
 } from "../../../../models/ui/crm-onboarding.js";
 import type { CrmOnboardingDriver } from "../../../../models/ui/crm-onboarding.js";
 
+function documentReads(documents: readonly CrmIdocsBytes[] | undefined): Pick<CrmOnboardingDriver, "findDocumentRecord" | "readIdocs"> {
+  return {
+    async findDocumentRecord(subject) {
+      const matches = documents?.filter(value => matchesCrmDocumentSubject(subject, value.identity));
+      if (matches?.length !== 1) throw new Error("CRM fixture requires one explicit matching document identity");
+      return CrmIdocsBytesSchema.parse(matches[0]).identity;
+    },
+    async readIdocs(request) {
+      const matches = documents?.filter(value => value.identity.recordId === request.recordId && matchesCrmDocumentSubject(request.subject, value.identity));
+      if (matches?.length !== 1) throw new Error("CRM fixture requires explicit identity-bound iDocs data");
+      const selected = CrmIdocsBytesSchema.parse(matches[0]);
+      return CrmIdocsBytesSchema.parse({ ...selected, documents: crmDocumentIndices(selected.totalDocuments, request.docIndices).map(index => {
+        const document = selected.documents.find(value => value.index === index);
+        if (document === undefined) throw new Error("CRM fixture has no bytes for the selected document");
+        return document;
+      }) });
+    },
+  };
+}
+
+function subjectBinding(eid: string, observed: string | undefined, displayed: boolean) {
+  return CrmSubjectBindingSchema.parse(displayed
+    ? { state: "displayed-record", observationId: CRM_ONBOARDING_DISPLAYED_EID, expectedEid: eid, observedEid: observed ?? eid }
+    : { state: "absent-query", expectedEid: eid, queriedEid: eid });
+}
+
 export function createDeterministicCrmOnboardingDriver(input: Readonly<{
   record: ReadOnboardingRecordOutput;
   hireData?: CrmHireData;
@@ -38,21 +64,7 @@ export function createDeterministicCrmOnboardingDriver(input: Readonly<{
     : EidSchema.parse(input.datesObservedEid);
   const driver: CrmOnboardingDriver = {
     system: "crm" as const,
-    async findDocumentRecord(subject) {
-      const matches = documents?.filter(value => matchesCrmDocumentSubject(subject, value.identity));
-      if (matches?.length !== 1) throw new Error("CRM fixture requires one explicit matching document identity");
-      return CrmIdocsBytesSchema.parse(matches[0]).identity;
-    },
-    async readIdocs(request) {
-      const matches = documents?.filter(value => value.identity.recordId === request.recordId && matchesCrmDocumentSubject(request.subject, value.identity));
-      if (matches?.length !== 1) throw new Error("CRM fixture requires explicit identity-bound iDocs data");
-      const selected = CrmIdocsBytesSchema.parse(matches[0]);
-      return CrmIdocsBytesSchema.parse({ ...selected, documents: crmDocumentIndices(selected.totalDocuments, request.docIndices).map(index => {
-        const document = selected.documents.find(value => value.index === index);
-        if (document === undefined) throw new Error("CRM fixture has no bytes for the selected document");
-        return document;
-      }) });
-    },
+    ...documentReads(documents),
     async readHireData() {
       if (input.hireData === undefined) throw new Error("CRM fixture requires explicit hire data");
       return CrmHireDataSchema.parse(input.hireData);
@@ -64,36 +76,14 @@ export function createDeterministicCrmOnboardingDriver(input: Readonly<{
     async verifyOnboardingRecord(request) { return request; },
     async readOnboardingRecord(request) {
       return {
-        binding: CrmSubjectBindingSchema.parse(record.state === "found"
-          ? {
-              state: "displayed-record",
-              observationId: CRM_ONBOARDING_DISPLAYED_EID,
-              expectedEid: request.eid,
-              observedEid: recordObservedEid ?? request.eid,
-            }
-          : {
-              state: "absent-query",
-              expectedEid: request.eid,
-              queriedEid: request.eid,
-            }),
+        binding: subjectBinding(request.eid, recordObservedEid, record.state === "found"),
         output: record,
       };
     },
     async readOnboardingDates(request) {
       if (request.name === undefined) return { binding: { state: "not-read", expectedEid: request.eid }, output: { emplId: request.eid, state: "no-confident-record", employmentDate: null, oathDate: null, reason: "No confident CRM record" } };
       return {
-        binding: CrmSubjectBindingSchema.parse(input.datesBindingState === "absent-query"
-          ? {
-              state: "absent-query",
-              expectedEid: request.eid,
-              queriedEid: request.eid,
-            }
-          : {
-              state: "displayed-record",
-              observationId: CRM_ONBOARDING_DISPLAYED_EID,
-              expectedEid: request.eid,
-              observedEid: datesObservedEid ?? request.eid,
-            }),
+        binding: subjectBinding(request.eid, datesObservedEid, input.datesBindingState !== "absent-query"),
         output: dates,
       };
     },

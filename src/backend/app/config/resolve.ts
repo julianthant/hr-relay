@@ -29,7 +29,6 @@ export const ResolvedConfigSchema = z.strictObject({
   config: ConfigSchema,
   preferences: PersonPreferencesSchema,
   preferencesFingerprint: FingerprintSchema,
-  /** Provenance is explanatory metadata, never runtime decision input. */
   provenance: z.record(ConfigLeafPathSchema, ConfigProvenanceSchema),
   fingerprint: FingerprintSchema,
 });
@@ -106,19 +105,20 @@ function settingsOverrideByConfigGroup(override: SettingsOverride): SettingsOver
 
 function mergeSettings(defaults: Config, override: SettingsOverride): Config {
   const groups = settingsOverrideByConfigGroup(override);
+  const urls = groups.urls ?? {};
   return parsed({
     ...defaults,
     actor: { ...defaults.actor, ...groups.actor },
     urls: {
-      kuali: endpointWithOverride(defaults.urls.kuali, groups.urls?.kuali?.prod),
-      newKronos: endpointWithOverride(defaults.urls.newKronos, groups.urls?.newKronos?.prod),
-      crm: endpointWithOverride(defaults.urls.crm, groups.urls?.crm?.prod),
-      onbase: endpointWithOverride(defaults.urls.onbase, groups.urls?.onbase?.prod),
-      ucpath: endpointWithOverride(defaults.urls.ucpath, groups.urls?.ucpath?.prod),
-      i9: endpointWithOverride(defaults.urls.i9, groups.urls?.i9?.prod),
-      oldKronos: endpointWithOverride(defaults.urls.oldKronos, groups.urls?.oldKronos?.prod),
-      servicenow: endpointWithOverride(defaults.urls.servicenow, groups.urls?.servicenow?.prod),
-      sharepoint: endpointWithOverride(defaults.urls.sharepoint, groups.urls?.sharepoint?.prod),
+      kuali: endpointWithOverride(defaults.urls.kuali, urls.kuali?.prod),
+      newKronos: endpointWithOverride(defaults.urls.newKronos, urls.newKronos?.prod),
+      crm: endpointWithOverride(defaults.urls.crm, urls.crm?.prod),
+      onbase: endpointWithOverride(defaults.urls.onbase, urls.onbase?.prod),
+      ucpath: endpointWithOverride(defaults.urls.ucpath, urls.ucpath?.prod),
+      i9: endpointWithOverride(defaults.urls.i9, urls.i9?.prod),
+      oldKronos: endpointWithOverride(defaults.urls.oldKronos, urls.oldKronos?.prod),
+      servicenow: endpointWithOverride(defaults.urls.servicenow, urls.servicenow?.prod),
+      sharepoint: endpointWithOverride(defaults.urls.sharepoint, urls.sharepoint?.prod),
     },
     timeouts: { ...defaults.timeouts, ...groups.timeouts },
     paths: { ...defaults.paths, ...groups.paths },
@@ -165,7 +165,6 @@ function resolveInternal(settingsInput: unknown, hostFactsInput: HostConfigFacts
   return ResolvedConfigSchema.parse({ config, provenance, fingerprint, preferences, preferencesFingerprint: derivePersonPreferencesFingerprint(preferences) });
 }
 
-/** Ordinary document > host/contract defaults. No environment override parameter exists. */
 export function resolveConfigWithProvenance(
   settingsInput: unknown,
   hostFacts: HostConfigFacts,
