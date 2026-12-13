@@ -9,7 +9,9 @@ import {
   createHeapProbe, heapProfileFile, heapThreadSlug, readHeapBreakdown, type HeapBreakdown,
 } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
 import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
-import { orphanSampleHeapProfile, sampledHeapProfile } from "../../support/fixtures/bench/sampled-heap-profile.js";
+import {
+  duplicateOrdinalHeapProfile, orphanAndDuplicateHeapProfile, orphanSampleHeapProfile, sampledHeapProfile,
+} from "../../support/fixtures/bench/sampled-heap-profile.js";
 
 const MiB = 1024 * 1024;
 const memory = (rss: number) => ({ rss, heapUsed: MiB, heapTotal: 2 * MiB, external: 0, arrayBuffers: 0 });
@@ -162,10 +164,10 @@ it("records a new RSS peak between growth samples without moving the growth inte
 
 const WorkerMessageSchema = z.object({ sessionId: z.string(), message: z.string() });
 const WorkerRequestSchema = z.object({ id: z.int(), method: z.string() });
-function answeringInspector(reply: (call: number) => object) {
+function answeringInspector(reply: (call: number) => unknown) {
   const calls = { main: 0, worker: 0 };
   let session: Session | undefined;
-  const post = (method: string, params?: Record<string, unknown> | ((error: null, result: { profile: object }) => void)) => {
+  const post = (method: string, params?: Record<string, unknown> | ((error: null, result: { profile: unknown }) => void)) => {
     if (method === "HeapProfiler.getSamplingProfile" && typeof params === "function") {
       calls.main += 1;
       params(null, { profile: reply(calls.main) });
@@ -220,4 +222,19 @@ it("keeps the third inconsistent allocation profile, so the checkpoint report st
   for (const file of readdirSync(directory)) {
     expect(() => heapSites(JSON.parse(readFileSync(join(directory, file), "utf8")), "/checkout")).toThrow("invalid heap sample 621");
   }
+});
+
+it.each([
+  ["an empty profile", {}],
+  ["no profile", null],
+  ["a duplicate sample ordinal", duplicateOrdinalHeapProfile],
+  ["a missing node beside a duplicate sample ordinal", orphanAndDuplicateHeapProfile],
+])("keeps %s from V8 without asking again", async (_name, profile) => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(() => profile);
+  const probe = byteProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
+  inspector.attach();
+  await probe.ready(MiB);
+  expect(inspector.calls).toEqual({ main: 1, worker: 1 });
 });

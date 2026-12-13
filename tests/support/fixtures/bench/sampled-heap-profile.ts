@@ -10,3 +10,11 @@ export const sampledHeapProfile = { head, samples: [{ nodeId: 2, size: 2 * MiB, 
 export const orphanSampleHeapProfile = {
   head, samples: [{ nodeId: 2, size: 2 * MiB, ordinal: 1 }, { nodeId: 3, size: MiB, ordinal: 621 }],
 };
+
+export const duplicateOrdinalHeapProfile = {
+  head, samples: [{ nodeId: 2, size: MiB, ordinal: 1 }, { nodeId: 2, size: MiB, ordinal: 1 }],
+};
+
+export const orphanAndDuplicateHeapProfile = {
+  head, samples: [{ nodeId: 2, size: MiB, ordinal: 1 }, { nodeId: 2, size: MiB, ordinal: 1 }, { nodeId: 3, size: MiB, ordinal: 621 }],
+};
