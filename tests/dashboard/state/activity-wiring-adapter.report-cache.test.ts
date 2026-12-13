@@ -30,7 +30,9 @@ it("refuses a served detail without exact day membership before reading any logs
   const client = clientOf(selected);
   client.dashboardDay = vi.fn(async () => ({ ...FIXTURE_START_PICKER_DAY_WIRE, queueSurfaces: [] }));
   const run = selected.population[0];
-  await assert.rejects(projectActivityBrowse(client, { selection: selected, result: browseResult(selected, { metric: "completed", page: 0, run: run.runId }), sources: { fixture: "served" } }, new AbortController().signal), /The Analytics selection is out of date\. Select the period again\./u);
+  const result = browseResult(selected, { metric: "completed", page: 0, run: run.runId });
+  const browse = projectActivityBrowse(client, { selection: selected, result, sources: { fixture: "served" } }, new AbortController().signal);
+  await assert.rejects(browse, /The Analytics selection is out of date\. Select the period again\./u);
   assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
 });
 

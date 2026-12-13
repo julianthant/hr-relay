@@ -141,7 +141,8 @@ function useActivityExport(range: ActivityRange, blocked: boolean) {
   const { request, resource, selection } = range;
   const { client } = request;
   const admitted = { request, resource, selection, blocked };
-  const latest = useRef(admitted); latest.current = admitted;
+  const latest = useRef(admitted);
+  latest.current = admitted;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return useCallback(async (signal?: AbortSignal) => {

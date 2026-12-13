@@ -1,6 +1,9 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Toast as ToastPrimitive } from "@base-ui/react/toast";
-import { ToastIcon as BaseToastIcon, Toast as BaseToast, ToastContent as BaseToastContent, ToastTitle as BaseToastTitle, ToastDescription as BaseToastDescription, ToastViewport as BaseToastViewport } from "./base-toast.js";
+import {
+  ToastIcon as BaseToastIcon, Toast as BaseToast, ToastContent as BaseToastContent,
+  ToastTitle as BaseToastTitle, ToastDescription as BaseToastDescription, ToastViewport as BaseToastViewport,
+} from "./base-toast.js";
 import { cn } from "../../lib/utils.js";
 import { useAnyOverlayOpen } from "./overlay-model.js";
 import { ToastContext, type DsToast, type ToastContextValue } from "./toast-model.js";
@@ -58,7 +61,10 @@ function ToastViewport() {
     : (shown[0]?.height ?? 0) + 14 * (shown.length - 1));
   const [published, setPublished] = useState(stackBottom);
   useEffect(() => {
-    if (stackBottom >= published) { setPublished(stackBottom); return; }
+    if (stackBottom >= published) {
+      setPublished(stackBottom);
+      return;
+    }
     const timer = window.setTimeout(() => setPublished(stackBottom), 300);
     return () => window.clearTimeout(timer);
   }, [stackBottom, published]);

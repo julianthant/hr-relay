@@ -37,7 +37,10 @@ function projectAnalytics(selection: ActivityPopulationSelection): AnalyticsData
       failedAt: workflow.failedAt.map(step => ({ label: step.state === "known" ? step.title : "Step not recorded", runs: step.runs })),
       days: workflow.days.map(day => ({ date: day.day, ...day.outcomes, seconds: presentSeconds(day.typicalTime.medianMs) })),
     })),
-    assistant: { messages: report.assistantMessages.days.map(row => ({ date: row.day, count: row.count })), actions: report.assistantActions.days.map(row => ({ date: row.day, proposed: row.proposed })) },
+    assistant: {
+      messages: report.assistantMessages.days.map(row => ({ date: row.day, count: row.count })),
+      actions: report.assistantActions.days.map(row => ({ date: row.day, proposed: row.proposed })),
+    },
   };
 }
 
@@ -65,10 +68,14 @@ export function projectActivityPopulation(selection: ActivityPopulationSelection
     failed: count(row => row.status === "failed"), terminal: report.terminalRuns,
     duration: { medianSeconds: presentSeconds(report.durations.medianMs),
       longestSeconds: presentSeconds(report.durations.longestMs),
-      totalSeconds: report.durations.measuredRuns === 0 && report.durations.unmeasuredRuns > 0 ? null : report.durations.totalMs / 1000, measured: report.durations.measuredRuns, unmeasured: report.durations.unmeasuredRuns },
+      totalSeconds: report.durations.measuredRuns === 0 && report.durations.unmeasuredRuns > 0 ? null : report.durations.totalMs / 1000,
+      measured: report.durations.measuredRuns, unmeasured: report.durations.unmeasuredRuns },
     failures: [...failures].map(([label, runs]) => ({ label, runs })),
     evidence: { verified: readbacks(true), unread: readbacks(false) },
     workflows, durationWorkflows: workflows.map(row => ({ ...row, completed: row.successfulTiming.measured + row.successfulTiming.unmeasured })),
-    transactions: report.ledger.systems.flatMap(({ system, prod, test }) => ([{ id: `${system}:prod`, label: system, count: prod, environment: "production" as const }, { id: `${system}:test`, label: system, count: test, environment: "test" as const }])),
+    transactions: report.ledger.systems.flatMap(({ system, prod, test }) => ([
+      { id: `${system}:prod`, label: system, count: prod, environment: "production" as const },
+      { id: `${system}:test`, label: system, count: test, environment: "test" as const },
+    ])),
     volume: report.volume, analytics: projectAnalytics(selection) };
 }
