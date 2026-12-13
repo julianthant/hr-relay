@@ -228,7 +228,7 @@ export const separationsWorkflow = defineWorkflow({
     const jobs = separationsIdentityCheckDefinition.readJobs(author, extraction, resolved);
     const timecard = separationsKronosTimecardDefinition.build(author, extraction, resolved);
     const identity = separationsIdentityCheckDefinition.build(author, extraction, resolved, jobs, timecard);
-    const termination = separationsUcpathTerminationDefinition.build(author, extraction, jobs, timecard, identity);
+    const termination = separationsUcpathTerminationDefinition.build(author, { extraction, jobs, timecard, identity });
     const finalization = separationsKualiFinalizationDefinition.build(author, extraction, jobs, timecard, identity, termination);
     const { approval } = identity, { employment, departmentOption } = jobs, { dates } = timecard;
     const { receipt, clearPending, fileTermination } = termination, { finalizeKuali } = finalization;

@@ -201,7 +201,8 @@
     "src/workflows/separations/steps/kuali-extraction/step.ts",
     "src/workflows/separations/steps/kuali-finalization/step.ts",
     "src/workflows/separations/steps/reference-check/step.ts",
-    "src/workflows/separations/steps/ucpath-transaction/step.ts",
+    "src/workflows/separations/steps/ucpath-transaction/display.ts",
+    "src/workflows/separations/steps/ucpath-transaction/proof.ts",
     "src/workflows/onboarding/steps/hire-review/step.ts",
     "src/workflows/onboarding/steps/ucpath-search/step.ts",
     "src/workflows/work-study/steps/ucpath-auth/step.ts",
@@ -1312,7 +1313,7 @@
         "src/models/systems/crm/read-onboarding-record.ts",
         "src/workflows/separations/steps/identity-check/step.ts",
         "src/workflows/separations/steps/kuali-finalization/step.ts",
-        "src/workflows/separations/steps/ucpath-transaction/step.ts",
+        "src/workflows/separations/steps/ucpath-transaction/proof.ts",
         "tests/backend/runs/commands/command-kernel.gate-resolution.integration.test.ts",
         "tests/backend/runs/provenance/evidence-receipt.redaction-canary.integration.test.ts",
         "tests/backend/runs/provenance/task-provenance.binding-collection.test.ts"
