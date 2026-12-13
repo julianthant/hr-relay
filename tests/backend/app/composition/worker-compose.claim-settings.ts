@@ -88,7 +88,12 @@ export function journalWorkerSettings(
       fingerprint: resolved.fingerprint, capturedAt: clock.now().toISOString(),
       capturedBy: "local-operator", config: resolved.config, provenance: resolved.provenance });
   }
-  const result = executeSettingsCommand({ authority: database, clock, ids: sequentialIdFactory("4"),
-    settings: createSettingsApplicationExecutor((value) => resolveConfigWithProvenance(value, hostConfigFacts({}), clock, { stateRoot, artifactRoot: join(stateRoot, "artifacts") }), createCredentialStore({ stateRoot })) }, persisted.command);
+  const result = executeSettingsCommand({
+    authority: database, clock, ids: sequentialIdFactory("4"),
+    settings: createSettingsApplicationExecutor(
+      value => resolveConfigWithProvenance(value, hostConfigFacts({}), clock, { stateRoot, artifactRoot: join(stateRoot, "artifacts") }),
+      createCredentialStore({ stateRoot }),
+    ),
+  }, persisted.command);
   assert.equal(result.state, "applied");
 }

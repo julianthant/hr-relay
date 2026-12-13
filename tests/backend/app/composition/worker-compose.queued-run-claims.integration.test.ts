@@ -30,7 +30,10 @@ import { fixtureWorkerIpc } from "./worker-compose.claim-ipc.js";
 import { journalWorkerSettings, persistJournaledWorkerSettings, persistUnjournaledWorkerSettings } from "./worker-compose.claim-settings.js";
 
 const world = createWorkerCompositionTestWorld();
-const {NOW, POOL_INDEX_1, repoRootWithState, seedQueuedRun, reopen, captureSyntheticClosure, resolvedSettings, profileAdmission, stateRootFor, concurrentWorkers, databaseDescriptors, composeInput, cleanup } = world;
+const {
+  NOW, POOL_INDEX_1, repoRootWithState, seedQueuedRun, reopen, captureSyntheticClosure,
+  resolvedSettings, profileAdmission, stateRootFor, concurrentWorkers, databaseDescriptors, composeInput, cleanup,
+} = world;
 
 afterEach(cleanup);
 const POOL_INDEX_2 = PositiveIntSchema.parse(2);

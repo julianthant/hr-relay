@@ -142,7 +142,8 @@ for (const state of repairStates) it(`restores only SQLite-damaged startup autho
     history.stage({ id: attachmentId, conversationId, mediaType: "text/plain", name: "retained.txt", bytes: new TextEncoder().encode("retained bytes"), now });
     const conversation = history.conversation(conversationId, now); assert.ok(conversation);
     database.bindAssistantEpoch(() => 1);
-    const accepted = history.accept({ conversationId, expectedRevision: conversation.revision, messageId, text: "Read", modelText: "Read", subjectRef: null, attachments: [attachmentId], proposalAnswer: null, now });
+    const accepted = history.accept({ conversationId, expectedRevision: conversation.revision, messageId,
+      text: "Read", modelText: "Read", subjectRef: null, attachments: [attachmentId], proposalAnswer: null, now });
     if (accepted.state !== "accepted") assert.fail("turn not accepted");
     assert.equal(typeof history.settle(accepted, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
       reply: { id: randomUUID(), kind: "answer", parts: [{ kind: "text", runs: [{ kind: "plain", text: "Accepted." }] }], modelText: "Accepted." } }, now), "number");
@@ -156,7 +157,8 @@ for (const state of repairStates) it(`restores only SQLite-damaged startup autho
     if (state === "projection-missing-attachment" || state === "attachment-bytes-changed") {
       seedAttachment();
     }
-    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({
+      trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     const manifest = backup.manifests[0]; assert.ok(manifest);
     database.close();
     const native = new DatabaseSync(f.path);

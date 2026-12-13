@@ -40,6 +40,24 @@ import { boundProfileCredentials,createBoundProfileFixture,prepareUnenrolledPred
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
 
 const hostFacts = { primaryDisplay: null };
+function restorePredecessorSchema(path: string, sourceVersion: number) {
+  const native = new DatabaseSync(path);
+  try {
+    native.exec("BEGIN EXCLUSIVE");
+    restoreSchema18WorkbookReferenceFixture(native);
+    removeEmptySchema18WorkbookCatalog(native);
+    removeEmptySchema17OcrReview(native);
+    if (sourceVersion < 16) removeSchema16PersonPreferences(native);
+    if (sourceVersion < 15) removeSchema15RunPause(native);
+    if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(native);
+    if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(native);
+    if (sourceVersion < 12) restorePreReadingArtifactRetention(native);
+    native.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(sourceVersion);
+    native.exec(`PRAGMA user_version=${sourceVersion}; COMMIT`);
+    assert.equal(inspectOpenDatabase(native, sourceVersion).schemaVersion, sourceVersion);
+  } finally { native.close(); }
+}
+
 async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 | 12 | 13 | 14 | 15 | 16 | typeof CURRENT_AUTHORITY_SCHEMA_VERSION = CURRENT_AUTHORITY_SCHEMA_VERSION) {
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-fixture" }, systemClock,
@@ -86,21 +104,7 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
     if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) prepareUnenrolledPredecessor(profile.machine, binding.profileId);
     await profile.closeController();
     if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-      const native = new DatabaseSync(profile.path);
-      try {
-        native.exec("BEGIN EXCLUSIVE");
-        restoreSchema18WorkbookReferenceFixture(native);
-        removeEmptySchema18WorkbookCatalog(native);
-        removeEmptySchema17OcrReview(native);
-        if (sourceVersion < 16) removeSchema16PersonPreferences(native);
-        if (sourceVersion < 15) removeSchema15RunPause(native);
-        if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(native);
-        if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(native);
-        if (sourceVersion < 12) restorePreReadingArtifactRetention(native);
-        native.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(sourceVersion);
-        native.exec(`PRAGMA user_version=${sourceVersion}; COMMIT`);
-        assert.equal(inspectOpenDatabase(native, sourceVersion).schemaVersion, sourceVersion);
-      } finally { native.close(); }
+      restorePredecessorSchema(profile.path, sourceVersion);
     }
     return { profile, before, credentials, keys };
   } catch (error) { database.close(); await profile.close(); throw error; }
@@ -130,7 +134,10 @@ function assertLayoutReadback(f: LayoutFixture, profile: RuntimeAdmission, datab
   const directory = join(profile.stateRoot, "backups", "authority");
   const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"))
     .map(name => StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))));
-  assert.deepEqual(manifests.map(manifest => manifest.schemaVersion).sort(), sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION ? [CURRENT_AUTHORITY_SCHEMA_VERSION] : [sourceVersion, CURRENT_AUTHORITY_SCHEMA_VERSION]);
+  assert.deepEqual(manifests.map(manifest => manifest.schemaVersion).sort(),
+    sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION
+      ? [CURRENT_AUTHORITY_SCHEMA_VERSION]
+      : [sourceVersion, CURRENT_AUTHORITY_SCHEMA_VERSION]);
   for (const manifest of manifests) {
     assert.equal(manifest.installationId, f.before.binding.installationId); assert.equal(manifest.profileId, f.before.binding.profileId);
     assert.equal(manifest.verification.quickCheck, "ok"); assert.equal(manifest.verification.foreignKeyViolations, 0);
