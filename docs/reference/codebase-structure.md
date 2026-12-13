@@ -45,7 +45,7 @@ owns the contract fingerprint and build id.
 `src/backend/app/host/backend-entry.ts` registers into a generation folder, `dist/backend/<hash of its bytes>/app/`, each behind an `<entry>.js` file beside `app/` that
 turns on Node's compile cache; packages stay in `node_modules`. `dist/backend/current` names the published generation. Only `buildRelay` writes `dist/backend`, and only while it holds
 the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
-`scripts/dev/relay-start.ts` under plain Node: it takes the bind first, builds in a short-lived tsx child that receives the bind, and
+`scripts/dev/relay-start.ts` under plain Node: a production start first checks its release checkout, then it takes the bind, builds in a short-lived tsx child that receives the bind, and
 only then imports and runs that generation's launcher on it. A generation is written in a staging folder, renamed to its name and never
 changed again; replacing the `current` pointer file is the one switch. A running Relay starts every process from its own generation. A start
 that loses the bind waits on the bind for the generation the owner names, reopens the owner from it, and never launches. So the production backend runs with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
