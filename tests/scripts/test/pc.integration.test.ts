@@ -7,7 +7,10 @@ import { pcResultSchema, runPc, type PcHost } from "../../../scripts/test/pc.js"
 
 const green = "tests/models/a.test.ts";
 const red = "tests/backend/b.integration.test.ts";
+const other = process.platform === "win32" ? "darwin" : "win32";
 const roots: string[] = [];
+type Listed = { file: string; title: string; platform: string };
+const listed = (title: string): Listed => ({ file: green, title, platform: other });
 afterEach(() => {
   vi.restoreAllMocks();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -46,8 +49,16 @@ function fixture(reportFiles?: (selected: readonly string[]) => readonly string[
   return { host, commands, resultFile, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
 }
 
-function realVitest(root: string, sources: Readonly<Record<string, string>>): PcHost["run"] {
+function captured() {
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  return { stdout: () => stdout.mock.calls.join(""), stderr: () => stderr.mock.calls.join("") };
+}
+
+function realVitest(root: string, sources: Readonly<Record<string, string>>, skips: readonly Listed[] = []): PcHost["run"] {
   symlinkSync(resolve("node_modules"), join(root, "node_modules"), "junction");
+  mkdirSync(join(root, "scripts/test"), { recursive: true });
+  writeFileSync(join(root, "scripts/test/platform-skips.json"), JSON.stringify(skips));
   writeFileSync(join(root, "vitest.config.mjs"), `export default {
     cacheDir: ".vite-cache",
     test: { projects: [{ test: { name: "unit", globals: true } }] },
@@ -173,9 +184,9 @@ describe("full-suite run command", () => {
     expect(result?.error).toContain("collection failed before registration");
   });
 
-  it("summarizes platform skips from individual cases and suites without failing confirmation", async () => {
+  it("summarizes listed platform skips from individual cases and suites without failing confirmation", async () => {
     const f = fixture();
-    const other = process.platform === "win32" ? "darwin" : "win32";
+    const titles = ["native case", "native suite > first", "native suite > second"];
     const run = realVitest(f.host.root, { [green]: `
       import { describe, it } from "vitest";
       it("ran", () => {});
@@ -183,32 +194,28 @@ describe("full-suite run command", () => {
       describe.skipIf(process.platform !== "${other}")("native suite", () => {
         for (const name of ["first", "second"]) it(name, () => {});
       });
-    ` });
-    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    ` }, titles.map(title => listed(title)));
+    const out = captured();
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(0);
     expect(f.read().counts).toEqual({ files: 1, passed: 1, failed: 0 });
-    const summary = stdout.mock.calls.join("");
-    expect(summary).toContain("3 skipped");
-    for (const title of ["native case", "native suite > first", "native suite > second"]) {
-      expect(summary).toContain(`${green}: ${title}`);
-    }
+    expect(out.stdout()).toContain(`3 skipped (platform)\n${titles.map(title => `${green}: ${title}`).join("\n")}\n`);
   });
 
   it("refuses confirmation when a passing file contains a skipped callback", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: 'it("ran", () => {}); it.skip("parked", () => {});' });
-    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const out = captured();
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(stderr.mock.calls.join("")).toContain("parked: skipped");
+    expect(out.stderr()).toContain(`${green}: parked: skipped`);
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
-  it("accounts for a file containing only platform-gated cases", async () => {
+  it("accounts for a file containing only listed platform-gated cases", async () => {
     const f = fixture();
-    const run = realVitest(f.host.root, { [green]: `it.skipIf(process.platform === "${process.platform}")("native", () => {});` });
-    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const run = realVitest(f.host.root, { [green]: `it.runIf(process.platform === "${other}")("native", () => {});` }, [listed("native")]);
+    const out = captured();
     await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(0);
-    expect(stdout.mock.calls.join("")).toContain("1 skipped");
+    expect(out.stdout()).toContain(`1 skipped (platform)\n${green}: native\n`);
   });
 
   it("rejects a focused case even when it is the only case", async () => {
@@ -218,59 +225,55 @@ describe("full-suite run command", () => {
     expect(f.read().files[0]?.error).toContain("only");
   });
 
-  it("lists platform skips alongside the first failure in a red file", async () => {
+  it("keeps the red row of a failing file while listing its platform skips and naming its unlisted skips", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: `
-      it.skipIf(process.platform === "${process.platform}")("native", { timeout: 1000 }, () => {});
+      it.runIf(process.platform === "${other}")("native", { timeout: 1000 }, () => {});
       it("fails", () => { throw new Error("first failure"); });
-    ` });
-    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+      it.skip("parked", () => {});
+      it.todo("unfinished");
+    ` }, [listed("native")]);
+    const out = captured();
     await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
+    expect(f.read().files).toMatchObject([{ path: green, status: "fail" }]);
     expect(f.read().files[0]?.error).toContain("first failure");
-    expect(stdout.mock.calls.join("")).toContain(`${green}: native`);
+    expect(out.stdout()).toContain(`1 skipped (platform)\n${green}: native\n`);
+    for (const title of ["parked", "unfinished"]) expect(out.stderr()).toContain(`${green}: ${title}: skipped`);
   });
 
-  it("refuses undeclared skips even beside a platform gate", async () => {
+  it("refuses every unlisted skipped or unstarted case, whatever form disables it", async () => {
     const f = fixture();
+    const gate = `process.platform === "${process.platform}"`;
     const run = realVitest(f.host.root, { [green]: `
       it("ran", () => {});
-      it.skipIf(process.platform === "${process.platform}")("gated", () => {}); it.skip("parked", () => {});
+      it.skipIf(${gate})("gated", () => {}); it.skip("parked", () => {});
       it.todo("unfinished");
       it.skipIf(true)("disabled", () => {});
-      it.runIf(process.platform === "${process.platform}")("dynamic", context => context.skip());
-      {
-        const process = { platform: "different" };
-        it.skipIf(process.platform === "${process.platform}")("attempted", context => context.skip());
-      }
-      describe.skipIf(process.platform === "${process.platform}")("suite", () => {
+      it.runIf(${gate})("dynamic", context => context.skip());
+      describe.skipIf(${gate})("suite", () => {
         it.skip("hidden", () => {});
         it("parked option", { skip: true }, () => {});
         it("pending option", { todo: true }, () => {});
         it("missing");
       });
-      it.skipIf(process.platform === "${process.platform}")("direct", { skip: true }, () => {});
-      it.skipIf(process.platform === "${process.platform}")("no callback");
-      describe.skipIf(process.platform === "${process.platform}")("disabled suite", { skip: true }, () => {
+      it.skipIf(${gate})("direct", { skip: true }, () => {});
+      it.skipIf(${gate})("no callback");
+      describe.skipIf(${gate})("disabled suite", { skip: true }, () => {
         it("child", () => {});
       });
-    ` });
-    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    ` }, [listed("gated")]);
+    const out = captured();
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(stderr.mock.calls.join("")).toContain("Vitest reported 12 run error(s)");
-    expect(stdout.mock.calls.join("")).toContain("1 skipped");
-    expect(stdout.mock.calls.join("")).toContain(`${green}: gated`);
-    expect(stderr.mock.calls.join("")).not.toContain(`${green}: gated: skipped`);
+    expect(out.stdout()).toContain(`1 skipped (platform)\n${green}: gated\n`);
+    expect(out.stderr()).toContain("Vitest reported 11 run error(s)");
     for (const title of [
-      "parked", "unfinished", "disabled", "dynamic", "attempted", "suite > hidden", "suite > parked option",
+      "parked", "unfinished", "disabled", "dynamic", "suite > hidden", "suite > parked option",
       "suite > pending option", "suite > missing", "direct", "no callback", "disabled suite > child",
-    ]) {
-      expect(stderr.mock.calls.join("")).toContain(`${green}: ${title}: skipped`);
-    }
+    ]) expect(out.stderr()).toContain(`${green}: ${title}: skipped`);
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
-  it("refuses skips declared through a local registrar binding inside a platform gate", async () => {
+  it("refuses unlisted cases parked through a local registrar binding inside a listed gate", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: `
       it("ran", () => {});
@@ -281,18 +284,17 @@ describe("full-suite run command", () => {
         it("parked case", () => {});
         describe("parked suite", () => { test("child", () => {}); });
       });
-    ` });
-    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    ` }, [listed("gate > gated case")]);
+    const out = captured();
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(stdout.mock.calls.join("")).toContain(`1 skipped (platform)\n${green}: gate > gated case\n`);
-    expect(stderr.mock.calls.join("")).toContain("Vitest reported 2 run error(s)");
-    expect(stderr.mock.calls.join("")).toContain(`${green}: gate > parked case: skipped`);
-    expect(stderr.mock.calls.join("")).toContain(`${green}: gate > parked suite > child: pending`);
+    expect(out.stdout()).toContain(`1 skipped (platform)\n${green}: gate > gated case\n`);
+    expect(out.stderr()).toContain("Vitest reported 2 run error(s)");
+    expect(out.stderr()).toContain(`${green}: gate > parked case: skipped`);
+    expect(out.stderr()).toContain(`${green}: gate > parked suite > child: pending`);
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
-  it("accepts cases Vitest leaves pending under nested platform gates and refuses other pending cases", async () => {
+  it("accepts a listed case Vitest leaves pending under nested gates and refuses unlisted pending cases", async () => {
     const f = fixture();
     const gate = `describe.skipIf(process.platform === "${process.platform}")`;
     const run = realVitest(f.host.root, { [green]: `
@@ -300,33 +302,54 @@ describe("full-suite run command", () => {
       ${gate}("outer", () => { ${gate}("inner", () => { it("nested", () => {}); }); });
       ${gate}("gated", () => { describe.skip("parked", () => { it("hidden", () => {}); }); });
       describe.skip("parked outer", () => { describe.skip("parked inner", () => { it("buried", () => {}); }); });
-    ` });
-    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    ` }, [listed("outer > inner > nested")]);
+    const out = captured();
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(stdout.mock.calls.join("")).toContain(`1 skipped (platform)\n${green}: outer > inner > nested\n`);
-    expect(stderr.mock.calls.join("")).toContain("Vitest reported 2 run error(s)");
-    expect(stderr.mock.calls.join("")).toContain(`${green}: gated > parked > hidden: pending`);
-    expect(stderr.mock.calls.join("")).toContain(`${green}: parked outer > parked inner > buried: pending`);
+    expect(out.stdout()).toContain(`1 skipped (platform)\n${green}: outer > inner > nested\n`);
+    expect(out.stderr()).toContain("Vitest reported 2 run error(s)");
+    expect(out.stderr()).toContain(`${green}: gated > parked > hidden: pending`);
+    expect(out.stderr()).toContain(`${green}: parked outer > parked inner > buried: pending`);
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
-  it("lists platform skips beside a failed root hook and refuses cases the hook alone stopped", async () => {
+  it.each([
+    { placement: "a failing root afterAll", hook: 'afterAll(() => { throw new Error("teardown could not close its store"); });', first: "teardown could not close its store" },
+    { placement: "only a failing nested beforeAll", hook: "", first: "setup could not open its store" },
+  ])("keeps the red row with $placement while listing platform skips and naming unlisted skips", async ({ hook, first }) => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: `
-      afterAll(() => { throw new Error("teardown could not close its store"); });
+      ${hook}
       it("ran", () => {});
-      it.skipIf(process.platform === "${process.platform}")("native", () => {});
+      it.runIf(process.platform === "${other}")("native", () => {});
+      it.skip("parked", () => {});
+      it.todo("unfinished");
       describe("hooked", () => {
         beforeAll(() => { throw new Error("setup could not open its store"); });
         it.runIf(process.platform === "${process.platform}")("blocked", () => {});
       });
-    ` });
-    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    ` }, [listed("native")]);
+    const out = captured();
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(1);
-    expect(f.read().files[0]?.error).toContain("teardown could not close its store");
-    expect(stdout.mock.calls.join("")).toContain(`1 skipped (platform)\n${green}: native\n`);
-    expect(stdout.mock.calls.join("")).not.toContain("hooked > blocked");
+    expect(f.read().files).toMatchObject([{ path: green, status: "fail" }]);
+    expect(f.read().files[0]?.error).toContain(first);
+    expect(out.stdout()).toContain(`1 skipped (platform)\n${green}: native\n`);
+    for (const title of ["parked", "unfinished"]) expect(out.stderr()).toContain(`${green}: ${title}: skipped`);
+    expect(out.stdout() + out.stderr()).not.toContain("hooked > blocked");
+  });
+
+  it("refuses stale list entries for a selected file and ignores entries for unselected files", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: 'it("ran", () => {}); it.skip("parked", () => {});' }, [
+      listed("ran"), listed("gone"), { file: green, title: "parked", platform: process.platform }, { file: red, title: "elsewhere", platform: other },
+    ]);
+    const out = captured();
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
+    expect(out.stderr()).toContain("Vitest reported 3 run error(s)");
+    expect(out.stderr()).toContain(`${green}: ran: passed on ${process.platform}, listed for ${other}`);
+    expect(out.stderr()).toContain(`${green}: gone: listed for ${other}, not collected`);
+    expect(out.stderr()).toContain(`${green}: parked: skipped`);
+    expect(out.stderr()).not.toContain("elsewhere");
+    expect(existsSync(f.resultFile)).toBe(false);
   });
 
   it("confirms only the exact file and keeps the beforeEach error from #2777 7c32fb9c38", async () => {
