@@ -97,11 +97,7 @@ const LANE_DESCRIPTOR_SET_HASH = descriptorSetHash(DESCRIPTORS.map(descriptor =>
 
 interface LaneReplica {
   readonly projection: RunQueueProjection;
-  readonly state: {
-    at: Clock;
-    facts: ProcessFacts;
-    factsKey: string;
-  };
+  readonly state: { at: Clock; facts: ProcessFacts; factsKey: string; };
 }
 const replicas = new WeakMap<AuthorityDatabase, LaneReplica>();
 
