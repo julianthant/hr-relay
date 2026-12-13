@@ -54,7 +54,7 @@
     "src/models/dashboard/workbooks.ts": 294,
     "src/models/dashboard/xlsx-export.ts": 343,
     "src/models/events/timeline.ts": 277,
-    "src/models/events/types.ts": 445,
+    "src/models/events/types.ts": 400,
     "src/models/failures/error-catalog-assistant.ts": 205,
     "src/models/failures/error-catalog-task.ts": 608,
     "src/models/profiles/profile.ts": 352,
