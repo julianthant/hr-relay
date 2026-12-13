@@ -35,7 +35,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
   writeFileSync(join(snapshot, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
   const output = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-test-"));
   try {
-    expect(readdirSync(output)).not.toContain("trace-ocr-review.json");
+    expect(readdirSync(output)).not.toContain("ocr-review.cpuprofile");
     const sourceFlag = shape === "bundle" ? [] : ["--tsx"];
     const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
     const header = stdout.split("\n").find(line => line.startsWith("Dashboard checkpoint on "));
@@ -43,7 +43,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
     expect(header).toContain(`backend ${shape},`);
     expect(stdout).toContain("| Launch to backend ready | ms |");
     expect(stdout).toContain("Run Detail with Logs reads end at the first log row;");
-    expect(readdirSync(output)).toContain("trace-ocr-review.json");
+    expect(readdirSync(output)).toContain("ocr-review.cpuprofile");
     const report = z.object({ dataMode: z.string(), runDetailReady: z.string(), seeded: z.object({ runs: z.number(), pausedRuns: z.number() }),
       measures: z.array(z.object({ name: z.string(), runs: z.number(), p95: z.number().optional() })),
       launches: z.array(z.object({ kind: z.string(), finisherMs: z.number().nonnegative() })) })
@@ -55,7 +55,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
       expect(stdout).toContain(`| OCR review ${read} read | ms |`);
     }
     expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
-    expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile"]));
+    expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile", "queue.cpuprofile"]));
     expect(report.launches.map(launch => launch.kind)).toEqual(["first-use", "timed", "relaunch", "profiled"]);
     expect(readdirSync(snapshot)).toEqual([DISPOSABLE_PROFILE_CLONE_MARKER]);
   } finally { rmSync(output, { recursive: true, force: true }); }
