@@ -936,6 +936,8 @@ Configuring startup issues only exact-person layout admissions. One SQLite trans
 planned active configuration, rewrites retained browser-session paths and binds them to equivalent
 new configuration snapshots, and records any saved
 browser-root/default-output changes through ordinary command, audit, and settings repositories.
+The signed store witness and control pin may advance together by one generation for the planned person.
+Both must authenticate and match the live database. All other frozen files outside the planned rewrites retain their original identities and bytes.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external
