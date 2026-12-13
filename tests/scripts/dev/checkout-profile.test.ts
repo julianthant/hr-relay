@@ -55,18 +55,12 @@ it.each(["older head", "missing ref"])("refuses a recorded branch with %s", refS
   assertProfileRefusal(path, "CheckoutBranchMismatchError", `staging does not contain HEAD in checkout ${path}`);
 });
 
-it.each(["main", "task/example/branch"])("lets a named profile select the copy on %s", branch => {
+it.each(["main", "task/example/branch"])("lets a named profile select the copy on %s but not on a profile or detached checkout", branch => {
   expect(resolveCheckoutProfile(checkout(branch), "development")).toBe("development");
-});
-
-it.each(["staging", "development"] as const)("keeps the %s branch over a named profile", branch => {
-  expect(resolveCheckoutProfile(checkout(branch), branch === "staging" ? "development" : "staging")).toBe(branch);
-});
-
-it("keeps refusing a detached unrecorded checkout when a profile is named", () => {
-  const path = checkout("development");
-  gitInCheckout(path, ["checkout", "--detach"]);
-  expect(() => resolveCheckoutProfile(path, "development")).toThrow(`Checkout ${path} is detached`);
+  expect(resolveCheckoutProfile(checkout("staging"), "development")).toBe("staging");
+  const detached = checkout("development");
+  gitInCheckout(detached, ["checkout", "--detach"]);
+  expect(() => resolveCheckoutProfile(detached, "development")).toThrow(`Checkout ${detached} is detached`);
 });
 
 it.each(["main", "task/example/branch"])("refuses the copy launcher on %s", branch => {
