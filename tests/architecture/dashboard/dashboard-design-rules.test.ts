@@ -1,4 +1,3 @@
-// The dashboard's visual rules, one test each: a failure names the primitive or token to use instead.
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
@@ -13,12 +12,11 @@ const badCss = readRepoFile(`${FIXTURES}/design-rules-violation.css`);
 const cleanTsx = readRepoFile(`${FIXTURES}/design-rules-clean.tsx`);
 const badTsx = readRepoFile(`${FIXTURES}/design-rules-violation.tsx`);
 
-const DUO_SETUP_FILES = ["src/dashboard/surfaces/shell/onboarding-setup.tsx", "src/dashboard/surfaces/shell/onboarding.tsx"] as const;
+const DUO_SETUP_FILES = ["src/dashboard/surfaces/shell/onboarding-setup.tsx", "src/dashboard/surfaces/shell/onboarding.tsx", "src/dashboard/surfaces/shell/onboarding-steps.tsx"] as const;
 const SOURCE_EXTENSIONS = [".css", ".ts", ".tsx"] as const;
 const scanTree = (scan: RuleScan, roots: readonly string[] = DASHBOARD_ROOTS): string[] =>
   dashboardFiles(roots, SOURCE_EXTENSIONS).flatMap((path) => scan(path, readRepoFile(path)));
 
-/** Kept exceptions per rule. Empty unless an entry names its file, the exact text and its reason. */
 const KEPT: Readonly<Record<string, readonly KeptException[]>> = {
   fractionalPx: [
     { file: "src/dashboard/surfaces/shell/assistant-mark.css", match: "8.5px", reason: "SVG user-unit offset of the mark's packet on a 24-unit glyph grid, not a layout length" },

@@ -1,12 +1,8 @@
 import { useRef, useState } from "react";
-import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
-import type { DuoConfirmationScope, ServedOnboardingPort, useServedDuoSetup } from "./onboarding-model.js";
+import { reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
+import type { useServedDuoSetup } from "./onboarding-duo-model.js";
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
-
-function failureCode(error: unknown): string {
-  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "PROFILE_DUO_REENROL_UNCERTAIN";
-}
 
 export function useCloseReenrol(port: ServedOnboardingPort) {
   const [closing, setClosing] = useState<"complete" | "cancel">();
@@ -19,7 +15,7 @@ export function useCloseReenrol(port: ServedOnboardingPort) {
     setCloseFailure(undefined);
     try { await port[action](); }
     catch (error) {
-      setCloseFailure(`${action === "complete" ? "Duo setup not switched" : "Duo setup not cancelled"}. ${operatorFailureSentence(failureCode(error))}`);
+      setCloseFailure(`Duo setup not ${action === "complete" ? "switched" : "cancelled"}. ${reenrolFailure(error)}`);
     } finally {
       closeLatch.current = false;
       setClosing(undefined);
@@ -36,7 +32,7 @@ export function useReopen(port: ServedOnboardingPort) {
     setReopening(true);
     setReopenFailure(undefined);
     try { await port.reopenBrowser(); }
-    catch (error) { setReopenFailure(operatorFailureSentence(failureCode(error))); }
+    catch (error) { setReopenFailure(reenrolFailure(error)); }
     finally { setReopening(false); }
   };
   return { reopening, reopenFailure, reopen };
