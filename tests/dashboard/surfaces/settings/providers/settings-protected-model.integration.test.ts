@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import * as commandContext from "../../../../../src/dashboard/state/client-context.js";
+import * as commandModel from "../../../../../src/dashboard/state/client-context-model.js";
 import type { CommandOutcome } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../../../src/dashboard/app/dashboard-app-model.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -35,8 +36,8 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | u
   let documentWire = authority.read();
   let binding: DashboardCommandBinding | undefined;
   let controller: ReturnType<typeof useProtectedSettings> | undefined;
-  const originalBindingHook = commandContext.useDashboardCommandBinding;
-  vi.spyOn(commandContext, "useDashboardCommandBinding").mockImplementation(() => {
+  const originalBindingHook = commandModel.useDashboardCommandBinding;
+  vi.spyOn(commandModel, "useDashboardCommandBinding").mockImplementation(() => {
     const current = originalBindingHook();
     return available ? current : undefined;
   });
