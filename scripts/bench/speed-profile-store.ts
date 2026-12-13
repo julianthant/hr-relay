@@ -71,8 +71,8 @@ export function withLogStore(mode: SpeedOptions["mode"], run: (store: Checkpoint
 }
 
 export async function logTarget(store: CheckpointStore) {
-  const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
-  const database = openReadOnlyDatabase(join(store.workspace, ".tracker", "data", "profiles", store.profileId, "state.db"), 250);
+  const { benchReader } = await import("./bench-store.js");
+  const database = benchReader(join(store.workspace, ".tracker", "data", "profiles", store.profileId, "state.db"), 250);
   try {
     const row = database.prepare(`SELECT id AS runId, local_day AS day FROM runs
       WHERE state = 'terminal' AND dry_run = 1 ORDER BY enqueued_at DESC, id DESC LIMIT 1`).get();

@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { CDPSession, Page, Request } from "playwright";
@@ -63,7 +64,7 @@ export function checkpointSteps({ data, logs, review }: CheckpointTargets): read
 }
 
 export function saveCheckpointTrace(path: string, events: readonly unknown[], completion: { dataLossOccurred: boolean }): void {
-  if (completion.dataLossOccurred !== false) throw new Error("checkpoint-trace-data-loss");
+  runBench("checkpoint-trace-data-loss", { dataLossOccurred: z.literal(false) }, { dataLossOccurred: completion.dataLossOccurred });
   writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600, flag: "wx" });
 }
 
