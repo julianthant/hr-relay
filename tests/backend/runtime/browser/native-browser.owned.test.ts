@@ -58,7 +58,11 @@ it("delivers the frame tree before its execution context when shared CDP message
     read.write([{ ...response, id: ids[1] }, created, { ...response, id: ids[2] }].map(value => JSON.stringify(value) + "\0").join(""));
     await nextTurn();
     assert.deepEqual(events, [attached, { ...response, id: 1 }, created, { ...response, id: 2 }]);
-  } finally { connect.mockRestore(); write.destroy(); read.destroy(); }
+  } finally {
+    connect.mockRestore();
+    write.destroy();
+    read.destroy();
+  }
 });
 
 for (const stopped of [true, false]) it(`uses private pipes and requires positive child exit when stop is ${stopped ? "successful" : "refused"}`, async () => {
@@ -106,7 +110,10 @@ for (const stopped of [true, false]) it(`uses private pipes and requires positiv
       queueMicrotask(() => order.push("processed"));
     };
     const closed = Promise.withResolvers<void>();
-    transport.onclose = () => { order.push("close"); closed.resolve(); };
+    transport.onclose = () => {
+      order.push("close");
+      closed.resolve();
+    };
     read.write(Buffer.concat([response, response]));
     read.destroy();
     await closed.promise;
