@@ -963,12 +963,6 @@
     "src/rules/preflight/preflight-semantics.ts": 2,
     "src/rules/runs/gate-settlement.ts": 1,
     "src/rules/separations/job-summary-classification.ts": 1,
-    "src/workflows/ocr/steps/source-pages/step.ts": 1,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 1,
-    "src/workflows/separations/steps/identity-check/step.ts": 2,
-    "src/workflows/separations/steps/kronos-timecard/step.ts": 2,
-    "src/workflows/separations/steps/kuali-extraction/step.ts": 1,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 3,
     "src/workflows/separations/steps/ucpath-transaction/step.ts": 2,
     "tests/architecture/dashboard/helpers/dashboard-route-source.ts": 3,
     "tests/architecture/dashboard/helpers/ui-boundary-audit.ts": 3,
@@ -1216,9 +1210,6 @@
     "src/models/workflows/ocr-page/input.ts": 1,
     "src/models/workflows/ocr/page-accounting.ts": 1,
     "src/rules/activity/activity-volume.ts": 2,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 1,
-    "src/workflows/separations/steps/identity-check/step.ts": 1,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 1,
     "src/workflows/separations/steps/ucpath-transaction/step.ts": 1,
     "tests/architecture/dashboard/dashboard-design-rules.test.ts": 1,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 2,
@@ -1318,10 +1309,6 @@
     "src/dashboard/surfaces/run-detail/logs/log-sample.tsx": 1,
     "src/models/dashboard/run-detail.ts": 1,
     "src/models/trust/evidence-classification.ts": 1,
-    "src/workflows/ocr/steps/source-pages/step.ts": 1,
-    "src/workflows/onboarding/steps/hire-review/step.ts": 1,
-    "src/workflows/separations/steps/identity-check/step.ts": 1,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 1,
     "src/workflows/separations/steps/ucpath-transaction/step.ts": 1
   },
   "react/jsx-max-depth": {
@@ -1584,8 +1571,7 @@
     "src/dashboard/surfaces/run-start/run-start-model.ts": 12,
     "src/dashboard/surfaces/sessions/session-panel-model.ts": 3,
     "src/dashboard/surfaces/shell/shell-model.ts": 15,
-    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts": 6,
-    "src/workflows/separations/steps/identity-check/step.ts": 6
+    "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts": 6
   },
   "vitest/no-identical-title": {
     "tests/backend/storage/sqlite/backup-service.test.ts": 1

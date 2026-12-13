@@ -196,16 +196,19 @@
     "src/models/workflows/work-study/read-transaction-plan.ts",
     "src/workflows/person-lookup/workflow.ts",
     "src/workflows/onbase/steps/import-document/step.ts",
-    "src/workflows/separations/steps/identity-check/step.ts",
-    "src/workflows/separations/steps/kronos-timecard/step.ts",
-    "src/workflows/separations/steps/kuali-extraction/step.ts",
-    "src/workflows/separations/steps/kuali-finalization/step.ts",
     "src/workflows/separations/steps/reference-check/step.ts",
     "src/workflows/separations/steps/ucpath-transaction/step.ts",
-    "src/workflows/onboarding/steps/hire-review/step.ts",
     "src/workflows/onboarding/steps/ucpath-search/step.ts",
     "src/workflows/work-study/steps/ucpath-auth/step.ts",
-    "src/workflows/work-study/workflow.ts"
+    "src/workflows/work-study/workflow.ts",
+    "src/workflows/onboarding/steps/hire-review/hire-review-display.ts",
+    "src/workflows/onboarding/steps/hire-review/hire-review-ucpath-display.ts",
+    "src/workflows/onboarding/steps/hire-review/hire-review-ucpath-pages.ts",
+    "src/workflows/separations/steps/identity-check/identity-check-display.ts",
+    "src/workflows/separations/steps/identity-check/identity-check-input.ts",
+    "src/workflows/separations/steps/kronos-timecard/kronos-timecard-input.ts",
+    "src/workflows/separations/steps/kuali-extraction/kuali-extraction-display.ts",
+    "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts"
   ],
   "eid": [
     "01839dc846761db26d645d18cd524ca4e789f0e3ed1f7c55279b60fc6fa73215",
@@ -1310,21 +1313,21 @@
       "paths": [
         "src/models/fields/registry.ts",
         "src/models/systems/crm/read-onboarding-record.ts",
-        "src/workflows/separations/steps/identity-check/step.ts",
-        "src/workflows/separations/steps/kuali-finalization/step.ts",
         "src/workflows/separations/steps/ucpath-transaction/step.ts",
         "tests/backend/runs/commands/command-kernel.gate-resolution.integration.test.ts",
         "tests/backend/runs/provenance/evidence-receipt.redaction-canary.integration.test.ts",
-        "tests/backend/runs/provenance/task-provenance.binding-collection.test.ts"
+        "tests/backend/runs/provenance/task-provenance.binding-collection.test.ts",
+        "src/workflows/separations/steps/identity-check/identity-check-input.ts",
+        "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts"
       ]
     },
     {
       "rule": "subject-name",
       "sha256": "e8ca6d4adf279f74235e9325f85c07a69bb90198ffe0f23b2182da6e5ba122ef",
       "paths": [
-        "src/workflows/separations/steps/identity-check/step.ts",
         "tests/backend/runs/commands/command-kernel.gate-resolution.integration.test.ts",
-        "tests/workflows/person-lookup/workflow.test.ts"
+        "tests/workflows/person-lookup/workflow.test.ts",
+        "src/workflows/separations/steps/identity-check/identity-check-input.ts"
       ]
     },
     {
@@ -1720,7 +1723,7 @@
       "rule": "subject-name",
       "sha256": "f7f62d60d57826e030a88ce09794dabbb48b05338eff358e8282211f3eba3c9e",
       "paths": [
-        "src/workflows/separations/steps/identity-check/step.ts"
+        "src/workflows/separations/steps/identity-check/identity-check-input.ts"
       ]
     },
     {
