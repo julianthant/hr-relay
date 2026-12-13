@@ -1,3 +1,4 @@
+import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import assert from "node:assert/strict";
 import nativeFs, { constants, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -148,57 +149,100 @@ async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBound
   return { path, manifestPath, files: verifiedBackupFiles(verified) };
 }
 
+function timer(label: string) {
+  let previous = performance.now();
+  return (phase: string) => {
+    const now = performance.now();
+    process.stderr.write(`[custody] ${label} ${phase} ${Math.round(now - previous)}ms\n`);
+    previous = now;
+  };
+}
+
+function measuredFixture(mark: (phase: string) => void, lifetime?: RuntimeLifetimeLock) {
+  return withOperationProof(async () => {
+    const fixture = await createBoundProfileFixture({ pending: "onboarding", lifetime });
+    mark("signup");
+    await fixture.finish();
+    mark("profile-credentials");
+    return fixture;
+  });
+}
+
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusal", () => {
   it("refuses service and direct backup capture while preserving source and credentials", async () => {
-    const f = await createBoundProfileFixture();
+    const mark = timer("backup");
+    const f = await measuredFixture(mark);
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, clock,
       undefined, undefined, undefined, boundProfileCredentials(f.admission));
     const credential = join(f.stateRoot, "credentials", "protected.json");
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
     try {
       const service = new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock);
+      mark("prepare");
       assert.throws(() => service.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration }), StorageMaintenanceCustodyUnavailableError);
       assert.throws(() => openAuthorityBackupSourceReadOnly(f.admission, f.path), StorageMaintenanceCustodyUnavailableError);
       await assert.rejects(database.backup.onlineBackupTo(target), StorageMaintenanceCustodyUnavailableError);
+      mark("refusal");
       assert.equal(existsSync(target), false);
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
       assert.deepEqual(readFileSync(f.path), source); assert.deepEqual(readFileSync(credential), protectedBytes);
-    } finally { database.close(); await f.close(); }
+    } finally {
+      mark("verify");
+      database.close();
+      await f.close();
+      mark("teardown");
+    }
   });
 
   it("refuses ready-account deletion while preserving registry and credential files", async () => {
-    const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
+    const mark = timer("delete");
+    const f = await measuredFixture(mark), profileId = f.admission.profileBinding.profileId;
     const epoch = createProfileRegistry(f.machine).advanceSession(null);
     f.admission.release();
     const registry = f.machine.readProfileRegistry(), key = join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`);
     const keyBytes = readFileSync(key), source = readFileSync(f.path);
     try {
+      mark("prepare");
       assert.throws(() => f.machine.machine.deleteProfileAccount(profileId, epoch), StorageMaintenanceCustodyUnavailableError);
+      mark("refusal");
       assert.deepEqual(f.machine.readProfileRegistry(), registry);
       assert.deepEqual(readFileSync(key), keyBytes); assert.deepEqual(readFileSync(f.path), source);
-    } finally { await f.close(); }
+    } finally {
+      mark("verify");
+      await f.close();
+      mark("teardown");
+    }
   });
 
   it("boots current profiles and closes runtime before reporting the unavailable shutdown backup", async () => {
-    const f = await createBoundProfileFixture(), port = f.lifetime.port;
+    const mark = timer("boot");
+    const f = await measuredFixture(mark), port = f.lifetime.port;
     f.admission.release(); f.machine.release();
     try {
+      mark("prepare");
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
       const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: machine,
         isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
         env: {}, clock, preflightRunnerFactory: healthyRuntimePreflightRunners });
+      mark("runtime-boot");
       await assert.rejects(application.stop(), StorageMaintenanceCustodyUnavailableError);
+      mark("refusal");
       assert.throws(() => machine.assertLive());
       await assert.rejects(fetch(`http://127.0.0.1:${application.port}/api/v1/profile`));
       await f.lifetime.close();
       const restarted = await RuntimeLifetimeLock.acquire(port);
       try { restarted.assertHeld(); } finally { await restarted.close(); }
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
-    } finally { await f.close(); }
+    } finally {
+      mark("verify");
+      await f.close();
+      mark("teardown");
+    }
   });
   it("refuses a readable public restore before payload capture and preserves UNKNOWN evidence", async () => {
-    const f = await createBoundProfileFixture();
+    const mark = timer("restore");
+    const f = await measuredFixture(mark);
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-readable-restore" }, clock,
       undefined, undefined, undefined, boundProfileCredentials(f.admission));
     let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
@@ -215,7 +259,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const before = workspaceSnapshot(f.workspace);
       reads = watchPayloadReads([...candidate.files, candidate.manifestPath, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${f.admission.profileBinding.profileId}.json`)]);
+      mark("prepare");
       await assert.rejects(restore.restore({ manifestPath: candidate.manifestPath }, operation), error => assertRefusal(error, "restore"));
+      mark("refusal");
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
       assert.equal(existsSync(join(f.stateRoot, "backups", "suspects")), false);
@@ -227,11 +273,19 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
         assert.deepEqual(reopened.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), unknown.intent);
         assert.deepEqual(reopened.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId), unknown.run);
       } finally { reopened.close(); }
-    } finally { reads?.close(); database.close(); operation?.release(); await f.close(); }
+    } finally {
+      mark("verify");
+      reads?.close();
+      database.close();
+      operation?.release();
+      await f.close();
+      mark("teardown");
+    }
   });
 
   it("preserves a valid pending backup retirement before reading or unlinking retained payload", async () => {
-    const f = await createBoundProfileFixture();
+    const mark = timer("retire");
+    const f = await measuredFixture(mark);
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-pending-retirement" }, clock,
       undefined, undefined, undefined, boundProfileCredentials(f.admission));
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
@@ -245,16 +299,25 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       renameSync(oldest.manifestPath, marker);
       const before = workspaceSnapshot(f.workspace);
       reads = watchPayloadReads([marker, ...backups.flatMap(backup => [...backup.files, backup.manifestPath])]);
+      mark("prepare");
       await assert.rejects(resumeShutdownBackupRetirement(f.admission, clock), error => assertRefusal(error, "backup-retirement"));
+      mark("refusal");
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
       assert.equal(existsSync(marker), true); assert.equal(existsSync(oldest.path), true);
       f.admission.assertLive(); f.lifetime.assertHeld();
-    } finally { reads?.close(); database.close(); await f.close(); }
+    } finally {
+      mark("verify");
+      reads?.close();
+      database.close();
+      await f.close();
+      mark("teardown");
+    }
   });
 
   it("refuses a valid schema 19 startup upgrade before credential capture or backup publication", async () => {
-    const lifetime = await RuntimeLifetimeLock.acquire(0), f = await createBoundProfileFixture({ lifetime });
+    const mark = timer("schema");
+    const lifetime = await RuntimeLifetimeLock.acquire(0), f = await measuredFixture(mark, lifetime);
     const binding = f.admission.profileBinding, key = join(f.machine.stateRoot, "machine", "credential-keys", `${binding.profileId}.json`);
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
@@ -270,10 +333,12 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const bootLog = join(f.workspace, rebuildRuntimeIsolation.stateRoot, "logs", "boot.jsonl");
       const previous = readFileSync(bootLog);
       reads = watchPayloadReads([key, join(f.stateRoot, "credentials", "protected.json")]);
+      mark("prepare");
       await assert.rejects(upgradeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock), error => {
         assert.ok(error instanceof RegisteredPersonUpgradeRefusedError);
         return assertRefusal(error.cause, "schema-upgrade");
       });
+      mark("refusal");
       reads.assertUnread(); reads.close(); reads = undefined;
       const current = readFileSync(bootLog);
       assert.deepEqual(current.subarray(0, previous.length), previous);
@@ -286,23 +351,38 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime);
       try { machine.assertLive(); } finally { machine.release(); }
       lifetime.assertHeld();
-    } finally { reads?.close(); await f.close(); await lifetime.close(); }
+    } finally {
+      mark("verify");
+      reads?.close();
+      await f.close();
+      await lifetime.close();
+      mark("teardown");
+    }
   });
 
   it("refuses a held profile layout migration before profile or credential capture", async () => {
-    const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
+    const mark = timer("layout");
+    const f = await measuredFixture(mark), profileId = f.admission.profileBinding.profileId;
     const operation = f.machine.machine.acquireOfflineMaintenance(); operation.consume();
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
       const before = workspaceSnapshot(f.workspace);
       reads = watchPayloadReads([f.path, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`)]);
+      mark("prepare");
       await assert.rejects(f.machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, { primaryDisplay: null }),
         error => assertRefusal(error, "layout-migration"));
+      mark("refusal");
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
       operation.assertHeld(); assert.throws(() => operation.assertAvailable()); f.machine.assertLive(); f.lifetime.assertHeld();
-    } finally { reads?.close(); operation.release(); await f.close(); }
+    } finally {
+      mark("verify");
+      reads?.close();
+      operation.release();
+      await f.close();
+      mark("teardown");
+    }
   });
 
 });
