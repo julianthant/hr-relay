@@ -84,8 +84,12 @@ it("refuses the batch and disposes the response when the viewer navigates during
   Object.assign(f.page, { frames: () => [frame], context: () => ({ request: { async get(url: string, config: { timeout: number; maxRedirects: number }) {
     const response = await request.get(url, config);
     if (f.requests.length < 2) return response;
-    return { ...response, async body() { viewerUrl = viewerUrl.replace("fixture-token", "other-token"); return response.body(); } };
+    return { ...response, async body() {
+      viewerUrl = viewerUrl.replace("fixture-token", "other-token");
+      return response.body();
+    } };
   } } }) });
   await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), /CRM iDocs viewer changed/u);
-  assert.equal(f.requests.length, 2); assert.ok(f.requests.every(request => request.disposed));
+  assert.equal(f.requests.length, 2);
+  assert.ok(f.requests.every(request => request.disposed));
 });
