@@ -244,6 +244,19 @@ describe("worker browser sessions", () => {
     assert.equal(harness.closes(), 2);
   });
 
+  it.each(["authored", "identity"] as const)("blocks %s replacement when closure fails", async boundary => {
+    const harness = sessionFactory({ closeFailureAt: 1 });
+    const sessions = await manager(harness);
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "first" });
+    const need = boundary === "authored" ? { ...UCPATH_REUSE, session: "fresh" as const } : UCPATH_REUSE;
+    await assert.rejects(sessions.withDriver(need, boundary === "authored" ? "prod" : "other", SIGNAL,
+      { operation: async () => assert.fail("opened without a close proof") }), /injected close failure/u);
+    assert.equal(harness.opens(), 1);
+    assert.equal(harness.closes(), 1);
+    await sessions.closeAll("worker-stop");
+    assert.equal(harness.closes(), 2);
+  });
+
   it("refuses an OnBase close that cannot prove identity-lease release", async () => {
     const harness = sessionFactory({ omitExclusiveRelease: true });
     const sessions = await manager(harness);
@@ -294,6 +307,7 @@ describe("bounded browser-session acquisition", () => {
     assert.equal(pending[0].deadlineMonotonicMs, clock.monotonicMs() + FIXTURE_SESSION_ACQUIRE_MS);
     pending[0].fire();
     await rejection;
+    assert.deepEqual(scheduler.pending(), []);
 
     assert.equal(harness.opens(), 1);
     assert.equal(harness.logins(), 1);

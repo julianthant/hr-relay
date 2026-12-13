@@ -7,7 +7,16 @@ import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/
 
 import { UcpathSaveEmergencyContact } from "../../../../src/models/systems/ucpath/save-emergency-contact.js";
 import { UcpathPendingSweepSettlementProofSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
-import { compositionHarness, compositionClaimRunning, compositionContext, SWEEP_NODE, COMPOSITION_EID, COMPOSITION_UCPATH_NAME } from "../../../support/helpers/separations-composition-fixtures.js";
+import { buildFinalizationComments } from "../../../../src/rules/separations/separation-dates.js";
+import { ucpathTerminationIdempotencyKey } from "../../../../src/models/systems/ucpath/create-termination.js";
+import { ucpathPendingSweepIdempotencyKey } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { kualiFinalizationIdempotencyKey } from "../../../../src/models/systems/kuali/save-separation-finalization.js";
+import {
+  compositionHarness, compositionClaimRunning, compositionContext, SWEEP_NODE, TERMINATION_NODE, FINALIZE_NODE,
+  COMPOSITION_EID, COMPOSITION_UCPATH_NAME, COMPOSITION_OTHER_NAME, COMPOSITION_OTHER_EID, COMPOSITION_DOCUMENT,
+  COMPOSITION_VARIABLES, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_EXISTING_COMMENTS, COMPOSITION_AS_OF_DATE,
+  COMPOSITION_TIMEKEEPER_INITIALS, SWEEP_IDEMPOTENCY_KEY, TERMINATION_IDEMPOTENCY_KEY, FINALIZATION_IDEMPOTENCY_KEY,
+} from "../../../support/helpers/separations-composition-fixtures.js";
 import { createDeterministicUcpathDriverRow } from "../../../support/helpers/ucpath-pending-row-fixtures.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
@@ -53,6 +62,55 @@ it("publishes the verifier's later observation of the same cleared pending set",
     assert.notEqual(scans.at(-1), scans.at(-2));
     assert.equal(outcome.proof.observedAt, scans.at(-1));
     assert.deepEqual(outcome.output.cleared, outcome.proof);
+  } finally { await h.dispose(); }
+});
+
+it("derives separation comments, dates and all three keys from the staged facts", () => {
+  const { dates, receipt, employment } = COMPOSITION_SCOPE_OUTPUTS;
+  const termination = COMPOSITION_SCOPE_OUTPUTS["termination-type"];
+  assert.equal(COMPOSITION_VARIABLES.lastDayWorked, dates.lastDayWorked);
+  assert.equal(COMPOSITION_VARIABLES.separationDate, dates.separationDate);
+  assert.equal(COMPOSITION_VARIABLES.terminationEffectiveDate, dates.terminationEffectiveDate);
+  assert.equal(COMPOSITION_VARIABLES.timekeeperComments, buildFinalizationComments({
+    existingComments: COMPOSITION_EXISTING_COMMENTS, dateChangeComments: dates.dateChangeComments,
+    documentNumber: COMPOSITION_DOCUMENT, transactionNumber: receipt.transactionNumber,
+    initials: COMPOSITION_TIMEKEEPER_INITIALS, asOfDate: COMPOSITION_AS_OF_DATE,
+  }));
+  assert.equal(SWEEP_IDEMPOTENCY_KEY, ucpathPendingSweepIdempotencyKey({
+    emplId: receipt.emplId, expectedName: receipt.displayedName, observedSet: COMPOSITION_SCOPE_OUTPUTS["pending-set"],
+  }));
+  assert.equal(TERMINATION_IDEMPOTENCY_KEY, ucpathTerminationIdempotencyKey({
+    emplId: receipt.emplId, expectedName: receipt.displayedName, emplRecord: employment.emplRecord,
+    effectiveDate: dates.terminationEffectiveDate, lastDateWorked: dates.lastDayWorked,
+    template: termination.template, reasonCode: termination.reasonCode, initiatorComments: dates.terminationComments,
+  }));
+  assert.equal(FINALIZATION_IDEMPOTENCY_KEY, kualiFinalizationIdempotencyKey({
+    documentNumber: COMPOSITION_DOCUMENT, variables: { transactionNumber: receipt.transactionNumber },
+  }));
+});
+
+it("matches the staged name across case and repeated spaces", async () => {
+  const h = await compositionHarness({ ucpathNameAfterStage: "  deterministic   PERSON " });
+  try {
+    const { run, claim } = compositionClaimRunning(h.database, h.clock, undefined, TERMINATION_NODE);
+    await h.bound(() => h.sequencer.executeTransaction(compositionContext(run, claim, TERMINATION_NODE)));
+    assert.equal(h.database.authority.writeIntents.findByPermanentKey("ucpath", TERMINATION_IDEMPOTENCY_KEY)?.status, "committed");
+  } finally { await h.dispose(); }
+});
+
+it.each([
+  [TERMINATION_NODE, { ucpathNameAfterStage: COMPOSITION_OTHER_NAME }, "ucpath", "stage:"],
+  [FINALIZE_NODE, { kualiEidAfterStage: COMPOSITION_OTHER_EID }, "kuali", "stage-finalization:"],
+] as const)("rejects a different person after staging %s", async (node, options, system, stage) => {
+  const h = await compositionHarness(options);
+  try {
+    const { run, claim } = compositionClaimRunning(h.database, h.clock, undefined, node);
+    await assert.rejects(h.bound(() => h.sequencer.executeTransaction(compositionContext(run, claim, node))), /subject mismatch/u);
+    const events = h[system].events;
+    const staged = events.findIndex(event => event.startsWith(stage));
+    assert.ok(staged >= 0);
+    assert.ok(events.slice(staged + 1).some(event => event.startsWith("read:")));
+    assert.equal(events.some(event => event.startsWith("commit:")), false);
   } finally { await h.dispose(); }
 });
 

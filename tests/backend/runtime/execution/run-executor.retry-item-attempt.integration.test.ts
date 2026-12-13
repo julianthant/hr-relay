@@ -400,6 +400,14 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     );
 
 
+    const fourth = { ...queuedRun(), envelope: { ...queuedRun().envelope,
+      runId: "bbbbbbbb-0009-4000-8000-000900000000", traceId: TraceIdSchema.parse("ra-090001-2222"),
+      attempt: 4, retryOf: retried.envelope.runId } };
+    assert.equal(h.database.authority.runs.enqueue(fourth).state, "inserted");
+    const attempts = h.database.authority.runs.listByItem({ workflow: WORKFLOW_ID, itemId }).map(row => row.envelope.attempt);
+    assert.deepEqual(attempts.sort((a, b) => a - b), [1, 2, 4]);
+    assert.equal(h.database.authority.runs.nextItemAttempt({ workflow: WORKFLOW_ID, itemId }), 5);
+
     const stored = h.database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 });
     assert.ok(stored !== undefined);
     assert.throws(

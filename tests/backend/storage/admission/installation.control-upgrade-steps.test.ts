@@ -127,7 +127,10 @@ function refuses(stopped: Stopped, expected: string | ((error: unknown) => boole
 
 describe("stopped control-upgrade receipt refusals", () => {
   it.each(["preparing", "backing-up", "publishing"] as const)("admits an untampered %s receipt", async phase => {
-    admits(await stoppedAt(phase));
+    const stopped = await stoppedAt(phase);
+    assert.deepEqual(read(stopped.registry).profiles, []);
+    assert.equal(read(stopped.control).schemaVersion, 5);
+    admits(stopped);
   });
 
   it("refuses a receipt from an unsupported schema version", async () => {
@@ -314,7 +317,12 @@ describe("stopped control-upgrade receipt refusals", () => {
     });
 
   it("admits an untampered publishing receipt with a verified backup", async () => {
-    admits(await profileStoppedAtPublishing());
+    const stopped = await profileStoppedAtPublishing();
+    assert.equal(stopped.receipt.phase, "publishing");
+    assert.equal(z.object({ schemaVersion: z.number() }).parse(stopped.receipt.prior).schemaVersion, 1);
+    assert.equal(stopped.receipt.backups.length, 1);
+    assert.ok(existsSync(join(stopped.directory, stopped.backup.verifiedBackup.manifest.backupFileName)));
+    admits(stopped);
   });
 
   it("refuses a verified backup in a directory not named for its operation and person", async () => {

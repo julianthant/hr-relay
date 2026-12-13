@@ -230,13 +230,13 @@ const DECISION_CASES: readonly Case[] = [
   ["a failure's node differs from its native identity", () => failure({ native: failureNative({ nodeId: "first" }) }), "RUN_LOG_FAILURE_IDENTITY_MISMATCH"],
 ];
 
-const PROJECTION_CASES: readonly Case[] = [
-  ["the log belongs to another run", () => panel({ rows: [], logs: { runId: OTHER_RUN } }), "RUN_LOG_NATIVE_IDENTITY_MISMATCH"],
-  ["a row's trace differs from its native identity", () => panel({ rows: [fenceRow({ traceId: OTHER_TRACE })] }), "RUN_LOG_ROW_IDENTITY_MISMATCH"],
-  ["workbook writes belong to another run", foreignWrites, "RUN_WORKBOOK_IDENTITY_MISMATCH"],
-  ["a roster choice answers another revision", () => openChoice({ rowRevision: REVISION + 1 }), "RUN_GATE_IDENTITY_MISMATCH"],
-  ["a roster choice's gate is another node", () => openChoice({ gate: openGate("first") }), "RUN_GATE_IDENTITY_MISMATCH"],
-  ["an identity review's gate is no longer open", () => identityGate({}, { gate: resolvedGate("identity-approval") }, GATE_EVENTS), "RUN_LOG_GATE_IDENTITY_MISMATCH"],
+const PROJECTION_CASES: readonly (readonly [...Case, readCode: string])[] = [
+  ["the log belongs to another run", () => panel({ rows: [], logs: { runId: OTHER_RUN } }), "RUN_LOG_NATIVE_IDENTITY_MISMATCH", "RUN_SECTION_IDENTITY_MISMATCH"],
+  ["a row's trace differs from its native identity", () => panel({ rows: [fenceRow({ traceId: OTHER_TRACE })] }), "RUN_LOG_ROW_IDENTITY_MISMATCH", "RUN_LOG_ROW_IDENTITY_MISMATCH"],
+  ["workbook writes belong to another run", foreignWrites, "RUN_WORKBOOK_IDENTITY_MISMATCH", "RUN_WORKBOOK_IDENTITY_MISMATCH"],
+  ["a roster choice answers another revision", () => openChoice({ rowRevision: REVISION + 1 }), "RUN_GATE_IDENTITY_MISMATCH", "RUN_GATE_IDENTITY_MISMATCH"],
+  ["a roster choice's gate is another node", () => openChoice({ gate: openGate("first") }), "RUN_GATE_IDENTITY_MISMATCH", "RUN_GATE_IDENTITY_MISMATCH"],
+  ["an identity review's gate is no longer open", () => identityGate({}, { gate: resolvedGate("identity-approval") }, GATE_EVENTS), "RUN_LOG_GATE_IDENTITY_MISMATCH", "RUN_GATE_IDENTITY_MISMATCH"],
 ];
 
 describe("readRunLogs", () => {
@@ -248,8 +248,25 @@ describe("readRunLogs", () => {
     await assert.rejects(() => read(clientOf(snapshot())), refusal(code));
   });
 
-  for (const [name, snapshot, code] of SECTION_CASES) it(`refuses a section before its log when ${name}`, async () => {
+  it.each(SECTION_CASES)("refuses a section before its log when %s", async (_name, snapshot, code) => {
     await assert.rejects(() => read(clientOf(withoutSteps(snapshot()))), refusal(code));
+  });
+
+  it("keeps an unavailable roster choice without opening a timeline gate", async () => {
+    const snapshot = await read(clientOf(unavailableChoice()));
+    assert.equal(snapshot.detail.gate.state, "absent");
+    const section = snapshot.sections.find(entry => entry.section === "workbook-writes");
+    assert.equal(section?.payload.referenceChoices?.[0]?.resolution.state, "unavailable");
+  });
+
+  it.each(LOG_PANEL_CASES)("checks the panel before the missing timeline steps when %s", async (_name, snapshot, code) => {
+    await assert.rejects(() => read(clientOf(withoutSteps(snapshot()))), refusal(code));
+  });
+
+  it("rejects a foreign note both during page parsing and after parsing", async () => {
+    const snapshot = noteOfAnotherRun();
+    assert.equal(NotePageSchema.safeParse(snapshot.logs).success, false);
+    await assert.rejects(() => read(clientOf(snapshot)), refusal("RUN_LOG_NOTE_IDENTITY_MISMATCH"));
   });
 
   it("names the evidence it could not join instead of refusing the log", async () => {
@@ -289,8 +306,10 @@ describe("readRunLogs", () => {
 });
 
 describe("projectRunLogs", () => {
-  for (const [name, snapshot, code] of PROJECTION_CASES) it(`refuses a snapshot when ${name}`, () => {
-    assert.throws(() => projectRunLogs(snapshot(), { artifactUrl: id => `/artifacts/${id}` }), refusal(code));
+  it.each(PROJECTION_CASES)("refuses a snapshot when %s", async (_name, snapshot, code, readCode) => {
+    const input = snapshot();
+    await assert.rejects(() => read(clientOf(input)), refusal(readCode));
+    assert.throws(() => projectRunLogs(input, { artifactUrl: id => `/artifacts/${id}` }), refusal(code));
   });
 });
 

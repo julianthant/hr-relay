@@ -232,7 +232,8 @@ describe("abandoning a Duo re-enrolment leaves the profile as it was", () => {
     if (resumed.state === "active") assert.equal(restarted.beginDuoReenrol(resumed.token).methods.key.state, "idle");
   });
 
-  for (const stage of ["pending", "proved"] as const) it(`on a crash with ${stage === "pending" ? "a pending attempt" : "both methods proved"}: boot aborts the draft and discards its rows`, async () => {
+  it.each([["a pending attempt", "pending"], ["both methods proved", "proved"]] as const)(
+    "on a crash with %s: boot aborts the draft and discards its rows", async (_label, stage) => {
     const machine = await createProfileSessionWorld();
     const session = machine.open({ idleFence });
     const alex = await machine.signUp(session, alexFields);
@@ -269,6 +270,7 @@ describe("a re-enrolment draft whose profile is not resumed at boot", () => {
     const machine = await createProfileSessionWorld();
     const { restarted, alex, before, operationId, operationFile, operation } = await leftoverAfterBoot(machine);
     assert.notEqual(operation.abort, undefined);
+    assert.ok(operation.draft.attempts.length > 0);
     assert.equal(operation.draft.attempts.every(attempt => attempt.providerClosedAt !== undefined), true);
 
     const signedIn = restarted.signIn({ email: alexFields.email, password: alexFields.password, at: "2026-09-06T12:40:00.000Z" });
@@ -340,6 +342,34 @@ function failUnlink(target: string, when: "before" | "after") {
   syncBuiltinESMExports();
 }
 function healRename() { vi.restoreAllMocks(); syncBuiltinESMExports(); }
+it.each(["before", "after"] as const)("injects exactly two marked failures %s replacement", async when => {
+  const { machineRoot } = await world();
+  const target = join(machineRoot, randomUUID());
+  const source = join(machineRoot, randomUUID());
+  failRename(target, when, 2, "marked");
+  fs.writeFileSync(source, "original");
+  fs.renameSync(source, target);
+  for (const value of ["marked-1", "marked-2"]) {
+    fs.writeFileSync(source, value);
+    assert.throws(() => fs.renameSync(source, target), /synthetic failure/u);
+    assert.equal(readFileSync(target, "utf8"), when === "before" ? "original" : value);
+  }
+  fs.writeFileSync(source, "marked-3");
+  fs.renameSync(source, target);
+  assert.equal(readFileSync(target, "utf8"), "marked-3");
+});
+
+it.each(["before", "after"] as const)("injects only the first unlink failure %s removal", async when => {
+  const target = join((await world()).machineRoot, randomUUID());
+  fs.writeFileSync(target, "first");
+  failUnlink(target, when);
+  assert.throws(() => fs.unlinkSync(target), /synthetic failure/u);
+  assert.equal(existsSync(target), when === "before");
+  fs.writeFileSync(target, "second");
+  fs.unlinkSync(target);
+  assert.equal(existsSync(target), false);
+});
+
 function removeReenrolStages(machine: World) {
   for (const directory of ["credential-keys", "duo-credentials"].map(name => join(machine.machineRoot, "machine", name))) {
     for (const name of fs.readdirSync(directory)) if (name.includes(".reenrol-")) fs.rmSync(join(directory, name));
@@ -412,7 +442,7 @@ describe("committing a Duo re-enrolment", () => {
     ["the intent publication before it is written", (w: Ready) => failRename(w.operationFile, "before", 1, '"commit"')],
     ["the operation deletion before it unlinks", (w: Ready) => failUnlink(w.operationFile, "before")],
   ] as const;
-  for (const [point, inject] of held) it(`keeps the hold after a failure at ${point}, and every guarded entry refuses`, async () => {
+  it.each(held)("keeps the hold after a failure at %s, and every guarded entry refuses", async (_point, inject) => {
     const machine = await world();
     const w = await readyToCommit(machine, idleFence);
     inject(w);
@@ -420,6 +450,7 @@ describe("committing a Duo re-enrolment", () => {
     healRename();
     assert.equal(w.session.duoReenrolCommitHeld(w.alex.profileId), true);
     assert.equal(w.session.prepareCurrentStorage(w.alex.token).state, "refused");
+    assert.throws(() => machine.machine.readProfileRegistry());
     await assert.rejects(w.session.commitDuoReenrol(w.alex.token, w.operationId), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
     await assert.rejects(w.session.cancelDuoReenrol(w.alex.token, w.operationId), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
     await assert.rejects(w.session.closeDuoReenrol(w.alex.profileId), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
@@ -466,6 +497,7 @@ describe("committing a Duo re-enrolment", () => {
     assert.equal(resumed.state, "active");
     if (resumed.state === "active") assertHeld(restarted, resumed.token);
     assert.throws(() => restarted.reconcileDuoReenrolCommits());
+    if (resumed.state === "active") assertHeld(restarted, resumed.token);
   });
 
   it("never lets a workflow see a staged row before commit", async () => {

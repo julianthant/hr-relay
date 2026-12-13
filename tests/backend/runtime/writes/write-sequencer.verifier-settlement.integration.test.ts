@@ -5,7 +5,7 @@ import { createWriteSequencer, WriteParkedError } from "../../../../src/backend/
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, buildWriteFixtureRegistry, recordingLogger, WRITE_FIXTURE_NOW, WriteFixtureVerify,
+  absentProbeEvidence, buildWriteFixtureRegistry, recordingLogger, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION, WriteFixtureVerify,
   writeFixtureDriverDeclaration, writeFixtureSaveDescriptor,
 } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
@@ -24,6 +24,7 @@ it("holds the fenced lease and attempt through the verifier deadline and rejects
     async run({ ctx }) {
       started.resolve(ctx.signal);
       await finish.promise;
+      await ctx.driver.read(WRITE_FIXTURE_OBSERVATION);
       return WriteFixtureVerify.example;
     },
   });
@@ -68,6 +69,7 @@ it("holds the fenced lease and attempt through the verifier deadline and rejects
     await execution;
   }
 
+  assert.equal(h.world.events.at(-1), `subject-read:${WRITE_FIXTURE_OBSERVATION}`);
   const parked = intentByKey(h.database);
   assert.ok(parked?.status === "parked");
   assert.equal(parked.parkedCode, "unknown");

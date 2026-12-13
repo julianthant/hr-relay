@@ -388,6 +388,7 @@ describe("run claim store", () => {
       now: LATER,
     });
     if (running.state !== "applied") throw new Error("running transition should apply");
+    assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "running");
     assert.deepEqual(database.authority.runs.listParkedAtGate(), []);
 
     const parked = database.authority.runs.transition({

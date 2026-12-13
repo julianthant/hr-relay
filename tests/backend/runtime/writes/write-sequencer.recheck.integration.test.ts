@@ -47,6 +47,9 @@ describe("parked write read-only recheck", () => {
     assert.ok(confirmed);
     const restored = reconstructConfirmedOperation(h.database.authority, confirmed);
     assert.equal(restored.ledger.proofSource, "recovery-probe");
+    assert.throws(() => reconstructConfirmedOperation({
+      ...h.database.authority, runCheckpoints: { get: () => undefined },
+    }, confirmed), /confirmed-history-checkpoint-missing/u);
     assert.equal(h.kernel.execute(command).state, "already-applied");
   });
 
