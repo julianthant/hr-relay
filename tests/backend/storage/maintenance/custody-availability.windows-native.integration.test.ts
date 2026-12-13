@@ -79,9 +79,12 @@ function watchPayloadReads(paths: readonly string[]) {
     assertUnread() { assert.deepEqual(reads.mock.calls.slice(start).filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
     close() {
       if (!open) return;
-      open = false; payloadObserver.watchers -= 1;
+      open = false;
+      payloadObserver.watchers -= 1;
       if (payloadObserver.watchers > 0) return;
-      payloadObserver.reads = undefined; reads.mockRestore(); syncBuiltinESMExports();
+      payloadObserver.reads = undefined;
+      reads.mockRestore();
+      syncBuiltinESMExports();
     },
   };
 }
