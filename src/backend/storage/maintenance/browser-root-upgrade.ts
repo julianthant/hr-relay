@@ -151,7 +151,9 @@ function validateMoves({ identityAt, rootPath }: Context, journal: UpgradeJourna
   }
 }
 
-function checkPrefix(journal: UpgradeJournal, { row, identity, sourceIdentity, targetIdentity }: { row: PriorRow; identity: NonNullable<z.infer<typeof Move>["identity"]>; sourceIdentity: RootIdentity; targetIdentity: RootIdentity }, unmoved: boolean) {
+function checkPrefix(journal: UpgradeJournal, { row, identity, sourceIdentity, targetIdentity }: {
+  row: PriorRow; identity: NonNullable<z.infer<typeof Move>["identity"]>; sourceIdentity: RootIdentity; targetIdentity: RootIdentity;
+}, unmoved: boolean) {
   if (row.owner.kind !== "signup") refuse("move-binding");
   if (sourceIdentity !== undefined && sameDirectory(sourceIdentity, identity) && targetIdentity === undefined) return true;
   if (awaitsProbe(journal) || sourceIdentity !== undefined || targetIdentity === undefined || !sameDirectory(targetIdentity, identity) || unmoved) refuse("move-prefix-changed");

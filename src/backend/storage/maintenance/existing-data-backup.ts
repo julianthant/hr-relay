@@ -34,17 +34,7 @@ export async function backupFlatStorage(closure: StoppedBackupClosure, admission
   const context = admission.readInstallationContext();
   if (context === undefined) throw new Error("existing-data-backup-installation-required");
   const installationId = admission.locator.installationId;
-  const root = join(context.workspace, ".tracker", "control", "storage-backups", installationId);
-  const ancestors = new Map<string, DirectoryIdentity>();
-  noSymlinkAncestry(root, ancestors);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  statDirectory(dirname(root), "storage backups", 0o700); statDirectory(root, "storage backup", 0o700);
-  if (readdirSync(dirname(root)).some(name => name !== installationId)
-    || readdirSync(root).some(name => !["source.json", "files", "backup.json"].includes(name))) throw new Error("storage-backup-membership-refused");
-  const sourcePath = join(root, "source.json"), backupPath = join(root, "backup.json");
-  const prior = lstatSync(sourcePath, { throwIfNoEntry: false }) === undefined ? undefined
-    : SourceRecordSchema.parse(JSON.parse(file(sourcePath).bytes.toString("utf8")));
-  if (prior === undefined && readdirSync(root).length !== 0) throw new Error("existing-data-backup-source-required");
+  const { root, ancestors, sourcePath, backupPath, prior } = archiveDestination(context.workspace, installationId);
   const source = captureFlatArchiveSource({ workspace: context.workspace, stateRoot: admission.stateRoot,
     installationId, operationId: prior?.operationId ?? randomUUID() });
   verifyAuthorityPairs(admission, source);
@@ -71,4 +61,19 @@ export async function backupFlatStorage(closure: StoppedBackupClosure, admission
   assertCurrent(); revalidateClosure(); assertCurrent();
   return { kind: "flat-archive" as const, archive: { backupPath, backupDigest: hash(bytes), operationId: source.document.operationId,
     fileCount: files.length, byteSize: files.reduce((sum, entry) => sum + entry.size, 0) } };
+}
+
+function archiveDestination(workspace: string, installationId: string) {
+  const root = join(workspace, ".tracker", "control", "storage-backups", installationId);
+  const ancestors = new Map<string, DirectoryIdentity>();
+  noSymlinkAncestry(root, ancestors);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  statDirectory(dirname(root), "storage backups", 0o700); statDirectory(root, "storage backup", 0o700);
+  if (readdirSync(dirname(root)).some(name => name !== installationId)
+    || readdirSync(root).some(name => !["source.json", "files", "backup.json"].includes(name))) throw new Error("storage-backup-membership-refused");
+  const sourcePath = join(root, "source.json"), backupPath = join(root, "backup.json");
+  const prior = lstatSync(sourcePath, { throwIfNoEntry: false }) === undefined ? undefined
+    : SourceRecordSchema.parse(JSON.parse(file(sourcePath).bytes.toString("utf8")));
+  if (prior === undefined && readdirSync(root).length !== 0) throw new Error("existing-data-backup-source-required");
+  return { root, ancestors, sourcePath, backupPath, prior };
 }

@@ -31,7 +31,12 @@ function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<st
   return info.isSymbolicLink() && Number(info.uid) === process.getuid?.() && /^\d+(?:\.\d+){3}$/u.test(readlinkSync(path));
 }
 
-export function enumerateProfileCredentialMembership<Custody extends CredentialMembershipCustody>(admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string, ...[browserClosure, ownedWriter, ownedCredentialStages = []]: [browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">, ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>, ownedCredentialStages?: readonly string[]]) {
+export function enumerateProfileCredentialMembership<Custody extends CredentialMembershipCustody>(
+  admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string,
+  ...[browserClosure, ownedWriter, ownedCredentialStages = []]: [
+    browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">,
+    ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>, ownedCredentialStages?: readonly string[],
+  ]) {
   admission.assertLive();
   const root = admission.stateRoot, flat = admission.upgrade.profileMaintenanceSchemaVersion() === 6;
   if (admission.artifactRoot !== join(root, "artifacts")) throw new Error("profile-inventory-artifact-root-unavailable");
@@ -42,7 +47,9 @@ export function enumerateProfileCredentialMembership<Custody extends CredentialM
     return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex"), companion: /-(?:wal|shm)$/u.test(name) };
   });
   const registry = registryMembership(admission);
-  return admission.checks.withStatePaths(assertPath => enumerateCredentialMembership({ root, flat, custody, savedBrowserRoot, assertPath, suspects, browserClosure, ownedWriter, ownedCredentialStages, registry }));
+  return admission.checks.withStatePaths(assertPath => enumerateCredentialMembership({
+    root, flat, custody, savedBrowserRoot, assertPath, suspects, browserClosure, ownedWriter, ownedCredentialStages, registry,
+  }));
 }
 
 type MembershipInput<Custody extends CredentialMembershipCustody> = {
@@ -158,7 +165,10 @@ function visit(walk: Walk, path: string, insideBrowserProfile = false): void {
     else { copies.push(path); unsupported.push(path); }
     return;
   }
-  if (local === "") { for (const name of readdirSync(path).sort()) visit(walk, join(path, name)); return; }
+  if (local === "") {
+    for (const name of readdirSync(path).sort()) visit(walk, join(path, name));
+    return;
+  }
   visitOwned(walk, path, { top, parts, insideBrowserProfile }, entry.directory);
 }
 

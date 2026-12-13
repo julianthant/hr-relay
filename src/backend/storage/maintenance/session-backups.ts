@@ -109,7 +109,15 @@ function retire(admission: RuntimeAdmission, directory: string, plan: SessionPla
 }
 
 type BackupContext = { admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; directory: string; controller: AbortController };
-type BackupState = { stopped: boolean; timer?: NodeJS.Timeout | undefined; debugEvents?: DebugEvents; inFlight?: Promise<SessionBackupCheck> | undefined; lingeringThread: boolean; lastFailureMonotonicMs?: number; closureFailure?: { error: unknown } };
+type BackupState = {
+  stopped: boolean;
+  timer?: NodeJS.Timeout;
+  debugEvents?: DebugEvents;
+  inFlight?: Promise<SessionBackupCheck>;
+  lingeringThread: boolean;
+  lastFailureMonotonicMs?: number;
+  closureFailure?: { error: unknown };
+};
 function candidatesFor({ admission, directory, clock }: BackupContext, only: RegExp | undefined, forRetirement: boolean) {
   const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource()), listed = readdirSync(directory);
   const binding = admission.profileBinding, nowMs = clock.nowMs(), retired: FileProof[] = [];
@@ -246,7 +254,10 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
   const context = { admission, database, clock, directory, controller };
   const stopScheduler = (): void => {
     state.stopped = true;
-    if (state.timer !== undefined) { clearInterval(state.timer); state.timer = undefined; }
+    if (state.timer !== undefined) {
+      clearInterval(state.timer);
+      state.timer = undefined;
+    }
   };
 
   const decide = decision(context, state), settleFailure = failureHandler(context, state, stopScheduler);

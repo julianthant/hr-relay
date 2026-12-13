@@ -42,7 +42,8 @@ export async function probeRetainedBrowsersClosed(input: Readonly<{
   browserClosure: ProfileBrowserClosure; clock: Clock; signal: AbortSignal;
 }>): Promise<void> {
   input.admission.assertLive();
-  await input.browserClosure.probeClosed(retainedBrowserProfiles(input.admission.stateRoot, input.custody, input.config.paths.browserProfileRoot, input.browserClosure, registryMembership(input.admission)),
+  await input.browserClosure.probeClosed(retainedBrowserProfiles(input.admission.stateRoot, input.custody, input.config.paths.browserProfileRoot,
+    input.browserClosure, registryMembership(input.admission)),
     { launchTimeoutMs: input.config.timeouts.sessionAcquireMs, closeProofMs: input.config.browser.closeProofMs }, input.clock, input.signal, input.admission);
   input.admission.assertLive();
 }
@@ -220,7 +221,8 @@ export async function probeAutomaticRestoreBrowsersClosed(admission: RuntimeAdmi
 }
 
 async function probeUnreadableRestoreBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
-  restore: OfflineMaintenanceOperation, ...[clock, browserClosure, scope = "profile-root"]: [clock: Clock, browserClosure: ProfileBrowserClosure, scope?: "profile-root" | "browser-roots"]): Promise<void> {
+  restore: OfflineMaintenanceOperation, ...[clock, browserClosure, scope = "profile-root"]: [
+    clock: Clock, browserClosure: ProfileBrowserClosure, scope?: "profile-root" | "browser-roots"]): Promise<void> {
   const operation = restore;
   let primary: { error: unknown } | undefined;
   const assertHeld = () => {

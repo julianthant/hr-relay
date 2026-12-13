@@ -27,18 +27,13 @@ export function posixPrivatePathRejects(_path: string, stat: PathStat, rule: Pri
     return (owner !== current && owner !== 0n) || ((mode & 0o022) !== 0 && (mode & 0o1000) === 0);
   }
   if (owner !== current) return true;
-  return rejectsOwnerMode(mode, rule);
-}
-
-function rejectsOwnerMode(mode: number, rule: PrivacyRule): boolean {
   if (rule === "owner") return false;
   if (rule === "group-write") return (mode & 0o022) !== 0;
   if (rule === "private-read-write") return (mode & 0o077) !== 0 || (mode & 0o600) !== 0o600;
   if (rule === "private") return (mode & 0o077) !== 0;
-  if (rule === "file-0400") return (mode & 0o7777) !== 0o400;
-  if (rule === "directory-0700") return (mode & 0o7777) !== 0o700;
-  if (rule === "file-0600") return (mode & 0o7777) !== 0o600;
-  return (mode & 0o222) !== 0o200;
+  const exactModes: Partial<Record<PrivacyRule, number>> = { "file-0400": 0o400, "directory-0700": 0o700, "file-0600": 0o600 };
+  const exact = exactModes[rule];
+  return exact === undefined ? (mode & 0o222) !== 0o200 : (mode & 0o7777) !== exact;
 }
 
 export function fsyncPath(path: string): void {

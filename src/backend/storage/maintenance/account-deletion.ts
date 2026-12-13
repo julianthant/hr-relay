@@ -152,8 +152,13 @@ function checkRemainingMembers(location: Location, plan: DeletionPlan, entries: 
   }
 }
 
+type DeletionRegistry = Readonly<{
+  validate(prior: z.infer<typeof ProfileRegistryDocumentSchema>, next: z.infer<typeof ProfileRegistryDocumentSchema>): void;
+  publish(): void;
+}>;
+
 export function resumeAccountDeletion(location: Location, journal: string, assertHeld: () => void,
-  ...[registry, stoppedForward = false]: [registry: Readonly<{ validate(prior: z.infer<typeof ProfileRegistryDocumentSchema>, next: z.infer<typeof ProfileRegistryDocumentSchema>): void; publish(): void }>, stoppedForward?: boolean]): void {
+  ...[registry, stoppedForward = false]: [registry: DeletionRegistry, stoppedForward?: boolean]): void {
   assertHeld();
   assertMaintenanceCustodyAvailable("account-deletion");
   let plan = stoppedForward ? StoppedAccountDeletionSchema.parse(json(journal)) : AccountDeletionSchema.parse(json(journal));
@@ -204,8 +209,10 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
 
 function validateDeletionPlan(location: Location, plan: DeletionPlan) {
   if (plan.installationId !== location.installationId || plan.priorDocument.installationId !== location.installationId || plan.priorDocument.activeProfileId !== null
-    || plan.head.installationId !== location.installationId || plan.head.profileId !== plan.profileId || plan.head.key.installationId !== location.installationId || plan.head.key.profileId !== plan.profileId || credentialHeadStateOf(plan.head, "unread") !== "active"
-    || !same(plan.document, advanceProfileRegistryDocument(plan.priorDocument, { profiles: plan.priorDocument.profiles.filter(row => row.profileId !== plan.profileId), sessionGeneration: plan.priorDocument.sessionGeneration + 1 }))
+    || plan.head.installationId !== location.installationId || plan.head.profileId !== plan.profileId
+    || plan.head.key.installationId !== location.installationId || plan.head.key.profileId !== plan.profileId || credentialHeadStateOf(plan.head, "unread") !== "active"
+    || !same(plan.document, advanceProfileRegistryDocument(plan.priorDocument, { profiles: plan.priorDocument.profiles.filter(row => row.profileId !== plan.profileId),
+      sessionGeneration: plan.priorDocument.sessionGeneration + 1 }))
     || !same(plan.verifiers, { ...plan.priorVerifiers, profiles: plan.priorVerifiers.profiles.filter(row => row.profileId !== plan.profileId) })
     || !same(plan.browsers, { ...plan.priorBrowsers, revision: plan.priorBrowsers.revision + 1, roots: plan.priorBrowsers.roots.filter(row => row.profileId !== plan.profileId) })
     || plan.priorBrowsers.roots.some(root => root.profileId === plan.profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-plan-invalid");

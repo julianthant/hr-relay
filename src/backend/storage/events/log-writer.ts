@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import type { Worker } from "node:worker_threads";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import { type LogWriterReplySchema, logAppendError, type LogAppendReceipt, type LogAppendResult, type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
+import { type LogWriterReplySchema, logAppendError, type LogAppendReceipt, type LogAppendResult,
+  type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 import { waitForLogCommit, waitForRunLogCommit, type CommitWaiter } from "./log-writer-commit-wait.js";
 import { createLogWriterThread, observeWriterThread, proveExit, type LogWriterOptions, type SendLogRequest, type ActiveThreadReply } from "./log-writer-worker.js";
 
@@ -59,18 +60,12 @@ function releaseSamples(samples: Map<number, (version: string | undefined) => vo
   samples.clear();
 }
 
-function writerState(input: LogWriterOptions) {
-  const maxWaitMs = input.maxWaitMs ?? 250;
-  const statePath = resolve(input.statePath);
-  if (activeWriters.has(statePath)) throw new Error("log-writer-already-active");
+function writerState(input: LogWriterOptions, maxWaitMs: number, statePath: string) {
   const ready = Promise.withResolvers<void>();
   void ready.promise.catch(() => {});
-  const exited = Promise.withResolvers<void>();
-  const faulted = Promise.withResolvers<void>();
-  const pending = new Map<number, Pending>();
-  const waiters = new Set<CommitWaiter>();
-  const timelineListeners = new Set<TimelineListener>();
-  const samples = new Map<number, (version: string | undefined) => void>();
+  const exited = Promise.withResolvers<void>(), faulted = Promise.withResolvers<void>();
+  const pending = new Map<number, Pending>(), waiters = new Set<CommitWaiter>();
+  const timelineListeners = new Set<TimelineListener>(), samples = new Map<number, (version: string | undefined) => void>();
   return { input, maxWaitMs, statePath, ready, exited, faulted, pending, waiters, timelineListeners, samples,
     sent: 0, through: 0, generation: 0, sampleId: 0, retried: false };
 }
@@ -130,7 +125,7 @@ function acknowledge(state: State, deadlines: Deadlines, epoch: number, reply: A
   settleCommit(batch, reply, timelineListeners, waiters);
 }
 
-function startThread(state: State, deadlines: Deadlines) {
+function startThread(state: State, deadlines: Deadlines): void {
   const { input, maxWaitMs, pending, ready, samples, statePath, exited } = state;
   const { watchReplies, failAfterExit } = deadlines;
   function launch() {
@@ -163,7 +158,7 @@ function startThread(state: State, deadlines: Deadlines) {
           return;
         }
         const error = new Error("log-writer-failed", { cause: fault ?? new Error("log-writer-exited-before-drain") });
-        if (state.retried || (state.closure !== undefined && state.through === state.sent)) { failAfterExit(error); return; }
+        if (state.retried || (state.closure !== undefined && state.through === state.sent)) return failAfterExit(error);
         state.retried = true;
         try { launch(); }
         catch (restart) { failAfterExit(new Error("log-writer-failed", { cause: new AggregateError([error, restart]) })); }
@@ -247,9 +242,16 @@ function writerReads(state: State, { enqueue, publish }: Queue, { fail }: Deadli
   };
 }
 
-export function startLogWriter(input: LogWriterOptions) {
-  const state: State = writerState(input), deadlines = writerDeadlines(state);
-  const { watchShutdown, watchReplies, fail } = deadlines;
+export function startLogWriter(input: LogWriterOptions): LogWriter {
+  const maxWaitMs = input.maxWaitMs ?? 250, statePath = resolve(input.statePath);
+  if (activeWriters.has(statePath)) throw new Error("log-writer-already-active");
+  const writer = createWriter(writerState(input, maxWaitMs, statePath));
+  activeWriters.set(statePath, writer);
+  return writer;
+}
+
+function createWriter(state: State) {
+  const deadlines = writerDeadlines(state), { watchShutdown, watchReplies, fail } = deadlines;
   const { pending, statePath, faulted, exited } = state;
   startThread(state, deadlines);
   const queue = writerQueue(state, deadlines), { enqueue, request } = queue;
@@ -291,8 +293,7 @@ export function startLogWriter(input: LogWriterOptions) {
       return state.closure;
     },
   };
-  activeWriters.set(statePath, writer);
   return writer;
 }
 
-export type LogWriter = ReturnType<typeof startLogWriter>;
+export type LogWriter = ReturnType<typeof createWriter>;

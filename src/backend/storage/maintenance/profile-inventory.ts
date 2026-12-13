@@ -23,7 +23,9 @@ import { StorageBackupClosureUnprovedError, flatBackupBrowserCensus } from "./fl
 
 export * from "./flat-browser-inventory.js";
 export * from "./profile-credential-membership.js";
-export { type ProfileBrowserClosure, type RetainedBrowserProfile, probeRetainedBrowsersClosed, probeStoppedProfileBrowsersClosed, assertSetupRootDraft, probeRestoreProfileBrowsersClosed, ProfileRestoreBrowserCustodyUnprovedError, restoreBrowserMembershipDigest, probeAutomaticRestoreBrowsersClosed } from "./profile-browser-inventory.js";
+export { type ProfileBrowserClosure, type RetainedBrowserProfile, probeRetainedBrowsersClosed, probeStoppedProfileBrowsersClosed,
+  assertSetupRootDraft, probeRestoreProfileBrowsersClosed, ProfileRestoreBrowserCustodyUnprovedError,
+  restoreBrowserMembershipDigest, probeAutomaticRestoreBrowsersClosed } from "./profile-browser-inventory.js";
 
 const stoppedBackupClosureBrand: unique symbol = Symbol("stopped-backup-closure");
 export interface StoppedBackupClosure { readonly [stoppedBackupClosureBrand]: true }

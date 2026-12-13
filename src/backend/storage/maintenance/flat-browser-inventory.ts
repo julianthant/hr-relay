@@ -15,7 +15,8 @@ import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import type { RetainedBrowserProfile, ProfileBrowserClosure } from "./profile-browser-inventory.js";
 
-export async function probeFlatBrowserInventoryClosed(owner: InstallationLease, operation: OfflineMaintenanceOperation, root: string, ...[clock, browserClosure]: [clock: Clock, browserClosure: ProfileBrowserClosure]) {
+export async function probeFlatBrowserInventoryClosed(owner: InstallationLease, operation: OfflineMaintenanceOperation, root: string,
+  ...[clock, browserClosure]: [clock: Clock, browserClosure: ProfileBrowserClosure]) {
   const capture = () => flatBackupBrowserCensus(root, operation, clock);
   const census = capture();
   await browserClosure.probeClosed(census.profiles, census.timing, clock, new AbortController().signal, owner, { operation, capture });

@@ -22,7 +22,8 @@ export function configuredBrowserRoots(root: string, custody: BrowserProfileCust
 }
 
 export type BrowserRegistryMembership = Readonly<{ machineRoot: string; profileId: string; roots: readonly StoppedBrowserRoot[] }>;
-export function retainedBrowserProfiles(root: string, custody: BrowserProfileCustody, savedBrowserRoot: string, ...[browserClosure, registry]: [browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">, registry?: BrowserRegistryMembership]) {
+export function retainedBrowserProfiles(root: string, custody: BrowserProfileCustody, savedBrowserRoot: string,
+  ...[browserClosure, registry]: [browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">, registry?: BrowserRegistryMembership]) {
   const profiles = new Map<string, RetainedBrowserProfile>();
   for (const path of configuredBrowserRoots(root, custody, savedBrowserRoot)) assertBrowserRoot(root, path);
   const profileRoot = join(root, "browsers");
