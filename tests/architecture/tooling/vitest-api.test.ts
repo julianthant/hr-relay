@@ -3,7 +3,7 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 import { gitVisibleFiles } from "../support/helpers/guard-files.js";
 
-const artifactReads = new Map([["scripts/test/ci-files.ts", 2], ["scripts/test/past-cap-bug.ts", 4]]);
+const artifactReads = new Map([["scripts/test/ci-files.ts", 2]]);
 const runnerFields = new Set(["matchesGlob", "matchesTestGlob", "assertionResults", "testModules", "allTests",
   "onTestRunEnd", "experimental_getRunnerTask", "vitest/node"]);
 
