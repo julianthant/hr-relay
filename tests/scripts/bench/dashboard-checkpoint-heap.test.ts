@@ -167,11 +167,15 @@ const WorkerMessageSchema = z.object({ sessionId: z.string(), message: z.string(
 const WorkerRequestSchema = z.object({ id: z.int(), method: z.string() });
 function answeringInspector(reply: (call: number) => unknown) {
   const calls = { main: 0, worker: 0 };
+  let inMainReply = false;
   let session: Session | undefined;
   const post = (method: string, params?: Record<string, unknown> | ((error: null, result: { profile: unknown }) => void)) => {
     if (method === "HeapProfiler.getSamplingProfile" && typeof params === "function") {
+      if (inMainReply) throw new Error("nested Inspector request");
+      inMainReply = true;
       calls.main += 1;
       params(null, { profile: reply(calls.main) });
+      inMainReply = false;
     }
     if (method !== "NodeWorker.sendMessageToWorker") return;
     const { sessionId, message } = WorkerMessageSchema.parse(params);
@@ -210,6 +214,17 @@ it("asks V8 again when an allocation profile names a sample outside its node tre
   const files = readdirSync(directory).sort();
   expect(files).toEqual(["heap-peak-main.heapprofile", "heap-peak-worker-7-live.heapprofile", "heap-ready-main.heapprofile", "heap-ready-worker-7-live.heapprofile"]);
   for (const file of files) expect(heapSites(JSON.parse(readFileSync(join(directory, file), "utf8")), "/checkout").totalBytes).toBe(2 * MiB);
+});
+
+it("finishes the Inspector response before asking for a fresh quit profile", () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(call => call < 3 ? orphanSampleHeapProfile : sampledHeapProfile);
+  const probe = byteProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
+  inspector.attach();
+  probe.quit();
+  expect(inspector.calls).toEqual({ main: 3, worker: 0 });
+  expect(JSON.parse(readFileSync(join(directory, "heap-quit-main.heapprofile"), "utf8"))).toEqual(sampledHeapProfile);
 });
 
 it("keeps the third inconsistent allocation profile, so the checkpoint report still refuses it", async () => {

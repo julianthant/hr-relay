@@ -10,7 +10,7 @@ import { runCheckpointCommand } from "../../../scripts/bench/dashboard-checkpoin
 import { CHECKPOINT_SCREENS } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, launchLedger, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
 import type { withCheckpointStore } from "../../../scripts/bench/dashboard-checkpoint-store.js";
-import { orphanSampleHeapProfile } from "../../support/fixtures/bench/sampled-heap-profile.js";
+import { duplicateOrdinalHeapProfile, orphanAndDuplicateHeapProfile, orphanSampleHeapProfile } from "../../support/fixtures/bench/sampled-heap-profile.js";
 
 const browser = vi.hoisted(() => vi.fn());
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: browser }));
@@ -44,6 +44,10 @@ function attach(session: Session, sessionId: string, workerId = sessionId) {
 
 const growthReplies = new Map<string, object>([["empty growth", {}], ["orphan peak", orphanSampleHeapProfile]]);
 
+const quitReplies = new Map<string, object>([
+  ["missing at quit", orphanSampleHeapProfile], ["duplicate at quit", duplicateOrdinalHeapProfile], ["mixed at quit", orphanAndDuplicateHeapProfile],
+]);
+
 function inspector(scenario: string) {
   const sessions: Session[] = [];
   let main = 0;
@@ -55,6 +59,8 @@ function inspector(scenario: string) {
         if (method === "Profiler.stop") return params(null, { profile: cpu });
         main += 1;
         if (scenario === "snapshot") vi.spyOn(process, "memoryUsage").mockReturnValue(memory(300, 90));
+        const quitReply = main > 1 ? quitReplies.get(scenario) : undefined;
+        if (quitReply !== undefined) return params(null, { profile: quitReply });
         const growthReply = main === 2 ? growthReplies.get(scenario) : undefined;
         if (growthReply !== undefined) return params(null, { profile: growthReply });
         if (scenario === "reverse" && (main === 2 || main === 3)) {
@@ -263,6 +269,17 @@ it.each([["empty growth", "heap-peak-main.heapprofile"], ["empty finisher", "che
     expect(existsSync(join(output, "report.json"))).toBe(false);
     expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
   });
+
+it.each([
+  ["missing at quit", "attempts=3", "invalid heap sample 621", "samples=2 missing-node=1 duplicate-ordinal=0"],
+  ["duplicate at quit", "attempts=1", "invalid heap sample 1", "samples=2 missing-node=0 duplicate-ordinal=1"],
+  ["mixed at quit", "attempts=1", "invalid heap sample 1", "samples=3 missing-node=1 duplicate-ordinal=1"],
+])("identifies %s in the rejected allocation profile", async (scenario, attempts, sample, counts) => {
+  const { output, result } = run(scenario);
+  await expect(result).rejects.toThrow(`heap-quit-main.heapprofile ${attempts}: profile: ${sample} ${counts}`);
+  expect(existsSync(join(output, "report.json"))).toBe(false);
+  expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
+});
 
 it("reports both allocation profiles for workers with identical titles", async () => {
   const { output, result } = run("same title");
