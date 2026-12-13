@@ -43,14 +43,21 @@ function detailValue(run: MockRun, label: string, record: ReturnType<typeof mock
   if (label === "Names typed") return run.subject;
   if (label === "Document type" && run.workflowId === "onbase") return run.draft.documentType;
   if (label === "Email searched") return run.subject.includes("@") ? run.subject : "jordan.lee@example.com";
-  if (label === "Contact name") return reviewValue(record, "contactName") || "Alex Lee";
-  if (label === "Phone") return reviewValue(record, "cellPhone") || "(202) 555-0102";
-  if (label === "Relationship") return reviewValue(record, "relationship") || "Sibling";
+  const contact = contactValue({ label, record });
+  if (contact !== undefined) return contact;
   if (label === "Effective date") { const [year, month, day] = run.draft.effectiveDate.split("-"); return run.workflowId === "kronos-pay-rule" ? "07/01/2026" : `${month}/${day}/${year}`; }
   const value = VALUES[label];
   if (value === undefined) throw new Error(`MOCK_RESULT_FIELD_UNKNOWN: ${label}`);
   return value;
 }
+
+function contactValue({ label, record }: { label: string; record: ReturnType<typeof mockInputRecord> }): string | undefined {
+  if (label === "Contact name") return reviewValue(record, "contactName") || "Alex Lee";
+  if (label === "Phone") return reviewValue(record, "cellPhone") || "(202) 555-0102";
+  if (label === "Relationship") return reviewValue(record, "relationship") || "Sibling";
+  return undefined;
+}
+
 const STEP_NODES: Readonly<Record<string, string>> = {
   searching: "Searching", "cross-verification": "Cross-verification", "active-status": "Active status", "crm-dates": "CRM dates",
   "kuali-extraction": "Kuali extraction", "identity-check": "Identity check", "kronos-search": "Kronos search", "identity-review": "Identity approval", "ucpath-transaction": "UCPath transaction", "kuali-finalization": "Kuali finalization",
