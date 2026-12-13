@@ -16,7 +16,6 @@ import { useApplicationLifecycle } from "../state/application-lifecycle-model.js
 import { ConnectionNotices } from "./connection-notices.js";
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
-import { dsLayer } from "../ds/theme/tokens.js";
 import { readWorkflowSource, servesWorkflowRuns, storedRunWorkflowSource, workflowSource, type WorkflowComposition } from "./workflow-sources.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
@@ -38,8 +37,9 @@ import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import {
 type FrontendBootstrapWire,
 } from "../../models/dashboard/bootstrap.js";
-import { Button,DelayedSpinner,FailureNotice,Notice,EmptyState,Panel,PanelBody,dsIcon,useDemoTheme,useToasts } from "../ds/ui.js";
-import { DashboardCommandBindingProvider, useDashboardClient, useDashboardCommandExecutor } from "../state/client-context.js";
+import { Button,DelayedSpinner,FailureNotice,Notice,EmptyState,Panel,PanelBody,dsIcon,dsLayer,useDemoTheme,useToasts } from "../ds/ui.js";
+import { DashboardCommandBindingProvider } from "../state/client-context.js";
+import { useDashboardClient, useDashboardCommandExecutor } from "../state/client-context-model.js";
 import type { CommandOutcome, RetainedCommandRequest, CommandExecutionOptions, CommandExecutionScope } from "./commands/command-executor.js";
 import { createServedClock, ServedClockContext, useClockView } from "../state/served-clock.js";
 import { OperatorLabelContext } from "../state/operator-label.js";
