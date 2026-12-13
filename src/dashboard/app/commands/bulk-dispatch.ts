@@ -8,7 +8,7 @@ export interface BulkTarget {
   readonly expectedVersion: number;
 }
 
-export interface BulkVerbPlan {
+interface BulkVerbPlan {
   readonly verb: BulkVerb;
   readonly label: string;
   readonly eligible: readonly BulkTarget[];
