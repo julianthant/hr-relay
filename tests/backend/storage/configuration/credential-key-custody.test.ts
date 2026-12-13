@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
@@ -79,6 +79,32 @@ it("passes only the fake keychain into a child with a stripped environment", () 
     assert.equal(child.error, undefined); assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stdout, "matched");
   } finally { entry.deletePassword(); }
+});
+
+it("keeps bound copy sign-in keys in the fixture workspace without opening the OS keychain", async () => {
+  const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-fixture-keychain-test-"));
+  const account = randomUUID(), entry = vi.fn();
+  try {
+    vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+    vi.resetModules();
+    vi.doMock("@napi-rs/keyring", () => ({ Entry: entry }));
+    const { useCopySigninFixtureWorkspace } = await import("../../../../src/backend/app/config/runtime-isolation.js");
+    useCopySigninFixtureWorkspace(workspace);
+    const { selectedCredentialSecretStore } = await import("../../../../src/backend/storage/configuration/credential-key-custody.js");
+    const store = selectedCredentialSecretStore();
+    store.set(account, "synthetic-key");
+    const file = join(workspace, ".tracker", "fixture-keychain", createHash("sha256").update(account).digest("hex"));
+    assert.equal(readFileSync(file, "utf8"), "synthetic-key");
+    assert.equal(store.get(account), "synthetic-key");
+    store.delete(account);
+    assert.equal(store.get(account), null);
+    assert.equal(entry.mock.calls.length, 0);
+  } finally {
+    vi.doUnmock("@napi-rs/keyring");
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });
 
 it("lets a disposable copy read the source key but refuses write and delete attempts", async () => {
