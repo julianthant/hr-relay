@@ -19,10 +19,9 @@ import {
   THead,
   TR,
 } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { abbreviated, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage, type ManifestStageRow } from "./intake-stage-model.js";
 import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
-
 
 export function EvidencePager<T>({
   label,

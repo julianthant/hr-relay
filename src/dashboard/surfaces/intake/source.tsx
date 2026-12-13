@@ -16,7 +16,7 @@ import {
   useDsEnterTransition,
 } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { plural, pluralize, shortHash } from "../shared/status/format.js";
 import { headerCandidateOptionLabel, headerReasonSentence, lockReason, sourceLabel } from "./intake-model.js";
 

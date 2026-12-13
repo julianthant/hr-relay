@@ -20,7 +20,7 @@ import {
   Well,
 } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
 import { abbreviated } from "./intake-stage-model.js";
 import { rerunIdentifierFacts, rerunMembershipDetailFacts, rerunStage, type RerunChangedInput, type RerunMembershipRow } from "./intake-rerun-model.js";

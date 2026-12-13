@@ -8,7 +8,7 @@ import {
   Table, TBody, TD, TH, THead, TR, Well,
 } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
   correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
   REJECT_KIND_LABEL, rejectionReviewLabel, rejectRawText,
