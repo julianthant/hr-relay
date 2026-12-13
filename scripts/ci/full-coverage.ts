@@ -6,14 +6,11 @@ import { z } from "zod";
 import config from "../../vitest.config.js";
 import { ciPlanSchema } from "../test/ci-plan.js";
 
-// The V8 mapper uses Infinity for unknown end columns, which JSON encodes as null.
 const position = z.strictObject({ line: z.number(), column: z.number().nullable() });
 const range = z.strictObject({ start: position, end: position });
-// The V8 mapper can emit empty positions for unmapped branch arms.
 const branchPosition = position.partial();
 const branchRange = z.strictObject({ start: branchPosition, end: branchPosition });
 const counts = z.record(z.string(), z.number().nonnegative());
-// ast-v8-to-istanbul can subtract a larger taken-arm count from the enclosing V8 count for an implicit else.
 const branchCounts = z.record(z.string(), z.array(z.number().transform(hits => Math.max(0, hits))));
 const reportSchema = z.record(z.string(), z.strictObject({
   path: z.string(),
@@ -56,7 +53,7 @@ function readReport(report: string, shardRoot: string) {
 const [directory, rawPlan] = process.argv.slice(2);
 assert(directory && rawPlan, "Full coverage requires the artifact directory and CI plan.");
 const plan = ciPlanSchema.parse(JSON.parse(rawPlan));
-assert.equal(plan.workflow, "full", "Coverage can only be merged for a Full run.");
+assert(plan.coverage, "Coverage can only be merged for a plan that collects it.");
 const artifacts = [
   ...plan.ubuntu.include.map(({ suite, shard }) => `coverage-ubuntu-${suite}-${shard}`),
   ...plan.macos.include.map(({ shard }) => `coverage-macos-${shard}`),
@@ -70,7 +67,7 @@ const reports = artifacts.flatMap(name => {
     `Expected one coverage report in ${name}.`);
   return files.map(file => readReport(join(artifact, file), shardRoot));
 });
-assert(reports.some(report => Object.keys(report).length > 0), "The Full shards recorded no source coverage.");
+assert(reports.some(report => Object.keys(report).length > 0), "The coverage shards recorded no source coverage.");
 
 const coverage = config.test?.coverage;
 assert(coverage?.provider === "v8" && coverage.thresholds, "Full coverage requires the configured V8 floors.");

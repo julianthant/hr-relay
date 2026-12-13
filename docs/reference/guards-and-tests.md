@@ -141,7 +141,7 @@ Scenario declarations in workflow contracts supply graph metadata. The configure
 | `npm run test:unit -- <paths>` | `vitest run --project unit --passWithNoTests=false`. |
 | `npm run test:integration -- <paths>` | `vitest run --project integration --passWithNoTests=false`. |
 | `npm run test:architecture -- <paths>` | `vitest run --project architecture --passWithNoTests=false`. |
-| `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. Full CI on the staging push uses shard reports instead of this package command. |
+| `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. The staging-to-main release check uses shard reports instead of this package command. |
 | `npm run test:perf` | `vitest run --project perf --passWithNoTests=false`. |
 | `npm run test:watch` | Interactive `vitest` on unit, integration, architecture and perf. |
 | `npm run perf:dashboard` | `TZ=UTC tsx tests/perf/dashboard-benchmark.ts`. |
@@ -157,7 +157,7 @@ arguments include `--no-experimental-webstorage`, avoiding process-global Node l
 The worker default belongs to the root configuration so CLI limits apply to every named project.
 Project/file/suite and full behavior or refusal titles remain visible. Short units do not emit
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
-`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes and runs the `feasibility` plan on `feasibility/**` pushes. Pushes to `development` run every eligible affected test of the first-parent merge delta and file one Bug per red run listing every red file with its shard job link.
+`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes. The [full-suite runner](#full-suite-runner) covers pushes to `development`.
 `pr.yml` (`Pull request`) calls it for fix, chore and Dependabot heads into development. The
 fast plan selects lint, static, privacy, three unit shards, two architecture shards and the
 affected integration shards (at most eight). Browser-facing Task pushes also select smoke.
@@ -168,11 +168,9 @@ The preview seeding integration test runs in the ordinary integration job. It se
 scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
 stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
-`full.yml` (`Full`) runs on each push to `staging` and on operator dispatch from `staging`, and calls
-`checks.yml` with kind `full`.
-`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names`, `checks`, and `full-proof`. For both heads, `full-proof` succeeds without looking up a full run; the staging push runs it.
+`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names` and `checks`.
 `production.yml` (`Production`) keeps main pull requests, CodeQL on main pushes and operator
-manual starts with a required title. It calls `checks.yml` with kind `portable` for staging releases and `release` for hotfix and manual releases. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
+manual starts with a required title. It calls `checks.yml` with kind `release`. A ready staging release selects every suite and collects coverage. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
 The callers share the same test job definitions and typed selection/result/timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
@@ -201,7 +199,7 @@ Other native files count half because two workers share them.
 | integration | Ubuntu | 30 | integration files except `NATIVE_FILES`, `SERIAL_FILES`, and `SERIAL_STORAGE_FILES`, plus `LINUX_NATIVE_FILES` |
 | perf | Ubuntu | 1 | `npm run test:perf` on ready Staging/Production pull requests |
 | smoke | Ubuntu | 1 | `npm run test:smoke` on the built dashboard on ready Staging/Production pull requests |
-| native | macOS on the staging full run, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
+| native | macOS on ready staging release, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
 Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The job-level whole-pipeline FIFO
 admission and draft policy are described in [branches and checks](../engineering/branches-and-checks.md).
@@ -246,8 +244,8 @@ each path to a single project and run exact specifications. Confirmation rejects
 missing results and files with no completed cases. A skipped or pending case prevents a green
 receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
 The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
-report parsing there, including summary counts and the JSON success flag. Existing duration and
-past-cap artifact readers retain their current fields.
+report parsing there, including summary counts and the JSON success flag. The existing duration
+artifact reader retains its current fields.
 
 The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
@@ -273,7 +271,7 @@ Vitest test and hook limits, test wait helpers and the browser deadlines tests p
 Local runs use 1. Product defaults are unchanged. Remaining steps run after a failed serial proof
 unless the workflow is cancelled, preserving failure visibility, and any shard failure fails its suite.
 
-PR filtering uses these rules. Static and privacy run on the fast, portable, release, and full plans. Feasibility runs typecheck and architecture shards. Lint runs except on draft Development
+PR filtering uses these rules. Static and privacy run on the fast, portable and release plans. Lint runs except on draft Development
 pull requests. Ready Staging and Production pull requests also run perf and smoke in separate
 Ubuntu jobs, including Markdown-only changes. Both jobs install Chromium,
 build the dashboard and use tmpfs for test temp, like an Ubuntu integration shard. Drafts and
@@ -294,9 +292,9 @@ dispatches bypass the draft limit.
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
 Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
-Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
+Staging, hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
-root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.
+root check rules. Protected branch pushes do not repeat CI.
 
 The [red-on-base planner](../../scripts/test/red-on-base.ts) reads two committed trees with
 `node --import tsx scripts/test/red-on-base.ts <base> <head>`. Its JSON lists new or changed
@@ -351,7 +349,7 @@ through the `ci-runners` FIFO; Production uses `release-runners`. Both use `queu
 `checks.yml` defines test jobs once. Development runs its `development` gate in the caller using
 the shared plan and job results.
 Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
-into the caller gate. Portable, release, and full plans retain the suite summaries. Release and full plans add unit proofs. Selected portable
+into the caller gate. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
 suites require Ubuntu success; selected full-release unit/integration also require native
 success. Expected omissions must be exactly skipped; malformed selectors, matrix counts and
 missing outputs fail. The shared final job for portable and release plans uses one checkout/install to check proofs,
@@ -370,7 +368,7 @@ proves the selections give each file to exactly one job, so selected paths need 
 admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
-Full CI merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
+A ready staging-to-main release merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
 
 ## 3. Private test temporary directory
 
@@ -501,6 +499,28 @@ results describe their observation time, rather than current external readiness.
 files with recursive discovery of `tests/architecture/`. Missing or duplicate registrations and
 entries for missing files fail the check.
 
+Register each CI entry point in `scripts/ci/` with a `ciFile` on its guard or repository check.
+The inventory and package scripts identify entry points. Workflow text is outside this check.
+The [exception growth guard](../../tests/architecture/tooling/exception-growth.test.ts) compares
+JSON pins and the reviewed catch register against the development merge base. It checks SQL
+counts in the [SQL register](../../tests/architecture/storage/fixtures/table-sql-owner/exceptions.json)
+and compares caller access for files present at both revisions. All matching private owners
+must allow a caller. Removing the last owner opens the file to every caller and needs a ruling.
+Adding protection or deleting the file needs no ruling for private access.
+Never increase an existing baseline ceiling. For an approved addition or SQL pin increase,
+copy the reported identity array into `key` in
+[`exception-rulings.json`](../../tests/architecture/tooling/helpers/exception-rulings.json).
+Include the repository-relative `path`, exact new `count` and a `ruling` link to the operator's
+issue comment in this repository. Reviewers verify the decision behind the link.
+Remove spent rows.
+
+For additions to top-level or exported arrays and sets under `tests/architecture/`, put the
+file path, `Ruling:` and the issue-comment URL together on one line in the PR body.
+The architecture check enforces these declarations when it receives `PR_BODY`. Without it,
+the check prints the files needing a ruling. Reviewers verify the linked decisions.
+The guard also rejects new fixture re-exports, joined statements and
+lines over 200 columns excluding literal content.
+
 A new guard accompanies a real recurring mistake. Its production target, violating fixture,
 inventory row, and owning documentation land together. A positive control establishes the valid
 case; a negative control establishes that the actual guard rejects the defect. An active scanner
@@ -577,8 +597,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `fix/<kebab>-<kebab>`, `chore/<kebab>-<kebab>`, `hotfix/<kebab>-<kebab>`, and `design/<kebab>`. A development pull request head must be `fix/*`, `chore/*`,
-`dependabot/*`, or `task/<kebab>/<kebab>`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -588,8 +608,8 @@ job. On development PRs, the independent `PR metadata` job runs it and requires 
 
 `allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in
 `PR metadata` job and in the shared static CI job for portable and release pull requests.
-The approved paths under `.github/workflows/` are `checks.yml`, `development.yml`, `full.yml`,
-`pr.yml`, `staging.yml` and `production.yml`. Adding another workflow requires `needs-human` on
+The approved paths under `.github/workflows/` are `checks.yml`, `development.yml`, `pr.yml`,
+`staging.yml`, `production.yml` and `release.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
@@ -643,6 +663,10 @@ live in the sibling `*-model.ts`.
 
 The `src-imports-no-tests` guard fails when a module under `src/` imports from `tests/` or from a path named `mocks`.
 
+In `scripts/bench/` and `scripts/test/`, shape lint rejects `?? 0`, `|| 0` and `?? []` so missing
+measurements and incomplete runs stay visible. Check for missing samples before grading a run.
+Initialize counters and groups explicitly when the first observation arrives.
+
 The `source-size-ceilings` guard counts physical lines in TypeScript files under `src/`, `scripts/`,
 `tests/` and `electron/`. The first matching role sets the file budget, from 200 to 600 lines for
 ordinary roles and 1,500 for the named failure and migration catalogs. The CLI composition
@@ -674,6 +698,20 @@ frozen entry that no longer matches fails. Architecture shards for development c
 to the manifest against development: a frozen re-export-only file must already only re-export there,
 and a frozen pair must already be an import there; a pair whose target development already listed as
 private is refused, so those lists only shrink.
+
+### Branch prefix scope
+
+`branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
+development pull request through `scripts/ci/branch-scope.ts`. A branch prefix promised a kind of change that nothing checked.
+
+| Prefix | Rule |
+| --- | --- |
+| `ci/` | The pull request carries the `needs-human` label. |
+| `docs/` | Every changed file is Markdown or sits under `docs/`. |
+| `test/` | No file under `src/` changes. |
+| `refactor/` | Every line with `expect` or `assert` in a changed test file survives unchanged. A line may move between test files. |
+
+The other prefixes carry no scope rule.
 
 ### 5.1 Required source scanners
 

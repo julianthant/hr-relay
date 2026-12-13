@@ -45,7 +45,6 @@ function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
     .filter((rule) => !priorRules.has(rule) && !Object.hasOwn(base, rule));
   if (introduced.length === 0) return base;
 
-  // New rules freeze findings from development under the candidate config.
   const measured = measureDevelopmentShape(commit);
   for (const rule of introduced) base[rule] = measured[rule] ?? {};
   return base;
@@ -59,6 +58,25 @@ describe("shape lint", () => {
       violations.push(...auditShapeRatchet(baseline, developmentShapeBaseline(), BASELINE_PATH));
     }
     assert.deepEqual(violations, [], violations.join("\n"));
+  });
+
+  it("rejects missing ready time or RSS disguised as zero (#2604 ac39355ca3)", () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-failure-defaults-"));
+    try {
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
+      copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
+      for (const dir of ["scripts/bench", "scripts/test", "src", "tests", "electron"]) mkdirSync(join(root, dir), { recursive: true });
+      writeFileSync(join(root, "scripts/bench/start.ts"), "const ready = run.readyMs ?? 0; const rss = run.addedRssBytes || (0);");
+      writeFileSync(join(root, "scripts/test/run.ts"), "const results = report?.rows ?? ([] as string[]);");
+      writeFileSync(join(root, "scripts/bench/checked.ts"), 'if (!Number.isFinite(run.readyMs)) throw Error("readyMs"); const ready = run.readyMs;');
+      writeFileSync(join(root, "tests/control.ts"), "const count = values.get(key) ?? 0;");
+      assert.deepEqual(auditShapeBaseline(runShapeLint(root), {}), [
+        "shape/failure-default: scripts/bench/start.ts has no baseline entry (found 2). Reject missing measurements or results explicitly.",
+        "shape/failure-default: scripts/test/run.ts has no baseline entry (found 1). Reject missing measurements or results explicitly.",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("reports each enabled shape rule through the frozen-count audit", () => {
@@ -136,7 +154,6 @@ describe("shape lint", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-react-shape-"));
     const hooks = "useState(); ";
     const props = "a: string; b: string; c: string; d: string; e: string; f: string; g: string; h: string; i: string; j: string;";
-    // Oxlint measures JSX ancestors, so the outer element starts at depth zero.
     const view = (depth: number) => `${"<div>".repeat(depth)}<div />${"</div>".repeat(depth)}`;
     const fixtures = {
       "hook-budget.tsx": `export function Panel() { ${hooks.repeat(8)}React.useState(); return <div />; }`,
