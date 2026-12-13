@@ -69,7 +69,7 @@ export function createCiPlan(input: unknown): CiPlan {
   const enabled = (suite: typeof suiteNames[number]) =>
     manual || full || context.filters.shared === "true" || context.filters[suite] === "true";
   const selected = { unit: enabled("unit"), integration: enabled("integration"), architecture: enabled("architecture") };
-  const affected = context.draft ? [] : context.affected?.shards ?? [];
+  const affected = context.draft || !context.affected ? [] : context.affected.shards;
   if (fast) selected.integration = affected.length > 0;
   if (!manual && context.draft) {
     selected.integration = false;
