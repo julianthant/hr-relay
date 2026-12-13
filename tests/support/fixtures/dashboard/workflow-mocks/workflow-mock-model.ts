@@ -1,21 +1,16 @@
 import type { TypedInputDraft } from "../../../../../src/models/workflow/ingress.js";
-import { typedInputDefaults, changeTypedInput } from "../../../../../src/dashboard/surfaces/run-start/run-start-model.js";
 import type { QueueBusinessOutcome } from "../../../../../src/dashboard/surfaces/shared/status/status-model.js";
 import { manualFact, mockStepInputError, usesManualRead } from "./workflow-manual-model.js";
 import { displayExtractedDate } from "../../../../../src/dashboard/lib/date-format.js";
 import { MOCK_WORKFLOWS, MOCK_ONBASE_TYPES, mockOnbaseDocumentType, mockWorkflow, type MockMethod, type MockStep, type MockWorkflowId } from "./workflow-mock-catalog.js";
 import type { LogEntry, LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import { WorkflowCountWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import type { LogTimelineStage, LogTimelineState } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
-
-import type { StatusBucket, StatusCountWire, WorkflowCountWire } from "../../../../../src/dashboard/surfaces/shell/shell-model.js";
-import type { QueueSortKey } from "../../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { reviewCanApprove, reviewName, reviewRecords, reviewValue, seedReviewRecords, mockInputRecord, type ReviewRecord } from "./workflow-review-model.js";
 import { mockDetailEntries } from "./workflow-result-model.js";
 import { mockOperationEntries, mockOperationSubsteps, mockOperationDuration, mockOperationValue } from "./workflow-operation-model.js";
 import { OCR_DOCUMENT_FIXTURES, mockDocumentFixture } from "./workflow-document-model.js";
 
-export type MockFile = Readonly<{ name: string; size: number; digest: string }>;
+type MockFile = Readonly<{ name: string; size: number; digest: string }>;
 export type MockDraft = Readonly<{
   method: MockMethod; text: string; files: readonly MockFile[]; lookupMode: "search" | "match";
   typedValues?: TypedInputDraft;
@@ -24,7 +19,6 @@ export type MockDraft = Readonly<{
   effectiveDate: string; startDate: string; endDate: string;
   dryRun: boolean; priority: "interactive" | "background"; browser: "headed" | "headless";
   selectedSteps: readonly string[];
-  /** Scenario fixtures: a host whose OCR page read failed, or whose first approved person failed. */
   fault?: "page" | "member"; ocrMode?: "extract" | "manual"; manualSteps?: readonly string[]; manualValues?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }>;
 export type MockRun = Readonly<{
@@ -46,24 +40,10 @@ export function initialMockDraft(id: string): MockDraft {
   return { method: flow.methods[0], text: "", files: [], lookupMode: "search", crmCheck: true,
     hireType: "new-hire", uploadMode: "full", formType: id === "i9-check-start" ? "i9" : id === "onbase" ? "onbase-emergency-contact" : id === "emergency-contact" ? "emergency-contact" : "oath",
     documentType: "Emergency Contact", effectiveDate: "2026-08-03", startDate: "2017-01-01", endDate: "2026-01-31",
-    // Dry run is an explicit operator choice; every launch starts with it off.
     dryRun: false, priority: "interactive", browser: "headed",
     ocrMode: "extract", manualSteps: [], manualValues: {}, selectedSteps: flow.steps.map(step => step.key) };
 }
-
-export function mockTypedInputValues(id: string, draft: MockDraft): TypedInputDraft {
-  const declaration = mockWorkflow(id).typedInput;
-  return draft.typedValues ?? (declaration === undefined ? {} : { ...typedInputDefaults(declaration), mode: draft.lookupMode, crmCheck: draft.crmCheck });
-}
-
-export function changeMockTypedInput(id: string, draft: MockDraft, field: string, value: string | boolean): Partial<MockDraft> {
-  const declaration = mockWorkflow(id).typedInput;
-  if (declaration === undefined) throw new Error("Mock workflow has no declared typed inputs");
-  const next = changeTypedInput(declaration, mockTypedInputValues(id, draft), field, value);
-  return { typedValues: next, ...(next.mode === "search" || next.mode === "match" ? { lookupMode: next.mode } : {}), crmCheck: next.crmCheck === true };
-}
-
-export function mockInputEntries(id: string, draft: MockDraft): readonly string[] {
+function mockInputEntries(id: string, draft: MockDraft): readonly string[] {
   if (draft.method !== "typed") return [];
   return draft.text.split(id === "person-lookup" ? /[;\n]/u : /[,;\n]/u).map(value => value.trim()).filter(Boolean);
 }
@@ -72,42 +52,29 @@ function validDate(value: string): boolean {
   const parsed = new Date(`${value}T00:00:00Z`);
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
 }
-export function mockDraftInputError(id: string, draft: MockDraft): string | undefined {
+function mockDraftInputError(id: string, draft: MockDraft): string | undefined {
   const flow = mockWorkflow(id);
   if (!flow.runnable) return `${flow.label} is started by its parent workflow and cannot start independently.`;
   if (!flow.methods.includes(draft.method)) return "This input method is unavailable for this workflow.";
   if (draft.method === "delegated") return "I-9 Lookup is delegated by its parent workflow and cannot start independently.";
   if (draft.method === "pdf" && draft.files.length === 0) return "Choose at least one PDF.";
   if (draft.method === "pdf" && draft.files.some(file => !/\.pdf$/iu.test(file.name) || file.size <= 0 || !file.digest)) return "Every attachment must be a nonempty PDF.";
-  if (draft.method === "typed") {
-    const entries = mockInputEntries(id, draft);
-    if (!entries.length) return `Enter ${flow.inputLabel}.`;
-    for (const entry of entries) {
-      if (id === "person-lookup") {
-        if (draft.lookupMode === "match") {
-          const parts = entry.split(",").map(part => part.trim());
-          if (parts.length < 4 || parts.some(part => !part)) return "Use Last, First, DOB, SSN; separate people with semicolons.";
-          if (/^x$/iu.test(parts.at(-2)!) && /^x$/iu.test(parts.at(-1)!)) return "Match needs DOB or SSN; both cannot be x.";
-        }
-      } else if (id === "onboarding" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(entry)) return "Enter valid email addresses.";
-      else if (id === "separations" && !/^\d+$/u.test(entry)) return "Kuali ID must contain digits.";
-      else if (id === "crm-doc-download" && !/^\d{5,}$/u.test(entry) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(entry)) return "Enter Employee IDs (5+ digits) or email addresses.";
-      else if (!["onboarding", "separations", "crm-doc-download"].includes(id) && !/^\d{5,}$/u.test(entry)) return "Employee IDs must contain at least five digits.";
-    }
-  }
+  if (draft.method === "typed") return typedError(id, draft, flow.inputLabel);
+  return workflowInputError(id, draft);
+}
+function workflowInputError(id: string, draft: MockDraft) {
   if (id === "old-kronos-reports" && (!validDate(draft.startDate) || !validDate(draft.endDate) || draft.startDate > draft.endDate)) return "Choose a valid report date range; start must precede end.";
   if (id === "onbase" && !MOCK_ONBASE_TYPES.some(type => type.value === draft.documentType)) return "Choose a supported document type.";
   return undefined;
 }
-
-export function mockDraftError(id: string, draft: MockDraft): string | undefined {
+function mockDraftError(id: string, draft: MockDraft): string | undefined {
   return mockDraftInputError(id, draft) ?? (draft.manualSteps?.length && mockInputEntries(id, draft).length > 1 ? "Manual reading values apply to one person. Start one run at a time." : undefined) ?? mockStepInputError(mockWorkflow(id).id, draft);
 }
 
-export function mockOcrReadSteps(id: string, draft: MockDraft): readonly MockStep[] {
+function mockOcrReadSteps(id: string, draft: MockDraft): readonly MockStep[] {
   if (draft.method !== "pdf" && !mockDocumentFixture(draft) || id === "oath-upload" && draft.uploadMode === "upload-only") return [];
   const type = id === "emergency-contact" ? "emergency-contact" : id === "i9-check-start" ? "i9" : id === "onbase" ? mockOnbaseDocumentType(draft.documentType).formType : draft.formType;
-  const label = type === "emergency-contact" || type === "onbase-emergency-contact" ? "Read emergency contact" : type === "i9" ? draft.documentType.startsWith("I-9 Section ") ? `Read ${draft.documentType}` : "Read I-9 forms" : type === "verify" ? "Read onboarding forms" : type === "separation" ? "Read separation form" : "Read oath";
+  const label = readLabel(type, draft);
   const gate = { key: "read-document", label, system: "OCR", message: draft.ocrMode === "manual" ? "Enter the predefined document fields manually in OCR Records." : "Read the predefined document fields into OCR Records; downstream work waits for approval." };
   if (id !== "ocr") return [
     { key: "prep:ocr", label, system: "OCR", message: "Read the predefined document fields into OCR Records." },
@@ -115,7 +82,7 @@ export function mockOcrReadSteps(id: string, draft: MockDraft): readonly MockSte
     { ...gate, label: "Review extracted records", system: undefined, message: "Release the reviewed records; downstream work waits for the release." }];
   return [gate];
 }
-export function mockPipeline(id: string, draft: MockDraft): readonly MockStep[] {
+function mockPipeline(id: string, draft: MockDraft): readonly MockStep[] {
   const flow = mockWorkflow(id);
   if (id === "ocr") return [...prep.map(step => ({ ...step,
     ...(step.key === "prep:awaiting-approval" && draft.ocrMode === "manual" ? { label: "Review records", message: "Enter the records manually and approve them before starting downstream work." } : {}),
@@ -127,10 +94,6 @@ export function mockPipeline(id: string, draft: MockDraft): readonly MockStep[] 
   const steps = flow.steps.filter(step => !(id === "oath-upload" && (step.key === "wait-approval" || draft.uploadMode === "upload-only" && step.key === "wait-signatures")));
   return [...mockOcrReadSteps(id, draft), ...steps];
 }
-/** The run whose records the operator reviews in `run`'s Logs: a host's hidden OCR child, else the run itself. */
-export function mockReviewRun(run: MockRun, runs: readonly MockRun[]): MockRun {
-  return run.ocrRunId === undefined ? run : runs.find(item => item.id === run.ocrRunId) ?? run;
-}
 export function mockNeedsReview(run: MockRun): boolean {
   return run.workflowId === "ocr" && !!run.targetWorkflowId && !!run.parentId && !run.approved && !run.discarded && run.draft.fault !== "page";
 }
@@ -140,37 +103,21 @@ export function mockWaitsForOcr(run: MockRun): boolean {
 export function mockQueueStatus(run: MockRun): "cancelled" | "awaiting-approval" | "running" | "done" | "failed" {
   return run.discarded ? "cancelled" : mockFailedStepKey(run) !== undefined ? "failed" : mockNeedsReview(run) ? "awaiting-approval" : mockWaitsForOcr(run) ? "running" : "done";
 }
-export function mockRunStatus(run: MockRun): string {
-  if (run.discarded) return "Discarded";
-  if (mockFailedStepKey(run) !== undefined) return "Failed";
-  if (mockNeedsReview(run)) return "Needs review";
-  if (mockWaitsForOcr(run)) return "Waiting for OCR";
-  return run.draft.dryRun && mockWorkflow(run.workflowId).dryRun ? "Dry run complete" : "Completed";
-}
-/** The step a scenario fixture fails: the host's OCR page read, or a person run's last step. */
-export function mockFailedStepKey(run: MockRun): string | undefined {
+function mockFailedStepKey(run: MockRun): string | undefined {
   if (run.discarded || run.draft.fault === undefined) return undefined;
   if (run.draft.fault === "page") return run.ocrRunId !== undefined && run.role !== "person" ? "prep:ocr" : undefined;
   return run.role === "person" ? mockRunPipeline(run).at(-1)?.key : undefined;
 }
-export function mockStepState(run: MockRun, step: MockStep): LogTimelineState {
-  const draft = run.draft;
+function mockStepState(run: MockRun, step: MockStep): LogTimelineState {
   if (run.discarded) return "cancelled";
   const failedKey = mockFailedStepKey(run);
   if (failedKey !== undefined) {
     const keys = mockRunPipeline(run).map(item => item.key), at = keys.indexOf(step.key), failed = keys.indexOf(failedKey);
     return at < failed ? "completed" : at === failed ? "failed" : "pending";
   }
-  if (draft.ocrMode === "manual" && ["prep:ocr", "prep:person-lookup"].includes(step.key) && run.workflowId !== "ocr") return "skipped";
-  if (step.key === "read-document") {
-    if (draft.ocrMode === "manual" && run.workflowId === "ocr") return "skipped";
-    if (run.workflowId === "ocr") return mockStepState(run, { ...step, key: "prep:ocr" });
-    return mockWaitsForOcr(run) ? "waiting" : "completed";
-  }
-  if (run.workflowId === "ocr" && draft.ocrMode === "manual" && step.key !== "prep:awaiting-approval") return "skipped";
-  if (run.workflowId === "person-lookup" && ((step.key === "cross-verification" && (!draft.crmCheck || /^\d{5,}$/u.test(run.subject))) || (step.key === "active-status" && draft.lookupMode === "match") || step.key === "crm-dates")) return "skipped";
-  if (run.workflowId === "onboarding" && step.key === "i9-creation" && draft.hireType === "rehire") return "skipped";
-  if (!mockNeedsReview(run) && !mockWaitsForOcr(run) && !prep.some(item => item.key === step.key) && !draft.selectedSteps.includes(step.key) && !["members", "rollup"].includes(step.key)) return "skipped";
+  const reading = readingState(run, step);
+  if (reading) return reading;
+  if (skipStep(run, step)) return "skipped";
   if (mockNeedsReview(run) || mockWaitsForOcr(run)) {
     const pipeline = mockRunPipeline(run);
     const gate = run.workflowId === "ocr" ? "prep:awaiting-approval" : "read-document";
@@ -180,10 +127,10 @@ export function mockStepState(run: MockRun, step: MockStep): LogTimelineState {
     if (position === reviewIndex) return "waiting";
     if (position > reviewIndex) return "pending";
   }
-  if (draft.dryRun && step.write) return "skipped";
+  if (run.draft.dryRun && step.write) return "skipped";
   return "completed";
 }
-export function mockRunPipeline(run: MockRun): readonly MockStep[] {
+function mockRunPipeline(run: MockRun): readonly MockStep[] {
   if (run.role === "person") return mockWorkflow(run.workflowId).steps.filter(step => step.key !== "wait-approval");
   if (run.ocrRunId && run.workflowId !== "oath-upload") return [
     ...mockOcrReadSteps(run.workflowId, run.draft),
@@ -200,10 +147,6 @@ function delegateMockOcr(run: MockRun): readonly MockRun[] {
     parentId: run.id, parentWorkflowId: run.workflowId, targetWorkflowId: run.workflowId, role: "preparation",
     records: seedReviewRecords({ workflowId: "ocr", draft: run.draft }), approved: false, seeded: run.seeded };
   return [{ ...run, role: "preparation", ocrRunId: id }, ocr];
-}
-/** Clears a scenario fault, as the operator's Retry does. */
-export function retryMockFault(runs: readonly MockRun[], ids: readonly string[]): readonly MockRun[] {
-  return runs.map(run => ids.includes(run.id) ? { ...run, draft: { ...run.draft, fault: undefined } } : run);
 }
 export function mockRunsForDraft(id: MockWorkflowId, draft: MockDraft, sequence: number, sourceId?: string): readonly MockRun[] {
   const error = mockDraftError(id, draft);
@@ -234,53 +177,7 @@ export function seedMockRuns(): readonly MockRun[] {
   return runs.map(run => run.workflowId === "i9-lookup" ? { ...run, parentId: "mock:onbase:sample", parentWorkflowId: "onbase" } : run);
 }
 
-export function mockRunSubset(runs: readonly MockRun[], include: (run: MockRun) => boolean): readonly MockRun[] {
-  const all = new Map(runs.map(run => [run.id, run]));
-  const selected = runs.filter(include), ids = new Set(selected.map(run => run.id));
-  return selected.map(run => {
-    let parentId = run.parentId;
-    const visited = new Set([run.id]);
-    while (parentId !== undefined && !ids.has(parentId)) {
-      if (visited.has(parentId)) throw new Error("MOCK_QUEUE_PARENT_CYCLE");
-      visited.add(parentId);
-      const parent = all.get(parentId);
-      if (parent === undefined) throw new Error("MOCK_QUEUE_PARENT_UNAVAILABLE");
-      parentId = parent.parentId;
-    }
-    const parent = parentId === undefined ? undefined : all.get(parentId);
-    if (parentId === run.parentId && (run.ocrRunId === undefined || ids.has(run.ocrRunId))) return run;
-    return { ...run, parentId, parentWorkflowId: parent?.workflowId,
-      ocrRunId: run.ocrRunId !== undefined && ids.has(run.ocrRunId) ? run.ocrRunId : undefined };
-  });
-}
-export function mockRetrySource(runs: readonly MockRun[], id: string): MockRun {
-  let source = runs.find(run => run.id === id);
-  const visited = new Set<string>();
-  while (source && (!mockWorkflow(source.workflowId).runnable || source.workflowId === "ocr" && source.parentId !== undefined)) {
-    if (visited.has(source.id)) throw new Error("MOCK_RETRY_PARENT_CYCLE");
-    visited.add(source.id);
-    source = runs.find(run => run.id === source!.parentId);
-  }
-  if (!source) throw new Error("MOCK_RETRY_SOURCE_MISSING");
-  return source;
-}
-export function mockDeletionIds(runs: readonly MockRun[], id: string): readonly string[] {
-  const target = runs.find(run => run.id === id);
-  if (!target) throw new Error("MOCK_DELETE_TARGET_MISSING");
-  const root = target.workflowId === "ocr" && target.parentId ? runs.find(run => run.id === target.parentId) : target;
-  if (!root) throw new Error("MOCK_DELETE_PARENT_MISSING");
-  const removed = new Set([root.id]);
-  for (let previous = -1; previous !== removed.size;) {
-    previous = removed.size;
-    for (const run of runs) if (run.parentId && removed.has(run.parentId)) removed.add(run.id);
-  }
-  return [...removed];
-}
-export function mockDeletionCopy(linked: number): string {
-  if (!Number.isSafeInteger(linked) || linked < 0) throw new Error("MOCK_DELETE_LINK_COUNT_INVALID");
-  return linked === 0 ? "Remove this run from the queue." : `Remove this run and ${linked} linked ${linked === 1 ? "run" : "runs"} from the queue.`;
-}
-export function mockApprovalError(run: MockRun): string | undefined {
+function mockApprovalError(run: MockRun): string | undefined {
   if (!run.targetWorkflowId || run.targetWorkflowId === "oath-upload" || !run.draft.manualSteps?.length) return undefined;
   const records = reviewRecords(run).filter(reviewCanApprove);
   if (records.length > 1) return "Manual reading values apply to one person. Include one record or rerun people separately.";
@@ -347,62 +244,55 @@ export function mockRunLog(run: MockRun): { steps: readonly LogStep[]; timeline:
   return { steps, timeline, endTime: clock(elapsed), durationSeconds: elapsed };
 }
 
-export function mockOathDuplicate(runs: readonly MockRun[], draft: MockDraft): string | undefined {
-  const digests = new Set<string>();
-  for (const file of draft.files) {
-    if (digests.has(file.digest)) return `${file.name} is attached more than once.`;
-    digests.add(file.digest);
-    if (runs.some(run => run.workflowId === "oath-upload" && !run.seeded && !run.discarded && !run.draft.dryRun && run.draft.selectedSteps.includes("submit") && !mockNeedsReview(run) && !mockWaitsForOcr(run) && run.draft.files.some(prior => prior.digest === file.digest))) return `${file.name} was already filed in this preview.`;
+function typedError(id: string, draft: MockDraft, inputLabel: string) {
+  const entries = mockInputEntries(id, draft);
+  if (!entries.length) return `Enter ${inputLabel}.`;
+  for (const entry of entries) {
+    const error = entryError(id, draft, entry);
+    if (error) return error;
   }
+  return workflowInputError(id, draft);
+}
+
+function matchError(draft: MockDraft, entry: string) {
+  if (draft.lookupMode !== "match") return undefined;
+  const parts = entry.split(",").map(part => part.trim());
+  if (parts.length < 4 || parts.some(part => !part)) return "Use Last, First, DOB, SSN; separate people with semicolons.";
+  if (/^x$/iu.test(parts.at(-2)!) && /^x$/iu.test(parts.at(-1)!)) return "Match needs DOB or SSN; both cannot be x.";
+  return undefined;
+}
+function entryError(id: string, draft: MockDraft, entry: string) {
+  if (id === "person-lookup") return matchError(draft, entry);
+  if (id === "separations") return /^\d+$/u.test(entry) ? undefined : "Kuali ID must contain digits.";
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(entry);
+  if (id === "onboarding") return email ? undefined : "Enter valid email addresses.";
+  if (/^\d{5,}$/u.test(entry)) return undefined;
+  if (id === "crm-doc-download") return email ? undefined : "Enter Employee IDs (5+ digits) or email addresses.";
+  return "Employee IDs must contain at least five digits.";
+}
+
+function readLabel(type: string, draft: MockDraft) {
+  return type === "emergency-contact" || type === "onbase-emergency-contact" ? "Read emergency contact" : type === "i9" ? draft.documentType.startsWith("I-9 Section ") ? `Read ${draft.documentType}` : "Read I-9 forms" : type === "verify" ? "Read onboarding forms" : type === "separation" ? "Read separation form" : "Read oath";
+}
+
+function readingState(run: MockRun, step: MockStep): LogTimelineState | undefined {
+  const draft = run.draft;
+  if (draft.ocrMode === "manual" && ["prep:ocr", "prep:person-lookup"].includes(step.key) && run.workflowId !== "ocr") return "skipped";
+  if (step.key === "read-document") {
+    if (draft.ocrMode === "manual" && run.workflowId === "ocr") return "skipped";
+    if (run.workflowId === "ocr") return mockStepState(run, { ...step, key: "prep:ocr" });
+    return mockWaitsForOcr(run) ? "waiting" : "completed";
+  }
+  if (run.workflowId === "ocr" && draft.ocrMode === "manual" && step.key !== "prep:awaiting-approval") return "skipped";
   return undefined;
 }
 
-export function mockQueueView(runs: readonly MockRun[], filters: readonly StatusBucket[], sort: QueueSortKey): readonly MockRun[] {
-  const visible = runs.filter(run => filters.length === 0 || filters.includes("all") || filters.includes(mockQueueStatus(run)) || (mockNeedsReview(run) && filters.includes("needsYou")));
-  if (sort === "oldest") return [...visible].reverse();
-  if (sort === "longest") return [...visible].sort((left, right) => mockPipeline(right.workflowId, right.draft).length - mockPipeline(left.workflowId, left.draft).length);
-  if (sort === "attention") return [...visible].sort((left, right) => Number(mockNeedsReview(right)) - Number(mockNeedsReview(left)));
-  return visible;
+function skipStep(run: MockRun, step: MockStep) {
+  const draft = run.draft;
+  if (run.workflowId === "person-lookup" && ((step.key === "cross-verification" && (!draft.crmCheck || /^\d{5,}$/u.test(run.subject))) || (step.key === "active-status" && draft.lookupMode === "match") || step.key === "crm-dates")) return true;
+  if (run.workflowId === "onboarding" && step.key === "i9-creation" && draft.hireType === "rehire") return true;
+  return !mockNeedsReview(run) && !mockWaitsForOcr(run) && omittedStep(draft, step);
 }
-export function mockQueueCounts(runs: readonly MockRun[]): readonly StatusCountWire[] {
-  return (["awaiting-approval", "running", "done", "cancelled"] as const).map(status => ({ status, count: runs.filter(run => mockQueueStatus(run) === status).length }));
-}
-
-export function mockWorkflowCounts(runs: readonly MockRun[]): readonly WorkflowCountWire[] {
-  return MOCK_WORKFLOWS.filter(flow => flow.id !== "ocr").map(flow => {
-    const rows = runs.filter(run => run.workflowId === flow.id);
-    return WorkflowCountWireSchema.parse({ workflowId: flow.id, count: rows.length, statusCounts: mockQueueCounts(rows) });
-  });
-}
-
-export function mockLaunchCount(id: MockWorkflowId, draft: MockDraft): number {
-  return draft.method === "typed" ? mockInputEntries(id, draft).length : draft.method === "roster" ? 1 : id === "onbase" ? Number(draft.files.length > 0) : draft.files.length;
-}
-
-export function mockSelectableSteps(id: MockWorkflowId, draft: MockDraft): readonly MockStep[] {
-  const keys = new Set(mockWorkflow(id).steps.map(step => step.key));
-  return mockPipeline(id, draft).filter(step => keys.has(step.key));
-}
-
-export function mockConfirmationFacts(id: MockWorkflowId, draft: MockDraft): readonly { key: string; value: string }[] {
-  const flow = mockWorkflow(id), pdf = draft.method === "pdf";
-  const uploadOnly = id === "oath-upload" && draft.uploadMode === "upload-only";
-  const steps = mockSelectableSteps(id, draft), omitted = steps.filter(step => !draft.selectedSteps.includes(step.key));
-  const reading = mockOcrReadSteps(id, draft).length;
-  const includedReading = draft.ocrMode === "manual" ? Math.min(reading, 1) : reading;
-  return [
-    { key: "Workflow", value: flow.label },
-    { key: "Input", value: draft.method === "typed" ? draft.text : draft.method === "roster" ? "Onboarding Roster" : draft.files.map(file => file.name).join(", ") },
-    { key: "Steps", value: `${steps.length + includedReading - omitted.length} / ${steps.length + reading} included${omitted.length ? ` · Omitted: ${omitted.map(step => step.label).join(", ")}` : ""}` },
-    ...(draft.manualSteps?.length ? [{ key: "Manual reading", value: steps.filter(step => usesManualRead(draft, step.key)).map(step => step.label).join(", ") }] : []),
-    ...(pdf && !uploadOnly ? [{ key: "OCR extraction", value: draft.ocrMode === "manual" ? "Off · enter records in review" : "On" }] : []),
-    { key: "Queue", value: draft.priority === "interactive" ? "Interactive" : "Bulk" },
-    { key: "Browser", value: `${draft.browser === "headed" ? "Headed" : "Headless"} · screenshots required` },
-    ...(flow.dryRun ? [{ key: "Dry run", value: draft.dryRun ? "On" : "Off" }] : []),
-    ...(id === "onboarding" ? [{ key: "Hire type", value: draft.hireType === "rehire" ? "Rehire · UC_CONC_HIRE" : "New hire · UC_FULL_HIRE" }] : []),
-    ...(id === "person-lookup" ? [{ key: "Lookup mode", value: draft.lookupMode }, { key: "CRM check", value: draft.crmCheck ? "On" : "Off" }] : []),
-    ...(id === "oath-upload" ? [{ key: "Processing mode", value: uploadOnly ? "Upload-only" : "Full process" }] : []),
-    ...(id === "onbase" ? [{ key: "Document type", value: draft.documentType }] : []),
-    ...(id === "old-kronos-reports" ? [{ key: "Report dates", value: `${displayExtractedDate(draft.startDate)} – ${displayExtractedDate(draft.endDate)}` }] : []),
-  ];
+function omittedStep(draft: MockDraft, step: MockStep) {
+  return !prep.some(item => item.key === step.key) && !draft.selectedSteps.includes(step.key) && !["members", "rollup"].includes(step.key);
 }

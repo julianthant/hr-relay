@@ -9,7 +9,8 @@ Installation admission owns the active storage roots. None of these authorities 
 | Contract | Enforcing module |
 | --- | --- |
 | Wall time, monotonic elapsed time, local dates, and fiscal years | `src/rules/time/clock.ts` |
-| Closed configuration grammar and route keys | `src/models/config/schema.ts` |
+| Configuration grammar and defaults | `src/models/config/schema.ts` |
+| Route keys, endpoint schemas and path fields | `src/models/config/config-fields.ts` |
 | Settings membership and source classification | `src/models/config/catalog.ts` |
 | Settings resolution, provenance, and fingerprint | `src/backend/app/config/resolve.ts` |
 | Filesystem defaults | `src/backend/app/config/runtime-paths.ts` |
@@ -17,7 +18,7 @@ Installation admission owns the active storage roots. None of these authorities 
 | Settings initialization and activation | `src/backend/storage/sqlite/settings-activation.ts` |
 | New-run and retained-run snapshot selection | `src/backend/runs/settings/run-settings.ts` |
 | Protected names, value schemas, and marked patches | `src/models/config/protected-settings.ts` |
-| Credential access | `src/models/config/secrets.ts` |
+| Credential access | `src/models/config/secrets.ts` checks availability and reads protected values through `src/models/config/secret-source.ts`. |
 | Private credential persistence | `src/backend/storage/configuration/credential-store.ts` |
 | Shared credential file safety | `src/backend/storage/configuration/credential-safe-file.ts` |
 | Installation identity, current locator, ownership witnesses, and forward layout journal | `src/backend/storage/admission/installation.ts` |
@@ -105,7 +106,7 @@ editor rows report `new-runs`, or `next-idle` for daemon cadence.
 
 ### Config keys and defaults
 
-The following keys are the current grammar in `src/models/config/schema.ts`. Numeric values are
+`src/models/config/schema.ts` assembles these keys from the schemas in `config-fields.ts`. Numeric values are
 positive integers unless a row says otherwise.
 
 | Group | Keys and contract defaults |
@@ -1050,9 +1051,9 @@ The browser consumes these projections and does not read SQLite or reconstruct s
 The current-year annual date editor serves only `annualDates.FY<year>.jobEndDate`, selected through
 the injected clock, without an invented default or clear action.
 
-`createPreflightAuthority` in `src/models/preflight/preflight.ts` selects registry checks and requires
-exact runner membership. It enforces deadlines through the injected monotonic scheduler, aborts
-expired detectors, and awaits actual settlement. Non-cooperative work stays owned until it settles;
+`createPreflightAuthority` in `src/models/preflight/preflight.ts` selects checks from the registry
+and requires an exact match between checks and runners. `src/models/preflight/runner-execution.ts` uses the injected monotonic
+scheduler to enforce deadlines, aborts expired detectors and awaits settlement. Non-cooperative work stays owned until it settles;
 late results do not become passes. Reports bind config and descriptor fingerprints.
 `dashboard-runners.ts`, `runtime-runners.ts`, `workflow-runners.ts`, and `worker-admission.ts` compose
 the registered dashboard, workflow, and worker checks. Missing operational credentials and stale
