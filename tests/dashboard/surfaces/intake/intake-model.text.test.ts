@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import {
-  columnLabel,
-  headerReasonSentence,
-  lockReason,
-  rejectRawText,
-} from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { columnLabel, headerReasonSentence, lockReason } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { rejectRawText } from "../../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import {
   FIXTURE_INTAKE_MANIFEST,
   FIXTURE_INTAKE_MAPPING,
