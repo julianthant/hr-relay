@@ -114,16 +114,20 @@ export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
   const total = await documentCount(frame, url, count, assertRecord);
   const indices = crmDocumentIndices(total, input.docIndices), documents = [];
   const names = new Set<string>();
-  for (const index of indices) {
+  const assertViewer = () => {
     assertRecord();
     if (frame.url() !== url.href) throw new Error("CRM iDocs viewer changed");
+  };
+  for (const index of indices) {
+    assertViewer();
     const target = new URL(DOCUMENT_PATH, VIEWER_ORIGIN); target.searchParams.set("i", String(index)); target.searchParams.set("h", hash);
     const response = await page.context().request.get(target.href, { timeout: BOUND_MS, maxRedirects: 0 });
     let primary: { error: unknown } | undefined;
     try {
-      assertRecord();
+      assertViewer();
       if (!response.ok() || response.url() !== target.href) throw new Error("CRM iDocs download response is not the requested document");
-      const body = await response.body(); assertRecord();
+      const body = await response.body();
+      assertViewer();
       if (body.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("CRM iDocs response is not a PDF");
       const fileName = crmDocumentFileName(index, response.headers()["content-disposition"]), key = fileName.normalize("NFC").toLowerCase();
       if (names.has(key)) throw new Error("CRM iDocs document filenames collide");
@@ -133,6 +137,6 @@ export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
     catch (error) { throw primary === undefined ? error : new AggregateError([primary.error, error], "CRM document response cleanup failed"); }
     if (primary !== undefined) throw primary.error;
   }
-  assertRecord();
+  assertViewer();
   return CrmIdocsBytesSchema.parse({ identity, totalDocuments: total, documents });
 }
