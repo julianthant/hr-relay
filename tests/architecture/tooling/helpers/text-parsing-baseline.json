@@ -1,6 +1,7 @@
 {
   "scripts/ci/branch-scope.ts": 1,
   "scripts/ci/docs-existence.ts": 4,
+  "scripts/ci/names-check-obligations.ts": 2,
   "scripts/ci/names-check.ts": 3,
   "scripts/test/pc.ts": 2,
   "scripts/test/red-on-base-proof.ts": 2,
@@ -28,6 +29,6 @@
   "tests/architecture/tooling/names-check.test.ts": 8,
   "tests/architecture/tooling/source-size-ceilings.test.ts": 1,
   "tests/architecture/tooling/test-artifact-ownership.test.ts": 1,
-  "tests/architecture/tooling/touched-file-comments.test.ts": 1,
+  "tests/architecture/tooling/touched-file-comments.test.ts": 2,
   "tests/architecture/workflow-kit/scenario-coverage.test.ts": 1
 }
