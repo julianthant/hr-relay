@@ -97,3 +97,48 @@ it("checks topic citations across a shallow PR merge and refuses unavailable his
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("gives draft mode the same deleted-obligation verdict as the closing-line check", () => {
+  const root = mkdtempSync(join(tmpdir(), "names-check-draft-obligation-"));
+  const branch = "task/storage/damage";
+  const rule = "Combined failures cannot certify damage.";
+  const proof = `Obligation: src/value.ts:1 | ${rule} | test tests/value.test.ts | rejects combined failures`;
+  const closing = (body: string) => spawnSync(process.execPath, [
+    resolve("scripts/ci/names-check.ts"), "--branch", branch, "--base", "development", "--closing-line",
+  ], { cwd: root, encoding: "utf8", input: body });
+  const draft = (body: string) => {
+    writeFileSync(join(root, "pr-body.md"), body);
+    return spawnSync(process.execPath, [
+      resolve("scripts/ci/names-check.ts"), "--draft", "pr-body.md", "--branch", branch, "--base", "development",
+      "--title", "Storage: reject combined failures",
+    ], { cwd: root, encoding: "utf8" });
+  };
+  try {
+    initRepo(root);
+    writeFileSync(join(root, ".gitignore"), "pr-body.md\n");
+    mkdirSync(join(root, "src"));
+    mkdirSync(join(root, "tests"));
+    writeFileSync(join(root, "src/value.ts"), `// ${rule}\nexport const value = 1;\n`);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-qm", "base"]);
+    git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+    git(root, ["switch", "-qc", branch]);
+    writeFileSync(join(root, "src/value.ts"), "export const value = 1;\n");
+    writeFileSync(join(root, "tests/value.test.ts"),
+      'it("rejects combined failures", () => { expect(certifyDamage(new AggregateError([a, b]))).toBe(false); });\n');
+    git(root, ["add", "."]);
+    git(root, ["commit", "-qm", "remove requirement and enforce it"]);
+    const ci = closing("Closes #2758");
+    const pre = draft("Closes #2758");
+    expect(ci.status).toBe(1);
+    expect(pre.status).toBe(1);
+    expect(ci.stderr).toContain(`deleted obligation: ${rule}`);
+    expect(pre.stderr).toBe(ci.stderr);
+    expect(closing(`Closes #2758\n${proof}`).status).toBe(0);
+    expect(draft(`Closes #2758\n${proof}`).status).toBe(0);
+    expect(draft(`Closes #2758\n${proof.replace("rejects", "accepts")}`).stderr)
+      .toBe(closing(`Closes #2758\n${proof.replace("rejects", "accepts")}`).stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
