@@ -72,7 +72,9 @@ it("keeps same-named trace frames apart by URL and both coordinates, even on one
   const local = { functionName: "load", url: "file:///checkout/src/a.ts", lineNumber: 0 };
   const nodes = [{ id: 1, callFrame: frame("(root)") }, node(2, 1, { functionName: "render" }), node(3, 2, { functionName: "render", lineNumber: 9, columnNumber: 4 }),
     node(4, 1, { ...local, columnNumber: 4 }), node(5, 4, local)];
-  const profile = parseTraceProfile([header, traceChunk({ cpuProfile: { nodes, samples: [3, 2, 5] }, timeDeltas: [1000, 2000, 4000] }), finish]);
+  const frames = traceChunk({ cpuProfile: { nodes, samples: [3, 2, 5] }, timeDeltas: [1000, 2000, 4000] });
+  expect(() => parseTraceProfile([header, frames])).toThrow("checkpoint-profile-end-missing");
+  const profile = parseTraceProfile([header, frames, finish]);
   expect(topInclusive(profile, { checkout })).toEqual([{ name: "load (src/a.ts)", ms: 4 }, { name: "load (src/a.ts)", ms: 4 }, { name: "render", ms: 3 }, { name: "render", ms: 1 }]);
 });
 
@@ -157,14 +159,16 @@ it.each([
 
 it("resolves trace samples across chunks before ranking threads", () => {
   const events = [header, sampleChunk, render, root, finish];
+  expect(() => parseTraceProfile(events.slice(0, -1))).toThrow("checkpoint-profile-end-missing");
   expect(topInclusive(parseTraceProfile(events), { checkout })).toEqual([{ name: "render", ms: 1 }]);
   expect(() => parseTraceProfile([...events, { ...header, id: 2 }, { ...sampleChunk, id: 2 }])).toThrow("checkpoint-profile-node-missing");
 });
 
-it("requires the sampled stack to resolve before attributing a trace", () => {
+it("requires both a resolved sampled stack and an end time before attribution", () => {
   const sample = traceChunk({ cpuProfile: { nodes: [{ id: 3, parent: 2, callFrame: frame("render") }], samples: [3] }, timeDeltas: [1000] });
   const parent = traceChunk({ cpuProfile: { nodes: [{ id: 2, parent: 1, callFrame: frame("dispatch") }] } });
   expect(() => parseTraceProfile([header, sample, parent])).toThrow("checkpoint-profile-node-missing: 1");
+  expect(() => parseTraceProfile([header, sample, parent, root])).toThrow("checkpoint-profile-end-missing");
   expect(topInclusive(parseTraceProfile([header, sample, parent, root, finish]), { checkout })).toEqual([
     { name: "render", ms: 1 }, { name: "dispatch", ms: 1 },
   ]);
@@ -189,14 +193,16 @@ it("reads the busiest sampled thread from trace events", () => {
     cpuProfile: { nodes: [{ id: 1, callFrame: frame("(root)") }, { id: 2, parent: 1, callFrame: frame(named, "http://127.0.0.1:4000/assets/app.js") }], samples },
     timeDeltas,
   } } });
-  const profile = parseTraceProfile([
+  const threads = [
     { name: "Profile", id: "0x1", pid: 7, args: { data: { startTime: 50 } } },
     chunk("0x1", [2, 2], [100, 300], "render"),
     { ...header, id: "0x2" },
     chunk("0x2", [2], [50], "quiet"),
-    { ...finish, id: "0x1" }, { ...finish, id: "0x2" },
+    { ...finish, id: "0x1" },
     { name: "RunTask", pid: 7 },
-  ]);
+  ];
+  expect(() => parseTraceProfile(threads)).toThrow("checkpoint-profile-end-missing");
+  const profile = parseTraceProfile([...threads, { ...finish, id: "0x2" }]);
   expect(profile.startUs).toBe(50);
   expect(() => parseTraceProfile([header, sampleChunk, render, root, chunk("0x2", [2], [50], "quiet")])).toThrow("checkpoint-profile-start-missing");
   expect(topInclusive(profile, { checkout })).toEqual([{ name: "render (assets/app.js:10:5)", ms: 0.4 }]);

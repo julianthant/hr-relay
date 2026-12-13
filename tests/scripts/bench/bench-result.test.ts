@@ -65,7 +65,9 @@ it.each([
   ["colliding captures", { workers: { ...ledger, entries: [worker, worker] } }, "identity-invalid"],
 ] as const)("fails and names %s", (_name, change, reason) => {
   const result = schema.safeParse({ ...complete, ...change });
-  expect(benchVerdict(result)).toEqual({ verdict: "FAIL", reason: expect.stringContaining(reason) });
+  const verdict = benchVerdict(result);
+  expect(verdict.verdict).toBe("FAIL");
+  expect(verdict.reason).toContain(reason);
 });
 
 it("accepts measured zero and complete profiles", () => {

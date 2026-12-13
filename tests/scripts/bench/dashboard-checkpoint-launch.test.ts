@@ -1,3 +1,4 @@
+import { ZodError } from "zod";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -44,9 +45,10 @@ it.each([
   expect(builds.map(build => build.pins)).toEqual([expected]);
 });
 
-it("refuses a pin that names no process", async () => {
+it.each([Number.NaN, 0, -1, 1.5])("rejects invalid process pin %s before starting a build", async pin => {
   const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
-  await expect(checkpointServe("bundle", Number.NaN)).rejects.toThrow();
+  await expect(checkpointServe("bundle", pin)).rejects.toThrow(ZodError);
+  expect(builds).toEqual([]);
 });
 
 it("builds a seeded bundle under a private lock while an installed Relay holds its launcher port", async () => {
@@ -67,9 +69,9 @@ it.each(["development", "staging"] as const)("builds a %s copy bundle under a pr
   expect(builds[0].lockPort).not.toBe(runtimeProfiles[profile].launcherLockPort);
 });
 
-it("needs no build for a source run", async () => {
+it.each([undefined, 4242])("uses the source entry without building for pin %s", async pin => {
   const { checkpointServe } = await import("../../../scripts/bench/dashboard-checkpoint-launch.js");
-  expect(await checkpointServe("tsx")).toEqual({ entry: "dashboard-checkpoint-serve.ts", execArgv: ["--import", "tsx"] });
+  expect(await checkpointServe("tsx", pin)).toEqual({ entry: "dashboard-checkpoint-serve.ts", execArgv: ["--import", "tsx"] });
   expect(builds).toEqual([]);
 });
 
