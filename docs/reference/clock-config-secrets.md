@@ -480,7 +480,10 @@ does not establish rename, journal-recovery or power-loss durability for Windows
 Run `npm run dashboard -- --seeded` from any non-production checkout. The command builds the
 checkout, prints its URL and serves the everyday scenario without sign-in or a profile copy.
 Use `--scenario <name>` to select empty, everyday, needs-you or signed-out. Use `--ref <ref>`
-to build another ref in a temporary worktree. Neither single-service mode accepts the seeded flag.
+to build another ref in a temporary worktree. The launcher refuses a ref without the seeded-only
+`scripts/dev/seeded-serve.ts` entry with `SeededRefUnsupportedError` before it creates the
+worktree, so an older ref never starts its installed launcher. Neither single-service mode accepts
+the seeded flag.
 
 The launcher creates a fresh temporary store and reserves three distinct free ports for the backend,
 lifetime lock and frontend. It passes their validated values to the backend and Vite through
