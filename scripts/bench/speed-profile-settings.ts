@@ -1,3 +1,4 @@
+import { inBenchWorkspace } from "./bench-workspace.js";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
@@ -12,5 +13,5 @@ if (dirname(workspace) !== realpathSync(tmpdir()) || workspace !== realpathSync(
 if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
 else if (workspace !== disposableProfileWorkspace || !basename(workspace).startsWith("relay-bench-run-")) throw new Error("speed-profile-clone-required");
 await refuseBenchKeychainWrites();
-const result = await benchmark("development", 20, workspace);
+const result = await inBenchWorkspace(workspace, () => benchmark("development", 20, workspace));
 process.stdout.write(JSON.stringify(result.samples.map(sample => sample.buildCpuMs)));

@@ -1,0 +1,103 @@
+import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { History, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
+import { useDashboardClient } from "../../state/client-context-model.js";
+import { AssistantServedActivity } from "./assistant-thread.js";
+import { chatAge, chatListView } from "./hub-shell-model.js";
+import type { ChatEditor, ChatModel, EditChat, HistoryFilter } from "./hub-shell-body-model.js";
+import type { HubShellProps } from "./hub-shell.js";
+
+const HISTORY_TABS = [{ value: "chats", label: "Chats" }, { value: "activity", label: "Activity" }] as const;
+
+const iconAction = (label: string, glyph: ReactNode, onClick: () => void) => <button tabIndex={0} className="hub-icon" type="button" aria-label={label} title={label} onClick={onClick}>{glyph}</button>;
+
+function moveChatFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.target instanceof HTMLInputElement) return;
+  const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+  buttons[next]?.focus();
+}
+
+function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: boolean, onOpen: () => void, edit: EditChat) {
+  return <div className="hub-chat-row" key={id} data-current={current} onKeyDown={event => {
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      edit("delete", id);
+    }
+  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{chatAge(minutes)}{current && " · Current"}</small></button>
+    {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit("rename", id))}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit("delete", id))}</div>;
+}
+
+function chatGroups(model: ChatModel, query: string, edit: EditChat, onLeave: () => void) {
+  const chatList = chatListView(model.chats, query);
+  if (chatList === "empty") return <div className="hub-empty"><strong>No chats yet</strong>Start a new chat to ask Relay for help.</div>;
+  if (chatList === "no-match") return <div className="hub-empty">No matching chats.</div>;
+  return (["Today", "Yesterday", "Earlier"] as const).map(group => {
+    const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
+    return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
+      void model.select(chat.id);
+      onLeave();
+    }, edit))}</section>;
+  });
+}
+
+type ChatHistoryProps = {
+  heading: RefObject<HTMLDivElement | null>; filter: HistoryFilter; model: ChatModel; edit: EditChat;
+  onBack: () => void; onNewChat: () => void; onClose: () => void; onLeave: () => void; onOpenTarget: HubShellProps["onOpenTarget"];
+};
+
+export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], model, edit, onBack, onNewChat, onClose, onLeave, onOpenTarget }: ChatHistoryProps) {
+  const client = useDashboardClient();
+  const placeholder = tab === "chats" ? "Search chats" : "Search activity";
+  return <><header className="hub-slot-header"><div className="hub-slot-title" ref={heading} tabIndex={-1}><span>History</span></div><div className="hub-header-actions">
+    {iconAction("History", <History aria-hidden />, onBack)}{iconAction("New chat", <Plus aria-hidden />, onNewChat)}{iconAction("Close assistant", <X aria-hidden />, onClose)}
+  </div></header>
+  <div className="hub-history"><div className="hub-history-bar"><SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />
+    <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
+    {tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
+      {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
+      {chatGroups(model, query, edit, onLeave)}
+    </div> : <div className="hub-transcript">
+      {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState title="No activity today" />}
+    </div>}
+  </div></>;
+}
+
+function restoreEditFocus(target: HTMLElement | null): void {
+  (target?.isConnected ? target : document.querySelector<HTMLElement>(".hub-chat-open") ?? document.querySelector<HTMLElement>("[data-assistant-launcher]"))?.focus({ preventScroll: true });
+}
+
+type EditChatProps = { editor: ChatEditor; model: ChatModel; onSaved: (id: string, renamed: boolean) => void };
+
+export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, returnFocus], model, onSaved }: EditChatProps) {
+  const [saving, setSaving] = useState(false);
+  const rename = editing?.[0] === "rename";
+  const close = () => setEditing(undefined);
+  const submit = () => {
+    if (!editing || saving) return;
+    const id = editing[1];
+    setSaving(true);
+    void (rename ? model.rename(id, title) : model.remove(id)).then(saved => {
+      setSaving(false);
+      close();
+      if (saved) onSaved(id, rename);
+    });
+  };
+  return <Dialog open={editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"} description={rename ? "Keep it short and recognizable" : `Delete “${title}”? This cannot be undone.`}
+    onCloseAutoFocus={event => {
+      event.preventDefault();
+      restoreEditFocus(returnFocus.current);
+    }}>
+    <form className="flex min-h-0 flex-col" onSubmit={event => {
+      event.preventDefault();
+      submit();
+    }}>
+      {rename && <DialogBody><Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} /></DialogBody>}
+      <DialogFooter><Button variant="secondary" type="button" onClick={close}>Cancel</Button>
+        <Button variant={editing && !rename ? "danger" : "primary"} type="submit" aria-busy={saving || undefined} disabled={saving || rename && !title.trim()}>
+          {rename ? "Save" : "Delete"}</Button></DialogFooter>
+    </form></DialogContent></Dialog>;
+}

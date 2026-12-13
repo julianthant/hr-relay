@@ -52,7 +52,7 @@ export class SpeedSession {
   private directory = "";
   private appReady?: number;
   private receive?: ProbeReceive;
-  constructor(private readonly samples: Samples, private readonly input: { idle: boolean; day: boolean; entry: boolean; run?: LogRun }) {}
+  constructor(private readonly samples: Samples, private readonly input: { metrics?: readonly Metric[]; idle: boolean; day: boolean; entry: boolean; run?: LogRun }) {}
 
   prepare(directory: string) {
     this.directory = directory;
@@ -105,6 +105,8 @@ export class SpeedSession {
   collect(directory: string, launchEpochMs: number) {
     if (this.appReady !== undefined) (this.samples["app-ready"] ??= []).push(this.appReady - launchEpochMs);
     const result = SpeedProbeSchema.parse(JSON.parse(readFileSync(join(directory, "speed.json"), "utf8")));
+    if (this.input.metrics?.includes("authority-open") && !result.authority.length) throw new Error("FAIL authority-open sample missing");
+    if (this.input.metrics?.includes("list-turn") && !result.turns.length) throw new Error("FAIL list-turn sample missing");
     (this.samples["warm-start"] ??= []).push(result.listening - launchEpochMs);
     (this.samples["authority-open"] ??= []).push(...result.authority);
     (this.samples["list-turn"] ??= []).push(...result.turns);
