@@ -42,8 +42,8 @@ function proveStoppedBackupSourceUnused(admission: RuntimeAdmission): void {
   }
 }
 
-function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock, ...[processLockRoot, layout]: [processLockRoot: string,
-  layout: Pick<ProfileBrowserClosure, "workerDirectory">]) {
+function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation,
+  { clock, processLockRoot, layout }: Readonly<{ clock: Clock; processLockRoot: string; layout: Pick<ProfileBrowserClosure, "workerDirectory"> }>) {
   if (admission.checks.isFlatBackup()) return flatBackupBrowserCensus(admission.stateRoot, operation, clock, admission.upgrade.flatBackupTiming());
   const owner = admission;
   admission = owner.stopped.forStoppedMaintenance(operation);
@@ -53,7 +53,7 @@ function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: Offl
     const registry = registryMembership(admission);
     if (registry === undefined) throw new StorageBackupClosureUnprovedError();
     const rows = registry.roots.filter(row => row.profileId === registry.profileId);
-    const retained = stoppedBrowserProfiles(admission, custody, config.paths.browserProfileRoot, layout, registry);
+    const retained = stoppedBrowserProfiles(admission, custody, config.paths.browserProfileRoot, { browserClosure: layout, registry });
     if (rows.some(row => row.launch.state !== "closed" || row.native !== undefined)) throw new StorageBackupClosureUnprovedError();
     let physical: ReturnType<typeof restoreBrowserCensus>;
     try { physical = restoreBrowserCensus(admission, "browser-roots", registry); }
@@ -80,7 +80,7 @@ export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowser
   try {
     held();
     assertMaintenanceCustodyAvailable("backup");
-    const capture = () => withOperationProof(() => stoppedBackupBrowserCensus(admission, operation, clock, processLockRoot, layout));
+    const capture = () => withOperationProof(() => stoppedBackupBrowserCensus(admission, operation, { clock, processLockRoot, layout }));
     const before = capture();
     const flatSource = admission.checks.isFlatBackup() ? { operation, capture } : undefined;
     await browserClosure.probeClosed(before.profiles, before.timing, clock, new AbortController().signal, admission, flatSource);
@@ -110,7 +110,7 @@ function revalidateStoppedBackupClosure(closure: StoppedBackupClosure, admission
   const issued = stoppedBackupClosures.get(closure);
   if (issued === undefined || issued.admission !== admission || issued.operation !== operation) throw new StorageBackupClosureUnprovedError();
   assertOfflineMaintenanceForProcessRoot(operation, issued.processLockRoot);
-  const census = stoppedBackupBrowserCensus(admission, operation, issued.clock, issued.processLockRoot, issued.layout);
+  const census = stoppedBackupBrowserCensus(admission, operation, { clock: issued.clock, processLockRoot: issued.processLockRoot, layout: issued.layout });
   if (census.identity !== issued.census.identity) {
     const original = issued.census;
     if (!admission.checks.isFlatBackup() || admission.upgrade.flatBackupTiming() === undefined || !("identities" in census) || !("identities" in original)
