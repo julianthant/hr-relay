@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { PassThrough } from "node:stream";
 import { chromium, type Browser, type BrowserContext, type ConnectOverCDPTransport } from "playwright";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { DEFAULT_BROWSER_LAUNCHER, BrowserLaunchUncertainError, chromiumProfileInUse, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
+import type { createSharedCdpPipe } from "../../../../src/backend/runtime/browser/shared-cdp-pipe.js";
 
 function isPipeTransport(value: unknown): value is ConnectOverCDPTransport {
   return typeof value === "object" && value !== null && typeof Reflect.get(value, "send") === "function" && typeof Reflect.get(value, "close") === "function";
@@ -17,6 +19,48 @@ vi.mock("node:child_process", async importOriginal => {
   return { ...real, spawn(executable: string, args: readonly string[]) { launches.push({ executable, args }); return child; } };
 });
 
+function syntheticBrowser() {
+  const addInitScript = vi.fn(async () => undefined);
+  const context = { addInitScript } as unknown as BrowserContext;
+  const fakeBrowser = { contexts: () => [context], newBrowserCDPSession: async () => ({
+    async send(method: string, input: unknown) { assert.equal(method, "Browser.setDownloadBehavior"); assert.deepEqual(input, { behavior: "deny" }); }, async detach() {},
+  }) } as unknown as Browser;
+  return { context, addInitScript, fakeBrowser };
+}
+
+it("delivers the frame tree before its execution context when shared CDP messages arrive together", async () => {
+  child = new ChildProcess();
+  const write = new PassThrough(), read = new PassThrough();
+  Object.defineProperty(child, "stdio", { value: [null, null, null, write, read] });
+  const connect = vi.spyOn(chromium, "connectOverCDP").mockResolvedValue(syntheticBrowser().fakeBrowser);
+  const ids: number[] = [];
+  write.on("data", (bytes: Buffer) => {
+    ids.push(z.object({ id: z.number() }).parse(JSON.parse(bytes.toString().slice(0, -1))).id);
+  });
+  let pipe: ReturnType<typeof createSharedCdpPipe> | undefined;
+  try {
+    await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: "synthetic-owned-profile", extensionDirectory: "", headless: true,
+      nativeOnly: true, acceptDownloads: false, downloadsPath: "synthetic-owned-profile", viewport: null, timeoutMs: 50,
+      ownedProcess: () => {}, sharedPipe: value => { pipe = value; } });
+    assert.ok(pipe);
+    const events: object[] = [];
+    const opening = pipe.attach({ targetId: "tab", cookieHost: () => "", deliver: value => events.push(value), disconnected() {} });
+    read.write(JSON.stringify({ id: ids[0], result: { sessionId: "root" } }) + "\0");
+    const attachment = await opening;
+    const attached = { method: "Target.attachedToTarget", params: { sessionId: "page", waitingForDebugger: false,
+      targetInfo: { type: "page", targetId: "tab", url: "about:blank" } } };
+    read.write(JSON.stringify({ ...attached, sessionId: "root" }) + "\0");
+    await nextTurn();
+    attachment.send({ id: 1, method: "Page.getFrameTree", sessionId: "page" });
+    attachment.send({ id: 2, method: "Runtime.enable", sessionId: "page" });
+    const created = { method: "Runtime.executionContextCreated", sessionId: "page", params: {} };
+    const response = { sessionId: "page", result: {} };
+    read.write([{ ...response, id: ids[1] }, created, { ...response, id: ids[2] }].map(value => JSON.stringify(value) + "\0").join(""));
+    await nextTurn();
+    assert.deepEqual(events, [attached, { ...response, id: 1 }, created, { ...response, id: 2 }]);
+  } finally { connect.mockRestore(); write.destroy(); read.destroy(); }
+});
+
 for (const stopped of [true, false]) it(`uses private pipes and requires positive child exit when stop is ${stopped ? "successful" : "refused"}`, async () => {
   child = new ChildProcess();
   const write = new PassThrough(), read = new PassThrough();
@@ -26,11 +70,7 @@ for (const stopped of [true, false]) it(`uses private pipes and requires positiv
     if (stopped) child.emit("exit", null, signal);
     return stopped;
   });
-  const addInitScript = vi.fn(async () => undefined);
-  const context = { addInitScript } as unknown as BrowserContext;
-  const fakeBrowser = { contexts: () => [context], newBrowserCDPSession: async () => ({
-    async send(method: string, input: unknown) { assert.equal(method, "Browser.setDownloadBehavior"); assert.deepEqual(input, { behavior: "deny" }); }, async detach() {},
-  }) } as unknown as Browser;
+  const { context, addInitScript, fakeBrowser } = syntheticBrowser();
   let transport: ConnectOverCDPTransport | undefined;
   const connect = vi.spyOn(chromium, "connectOverCDP").mockImplementation(async value => {
     assert.ok(isPipeTransport(value)); transport = value; return fakeBrowser;
@@ -55,10 +95,22 @@ for (const stopped of [true, false]) it(`uses private pipes and requires positiv
     const observed: object[] = []; transport.onmessage = value => observed.push(value);
     const response = Buffer.from(JSON.stringify({ id: 1, result: { title: "Synthetic é" } }) + "\0");
     read.write(response.subarray(0, response.length - 4)); read.write(response.subarray(response.length - 4));
+    await nextTurn();
     assert.deepEqual(observed, [{ id: 1, result: { title: "Synthetic é" } }]);
     const sent: string[] = []; write.on("data", (value: Buffer) => sent.push(value.toString("utf8")));
     transport.send({ id: 2, method: "Browser.getVersion" });
     assert.deepEqual(sent, ['{"id":2,"method":"Browser.getVersion"}\0']);
+    const order: string[] = [];
+    transport.onmessage = () => {
+      order.push("message");
+      queueMicrotask(() => order.push("processed"));
+    };
+    const closed = Promise.withResolvers<void>();
+    transport.onclose = () => { order.push("close"); closed.resolve(); };
+    read.write(Buffer.concat([response, response]));
+    read.destroy();
+    await closed.promise;
+    assert.deepEqual(order, ["message", "processed", "message", "processed", "close"]);
   } finally { connect.mockRestore(); kill.mockRestore(); write.destroy(); read.destroy(); }
 });
 
@@ -72,7 +124,6 @@ for (const outcome of ["exit-without-reply", "no-exit", "refused", "transport-fa
   const deliverExit = () => { if (outcome === "exit-without-reply" && !exitDelivered) { exitDelivered = true; child.emit("exit", 0, null); } };
   const context = { browser: () => browser, addInitScript: async () => undefined } as unknown as BrowserContext;
   const browser = { isConnected: () => true, contexts: () => [context], newBrowserCDPSession: async () => ({
-    // A session close exits the child but never answers, so a reply-dependent stop cannot settle.
     async send(method: string) { sessionCalls.push(method); if (method === "Browser.close") { deliverExit(); await new Promise<never>(() => {}); } }, async detach() {},
   }) } as unknown as Browser;
   let transport: ConnectOverCDPTransport | undefined;
@@ -84,7 +135,6 @@ for (const outcome of ["exit-without-reply", "no-exit", "refused", "transport-fa
       ownedProcess: owned => { process = owned; } });
     assert.ok(process); assert.ok(transport);
     const forwarded: object[] = []; transport.onmessage = value => forwarded.push(value);
-    // Chromium's CDP dispatcher only accepts signed 32-bit command ids.
     const wire = z.strictObject({ id: z.number().int().min(-(2 ** 31)).max(2 ** 31 - 1).negative(), method: z.literal("Browser.close") });
     const sent: unknown[] = [];
     write.on("data", (value: Buffer) => {
@@ -117,6 +167,7 @@ for (const outcome of ["exit-without-reply", "no-exit", "refused", "transport-fa
     assert.equal(sent.length, outcome === "transport-failed" ? 0 : 1);
     for (const message of sent) assert.equal(wire.safeParse(message).success, true, `invalid CDP close command ${JSON.stringify(message)}`);
     assert.equal(process.exited(), outcome === "exit-without-reply");
+    await nextTurn();
     assert.deepEqual(forwarded, [], "the shutdown reply is never forwarded to Playwright");
     const args = launches.at(-1)?.args; assert.ok(args); assert.ok(args.includes("--disable-extensions")); assert.ok(args.includes("--use-mock-keychain"));
     assert.ok(args.includes("--no-sandbox"));

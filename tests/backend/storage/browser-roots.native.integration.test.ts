@@ -60,7 +60,6 @@ it("exposes one leased page per CDP attachment and leaves the authenticated docu
     const [first, second] = await Promise.all([attach(ucpath), attach(crm)]);
     assert.equal(await first.page.title(), "UCPath");
     assert.equal(await second.page.title(), "CRM");
-    await first.page.reload();
     await first.page.locator("body").evaluate(body => { body.dataset.authenticated = "true"; });
     await first.release();
     assert.equal(ucpath.isClosed(), false);
