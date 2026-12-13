@@ -49,13 +49,17 @@ export function replayDelta() {
     times.set(key, (times.get(key) ?? 0) + performance.now() - start);
     return data;
   };
-  execFileSync("git", ["worktree", "add", "--quiet", "--detach", cwd, head]);
   try {
+    const setup = (...args: string[]) => execFileSync("git", args, { cwd });
+    setup("init", "-q");
+    setup("remote", "add", "origin", "https://github.com/julianthant/hr-relay.git");
+    setup("fetch", "--quiet", "--no-tags", "--filter=blob:none", "--depth=2", "origin", head);
+    setup("checkout", "--quiet", "--detach", head);
     const start = performance.now();
     const findings = exceptionDelta(base, path => readFileSync(join(cwd, path), "utf8"), readGit);
     process.stdout.write("REPLAY3175 " + JSON.stringify({ total: performance.now() - start, git: Object.fromEntries(times), findings }) + "\n");
     return findings;
   } finally {
-    execFileSync("git", ["worktree", "remove", "--force", cwd]);
+    rmSync(cwd, { recursive: true, force: true });
   }
 }
