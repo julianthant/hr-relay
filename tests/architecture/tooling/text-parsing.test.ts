@@ -29,3 +29,42 @@ it("holds each script and architecture guard to its exact parsing count", () => 
   expect(files.length).toBeGreaterThan(0);
   expect(violations(new Map(files.map(path => [path, readFileSync(path, "utf8")])), baseline)).toEqual([]);
 });
+
+function splitsLines(node: ts.CallExpression): boolean {
+  const callee = node.expression;
+  const name = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isElementAccessExpression(callee) ? callee.argumentExpression : undefined;
+  const separator = node.arguments[0];
+  if (!name || !(ts.isIdentifier(name) || ts.isStringLiteralLike(name)) || name.text !== "split" || !separator) return false;
+  if (ts.isStringLiteralLike(separator)) return /[\r\n]/u.test(separator.text);
+  if (ts.isTemplateExpression(separator)) {
+    return [separator.head, ...separator.templateSpans.map(span => span.literal)].some(part => /[\r\n]/u.test(part.text));
+  }
+  return ts.isRegularExpressionLiteral(separator) && /\\(?:[nr]|x0[ad]|u000[ad])/iu.test(separator.text);
+}
+
+function multiline(node: ts.Node): boolean {
+  if (ts.isRegularExpressionLiteral(node)) return node.text.slice(node.text.lastIndexOf("/") + 1).includes("m");
+  if (!(ts.isNewExpression(node) || ts.isCallExpression(node))) return false;
+  const flags = node.arguments?.[1];
+  return ts.isIdentifier(node.expression) && node.expression.text === "RegExp"
+    && !!flags && ts.isStringLiteralLike(flags) && flags.text.includes("m");
+}
+
+function violations(files: ReadonlyMap<string, string>, pins: Readonly<Record<string, number>>): string[] {
+  const errors: string[] = [];
+  for (const [file, source] of files) {
+    let count = 0;
+    function visit(node: ts.Node): void {
+      if (multiline(node) || (ts.isCallExpression(node) && splitsLines(node))) count++;
+      ts.forEachChild(node, visit);
+    }
+    visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
+    const expected = pins[file] ?? 0;
+    if (count > expected) errors.push(`${file}: ${count - expected} unapproved use(s). Use scripts/ci/markdown-tree.ts`);
+    if (count < expected) errors.push(`${file}: reduce the text parsing baseline from ${expected} to ${count}`);
+  }
+  for (const file of Object.keys(pins)) {
+    if (!files.has(file)) errors.push(`${file}: remove the stale text parsing baseline entry`);
+  }
+  return errors;
+}
