@@ -4,6 +4,7 @@ import {
   backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
   SEEDED_BUNDLE_RSS_TARGETS, topInclusive, type CheckpointLaunch,
 } from "../../../scripts/bench/dashboard-checkpoint-report.js";
+import { outOfOrderCpuProfile } from "../../support/fixtures/bench/out-of-order-cpu-profile.js";
 
 const checkout = "/checkout";
 const frame = (functionName: string, url = "") => ({ functionName, url, lineNumber: 9, columnNumber: 4 });
@@ -45,12 +46,20 @@ it("refuses a missing CPU time delta while retaining a measured zero", () => {
 
 it.each([
   ["missing end", undefined, [1000, 1000], "invalid"],
-  ["negative delta", 1_002_000, [1000, -1000], "invalid"],
+  ["sample before its start", 1_002_000, [1000, -1001], "sample-before-start: timeDeltas[1]"],
   ["fractional delta", 1_002_000, [1000, 0.5], "invalid"],
   ["reversed interval", 999_999, [0, 0], "end-before-start"],
-  ["cumulative overrun", 1_001_999, [1000, 1000], "sample-after-end"],
+  ["cumulative overrun", 1_001_999, [1000, 1000], "sample-after-end: timeDeltas[1]"],
+  ["missing delta", 1_002_000, [1000], "delta-missing: timeDeltas[1]"],
 ] as const)("refuses an Inspector profile with a %s", (_reason, endTime, timeDeltas, error) => {
   expect(() => parseCpuProfile({ ...cpuProfile, samples: [2, 2], endTime, timeDeltas })).toThrow(`checkpoint-profile-${error}`);
+});
+
+it("orders out-of-order samples by timestamp and attributes only non-negative intervals", () => {
+  const profile = parseCpuProfile(outOfOrderCpuProfile);
+  expect(profile.samples.map(({ atUs, delta }) => [atUs, delta])).toEqual([[1_001_000, 1000], [1_003_000, 2000], [1_005_000, 2000], [1_008_000, 3000]]);
+  expect(topInclusive(profile, { checkout })).toEqual([{ name: "serve (src/backend/serve.ts:10:5)", ms: 8 }, { name: "step (src/backend/step.ts:10:5)", ms: 4 }]);
+  expect(() => parseCpuProfile({ ...outOfOrderCpuProfile, endTime: 1_007_000 })).toThrow("checkpoint-profile-sample-after-end: timeDeltas[3]");
 });
 
 it("refuses an empty backend CPU capture", () => {
@@ -335,7 +344,7 @@ it("refuses offsetting sample and delta counts across trace chunks", () => {
   expect(() => parseTraceProfile([
     header, traceChunk({ cpuProfile: { nodes: [traceNode], samples: [2, 2] }, timeDeltas: [100] }),
     traceChunk({ cpuProfile: { samples: [2] }, timeDeltas: [200, 300] }),
-  ])).toThrow("checkpoint-profile-delta-missing");
+  ])).toThrow("checkpoint-profile-delta-missing: timeDeltas[1]");
 });
 
 it("refuses a trace node redefinition that erases a missing parent", () => {
