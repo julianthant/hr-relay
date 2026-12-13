@@ -24,8 +24,8 @@ export function peoplePlugin(deps: Pick<AssistantPluginDeps, "findLookupRuns" | 
         const candidates = deps.findLookupRuns(query);
         context.assertCurrent();
         return JsonValueSchema.parse({ people: candidates.length === 0 ? [] : [{
-          person: context.references.issue("P", `eid:${query}`, `EID ${query}`, query),
-          runs: candidates.slice(0, MAX_RUNS).map(row => ({ run: context.references.issue("R", row.runId, row.label, row.runId, row.version),
+          person: context.references.issue("P", `eid:${query}`, `EID ${query}`, { expand: query }),
+          runs: candidates.slice(0, MAX_RUNS).map(row => ({ run: context.references.issue("R", row.runId, row.label, { expand: row.runId, version: row.version }),
             workflow: "person-lookup", status: row.status, day: row.day })),
         }], more: candidates.length > MAX_RUNS, morePeople: false });
       }
