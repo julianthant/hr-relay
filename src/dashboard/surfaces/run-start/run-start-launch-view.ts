@@ -8,31 +8,28 @@ import { RERUN_INPUT_GONE, type useRunStartLifecycle } from "./run-start-lifecyc
 import { runStartGates } from "./run-start-gates.js";
 import { runStartPlanRequest, type useRunStartInputPreview } from "./run-start-request-model.js";
 import { runStartSpreadsheetReadiness } from "./run-start-spreadsheets-model.js";
-import type { OpenStepRow, stepEntries } from "./run-steps-model.js";
+import { stepEntries, type OpenStepRow } from "./run-steps-model.js";
 
 type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
 type Checks = ReturnType<typeof useRunChecks>;
+type PlanRefusal = ReturnType<typeof runDialogView>["planRefusal"];
+type Gates = ReturnType<typeof runStartGates>;
 type Notice = { sentence: string; action?: { label: string; onClick: () => void; icon?: ReactNode } };
-
-type NoticeInputs = Readonly<{
-  planRefusal: ReturnType<typeof runDialogView>["planRefusal"];
-  gates: ReturnType<typeof runStartGates>;
-  spreadsheetsError: boolean;
-  lifecycle: Lifecycle;
-}>;
 
 function pdfNotice({ currentStage, pdfSurface, pdfInput, sending }: Lifecycle): Notice | null {
   if (currentStage !== "Input" || pdfSurface === undefined || pdfInput.error === null) return null;
   return { sentence: pdfInput.error, ...(pdfInput.retryable && !sending ? { action: { label: "Retry", onClick: pdfInput.retry } } : {}) };
 }
 
-function launchNotice({ planRefusal, gates, spreadsheetsError, lifecycle }: NoticeInputs): Notice | null {
+function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gates, planRefusal: PlanRefusal, spreadsheetsError: boolean): Notice | null {
   const { sending, closeAndReset, spreadsheets: { library } } = lifecycle;
   if (planRefusal !== null) {
-    return { sentence: planRefusal.sentence, ...(planRefusal.goesToQueue ? { action: { label: "Go to queue", icon: createElement(ListChecks, { "aria-hidden": true, className: dsIcon.md }), onClick: () => closeAndReset(false) } } : {}) };
+    if (!planRefusal.goesToQueue) return { sentence: planRefusal.sentence };
+    const icon = createElement(ListChecks, { "aria-hidden": true, className: dsIcon.md });
+    return { sentence: planRefusal.sentence, action: { label: "Go to queue", icon, onClick: () => closeAndReset(false) } };
   }
-  if (gates.rerunInputGone) return { sentence: RERUN_INPUT_GONE };
-  if (gates.dryRunGone) return { sentence: "No dry run here; use Start run." };
+  if (rerunInputGone) return { sentence: RERUN_INPUT_GONE };
+  if (dryRunGone) return { sentence: "No dry run here; use Start run." };
   if (spreadsheetsError) return { sentence: "Spreadsheets can't be checked.", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
   return pdfNotice(lifecycle);
 }
@@ -47,32 +44,23 @@ type DerivedInputs = Readonly<{
   checks: Checks;
   preview: ReturnType<typeof useRunStartInputPreview>;
   openRows: readonly OpenStepRow[];
-  stepOmissions: ReturnType<typeof stepEntries>;
   typedOcr: boolean;
   typedInputRef: RefObject<HTMLTextAreaElement | null>;
 }>;
 
-export function runStartDerived({ lifecycle, checks, preview, openRows, stepOmissions, typedOcr, typedInputRef }: DerivedInputs) {
-  const { workflow, workflowId, inputRun, pdfSurface, pdfInput, draft, typedValues, busy, sending, recovery, spreadsheets, savedRows,
-    snapshot, acknowledgment, selectedStepKeys, customizeSteps, dryRun, captureBrowserScreenshots, isRerun, declaredInput, plan,
-    supportsDryRun, launchStages, currentStage, rows, forcedByStep, handOffByStep, inputDriven, workflows, steps, defaultStepKeys,
-    dryRunDescription, typedDeclaration, sourceError, recoveryError, readback, error, view, fingerprint, authority, launchService } = lifecycle;
+export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef }: DerivedInputs) {
+  const stepOmissions = stepEntries(openRows);
+  const { draft, spreadsheets } = lifecycle;
   const priority = launchDraft.effectivePriority(draft.priority, preview.entries.length);
-  const buildPlanRequest = runStartPlanRequest(draft, spreadsheets, savedRows, { workflowId, snapshot, acknowledgment,
-    pdfSurface, preview, selectedStepKeys, customizeSteps, openRows, stepOmissions, dryRun, captureBrowserScreenshots, priority });
-  const spreadsheetReadiness = runStartSpreadsheetReadiness(spreadsheets, draft.referenceSelections, isRerun, snapshot);
-  const gates = runStartGates({ draft, spreadsheets, savedRows, readiness: spreadsheetReadiness, facts: { workflowId, inputRun, pdfSurface, pdfInput, preview, declaredInput,
-    openRows, customizeSteps, stepOmissions, handOffReason: handOffReasonOf(lifecycle), plan, snapshot, supportsDryRun, dryRun, checks, launchStages, currentStage } });
-  const dialogView = runDialogView(view, gates.gates, fingerprint, {
-    input: { workflow, workflowId, inputRun, pdfSurface, pdfInput, draft, typedValues, typedInputRef, preview, busy, sending, recovery, spreadsheets, savedRows },
-    stepsView: { snapshot, rows, selectedStepKeys, manualRows: draft.manualRows, forcedByStep, handOffByStep, openRows, multiSubject: gates.multiSubject,
-      inputDriven, stepsFailure: gates.stepsFailure, copiedOmissions: draft.copiedOmissions },
-    isRerun, workflows, steps, customizeSteps, defaultStepKeys, priority, typedOcr, browserMode: draft.browserMode, supportsDryRun,
-    dryRunDescription, dryRun, launchFields: gates.launchFields, checks: checks.state, typedDeclaration, sourceError, recoveryError, readback, error,
-    sentOmittedSteps: gates.sentOmittedSteps, planOmittedSteps: gates.planOmittedSteps, blockedReason: gates.blockedReason,
-    stepsBlockedReason: gates.stepsBlockedReason, optionsBlockedReason: gates.optionsBlockedReason,
+  const planRequest = runStartPlanRequest({ ...lifecycle, preview, openRows, stepOmissions, priority });
+  const readiness = runStartSpreadsheetReadiness(spreadsheets, draft.referenceSelections, lifecycle.isRerun, lifecycle.snapshot);
+  const gates = runStartGates({ ...lifecycle, readiness, preview, openRows, stepOmissions, handOffReason: handOffReasonOf(lifecycle), checks });
+  const dialogView = runDialogView(lifecycle.view, gates.gates, lifecycle.fingerprint, {
+    ...lifecycle, ...gates, priority, typedOcr, browserMode: draft.browserMode, checks: checks.state,
+    input: { ...lifecycle, typedInputRef, preview },
+    stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });
-  const notice = launchNotice({ planRefusal: dialogView.planRefusal, gates, spreadsheetsError: spreadsheetReadiness.spreadsheetsError, lifecycle });
-  const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority: authority(), planRequest: buildPlanRequest, prepare: target => launchService.prepareFinal(target) };
-  return { gates, dialogView, notice, primaryInput, spreadsheetReadiness };
+  const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError);
+  const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority: lifecycle.authority(), planRequest, prepare: target => lifecycle.launchService.prepareFinal(target) };
+  return { gates, dialogView, notice, primaryInput, spreadsheetsReading: readiness.spreadsheetsReading };
 }

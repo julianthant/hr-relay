@@ -3,10 +3,10 @@ import { CircleAlert, X } from "lucide-react";
 import { useId } from "react";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { cn } from "../../lib/class-names.js";
-import { DateInput, IconButton, Switch, Textarea, dsIcon } from "../../ds/ui.js";
+import { DateInput, IconButton, Textarea, dsIcon } from "../../ds/ui.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow, RunSection } from "../../ds/primitives/run-list.js";
-import { RunChoice } from "./run-launch-layout.js";
+import { RunChoice, RunSwitchRow } from "./run-launch-layout.js";
 import { typedInputMode, typedInputDefaults } from "./run-start-typed-draft.js";
 import { inputRunFieldLabel, type RunInputPreview } from "./run-start-input-preview.js";
 
@@ -44,9 +44,8 @@ function LookupControls({ declaration, mode, values, locked, onValue }: {
         onChange={value => onValue?.(declaration.modeField, value)} />
     </RunListRow>}
     {switches.map(control =>
-      <RunListRow key={control.field} title={control.label} description={INPUT_NOTES[control.field]}>
-        <Switch hideLabel disabled={locked} label={control.label} checked={values[control.field] === true} onCheckedChange={value => onValue?.(control.field, value)} className="!min-h-0 !w-auto !py-0" />
-      </RunListRow>)}
+      <RunSwitchRow key={control.field} label={control.label} description={INPUT_NOTES[control.field]} locked={locked} checked={values[control.field] === true}
+        onChange={value => onValue?.(control.field, value)} />)}
   </RunList>;
 }
 
@@ -126,7 +125,8 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
     </>}
     {rows === undefined
       ? <RunSection title="Input" description={`${inputLabel}.`}>
-        <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel} placeholder={typedPlaceholder(surface, mode)} onChange={event => onText(event.target.value)} onBlur={normalize} />
+        <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
+          placeholder={typedPlaceholder(surface, mode)} onChange={event => onText(event.target.value)} onBlur={normalize} />
         {preview.problem !== null && preview.dateProblems === undefined && <p role="alert" className="m-0 text-caption text-ui-danger">{preview.problem}</p>}
       </RunSection>
       : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice sentence={preview.problem} />}</>}

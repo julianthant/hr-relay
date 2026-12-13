@@ -5,26 +5,19 @@ import { heldFingerprint, useRunDialogMachine, visibleRunDialog, type AuthorityC
 import * as launchDraft from "./run-launch-draft-model.js";
 import { readLaunchVerificationPlan, retainLaunchFinal, dismissLaunchRecovery } from "./run-launch-recovery.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
+import { workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
-import type { RunStartWorkflow } from "./run-start.js";
 
 export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text;
 
 type Draft = ReturnType<typeof useRunStartDraft>;
 type Machine = ReturnType<typeof useRunDialogMachine>;
+type Refs = ReturnType<typeof useOpenRefs>;
 type WarningFacts = () => Readonly<{ snapshot: ReturnType<typeof lifecycleView>["snapshot"]; workflowId: string; selectedStepKeys: readonly string[] }>;
-type EffectDeps = Readonly<{
-  form: Draft;
-  options: RunStartLifecycleOptions;
-  workflowsRef: RefObject<readonly RunStartWorkflow[]>;
-  restoredFor: RefObject<RunStartWorkflow | undefined>;
-  warningFacts: WarningFacts;
-  attend: () => void;
-}>;
 
-function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource"]>[0], { form, options, workflowsRef, restoredFor }: EffectDeps): void {
-  const sourceWorkflow = workflowsRef.current.find(entry => entry.workflowId === restored.source.workflow);
+function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource"]>[0], form: Draft, options: RunStartLifecycleOptions, refs: Refs): void {
+  const sourceWorkflow = workflowById(form.workflows, restored.source.workflow);
   if (sourceWorkflow === undefined) throw new Error("RERUN_WORKFLOW_UNAVAILABLE");
   if (restored.retainedSteps === undefined && sourceWorkflow.uploadRun?.pdfInput !== undefined) {
     const pdfs = restored.sourceInput.state === "available" ? restorePdfRun(sourceWorkflow.uploadRun, restored.sourceInput.value, options.actorId) : null;
@@ -32,14 +25,15 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
     form.pdfInput.restore(pdfs);
   }
   const next = launchDraft.restoreRerunDraft(restored, sourceWorkflow, options.rerunInputText);
-  restoredFor.current = sourceWorkflow;
+  refs.live.restoredFor = sourceWorkflow;
   form.setWorkflowId(sourceWorkflow.workflowId);
   form.draftRef.current = next;
   form.setDraft(next);
 }
 
-function runDialogEffects(deps: EffectDeps): RunDialogEffects {
-  const { form: { launchService, toast, commandBindingRef }, options: { onOpenChange, onApplied }, warningFacts, attend } = deps;
+function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, warningFacts: WarningFacts): Omit<RunDialogEffects, "autoStart"> {
+  const { launchService, toast, commandBindingRef } = form;
+  const { onOpenChange } = options;
   return {
     loadSource: async source => {
       const response = await launchService.openRerun({ runId: source.runId, expectedVersion: source.expectedVersion });
@@ -50,7 +44,7 @@ function runDialogEffects(deps: EffectDeps): RunDialogEffects {
       if (response.state === "refused") throw new Error(`Rerun unavailable: ${response.code}`);
       return response.snapshot;
     },
-    restoreSource: restored => restoreRerunSource(restored, deps),
+    restoreSource: restored => restoreRerunSource(restored, form, options, refs),
     requestPlan: planRequest => launchService.preview(planRequest),
     checkWarnings: () => {
       const { snapshot, workflowId, selectedStepKeys } = warningFacts();
@@ -69,10 +63,9 @@ function runDialogEffects(deps: EffectDeps): RunDialogEffects {
     },
     dismissRecovery: command => dismissLaunchRecovery(window.sessionStorage, command),
     feedback: outcome => commandBindingRef.current?.feedback(outcome),
-    applied: (applied, count, _workerStartup, runId) => onApplied?.(applied, count, runId),
+    applied: (applied, count, _workerStartup, runId) => options.onApplied?.(applied, count, runId),
     closeDialog: () => onOpenChange(false),
     refusalToast: () => toast(runStartRefusalToast(formatErrorCatalogFailure(createErrorCatalogFailure("RUN_START_READINESS_UNAVAILABLE", {})).text)),
-    autoStart: attend,
   };
 }
 
@@ -103,29 +96,26 @@ function lifecycleView(machine: Machine["state"], requestFingerprint: string, re
   };
 }
 
-function useDraftKeptNotice(open: boolean, refs: ReturnType<typeof useOpenRefs>): void {
-  const { keptPending, setDraftKept } = refs;
+function useDraftKeptNotice(open: boolean, refs: Refs): void {
+  const { live, setDraftKept } = refs;
   useEffect(() => {
-    if (!open || !keptPending.current) return;
-    keptPending.current = false;
+    if (!open || !live.keptPending) return;
+    live.keptPending = false;
     setDraftKept(true);
     const timer = window.setTimeout(() => setDraftKept(false), 6000);
     return () => window.clearTimeout(timer);
-  }, [open, keptPending, setDraftKept]);
+  }, [open, live, setDraftKept]);
 }
 
-type SelectionInputs = Readonly<{ form: Draft; send: Machine["send"]; sending: boolean; refs: ReturnType<typeof useOpenRefs>; catalog: RunStartLifecycleOptions["catalog"] }>;
-
-function useWorkflowSelection({ form, send, sending, refs, catalog }: SelectionInputs) {
-  const { workflows, update, setCurrentStage, setCustomizeSteps, setWorkflowId, resetPdfs, commandBinding, selectedWorkflowRef, lastOpenedWorkflow } = form;
+function useWorkflowSelection(form: Draft, { send, sending }: Pick<LifecycleMachine, "send" | "sending">, { setDraftKept }: Refs, catalog: RunStartLifecycleOptions["catalog"]) {
+  const { workflows, update, setCurrentStage, setCustomizeSteps, setWorkflowId, pdfInput: { reset }, commandBinding, selectedWorkflowRef, lastOpenedWorkflow } = form;
   const today = commandBinding?.authority.today;
   const selectWorkflow = useCallback((next: string, preserveStage = false) => {
-    resetPdfs();
+    reset();
     setWorkflowId(next);
-    update(current => launchDraft.changeWorkflow(current, workflows.find(entry => entry.workflowId === next), today));
+    update(current => launchDraft.changeWorkflow(current, workflowById(workflows, next), today));
     if (!preserveStage) { setCurrentStage("Input"); setCustomizeSteps(false); }
-  }, [workflows, update, setCurrentStage, setCustomizeSteps, setWorkflowId, resetPdfs, today]);
-  const { setDraftKept } = refs;
+  }, [workflows, update, setCurrentStage, setCustomizeSteps, setWorkflowId, reset, today]);
   const pickWorkflow = useCallback((id: string) => {
     if (selectedWorkflowRef.current === id || sending) return;
     const entry = catalog.find(flow => flow.id === id);
@@ -140,36 +130,42 @@ function useWorkflowSelection({ form, send, sending, refs, catalog }: SelectionI
   return { selectWorkflow, pickWorkflow };
 }
 
-function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: Machine["send"], refs: ReturnType<typeof useOpenRefs>) {
+function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: Machine["send"], refs: Refs) {
   const { workflows, workflowId, commandBinding, draftRef } = form;
   const { onOpenChange, rerunSource } = options;
   const today = commandBinding?.authority.today;
-  const { keptPending } = refs;
+  const { live } = refs;
   return useCallback((next: boolean) => {
     if (!next && rerunSource === undefined) {
-      keptPending.current = JSON.stringify(draftRef.current) !== JSON.stringify(launchDraft.freshLaunchDraft(workflows.find(entry => entry.workflowId === workflowId), today));
+      live.keptPending = JSON.stringify(draftRef.current) !== JSON.stringify(launchDraft.freshLaunchDraft(workflowById(workflows, workflowId), today));
     }
     if (!next) send({ type: "close" });
     onOpenChange(next);
-  }, [onOpenChange, send, rerunSource, workflows, workflowId, today, draftRef, keptPending]);
+  }, [onOpenChange, send, rerunSource, workflows, workflowId, today, draftRef, live]);
 }
 
-function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: ReturnType<typeof useOpenRefs>, submitRef: RefObject<(() => void) | null>) {
+function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, submitRef: RefObject<(() => void) | null>) {
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
-  refs.workflowsRef.current = form.workflows;
   const { state: machine, send } = useRunDialogMachine({
     stage: form.currentStage,
-    setStage: next => { if (!refs.suppressStage.current) form.setCurrentStage(next); },
+    setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,
-    effects: runDialogEffects({ form, options, workflowsRef: refs.workflowsRef, restoredFor: refs.restoredFor,
-      warningFacts: () => ({ snapshot: derived.snapshot, workflowId: form.workflowId, selectedStepKeys: form.selectedStepKeys }),
-      attend: () => { submitRef.current?.(); send({ type: "attend" }); } }),
+    effects: { ...runDialogEffects(form, options, refs, () => ({ ...form, snapshot: derived.snapshot })),
+      autoStart: () => {
+        submitRef.current?.();
+        send({ type: "attend" });
+      } },
   });
   const derived = lifecycleView(machine, form.requestFingerprint, requestProblem);
-  useEffect(() => { send({ type: "draft-changed" }); setRequestProblem(null); }, [derived.fingerprint, send]);
+  useEffect(() => {
+    send({ type: "draft-changed" });
+    setRequestProblem(null);
+  }, [derived.fingerprint, send]);
   useEffect(() => { send({ type: "binding-changed" }); }, [form.commandBinding?.scope, send]);
   return { ...derived, send, setRequestProblem };
 }
+
+type LifecycleMachine = ReturnType<typeof useLifecycleMachine>;
 
 export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRef: RefObject<(() => void) | null>) {
   const { open, hidden, catalog, rerunSource, rerunInOneClick } = options;
@@ -181,16 +177,18 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     const binding = form.commandBindingRef.current;
     return binding !== undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
   };
-  const { selectWorkflow, pickWorkflow } = useWorkflowSelection({ form, send, sending, refs, catalog });
-  refs.unattended.current = view.unattended;
-  refs.held.current = { sending, failed: sourceError !== null };
+  const { selectWorkflow, pickWorkflow } = useWorkflowSelection(form, machine, refs, catalog);
+  const { live } = refs;
+  live.unattended = view.unattended;
+  live.sending = sending;
+  live.failed = sourceError !== null;
   const drawn = open && !hidden && view.unattended === undefined && !(rerunInOneClick && refs.opened !== rerunSource);
   const openContext = useRef<OpenContext | null>(null);
   openContext.current = { form, options, send, selectWorkflow, refs };
   useEffect(() => {
     if (open && openContext.current !== null) openRunStartDialog(openContext.current);
   }, [open, form.workflows, options.panelWorkflowId, selectWorkflow, rerunSource, options.rerunInputText, rerunInOneClick, options.actorId,
-    form.launchService, form.routed, form.setCustomizeSteps, form.resetPdfs, form.update, send, form.setPickerQuery]);
+    form.launchService, form.routed, form.setCustomizeSteps, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
   const closeAndReset = useCloseAndReset(form, options, send, refs);
   useDraftKeptNotice(open, refs);
   return { ...form, ...machine, authority, drawn, draftKept: refs.draftKept, closeAndReset, pickWorkflow };

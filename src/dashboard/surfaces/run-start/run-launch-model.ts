@@ -50,7 +50,11 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
   const rememberLauncher = useCallback(() => {
     launcher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, []);
-  const openStart = useCallback(() => { launcher.current = null; setRerunSource(undefined); setOpen(true); }, [setOpen, setRerunSource]);
+  const openStart = useCallback(() => {
+    launcher.current = null;
+    setRerunSource(undefined);
+    setOpen(true);
+  }, [setOpen, setRerunSource]);
   const openRerun = useCallback((source: RerunLaunchSource, text?: string, inOneClick = false) => {
     rememberLauncher();
     setOneClick(inOneClick ? source : undefined);
@@ -95,7 +99,10 @@ function assignPrefill(root: Record<string, JsonValue>, path: string, value: Jso
   let target = root;
   for (const [position, key] of keys.entries()) {
     if (UNSAFE_PATH_KEYS.includes(key)) throw new Error("RERUN_PREFILL_PATH_INVALID");
-    if (position < keys.length - 1) { target = prefillChild(target, key); continue; }
+    if (position < keys.length - 1) {
+      target = prefillChild(target, key);
+      continue;
+    }
     if (Object.hasOwn(target, key)) throw new Error("RERUN_PREFILL_PATH_CONFLICT");
     target[key] = structuredClone(value);
   }

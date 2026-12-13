@@ -2,7 +2,7 @@ import { z } from "zod";
 import { inputRunValueNoun, parseInputRunText, splitEntries, toRawSubmission, type InputParserSpec, type InputRunSurface, type TypedInputDraft, type TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { maskedTupleRow, parseNameTupleEntry, tupleEntries } from "./run-start-name-tuple.js";
-import { invalidDates, recordMode, restoreTypedInput, typedControlAvailable, typedDates, typedInputDefaults, typedInputMode, typedInputText, typedRecord, type TypedMode } from "./run-start-typed-draft.js";
+import { invalidDates, recordMode, requireMode, restoreTypedInput, typedControlAvailable, typedDates, typedInputDefaults, typedInputText, typedRecord, type TypedMode } from "./run-start-typed-draft.js";
 
 export interface RunInputPreview {
   readonly entries: readonly Readonly<{ index: number; sourceText: string }>[];
@@ -10,12 +10,6 @@ export interface RunInputPreview {
   readonly problem: string | null;
   readonly refusedIndexes?: readonly number[];
   readonly dateProblems?: Readonly<Record<string, string>>;
-}
-
-function requireMode(surface: TypedInputSurface, draft: TypedInputDraft): TypedMode {
-  const mode = typedInputMode(surface, draft);
-  if (mode === undefined) throw new Error(`Choose ${surface.modeLabel}.`);
-  return mode;
 }
 
 function parseTypedEntries(surface: TypedInputSurface, text: string, draft: TypedInputDraft): readonly JsonValue[] {
@@ -60,7 +54,8 @@ function previewTyped(declaration: TypedInputSurface, text: string, draft: Typed
 
 function previewPlain(parser: InputParserSpec, text: string): RunInputPreview {
   const parsed = parseInputRunText(parser, text);
-  const entries = parsed.filter((entry, index) => parsed.findIndex(other => JSON.stringify(toRawSubmission(other)) === JSON.stringify(toRawSubmission(entry))) === index).map((entry, index) => ({ ...entry, index }));
+  const keys = parsed.map(entry => JSON.stringify(toRawSubmission(entry)));
+  const entries = parsed.filter((_, index) => keys.indexOf(keys[index] ?? "") === index).map((entry, index) => ({ ...entry, index }));
   return { entries, submissions: entries.map(entry => JsonValueSchema.parse(toRawSubmission(entry))), problem: null };
 }
 
@@ -98,9 +93,10 @@ function failedRowIndexes(parser: InputParserSpec, rows: RunInputPreview["entrie
 function refusedPreview(surface: InputRunSurface, text: string, draft: TypedInputDraft, caught: unknown): RunInputPreview {
   const rows = refusedRows(surface, text, draft);
   const dateProblems = surface.typedInput === undefined ? {} : invalidDates(surface.typedInput, draft);
-  if (Object.keys(dateProblems).length > 0) return { entries: rows, submissions: [], problem: plainRefusal(caught), refusedIndexes: [], dateProblems };
-  const refusedIndexes = surface.typedInput === undefined ? failedRowIndexes(surface.parser, rows) : undefined;
-  return { entries: rows, submissions: [], problem: plainRefusal(caught), ...(refusedIndexes === undefined || refusedIndexes.length === 0 ? {} : { refusedIndexes }) };
+  const refused = { entries: rows, submissions: [], problem: plainRefusal(caught) };
+  if (Object.keys(dateProblems).length > 0) return { ...refused, refusedIndexes: [], dateProblems };
+  const refusedIndexes = surface.typedInput === undefined ? failedRowIndexes(surface.parser, rows) : [];
+  return refusedIndexes.length === 0 ? refused : { ...refused, refusedIndexes };
 }
 
 export function previewRunInput(surface: InputRunSurface, text: string, draft: TypedInputDraft = {}, sourceInput?: JsonValue): RunInputPreview {

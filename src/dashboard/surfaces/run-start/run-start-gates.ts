@@ -13,6 +13,10 @@ import type { RunStartWorkflow } from "./run-start.js";
 import { firstStepsFailure, type OpenStepRow, type stepEntries } from "./run-steps-model.js";
 
 type GateFacts = Readonly<{
+  draft: launchDraft.LaunchDraft;
+  spreadsheets: ReturnType<typeof useRunStartSpreadsheets>;
+  savedRows: ReturnType<typeof useRunStartWorkbookRows>;
+  readiness: ReturnType<typeof runStartSpreadsheetReadiness>;
   workflowId: string;
   inputRun: RunStartWorkflow["inputRun"];
   pdfSurface: UploadRunSurface | undefined;
@@ -32,14 +36,6 @@ type GateFacts = Readonly<{
   currentStage: RunStartStage;
 }>;
 
-type RunStartGateInputs = Readonly<{
-  draft: launchDraft.LaunchDraft;
-  spreadsheets: ReturnType<typeof useRunStartSpreadsheets>;
-  savedRows: ReturnType<typeof useRunStartWorkbookRows>;
-  readiness: ReturnType<typeof runStartSpreadsheetReadiness>;
-  facts: GateFacts;
-}>;
-
 function sameStepKeys(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false;
   const sortedLeft = [...left].sort();
@@ -54,8 +50,7 @@ function pdfBlockedReason(pdfInput: GateFacts["pdfInput"], preview: RunInputPrev
   return referenceMissing ? MISSING_REFERENCE_REASON : null;
 }
 
-function inputBlockedReason({ draft, spreadsheets, savedRows, facts }: RunStartGateInputs): string | null {
-  const { pdfSurface, pdfInput, preview, inputRun } = facts;
+function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun }: GateFacts): string | null {
   const referenceMissing = spreadsheets.requiredTypes.some(typeId => draft.referenceSelections[typeId] === undefined);
   if (pdfSurface !== undefined) return pdfBlockedReason(pdfInput, preview, referenceMissing);
   if (inputRun.state !== "present") return inputRun.reason;
@@ -79,8 +74,7 @@ function stepsFailureOf({ customizeSteps, handOffReason, preview, openRows }: Ga
   return firstStepsFailure(openRows);
 }
 
-function rerunInputGoneOf({ draft, readiness, facts }: RunStartGateInputs, rerunInputBlocked: boolean): boolean {
-  const { snapshot, workflowId, declaredInput, preview } = facts;
+function rerunInputGoneOf({ draft, readiness, snapshot, workflowId, declaredInput, preview }: GateFacts, rerunInputBlocked: boolean): boolean {
   if (snapshot === null || snapshot.retainedSteps !== undefined || snapshot.source.workflow !== workflowId) return false;
   return readiness.spreadsheetGone || rerunInputBlocked || declaredInput && preview.submissions.length !== 1
     || preview.entries.length === 0 && Object.keys(draft.valueDrafts).length === 0;
@@ -99,39 +93,31 @@ function pdfLaunchFields({ pdfSurface, pdfInput }: GateFacts) {
   return { launchFields: pdfRunOfferedFields(pdfSurface, pdfInput.draft), optionsBlockedReason: unpickedField === null ? null : `Pick ${unpickedField.label}.` };
 }
 
-type GateFlags = Readonly<{
-  blockedReason: string | null; stepsBlockedReason: string | null; optionsBlockedReason: string | null;
-  rerunInputBlocked: boolean; rerunInputGone: boolean; dryRunGone: boolean; omissionMismatch: boolean;
-}>;
-
-function launchGatesOf({ spreadsheets, readiness, facts }: RunStartGateInputs, flags: GateFlags): LaunchGates {
-  const { snapshot, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
+function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputRefused: boolean) {
+  const dryRunGone = snapshot?.source.dryRun === true && !supportsDryRun;
   const interrupted = snapshot?.retainedSteps !== undefined;
-  const rerunInputBlocked = flags.rerunInputBlocked || flags.rerunInputGone || readiness.spreadsheetsError || readiness.spreadsheetsReading;
-  return {
-    next: adjacentRunStartStage(launchStages, currentStage, "next"), inputBlocked: flags.blockedReason !== null || spreadsheets.checkPending,
-    stepsBlocked: flags.stepsBlockedReason !== null, optionsBlocked: flags.optionsBlockedReason !== null,
-    rerunInputBlocked: flags.dryRunGone || !interrupted && rerunInputBlocked,
-    checksBlocked: runChecksBlocked(checks.state),
-    referencesUnavailable: !interrupted && readiness.referencesUnavailable,
-    path: launchStages.map(stage => stage.label),
-    omissionMismatch: flags.omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
-  };
+  const refused = inputRefused || readiness.spreadsheetsError || readiness.spreadsheetsReading;
+  return { dryRunGone, rerunInputBlocked: dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
 }
 
-export function runStartGates(inputs: RunStartGateInputs) {
-  const { facts } = inputs;
-  const blockedReason = inputBlockedReason(inputs);
-  const { launchFields, optionsBlockedReason } = pdfLaunchFields(facts);
-  const rerunInputBlocked = rerunInputBlockedOf(facts, blockedReason);
-  const multiSubject = facts.preview.entries.length > 1;
+export function runStartGates(facts: GateFacts) {
+  const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
+  const blockedReason = inputBlockedReason(facts);
+  const pdfFields = pdfLaunchFields(facts);
+  const inputRefused = rerunInputBlockedOf(facts, blockedReason);
   const stepsFailure = stepsFailureOf(facts);
   const stepsBlockedReason = stepsFailure?.text ?? null;
-  const { sentOmittedSteps, planOmittedSteps, omissionMismatch } = omittedStepsOf(facts);
-  const onLastStage = adjacentRunStartStage(facts.launchStages, facts.currentStage, "next") === null;
-  const rerunInputGone = rerunInputGoneOf(inputs, rerunInputBlocked);
-  const dryRunGone = facts.snapshot?.source.dryRun === true && !facts.supportsDryRun;
-  const gates = launchGatesOf(inputs, { blockedReason, stepsBlockedReason, optionsBlockedReason, rerunInputBlocked, rerunInputGone, dryRunGone, omissionMismatch });
-  return { gates, blockedReason, launchFields, optionsBlockedReason, multiSubject, stepsFailure, stepsBlockedReason,
-    sentOmittedSteps, planOmittedSteps, omissionMismatch, onLastStage, rerunInputGone, dryRunGone };
+  const { omissionMismatch, ...omitted } = omittedStepsOf(facts);
+  const rerunInputGone = rerunInputGoneOf(facts, inputRefused);
+  const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone);
+  const gates: LaunchGates = {
+    next: adjacentRunStartStage(launchStages, currentStage, "next"), inputBlocked: blockedReason !== null || spreadsheets.checkPending,
+    stepsBlocked: stepsBlockedReason !== null, optionsBlocked: pdfFields.optionsBlockedReason !== null,
+    ...rerunGates,
+    checksBlocked: runChecksBlocked(checks.state),
+    path: launchStages.map(stage => stage.label),
+    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
+  };
+  return { gates, blockedReason, ...pdfFields, multiSubject: facts.preview.entries.length > 1, stepsFailure, stepsBlockedReason,
+    ...omitted, rerunInputGone, dryRunGone };
 }

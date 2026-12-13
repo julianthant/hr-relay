@@ -4,8 +4,6 @@ import { validateNameTupleRecord } from "./run-start-name-tuple.js";
 
 export type TypedMode = NonNullable<ReturnType<typeof typedInputMode>>;
 
-const NO_MODE = "Typed input source has no mode";
-
 function invalidField(field: string): Error {
   return new Error(`Typed input source field ${field} is invalid`);
 }
@@ -15,6 +13,12 @@ export function typedInputMode(surface: TypedInputSurface, draft: TypedInputDraf
   if (value === null) return undefined;
   const mode = surface.modes.find(candidate => candidate.value === value);
   if (mode === undefined) throw new Error(`Undeclared input mode: ${String(value)}`);
+  return mode;
+}
+
+export function requireMode(surface: TypedInputSurface, draft: TypedInputDraft): TypedMode {
+  const mode = typedInputMode(surface, draft);
+  if (mode === undefined) throw new Error(`Choose ${surface.modeLabel}.`);
   return mode;
 }
 
@@ -65,8 +69,7 @@ function defaultValues(selected: TypedMode): [string, string | boolean][] {
 
 export function typedInputDefaults(surface: TypedInputSurface, mode: string | null = surface.initialMode): TypedInputDraft {
   if (mode === null) return {};
-  const selected = typedInputMode(surface, { [surface.modeField]: mode });
-  if (selected === undefined) throw new Error(`Choose ${surface.modeLabel}.`);
+  const selected = requireMode(surface, { [surface.modeField]: mode });
   return { [surface.modeField]: mode, ...Object.fromEntries(typedDateControls(surface, mode).map(control => [control.field, ""])), ...Object.fromEntries(defaultValues(selected)) };
 }
 
@@ -105,13 +108,15 @@ function displayText(display: TypedMode["display"], record: Record<string, JsonV
   }).join(display.separator);
 }
 
+function sourceMode(surface: TypedInputSurface, record: Record<string, JsonValue>): TypedMode {
+  const value = recordMode(surface, record);
+  if (value === undefined) throw new Error("Typed input source has no mode");
+  return requireMode(surface, { [surface.modeField]: value });
+}
+
 export function typedInputText(surface: TypedInputSurface, input: JsonValue): string {
   const record = typedRecord(input);
-  const modeValue = recordMode(surface, record);
-  if (modeValue === undefined) throw new Error(NO_MODE);
-  const selected = typedInputMode(surface, { [surface.modeField]: modeValue });
-  if (selected === undefined) throw new Error(NO_MODE);
-  return displayText(selected.display, record);
+  return displayText(sourceMode(surface, record).display, record);
 }
 
 function restoredValue(record: Record<string, JsonValue>, field: string, expected: unknown, isDate: boolean): JsonValue {
@@ -135,12 +140,9 @@ function restoreFields(surface: TypedInputSurface, record: Record<string, JsonVa
 
 export function restoreTypedInput(surface: TypedInputSurface, input: JsonValue): TypedInputDraft {
   const record = typedRecord(input);
-  const mode = recordMode(surface, record);
-  if (mode === undefined) throw new Error(NO_MODE);
-  const draft = restoreFields(surface, record, mode);
-  const selected = typedInputMode(surface, draft);
-  if (selected === undefined) throw new Error(NO_MODE);
-  if (selected.parser.kind === "name-tuple") validateNameTupleRecord(selected.parser, record);
+  const { value, parser } = sourceMode(surface, record);
+  const draft = restoreFields(surface, record, value);
+  if (parser.kind === "name-tuple") validateNameTupleRecord(parser, record);
   for (const control of surface.controls) {
     if (draft[control.field] === true && !typedControlAvailable(surface, draft, control.field)) throw new Error(`${control.label} requires its declared mode and options`);
   }

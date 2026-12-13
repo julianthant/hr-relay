@@ -3,7 +3,7 @@ import { useToasts } from "../../ds/ui.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { requestAdd, requestControl } from "./session-preview-actions.js";
 import type { SessionPreviewCommandPort, SessionPreviewOperation, SessionPreviewRequest, SessionPreviewResult } from "./session-preview-contract.js";
-import { finishPending, performRequest, settleOperation, type PreviewDeps } from "./session-preview-settle.js";
+import { finishPending, performRequest, type PreviewDeps } from "./session-preview-settle.js";
 import { useIdleSessionRefresh } from "./session-idle-model.js";
 import type { SessionControl, SessionsViewState } from "./sessions-view-model.js";
 
@@ -35,7 +35,10 @@ function useScopeEpoch(scope: object) {
   const epoch = useRef<object>({});
   const identity = useRef(scope);
   const scopeChanged = identity.current !== scope;
-  if (scopeChanged) { identity.current = scope; epoch.current = {}; }
+  if (scopeChanged) {
+    identity.current = scope;
+    epoch.current = {};
+  }
   return { epoch, scopeChanged };
 }
 
@@ -69,21 +72,21 @@ export function useSessionPreviewCommands(initial: SessionsViewState, catalog: r
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const deps = useMemo<PreviewDeps>(() => ({ port, epoch, live, latestSource, operationsRef, onRefused, idle, retain, drop, acceptReadback }),
     [port, epoch, latestSource, operationsRef, retain, drop, acceptReadback]);
-  const settle = useCallback((request: SessionPreviewRequest, sent: SessionPreviewResult | undefined, attemptEpoch: object, snapshot: object) => settleOperation(deps, { request, sent, attemptEpoch, snapshot }), [deps]);
   useEffect(() => {
     for (const operation of Object.values(deps.operationsRef.current)) {
       if (operation.state !== "pending") continue;
-      const pending = { operation, attemptEpoch: deps.epoch.current };
-      const finish = (next?: SessionPreviewOperation) => finishPending(deps, settle, pending, next);
-      void (port.afterSettled?.(operation.request) ?? Promise.resolve(undefined)).then(finish, () => finish());
+      const { request } = operation;
+      const attemptEpoch = deps.epoch.current;
+      const finish = (next?: SessionPreviewOperation) => finishPending(deps, request, attemptEpoch, next);
+      void (deps.port.afterSettled?.(request) ?? Promise.resolve(undefined)).then(finish, () => finish());
     }
-  }, [port, deps, settle]);
-  const perform = useCallback((request: SessionPreviewRequest) => performRequest(deps, settle, request), [deps, settle]);
+  }, [deps]);
+  const perform = useCallback((request: SessionPreviewRequest) => performRequest(deps, request), [deps]);
   const keepAlive = useIdleSessionRefresh(data, operations, perform);
   idle.current = keepAlive.confirmed;
   return { data, operations, idleCountdowns: keepAlive.countdowns,
     control: (target: string, action: SessionControl) => requestControl(data, perform, target, action),
-    add: (workflow: string, count: number) => requestAdd({ data, catalog, operations: operationsRef, ordinal, perform }, workflow, count),
+    add: (workflow: string, count: number) => requestAdd({ data, catalog, operationsRef, ordinal, perform }, workflow, count),
   };
 }
 

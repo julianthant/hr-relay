@@ -7,7 +7,7 @@ import { runStartDerived } from "./run-start-launch-view.js";
 import { useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { pdfRunRequiresOcr } from "./run-start-pdfs.js";
 import { useRunStartInputPreview } from "./run-start-request-model.js";
-import { rowOpenFold, stepEntries, type OpenStepRow, type StepRow } from "./run-steps-model.js";
+import { rowOpenFold, type OpenStepRow, type StepRow } from "./run-steps-model.js";
 
 const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fields.some(field =>
   field.kind === "text-list" && field.format === "ocr-document-readings") === true;
@@ -87,9 +87,8 @@ export type RunStartDialogProps = {
   rerun?: RunStartRerun | undefined;
 };
 
-function lifecycleOptionsOf({ open, onOpenChange, catalog, panelWorkflowId, actorId, onApplied, hidden = false, rerun }: RunStartDialogProps) {
-  return { open, onOpenChange, hidden, catalog, panelWorkflowId, actorId, onApplied,
-    rerunSource: rerun?.source, rerunInputText: rerun?.inputText, rerunInOneClick: rerun?.oneClick ?? false };
+function lifecycleOptionsOf({ rerun, ...props }: RunStartDialogProps) {
+  return { hidden: false, onApplied: undefined, ...props, rerunSource: rerun?.source, rerunInputText: rerun?.inputText, rerunInOneClick: rerun?.oneClick ?? false };
 }
 
 function requiresOcrOf({ isRerun, customizeSteps, currentStage, rows, pdfSurface, pdfInput, selectedStepKeys }: Lifecycle, typedOcr: boolean): boolean {
@@ -97,8 +96,8 @@ function requiresOcrOf({ isRerun, customizeSteps, currentStage, rows, pdfSurface
   return !typedOcr && !ocrChoicePending && pdfSurface !== undefined && pdfRunRequiresOcr(pdfSurface, pdfInput.draft, pdfInput.picks, selectedStepKeys);
 }
 
-function oneClickReadyOf({ lifecycle: { view, snapshot, workflowId }, open, checks, reading }: Readonly<{ lifecycle: Lifecycle; open: boolean; checks: Checks; reading: boolean }>): boolean {
-  return open && view.unattended === "waiting" && snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking" && !reading;
+function oneClickReadyOf({ view, snapshot, workflowId }: Lifecycle, checks: Checks): boolean {
+  return view.unattended === "waiting" && snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking";
 }
 
 export function useRunStartDialog(props: RunStartDialogProps) {
@@ -107,24 +106,23 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { open, hidden } = options;
   const submitRef = useRef<(() => void) | null>(null);
   const lifecycle = useRunStartLifecycle(options, submitRef);
-  const { client, isRerun, currentStage, draft, workflow, savedRows, openRowDrafts, inputRun, typedValues, snapshot, pdfSurface, pdfInput, send } = lifecycle;
+  const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
-  const checks = useRunChecks(client, workflow?.workflowId, open && !hidden, checksStage, open, requiresOcrOf(lifecycle, typedOcr));
+  const checks = useRunChecks(lifecycle.client, workflow?.workflowId, open && !hidden, checksStage, open, requiresOcrOf(lifecycle, typedOcr));
   const fixCheck = useFixedCheckFocus(checks, hidden, onFixCheck);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
-  const preview = useRunStartInputPreview({ draft, savedRows, inputRun, typedValues, snapshot, rerunSource: rerun?.source, pdfSurface, pdfInput });
-  const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft: rowDraft }) =>
-    rowOpenFold(row, form, rowDraft, { submissions: preview.submissions })),
-    [openRowDrafts, preview.submissions]);
-  const stepOmissions = useMemo(() => stepEntries(openRows), [openRows]);
-  const derived = runStartDerived({ lifecycle, checks, preview, openRows, stepOmissions, typedOcr, typedInputRef });
+  const preview = useRunStartInputPreview(lifecycle, rerun?.source);
+  const { submissions } = preview;
+  const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft }) => rowOpenFold(row, form, draft, { submissions })),
+    [openRowDrafts, submissions]);
+  const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
   const submit = !derived.dialogView.primary.enabled ? null : () => {
     try { send(derived.dialogView.primary.event(derived.primaryInput)); }
     catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
-  const oneClickReady = oneClickReadyOf({ lifecycle, open: open && !hidden, checks, reading: derived.spreadsheetReadiness.spreadsheetsReading });
+  const oneClickReady = open && !hidden && !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn);
   useOneClickStart(oneClickReady, submitRef, send);
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);

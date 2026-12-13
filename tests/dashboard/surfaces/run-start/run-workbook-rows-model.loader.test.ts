@@ -22,7 +22,8 @@ afterEach(async () => { await act(async () => root?.unmount()); root = undefined
 type Props = { client: Parameters<typeof useWorkbookRows>[0]["client"]; identity?: string; authority?: object; ready?: boolean; version?: number };
 const SHEETS = ["sheet"] as const;
 function Probe(props: Props) {
-  observed = useWorkbookRows({ client: props.client, identity: props.identity ?? "workflow/catalog-revision-1/library", authority: props.authority ?? authority, enabled: true, ready: props.ready ?? true, libraryId: "library", version: props.version ?? first, keyFieldId: "email", selectedSheetIds: SHEETS });
+  observed = useWorkbookRows({ client: props.client, identity: props.identity ?? "workflow/catalog-revision-1/library", authority: props.authority ?? authority,
+    enabled: true, ready: props.ready ?? true, libraryId: "library", version: props.version ?? first, keyFieldId: "email", selectedSheetIds: SHEETS });
   return null;
 }
 async function render(props: Props) {

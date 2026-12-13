@@ -19,8 +19,7 @@ export type PreviewDeps = Readonly<{
   acceptReadback: (key: object, request: SessionPreviewRequest, result: SessionPreviewResult) => void;
 }>;
 
-type SettleAttempt = Readonly<{ request: SessionPreviewRequest; sent: SessionPreviewResult | undefined; attemptEpoch: object; snapshot: object }>;
-type Settle = (request: SessionPreviewRequest, sent: SessionPreviewResult | undefined, attemptEpoch: object, snapshot: object) => Promise<void>;
+type Origin = Readonly<{ attemptEpoch: object; snapshot: object }>;
 
 function proves(request: SessionPreviewRequest, result: SessionPreviewResult | undefined): result is SessionPreviewResult {
   return result !== undefined && result.id === request.id
@@ -57,34 +56,41 @@ function applyProven(deps: PreviewDeps, request: SessionPreviewRequest, proven: 
   deps.onRefused.current?.(proven === undefined || request.action === "retry" ? FAILED[request.action] : proven.message);
 }
 
-export async function settleOperation(deps: PreviewDeps, attempt: SettleAttempt): Promise<void> {
-  const { request, sent, attemptEpoch, snapshot } = attempt;
+async function settleOperation(deps: PreviewDeps, request: SessionPreviewRequest, sent: SessionPreviewResult | undefined, { attemptEpoch, snapshot }: Origin): Promise<void> {
   const answered = proves(request, sent);
   const checked = answered ? { result: sent, snapshot } : await checkedResult(deps, request);
   if (!proves(request, checked?.result)) await abandonUnproven(deps, request, attemptEpoch);
   if (!holdsOperation(deps, request)) return;
-  if (attemptEpoch !== deps.epoch.current) { deps.drop(request); return; }
+  if (attemptEpoch !== deps.epoch.current) {
+    deps.drop(request);
+    return;
+  }
   const proven = checked !== undefined && proves(request, checked.result) ? checked.result : undefined;
   if (proven !== undefined && checked !== undefined) deps.acceptReadback(checked.snapshot, request, proven);
   applyProven(deps, request, proven, answered);
 }
 
-export function finishPending(deps: PreviewDeps, settle: Settle, pending: Readonly<{ operation: SessionPreviewOperation; attemptEpoch: object }>, next?: SessionPreviewOperation): void {
-  const { operation, attemptEpoch } = pending;
-  if (!holdsOperation(deps, operation.request)) return;
-  if (next?.state === "refused" && operation.request.action === "remove") { deps.drop(operation.request); deps.onRefused.current?.(next.message); return; }
-  if (next?.state === "confirmed" || next?.state === "refused") { deps.retain(next); return; }
-  void settle(operation.request, undefined, attemptEpoch, deps.latestSource.current);
+export function finishPending(deps: PreviewDeps, request: SessionPreviewRequest, attemptEpoch: object, next?: SessionPreviewOperation): void {
+  if (!holdsOperation(deps, request)) return;
+  if (next?.state === "refused" && request.action === "remove") {
+    deps.drop(request);
+    deps.onRefused.current?.(next.message);
+    return;
+  }
+  if (next?.state === "confirmed" || next?.state === "refused") {
+    deps.retain(next);
+    return;
+  }
+  void settleOperation(deps, request, undefined, { attemptEpoch, snapshot: deps.latestSource.current });
 }
 
-export async function performRequest(deps: PreviewDeps, settle: Settle, request: SessionPreviewRequest): Promise<void> {
+export async function performRequest(deps: PreviewDeps, request: SessionPreviewRequest): Promise<void> {
   if (deps.operationsRef.current[request.target]?.state === "pending") return;
   deps.retain({ request, state: "pending", message: `${request.action === "add" ? "Adding workers" : `${label(request)} requested`}…` });
-  const attemptEpoch = deps.epoch.current;
-  const snapshot = deps.latestSource.current;
+  const origin = { attemptEpoch: deps.epoch.current, snapshot: deps.latestSource.current };
   let result: SessionPreviewResult;
   try { result = await deps.port.send(request); } catch {
     result = { id: request.id, state: "uncertain", message: FAILED[request.action] };
   }
-  await settle(request, result, attemptEpoch, snapshot);
+  await settleOperation(deps, request, result, origin);
 }

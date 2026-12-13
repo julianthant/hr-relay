@@ -80,14 +80,13 @@ interface WorksheetChoice {
   readonly onChange: (sheetIds: readonly string[]) => void;
 }
 
-export function SpreadsheetRow({ name, note, sheets, busy, locked = false, onRemove, onRetry, inspectWorksheets = false }: {
+export function SpreadsheetRow({ name, note, sheets, busy, locked = false, onRemove, inspectWorksheets = false }: {
   name: string; note?: string | undefined; sheets: WorksheetChoice; busy: boolean; locked?: boolean; inspectWorksheets?: boolean;
-  onRemove: () => void; onRetry?: (() => void) | undefined;
+  onRemove: () => void;
 }) {
   return <RunListRow title={name} description={note} lead={<Table2 aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />}>
     <WorksheetMenu owner={name} worksheets={sheets.worksheets} picked={sheets.picked} mode={sheets.mode} disabled={!sheets.ready || busy && !inspectWorksheets}
       readOnly={inspectWorksheets} max={sheets.max} onChange={sheets.onChange} />
-    {onRetry !== undefined && <Button variant="secondary" disabled={busy || locked} onClick={onRetry}>Retry</Button>}
     {!inspectWorksheets && <IconButton size="xs" label={`Remove ${name}`} disabled={locked} icon={<X aria-hidden className={dsIcon.md} />} onClick={onRemove} />}
   </RunListRow>;
 }

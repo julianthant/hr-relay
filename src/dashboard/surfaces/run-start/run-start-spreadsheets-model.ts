@@ -6,6 +6,7 @@ import type { DashboardClient } from "../../client/index.js";
 import { useSpreadsheetWiringAdapter } from "../../state/spreadsheet-wiring-adapter.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { CheckSheet, ReferenceWorksheet, RunReferenceSheet } from "./run-start-kit.js";
+import { workflowById } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { useWorkbookRows } from "./run-workbook-rows-model.js";
 
@@ -13,29 +14,22 @@ export function newestWorksheet<T>(worksheets: readonly T[]): T | undefined {
   return worksheets.at(-1);
 }
 
-export function useNewestWorksheetPick(reference: RunReferenceSheet | undefined, worksheets: readonly ReferenceWorksheet[]) {
+const NO_WORKSHEETS: readonly ReferenceWorksheet[] = [];
+
+export function useNewestWorksheetPick(reference: RunReferenceSheet | undefined) {
   const onWorksheets = reference?.onWorksheets;
+  const worksheets = reference?.worksheets ?? NO_WORKSHEETS;
   const unpicked = (reference?.chosenSheetIds ?? []).length === 0;
-  const worksheetsState = reference?.worksheetsState ?? "ready";
   useEffect(() => {
     const newest = newestWorksheet(worksheets);
-    if (onWorksheets !== undefined && unpicked && worksheetsState === "ready" && newest !== undefined) onWorksheets([newest.sheetId]);
-  }, [unpicked, worksheetsState, worksheets, onWorksheets]);
+    if (onWorksheets !== undefined && unpicked && newest !== undefined) onWorksheets([newest.sheetId]);
+  }, [unpicked, worksheets, onWorksheets]);
 }
 
 type SpreadsheetLibrary = ReturnType<typeof useSpreadsheetWiringAdapter>;
 type CompatibilityLibrary = NonNullable<SpreadsheetLibrary["compatibility"]>["libraries"][number];
-type WorkbookCheck = NonNullable<RunStartWorkflow["workbookCheck"]>;
-type CheckSheetInputs = Readonly<{
-  compatibility: SpreadsheetLibrary["compatibility"];
-  catalog: SpreadsheetLibrary["catalog"];
-  workbookCheck: WorkbookCheck;
-  referenceLibraryId: string | undefined;
-  checkPicks: launchDraft.LaunchDraft["checkPicks"];
-}>;
-
-function usesWorkbook(workflow: RunStartWorkflow): boolean {
-  return workflow.workbookReference !== undefined || workflow.workbookCheck !== undefined;
+function usesWorkbook({ workbookReference, workbookCheck }: Readonly<{ workbookReference?: unknown; workbookCheck?: unknown }>): boolean {
+  return workbookReference !== undefined || workbookCheck !== undefined;
 }
 
 function assertCompatibilityDeclaration(
@@ -48,19 +42,18 @@ function assertCompatibilityDeclaration(
   if (!fieldsMatch || !referenceMatch) throw new Error(`WORKBOOK_COMPATIBILITY_DECLARATION_MISMATCH: ${workflowId}`);
 }
 
-function checkSheetOf(source: CompatibilityLibrary, { catalog, workbookCheck, referenceLibraryId, checkPicks }: CheckSheetInputs): CheckSheet[] {
-  const entry = catalog.find(candidate => candidate.libraryId === source.libraryId && candidate.state.origin.kind === "local" && !candidate.state.removed);
-  const worksheets = source.sheets.filter(sheet => sheet.mappings.some(mapping => mapping.fieldId === workbookCheck.keyFieldId))
-    .map(sheet => ({ sheetId: sheet.sheetId, sheetName: sheet.sheetName }));
-  if (entry === undefined || entry.version !== source.version || worksheets.length === 0 || entry.libraryId === referenceLibraryId) return [];
-  const pick = checkPicks[entry.libraryId];
-  return [{ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned, version: entry.version,
-    worksheets, worksheetsState: "ready" as const, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }) }];
+export function localLibraries(catalog: SpreadsheetLibrary["catalog"]) {
+  return catalog.filter(entry => entry.state.origin.kind === "local" && !entry.state.removed);
 }
 
-function checkSheetsOf(inputs: CheckSheetInputs | undefined): readonly CheckSheet[] {
-  if (inputs === undefined) return [];
-  return (inputs.compatibility?.libraries ?? []).flatMap(source => checkSheetOf(source, inputs)).toSorted((a, b) => a.name.localeCompare(b.name));
+function checkSheetOf(source: CompatibilityLibrary, entries: SpreadsheetLibrary["catalog"], keyFieldId: string, checkPicks: launchDraft.LaunchDraft["checkPicks"]): CheckSheet[] {
+  const entry = entries.find(candidate => candidate.libraryId === source.libraryId);
+  const worksheets = source.sheets.filter(sheet => sheet.mappings.some(mapping => mapping.fieldId === keyFieldId))
+    .map(sheet => ({ sheetId: sheet.sheetId, sheetName: sheet.sheetName }));
+  if (entry === undefined || entry.version !== source.version || worksheets.length === 0) return [];
+  const pick = checkPicks[entry.libraryId];
+  return [{ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned, version: entry.version,
+    worksheets, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }) }];
 }
 
 function checkSelectionsOf(checkSheets: readonly CheckSheet[]) {
@@ -76,22 +69,24 @@ export function useRunStartSpreadsheets(
   open: boolean, workflows: readonly RunStartWorkflow[], workflowId: string,
   { referenceDrafts, checkPicks }: launchDraft.LaunchDraft,
 ) {
-  const library = useSpreadsheetWiringAdapter(open && workflows.some(workflow => workflow.workflowId === workflowId && usesWorkbook(workflow)), null, true, false);
-  const selectedWorkflow = workflows.find(workflow => workflow.workflowId === workflowId);
+  const selectedWorkflow = workflowById(workflows, workflowId);
+  const library = useSpreadsheetWiringAdapter(open && selectedWorkflow !== undefined && usesWorkbook(selectedWorkflow), null, true, false);
   const workbookReference = selectedWorkflow?.workbookReference;
   const requiredTypes = useMemo(() => workbookReference === undefined ? [] : [workbookReference.id], [workbookReference]);
   const referenceId = workbookReference?.id;
-  const selectedDraft = referenceId === undefined ? undefined : referenceDrafts[referenceId];
-  const sourceProjection = library.compatibility?.workflows.find(entry => entry.workflowId === workflowId);
+  const referenceLibraryId = referenceDrafts[referenceId ?? ""]?.libraryId;
+  const sourceProjection = workflowById(library.compatibility?.workflows ?? [], workflowId);
   const compatibilityMissing = library.compatibility !== undefined && workbookReference !== undefined && sourceProjection === undefined;
   assertCompatibilityDeclaration(sourceProjection, selectedWorkflow, workflowId);
   const referenceSources = sourceProjection?.sources ?? [];
-  const worksheetSources = referenceSources.filter(source => source.libraryId === selectedDraft?.libraryId);
+  const worksheetSources = referenceSources.filter(source => source.libraryId === referenceLibraryId);
   const workbookCheck = selectedWorkflow?.workbookCheck;
-  const referenceLibraryId = referenceDrafts[workbookReference?.id ?? ""]?.libraryId;
   const { compatibility, catalog } = library;
-  const checkSheets = useMemo(() => checkSheetsOf(workbookCheck === undefined ? undefined : { compatibility, catalog, workbookCheck, referenceLibraryId, checkPicks }),
-    [workbookCheck, compatibility, catalog, referenceLibraryId, checkPicks]);
+  const checkSheets = useMemo(() => {
+    if (workbookCheck === undefined) return [];
+    const entries = localLibraries(catalog).filter(entry => entry.libraryId !== referenceLibraryId);
+    return (compatibility?.libraries ?? []).flatMap(source => checkSheetOf(source, entries, workbookCheck.keyFieldId, checkPicks)).toSorted((a, b) => a.name.localeCompare(b.name));
+  }, [workbookCheck, compatibility, catalog, referenceLibraryId, checkPicks]);
   const checkSelections = checkSelectionsOf(checkSheets);
   const checkPending = checkSheets.some(pickGone);
   return { library, selectedWorkflow, workbookReference, workbookCheck, requiredTypes, referenceId,
@@ -103,9 +98,7 @@ type RunStartWorkbookRowsOptions = Readonly<{
   draft: launchDraft.LaunchDraft;
   client: DashboardClient;
   commandBinding: DashboardCommandBinding | undefined;
-  open: boolean;
   isRerun: boolean;
-  actorId: string;
   workflowId: string;
   workflow: RunStartWorkflow | undefined;
   inputRun: RunStartWorkflow["inputRun"];
@@ -129,25 +122,24 @@ function rowReadReady(library: SpreadsheetLibrary, rowLibrary: RowLibrary | unde
   return catalogSettled(library) && rowLibrary !== undefined && rowReference !== undefined && rowSheetsServed(rowReference, rowLibrary.version, worksheetSources);
 }
 
-function rowIdentityOf({ actorId, workflowId, workflow, inputRun }: RunStartWorkbookRowsOptions, rowReference: RowReference | undefined, rowLibrary: RowLibrary | undefined): string {
+function rowIdentityOf({ workflowId, workflow, inputRun }: RunStartWorkbookRowsOptions, actorId: string, rowReference: RowReference | undefined, rowLibrary: RowLibrary | undefined): string {
   return canonicalJsonStringify([actorId, workflowId, workflow?.version ?? null, inputRun, rowReference ?? null, rowLibrary?.state.revision ?? null]);
 }
 
-export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions) {
-  const { spreadsheets: { library, workbookReference, worksheetSources }, draft: { referenceSelections }, client, commandBinding,
-    open, isRerun, inputRun } = options;
+export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions, open: boolean, actorId: string) {
+  const { spreadsheets: { library, workbookReference, worksheetSources }, draft: { referenceSelections }, client, commandBinding, isRerun, inputRun } = options;
   const rowCapability = !isRerun && inputRun.state === "present" ? inputRun.surface.workbookRows : undefined;
   const rowReference = rowCapability === undefined ? undefined : referenceSelections[rowCapability.typeId];
-  const rowLibrary = library.catalog.find(entry => entry.libraryId === rowReference?.libraryId && entry.state.origin.kind === "local" && !entry.state.removed);
-  const rowIdentity = rowIdentityOf(options, rowReference, rowLibrary);
+  const rowLibrary = localLibraries(library.catalog).find(entry => entry.libraryId === rowReference?.libraryId);
+  const rowIdentity = rowIdentityOf(options, actorId, rowReference, rowLibrary);
   const workbookRows = useWorkbookRows({ client, identity: rowIdentity, authority: commandBinding?.authority.epoch ?? client, enabled: open && rowCapability !== undefined,
-    ready: rowReadReady(library, rowLibrary, rowReference, worksheetSources), libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version, keyFieldId: workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
+    ready: rowReadReady(library, rowLibrary, rowReference, worksheetSources),
+    libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version, keyFieldId: workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
   const rowsToRun = workbookRows.choices.filter(choice => choice.key.state === "available");
   return { rowCapability, rowReference, rowLibrary, rowIdentity, workbookRows, rowsToRun };
 }
 
 type RunStartSpreadsheets = ReturnType<typeof useRunStartSpreadsheets>;
-const SPREADSHEETS_SETTLED = Object.freeze({ spreadsheetsError: false, spreadsheetsReading: false, spreadsheetGone: false, referencesUnavailable: false });
 
 function referenceGone({ workbookReference, referenceId, worksheetSources }: RunStartSpreadsheets, referenceSelections: launchDraft.LaunchDraft["referenceSelections"]): boolean {
   if (workbookReference === undefined) return false;
@@ -160,28 +152,24 @@ function checkPicksChanged({ checkSelections, workbookCheck }: RunStartSpreadshe
   return checkSelections.length !== (snapshot?.spreadsheets ?? []).filter(pick => pick.typeId === workbookCheck?.id).length;
 }
 
-function libraryUnsettled(library: SpreadsheetLibrary): boolean {
-  return !catalogSettled(library) || library.compatibility === undefined;
-}
-
 function libraryReading(library: SpreadsheetLibrary): boolean {
   return library.catalogLoading || library.catalogRefreshing || library.compatibility === undefined;
 }
 
 function referencesBlocked({ library, checkPending, compatibilityMissing, requiredTypes }: RunStartSpreadsheets): boolean {
-  return checkPending || compatibilityMissing || requiredTypes.length > 0 && libraryUnsettled(library);
+  return checkPending || compatibilityMissing || requiredTypes.length > 0 && (libraryReading(library) || Boolean(library.catalogError));
 }
 
 export function runStartSpreadsheetReadiness(
   spreadsheets: RunStartSpreadsheets,
   referenceSelections: launchDraft.LaunchDraft["referenceSelections"], isRerun: boolean, snapshot: RerunValuesSnapshot | null,
 ) {
-  if (snapshot?.retainedSteps !== undefined) return { ...SPREADSHEETS_SETTLED };
-  const { library, workbookReference, workbookCheck, compatibilityMissing } = spreadsheets;
-  const usesSpreadsheets = workbookReference !== undefined || workbookCheck !== undefined;
+  const retained = snapshot?.retainedSteps !== undefined;
+  const { library, compatibilityMissing } = spreadsheets;
+  const usesSpreadsheets = !retained && usesWorkbook(spreadsheets);
   const spreadsheetsError = isRerun && usesSpreadsheets && (Boolean(library.catalogError) || compatibilityMissing);
   const spreadsheetsReading = usesSpreadsheets && !spreadsheetsError && libraryReading(library);
   const spreadsheetGone = usesSpreadsheets && !spreadsheetsReading && !spreadsheetsError
     && (referenceGone(spreadsheets, referenceSelections) || checkPicksChanged(spreadsheets, snapshot));
-  return { spreadsheetsError, spreadsheetsReading, spreadsheetGone, referencesUnavailable: referencesBlocked(spreadsheets) };
+  return { spreadsheetsError, spreadsheetsReading, spreadsheetGone, referencesUnavailable: !retained && referencesBlocked(spreadsheets) };
 }

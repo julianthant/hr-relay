@@ -7,12 +7,13 @@ import { RunList } from "../../ds/primitives/run-list.js";
 import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well, dsIcon } from "../../ds/ui.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
+import { RetryNotice } from "./run-launch-layout.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
 import { TypedInput } from "./run-start-typed-input.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
-import { newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
+import { localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { WORKBOOK_ROW_UNAVAILABLE_TEXT, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
 
@@ -61,7 +62,9 @@ function checkControls({ view: { spreadsheets: { checkSheets } }, update }: Inpu
     sheets: checkSheets,
     onAdd: (libraryId: string) => {
       const sheet = checkSheets.find(candidate => candidate.libraryId === libraryId);
-      if (sheet !== undefined) update(current => launchDraft.pickCheck(current, libraryId, { sheetIds: [newestWorksheet(sheet.worksheets)].flatMap(worksheet => worksheet === undefined ? [] : [worksheet.sheetId]) }));
+      if (sheet === undefined) return;
+      const newest = newestWorksheet(sheet.worksheets);
+      update(current => launchDraft.pickCheck(current, libraryId, { sheetIds: newest === undefined ? [] : [newest.sheetId] }));
     },
     onSheets: (libraryId: string, sheetIds: readonly string[]) => update(current => {
       const pick = current.checkPicks[libraryId];
@@ -74,18 +77,25 @@ function checkControls({ view: { spreadsheets: { checkSheets } }, update }: Inpu
 type CheckControls = ReturnType<typeof checkControls>;
 
 function referenceSheets({ library, referenceSources }: RunStartInputView["spreadsheets"]) {
-  return library.catalog.filter(entry => entry.state.origin.kind === 'local' && !entry.state.removed).map(entry => ({ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned,
+  return localLibraries(library.catalog).map(entry => ({ libraryId: entry.libraryId, name: entry.name, pinned: entry.state.pinned,
     worksheets: referenceSources.filter(source => source.libraryId === entry.libraryId).map(source => source.sheetName) }));
 }
 
+const refreshLibrary = ({ spreadsheets: { library } }: RunStartInputView) => () => void library.adapter.refreshCatalog();
+
+function libraryProps({ view, locked }: InputScope) {
+  const { library } = view.spreadsheets;
+  return { busy: library.catalogRefreshing || library.compatibility === undefined, locked, catalogError: library.catalogError, onRefresh: refreshLibrary(view) };
+}
+
 function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typeId: string; check: CheckControls | undefined }) {
-  const { view: { spreadsheets, draft: { referenceDrafts, referenceSelections } }, update, referencesOnly, locked } = scope;
+  const { view: { spreadsheets, draft: { referenceDrafts, referenceSelections } }, update, referencesOnly } = scope;
   const { library, selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
   const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
-  return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} busy={library.catalogRefreshing || library.compatibility === undefined} locked={locked} catalogError={library.catalogError}
-    onRefresh={() => void library.adapter.refreshCatalog()} inspectWorksheets={referencesOnly}
-    reference={{ requiredLabel: requiredLabelOf(requiredFields), sheets: referenceSheets(spreadsheets), chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
-      worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })), worksheetsState: "ready", worksheetsError: null,
+  return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} {...libraryProps(scope)} inspectWorksheets={referencesOnly}
+    reference={{ requiredLabel: requiredLabelOf(requiredFields), sheets: referenceSheets(spreadsheets),
+      chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
+      worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
         if (library.catalog.some(candidate => candidate.libraryId === libraryId)) update(current => launchDraft.pickReference(current, typeId, libraryId));
       },
@@ -103,7 +113,7 @@ function ReferenceControls({ scope, types, withCheck }: { scope: InputScope; typ
   if (types.length === 0) {
     if (check === undefined) return null;
     if (library.catalogLoading) return <ReferenceLoading description="Optional." />;
-    return <RunSpreadsheets check={check} busy={library.catalogRefreshing || library.compatibility === undefined} locked={scope.locked} catalogError={library.catalogError} onRefresh={() => void library.adapter.refreshCatalog()} />;
+    return <RunSpreadsheets check={check} {...libraryProps(scope)} />;
   }
   if (library.catalogLoading) return <ReferenceLoading />;
   return <>{types.map(typeId => <ReferenceSpreadsheet key={typeId} scope={scope} typeId={typeId} check={check} />)}</>;
@@ -117,7 +127,8 @@ function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }
     <ReferenceControls scope={scope} types={[typeId]} withCheck />
     {library.catalogRefreshing && <p role="status">Refreshing reference data. Rows are paused.</p>}
     {workbookRows.state === "loading" && <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading saved rows" /></div>}
-    {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}: ${workbookRows.error}`} action={{ label: "Refresh reference data", disabled: sending, onClick: () => void library.adapter.refreshCatalog() }} />}
+    {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}: ${workbookRows.error}`}
+      action={{ label: "Refresh reference data", disabled: sending, onClick: refreshLibrary(scope.view) }} />}
     {workbookRows.state === "ready" && rowChoices.length === 0 && <EmptyState title="No saved data rows" description="This spreadsheet has only headers." />}
     <WorksheetRows rows={rowChoices} runCount={rowsToRun.length} worksheetName={worksheetName} />
   </>;
@@ -150,9 +161,9 @@ function InputSource({ scope }: { scope: InputScope }) {
 }
 
 export function RunStartInput({ view, update, referencesOnly = false }: { view: RunStartInputView; update: InputUpdate; referencesOnly?: boolean }) {
-  const { spreadsheets: { library, compatibilityMissing, requiredTypes }, savedRows: { rowCapability } } = view;
+  const { spreadsheets: { compatibilityMissing, requiredTypes }, savedRows: { rowCapability } } = view;
   const locked = referencesOnly || view.sending;
-  if (compatibilityMissing) return <FailureNotice sentence="Spreadsheets can't be checked." {...(locked ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } })} />;
+  if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} />;
   const scope: InputScope = { view, update, referencesOnly, locked };
   if (referencesOnly) return <ReferenceControls scope={scope} types={requiredTypes} withCheck={false} />;
   return (

@@ -59,10 +59,7 @@ export function childStepViews(rows: readonly StepRow[]): readonly StepOmissionS
 export type ManualRows = readonly string[];
 
 export function retainedRowSteps(row: StepRow, snapshot: RerunValuesSnapshot) {
-  const retained = row.members.map(({ workflow, step }) => {
-    const match = workflow === undefined ? snapshot.retainedSteps?.find(candidate => candidate.key === step) : undefined;
-    return match;
-  });
+  const retained = row.members.map(({ workflow, step }) => workflow === undefined ? snapshot.retainedSteps?.find(candidate => candidate.key === step) : undefined);
   return retained.every(step => step !== undefined) ? retained : [];
 }
 
@@ -125,10 +122,10 @@ const blank = (value: string | boolean | undefined): boolean => value === undefi
 
 function failureText(field: StepOmissionField, row: StepRow, draft: StepOmissionDraft, message: string): string {
   const value = draft[field.key];
-  if (blank(value)) return field.kind === "enum" ? `Choose ${inSentence(field.label)} for ${inSentence(row.label)}.` : `Enter ${inSentence(field.label)} for ${inSentence(row.label)}.`;
+  if (field.kind === "enum") return `Choose ${inSentence(field.label)} for ${inSentence(row.label)}.`;
+  if (blank(value)) return `Enter ${inSentence(field.label)} for ${inSentence(row.label)}.`;
   if (field.kind === "us-date" || field.kind === "iso-date") return `${field.label} must be a valid date in MM/DD/YYYY format.`;
   if (field.kind === "eid") return `${field.label} must start with 10 and contain eight digits.`;
-  if (field.kind === "enum") return `Choose ${inSentence(field.label)} for ${inSentence(row.label)}.`;
   return `${field.label}: ${message.replace(/^./u, letter => letter.toLowerCase())}`.replace(/\.?$/u, ".");
 }
 
@@ -158,24 +155,26 @@ function isSettledManualOmission(nodes: ReturnType<typeof rowSourceNodes>): bool
   return nodes.some(manuallyOmitted) && nodes.every(node => node.state === "completed" || manuallyOmitted(node));
 }
 
+function unfinishedBadge(nodes: ReturnType<typeof rowSourceNodes>): "failed" | "skipped" | undefined {
+  if (nodes.some(node => node.state === "failed")) return "failed";
+  return isSettledManualOmission(nodes) ? "skipped" : undefined;
+}
+
 export function preselectionBadge(row: StepRow, snapshot: RerunValuesSnapshot): Exclude<SourceBadge, "cancelled" | "interrupted"> | undefined {
   const nodes = rowSourceNodes(row, snapshot);
   if (nodes.length === 0) return undefined;
-  if (nodes.some(node => node.state === "failed")) return "failed";
-  if (isSettledManualOmission(nodes)) return "skipped";
-  return nodes.every(node => node.state === "completed" && node.reason !== "condition-skipped" && node.reason !== "completed-execution")
-    ? "completed" : "not-started";
+  return unfinishedBadge(nodes) ?? (nodes.every(node => node.state === "completed" && node.reason !== "condition-skipped" && node.reason !== "completed-execution")
+    ? "completed" : "not-started");
 }
 
 export function sourceBadge(row: StepRow, snapshot: RerunValuesSnapshot): SourceBadge | undefined {
   const nodes = rowSourceNodes(row, snapshot);
   if (nodes.length === 0) return undefined;
-  if (nodes.some(node => node.state === "failed")) return "failed";
-  if (isSettledManualOmission(nodes)) return "skipped";
+  const badge = unfinishedBadge(nodes);
+  if (badge !== undefined) return badge;
   if (nodes.every(node => node.state === "completed")) return "completed";
   const { outcome } = snapshot.source;
-  if ((outcome === "cancelled" || outcome === "interrupted") && nodes.some(node => node.reason === "incomplete-execution")) return outcome;
-  return "not-started";
+  return (outcome === "cancelled" || outcome === "interrupted") && nodes.some(node => node.reason === "incomplete-execution") ? outcome : "not-started";
 }
 
 export function sourceTypedFacts(row: StepRow, snapshot: RerunValuesSnapshot): Readonly<Record<string, unknown>> | undefined {

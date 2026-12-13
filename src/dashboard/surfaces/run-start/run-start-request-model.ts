@@ -23,23 +23,22 @@ type RequestFingerprintInputs = Readonly<{
   spreadsheets: Spreadsheets;
   savedRows: SavedRows;
   pdfInput: PdfInput;
-  rerunSource: RerunLaunchSource | undefined;
   workflowId: string;
   typedValues: TypedInputDraft;
   customizeSteps: boolean;
   dryRun: boolean;
   captureBrowserScreenshots: boolean;
   selectedStepKeys: readonly string[];
-  openRows: readonly Omit<OpenStepRow, "fold">[];
+  openRowDrafts: readonly Omit<OpenStepRow, "fold">[];
 }>;
 
-export function runStartRequestFingerprint(inputs: RequestFingerprintInputs) {
+export function runStartRequestFingerprint(inputs: RequestFingerprintInputs, rerunSource: RerunLaunchSource | undefined) {
   const { draft, spreadsheets: { library, worksheetSources, checkPending, checkSelections }, savedRows: { rowIdentity, workbookRows, rowsToRun },
-    pdfInput, rerunSource, workflowId, typedValues, customizeSteps, dryRun, captureBrowserScreenshots, selectedStepKeys, openRows } = inputs;
-  const { text, browserMode, priority: priorityChoice } = draft;
+    pdfInput, workflowId, typedValues, customizeSteps, dryRun, captureBrowserScreenshots, selectedStepKeys } = inputs;
+  const { text, browserMode, priority } = draft;
   const request = startRequestFingerprint({
-    workflowId, text, dryRun, browserMode, captureBrowserScreenshots, priority: priorityChoice, selectedStepKeys,
-    stepOmissionDrafts: openRows.map(({ row, draft: rowDraft }) => ({ step: row.key, draft: rowDraft })),
+    workflowId, text, dryRun, browserMode, captureBrowserScreenshots, priority, selectedStepKeys,
+    stepOmissionDrafts: inputs.openRowDrafts.map(({ row, draft: rowDraft }) => ({ step: row.key, draft: rowDraft })),
   });
   if (draft.interruptedRerun) return JSON.stringify([rerunSource?.runId, rerunSource?.expectedVersion, request]);
   return launchDraft.launchRequestFingerprint({
@@ -60,65 +59,42 @@ type InputPreviewInputs = Readonly<{
   inputRun: RunStartWorkflow["inputRun"];
   typedValues: TypedInputDraft;
   snapshot: RerunValuesSnapshot | null;
-  rerunSource: RerunLaunchSource | undefined;
   pdfSurface: UploadRunSurface | undefined;
   pdfInput: PdfInput;
 }>;
 
 const NO_PREVIEW: RunInputPreview = Object.freeze({ entries: [], submissions: [], problem: null });
 
-type PreviewFacts = Readonly<{
-  interruptedRerun: launchDraft.LaunchDraft["interruptedRerun"];
-  sourceInputUnchanged: boolean;
-  text: string;
-  rowCapability: SavedRows["rowCapability"];
-  rowReference: SavedRows["rowReference"];
-  rowsToRun: SavedRows["rowsToRun"];
-  rowsState: SavedRows["workbookRows"]["state"];
-  rowsError: SavedRows["workbookRows"]["error"];
-  inputRun: RunStartWorkflow["inputRun"];
-  typedValues: TypedInputDraft;
-  snapshot: RerunValuesSnapshot | null;
-  rerunSource: RerunLaunchSource | undefined;
-  pdfSurface: UploadRunSurface | undefined;
-  pdfDraft: PdfInput["draft"];
-  pdfPicks: PdfInput["picks"];
-}>;
-
-function savedRowsPreview(surface: InputRunSurface, { rowReference, rowsToRun, rowsState, rowsError, typedValues }: PreviewFacts): RunInputPreview {
-  const value = previewWorkbookRows(surface, rowsToRun, typedValues);
-  if (rowReference === undefined) return { ...value, submissions: [], problem: null };
-  if (rowsState === "ready") return value;
-  const waiting = rowsState === "loading" ? "Loading saved spreadsheet rows." : "Saved rows are unavailable. Refresh the spreadsheet.";
-  return { ...value, submissions: [], problem: rowsError ?? waiting };
+function savedRowsPreview(value: RunInputPreview, hasReference: boolean, state: SavedRows["workbookRows"]["state"], error: string | null): RunInputPreview {
+  if (!hasReference) return { ...value, submissions: [], problem: null };
+  if (state === "ready") return value;
+  const waiting = state === "loading" ? "Loading saved spreadsheet rows." : "Saved rows are unavailable. Refresh the spreadsheet.";
+  return { ...value, submissions: [], problem: error ?? waiting };
 }
 
-function unchangedSourceInput(surface: InputRunSurface, { sourceInputUnchanged, snapshot, rerunSource }: PreviewFacts) {
-  if (!sourceInputUnchanged || snapshot === null) return undefined;
-  if (snapshot.source.runId !== rerunSource?.runId || snapshot.source.version !== rerunSource?.expectedVersion) return undefined;
+function unchangedSourceInput(surface: InputRunSurface, snapshot: RerunValuesSnapshot | null, rerunSource: RerunLaunchSource | undefined) {
+  if (snapshot === null || snapshot.source.runId !== rerunSource?.runId || snapshot.source.version !== rerunSource?.expectedVersion) return undefined;
   return rerunTypedSourceInput(surface.typedInput, snapshot.sourceInput);
 }
 
-function inputPreview(facts: PreviewFacts): RunInputPreview {
-  const { interruptedRerun, inputRun, pdfSurface } = facts;
-  if (interruptedRerun) return { ...NO_PREVIEW };
-  if (pdfSurface !== undefined) return previewPdfRun(pdfSurface, facts.pdfDraft, facts.pdfPicks);
-  if (inputRun.state !== "present") return { ...NO_PREVIEW };
-  if (facts.rowCapability !== undefined) return savedRowsPreview(inputRun.surface, facts);
-  return previewRunInput(inputRun.surface, facts.text, facts.typedValues, unchangedSourceInput(inputRun.surface, facts));
-}
-
-export function useRunStartInputPreview(inputs: InputPreviewInputs) {
-  const { draft: { interruptedRerun, sourceInputUnchanged, text }, savedRows: { rowCapability, rowReference, rowsToRun, workbookRows },
-    inputRun, typedValues, snapshot, rerunSource, pdfSurface, pdfInput } = inputs;
-  const { state: rowsState, error: rowsError } = workbookRows;
-  const { draft: pdfDraft, picks: pdfPicks } = pdfInput;
-  return useMemo(() => inputPreview({ interruptedRerun, sourceInputUnchanged, text, rowCapability, rowReference, rowsToRun, rowsState, rowsError,
-    inputRun, typedValues, snapshot, rerunSource, pdfSurface, pdfDraft, pdfPicks }),
-  [interruptedRerun, inputRun, rowCapability, rowReference, rowsToRun, rowsState, rowsError, text, typedValues, snapshot, rerunSource, sourceInputUnchanged, pdfSurface, pdfDraft, pdfPicks]);
+export function useRunStartInputPreview(inputs: InputPreviewInputs, rerunSource: RerunLaunchSource | undefined) {
+  const { draft: { interruptedRerun, sourceInputUnchanged, text }, savedRows: { rowCapability, rowReference, rowsToRun, workbookRows: { state, error } },
+    inputRun, typedValues, snapshot, pdfSurface, pdfInput: { draft, picks } } = inputs;
+  return useMemo(() => {
+    if (interruptedRerun) return { ...NO_PREVIEW };
+    if (pdfSurface !== undefined) return previewPdfRun(pdfSurface, draft, picks);
+    if (inputRun.state !== "present") return { ...NO_PREVIEW };
+    const { surface } = inputRun;
+    if (rowCapability !== undefined) return savedRowsPreview(previewWorkbookRows(surface, rowsToRun, typedValues), rowReference !== undefined, state, error);
+    return previewRunInput(surface, text, typedValues, sourceInputUnchanged ? unchangedSourceInput(surface, snapshot, rerunSource) : undefined);
+  }, [interruptedRerun, inputRun, rowCapability, rowReference, rowsToRun, state, error, text, typedValues, snapshot, rerunSource, sourceInputUnchanged,
+    pdfSurface, draft, picks]);
 }
 
 type PlanRequestFacts = {
+  draft: launchDraft.LaunchDraft;
+  spreadsheets: Spreadsheets;
+  savedRows: SavedRows;
   workflowId: string;
   snapshot: RerunValuesSnapshot | null;
   acknowledgment: string | undefined;
@@ -135,17 +111,13 @@ type PlanRequestFacts = {
 type PlanValues = { submission: unknown; copiedFrom: readonly CopiedFrom[] } | null;
 type CopiedFrom = Readonly<{ nodeId: string; fieldPath: string; targetFieldPath: string; targetStepKey?: string }>;
 
-function acknowledged(acknowledgment: string | undefined) {
-  return acknowledgment === undefined ? {} : { warningAcknowledgment: acknowledgment };
+function planBase({ workflowId, dryRun, draft: { browserMode }, captureBrowserScreenshots, priority, selectedStepKeys }: PlanRequestFacts) {
+  return { workflowId, dryRun, browserMode, captureBrowserScreenshots, priority, selectedStepKeys };
 }
 
-function retainedPlanRequest(snapshot: RerunValuesSnapshot, browserMode: launchDraft.LaunchDraft["browserMode"], facts: PlanRequestFacts): StartPlanRequest {
-  const { workflowId, dryRun, captureBrowserScreenshots, priority, selectedStepKeys, acknowledgment } = facts;
-  return StartPlanRequestSchema.parse({
-    workflowId, submissions: [], dryRun, browserMode, captureBrowserScreenshots, priority, selectedStepKeys,
-    rerunSource: { runId: snapshot.source.runId, expectedVersion: snapshot.source.version, intent: "rerun", selectedStepKeys },
-    ...acknowledged(acknowledgment),
-  });
+function rerunBase({ source }: RerunValuesSnapshot, { selectedStepKeys, acknowledgment }: PlanRequestFacts, copied: Readonly<{ copiedFrom?: readonly CopiedFrom[] }>) {
+  return { rerunSource: { runId: source.runId, expectedVersion: source.version, intent: "rerun", selectedStepKeys, ...copied },
+    ...(acknowledgment === undefined ? {} : { warningAcknowledgment: acknowledgment }) };
 }
 
 function planValues({ snapshot, pdfSurface, preview }: PlanRequestFacts, valueDrafts: launchDraft.LaunchDraft["valueDrafts"]): PlanValues {
@@ -171,26 +143,19 @@ function workbookReferencesOf(spreadsheets: Spreadsheets, { rowCapability, rowsT
     checks: workbookCheck === undefined ? undefined : { typeId: workbookCheck.id, picks: checkSelections } }) };
 }
 
-export function runStartPlanRequest(draft: launchDraft.LaunchDraft, spreadsheets: Spreadsheets, savedRows: SavedRows, facts: PlanRequestFacts): () => StartPlanRequest {
-  const { referenceSelections, valueDrafts, copiedOmissions, browserMode } = draft;
-  const { workflowId, snapshot, acknowledgment, preview, selectedStepKeys, customizeSteps, openRows, stepOmissions, dryRun, captureBrowserScreenshots, priority } = facts;
+export function runStartPlanRequest(facts: PlanRequestFacts): () => StartPlanRequest {
+  const { draft, snapshot, preview: { submissions }, openRows, stepOmissions } = facts;
   const openStepKeys = new Set(openRows.flatMap(({ row }) => row.stepKey === undefined ? [] : [row.stepKey]));
   return () => {
-    if (snapshot?.retainedSteps !== undefined) return retainedPlanRequest(snapshot, browserMode, facts);
-    const values = planValues(facts, valueDrafts);
-    const copiedFrom = [...(values?.copiedFrom ?? []), ...copiedOmissionSources(copiedOmissions, snapshot, openStepKeys)];
+    if (snapshot?.retainedSteps !== undefined) return StartPlanRequestSchema.parse({ ...planBase(facts), submissions: [], ...rerunBase(snapshot, facts, {}) });
+    const values = planValues(facts, draft.valueDrafts);
+    const copiedFrom = [...(values?.copiedFrom ?? []), ...copiedOmissionSources(draft.copiedOmissions, snapshot, openStepKeys)];
     return StartPlanRequestSchema.parse({
-      workflowId,
-      submissions: values === null ? preview.submissions : [values.submission],
-      ...(snapshot === null ? {} : { rerunSource: { runId: snapshot.source.runId, expectedVersion: snapshot.source.version,
-        intent: "rerun", selectedStepKeys, copiedFrom }, ...acknowledged(acknowledgment) }),
-      dryRun,
-      browserMode,
-      captureBrowserScreenshots,
-      priority,
-      ...workbookReferencesOf(spreadsheets, savedRows, referenceSelections, values === null ? preview.submissions.length : 1),
-      selectedStepKeys,
-      ...(customizeSteps && stepOmissions !== null && stepOmissions.length > 0 ? { stepOmissions } : {}),
+      ...planBase(facts),
+      submissions: values === null ? submissions : [values.submission],
+      ...(snapshot === null ? {} : rerunBase(snapshot, facts, { copiedFrom })),
+      ...workbookReferencesOf(facts.spreadsheets, facts.savedRows, draft.referenceSelections, values === null ? submissions.length : 1),
+      ...(facts.customizeSteps && stepOmissions !== null && stepOmissions.length > 0 ? { stepOmissions } : {}),
     });
   };
 }

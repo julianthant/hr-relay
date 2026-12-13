@@ -1,6 +1,6 @@
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import { parseCommand } from "../../../rules/commands/parse-command.js";
-import { attemptResult, attemptValid, executionOptions, refusedResult, requireBinding, uncertainResult, type NativeAttempt, type PortContext } from "./session-preview-attempt.js";
+import { attemptResult, attemptValid, executionOptions, openAttempt, refusedResult, requireBinding, uncertainResult, type NativeAttempt, type PortContext } from "./session-preview-attempt.js";
 import type { AddRequest, ControlRequest, RefreshRequest, SessionCommandBinding, SessionPreviewRequest, SessionPreviewResult } from "./session-preview-contract.js";
 import { sessionWorkerAuthorityKey } from "./sessions-view-model.js";
 
@@ -17,8 +17,8 @@ const envelope = (id: string, binding: SessionCommandBinding) => ({ commandId: i
 function cardFor(cards: DashboardDayWire["workerCards"], request: AddRequest | ControlRequest | RefreshRequest) {
   const card = cards.find(entry => entry.workerId === request.target);
   const basis = card?.controls?.basis;
-  if (card === undefined || basis === undefined || basis.state !== "present") throw new Error("SESSION_MEMBER_CHANGED");
-  if (request.action !== "add" && request.authorityKey !== undefined && sessionWorkerAuthorityKey(card) !== request.authorityKey) throw new Error("SESSION_MEMBER_CHANGED");
+  if (card === undefined || basis?.state !== "present"
+    || request.action !== "add" && request.authorityKey !== undefined && sessionWorkerAuthorityKey(card) !== request.authorityKey) throw new Error("SESSION_MEMBER_CHANGED");
   return { card, basis };
 }
 
@@ -40,7 +40,8 @@ function addPool(scope: SendScope, request: AddRequest) {
 
 async function sendAdd(scope: SendScope, request: AddRequest) {
   const pool = addPool(scope, request);
-  const outcome = await dispatch(scope, { ...envelope(request.id, scope.binding), type: "plan-worker-count", target: { workflowId: request.workflow, expectedVersion: pool?.version ?? 0 }, payload: { desiredWorkers: (pool?.desiredWorkers ?? 0) + request.count } });
+  const outcome = await dispatch(scope, { ...envelope(request.id, scope.binding), type: "plan-worker-count",
+    target: { workflowId: request.workflow, expectedVersion: pool?.version ?? 0 }, payload: { desiredWorkers: (pool?.desiredWorkers ?? 0) + request.count } });
   return attemptResult(scope.ctx, request, scope.attempt, outcome);
 }
 
@@ -93,8 +94,7 @@ export async function sendCommand(ctx: PortContext, request: SessionPreviewReque
   const day = binding.dayState.day.value;
   const authority = day.workerAuthority;
   if (authority.state !== "present") return refusedResult(request);
-  const attempt: NativeAttempt = { body: JSON.stringify(request), actor: binding.scope.actorId, client: binding.client, authority: binding.scope.authority, commands: [], expected: request.action === "refresh" ? request.browserIds.length : 1 };
-  ctx.attempts.set(request.id, attempt);
+  const attempt = openAttempt(ctx, binding, request, []);
   try {
     return await runSend({ ctx, binding, attempt, day, authority }, request);
   } catch (cause) {

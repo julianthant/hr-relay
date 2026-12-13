@@ -7,7 +7,7 @@ type Perform = (request: SessionPreviewRequest) => Promise<void>;
 type AddContext = Readonly<{
   data: SessionsViewState;
   catalog: readonly WorkflowCatalogEntry[];
-  operations: Readonly<{ current: Readonly<Record<string, SessionPreviewOperation>> }>;
+  operationsRef: Readonly<{ current: Readonly<Record<string, SessionPreviewOperation>> }>;
   ordinal: { current: number };
   perform: Perform;
 }>;
@@ -19,10 +19,10 @@ export function requestControl(data: SessionsViewState, perform: Perform, target
 }
 
 export function requestAdd(context: AddContext, workflow: string, count: number): void {
-  const { data, catalog, operations, ordinal, perform } = context;
+  const { data, catalog, operationsRef, ordinal, perform } = context;
   if (data.state === "ready" && data.stale) return;
   if (!Number.isSafeInteger(count) || count < 1 || !catalog.some(item => item.id === workflow)) throw new Error("SESSION_ADD_INVALID");
-  if (operations.current.add?.state === "pending") return;
+  if (operationsRef.current.add?.state === "pending") return;
   const first = ordinal.current;
   ordinal.current += count;
   void perform({ id: crypto.randomUUID(), target: "add", action: "add", workflow, count, ordinal: first });

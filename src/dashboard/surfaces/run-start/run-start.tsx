@@ -46,7 +46,9 @@ function StageBar({ lifecycle, path }: { lifecycle: Lifecycle; path: DialogState
       const current = index === activeIndex;
       return <li key={stage.label} aria-current={current ? "step" : undefined}>
         <BareButton disabled={index > activeIndex || sending} aria-label={`${stage.number} ${stage.label}`} className={dsFocus} onClick={() => send({ type: "go-to", stage: stage.label, path })}>
-          <span aria-hidden className="launch-stage-marker" data-current={current || undefined} data-completed={index < activeIndex || undefined}>{index < activeIndex ? <Check aria-hidden className={dsIcon.sm} /> : stage.number}</span>
+          <span aria-hidden className="launch-stage-marker" data-current={current || undefined} data-completed={index < activeIndex || undefined}>
+            {index < activeIndex ? <Check aria-hidden className={dsIcon.sm} /> : stage.number}
+          </span>
           <span className={cn("text-body", current ? "font-medium" : "text-ui-secondary")}>{stage.label}</span>
         </BareButton>
       </li>;

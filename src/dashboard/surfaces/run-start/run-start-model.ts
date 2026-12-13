@@ -93,3 +93,7 @@ export function planRefusalNotice(refused: StartPlanWire["refused"], sources?: R
   if (entry === undefined) return null;
   return refusedSentence(entry, refusedName(refused, entry, sources), rerun);
 }
+
+export function workflowById<T extends Readonly<{ workflowId: string }>>(workflows: readonly T[], workflowId: string | undefined): T | undefined {
+  return workflows.find(entry => entry.workflowId === workflowId);
+}

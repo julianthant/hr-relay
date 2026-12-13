@@ -5,7 +5,14 @@ import type { StepRow, StepRowSource } from "./run-steps-model.js";
 
 type ServedRow = NonNullable<WorkflowStartWire["rows"]>[number];
 type RowContext = ReturnType<typeof stepRowContext>;
-type ServedRowFacts = Readonly<{ row: ServedRow; rows: readonly ServedRow[]; own: string | undefined; forces: readonly string[]; workflow: string | undefined; childRows: readonly ServedRow[] | undefined }>;
+type ServedRowFacts = Readonly<{
+  row: ServedRow;
+  rows: readonly ServedRow[];
+  own: string | undefined;
+  forces: readonly string[];
+  workflow: string | undefined;
+  childRows: readonly ServedRow[] | undefined;
+}>;
 
 const LOCK_NOTE: Readonly<Record<StartRowLockReason, string>> = {
   "form-action": "Form action · required",

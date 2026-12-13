@@ -4,7 +4,11 @@ import type { CommandExecutionScope, CommandExecutor } from "../../app/commands/
 import type { DashboardDayState } from "../../state/use-dashboard-day.js";
 import type { SessionControl, SessionsViewState } from "./sessions-view-model.js";
 
-export type SessionPreviewRequest = Readonly<{ id: string; target: string; action: SessionControl; authorityKey?: string } | { id: string; target: string; action: "refresh"; browserIds: readonly string[]; nativeCommandIds?: readonly string[]; authorityKey?: string } | { id: string; target: "add"; action: "add"; workflow: string; count: number; ordinal: number }>;
+export type SessionPreviewRequest = Readonly<
+  | { id: string; target: string; action: SessionControl; authorityKey?: string }
+  | { id: string; target: string; action: "refresh"; browserIds: readonly string[]; nativeCommandIds?: readonly string[]; authorityKey?: string }
+  | { id: string; target: "add"; action: "add"; workflow: string; count: number; ordinal: number }
+>;
 export type SessionPreviewResult = Readonly<{ data?: SessionsViewState } & ({ id: string; state: "confirmed" } | { id: string; state: "refused" | "uncertain"; message: string; code?: ErrorCatalogCode })>;
 export type SessionPreviewOperation = Readonly<{ request: SessionPreviewRequest; state: "pending" | "confirmed" | "refused"; message: string; code?: ErrorCatalogCode }>;
 export interface SessionPreviewCommandPort {

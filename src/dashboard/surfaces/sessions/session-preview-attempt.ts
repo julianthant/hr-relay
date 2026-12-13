@@ -28,6 +28,14 @@ export type PortContext = Readonly<{
   current: () => Readonly<{ binding?: SessionCommandBinding; catalog: readonly WorkflowCatalogEntry[] }>;
 }>;
 
+export function openAttempt(ctx: PortContext, binding: SessionCommandBinding, request: SessionPreviewRequest, commands: CommandRequest[]): NativeAttempt {
+  const { actorId, authority } = binding.scope;
+  const attempt: NativeAttempt = { body: JSON.stringify(request), actor: actorId, client: binding.client, authority, commands,
+    expected: request.action === "refresh" ? request.browserIds.length : 1 };
+  ctx.attempts.set(request.id, attempt);
+  return attempt;
+}
+
 export type RetainedAttempt = ReturnType<CommandExecutor["retainedAttempts"]>[number];
 
 const commandFeedback = () => formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})).text;

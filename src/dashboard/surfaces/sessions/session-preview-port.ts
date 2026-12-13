@@ -1,6 +1,6 @@
 import { attemptUnresolved, commandAttemptView } from "../../app/commands/command-outcome.js";
 import { checkCommand } from "./session-preview-check.js";
-import { requireBinding, scopeMatches, type NativeAttempt, type PortContext, type RetainedAttempt } from "./session-preview-attempt.js";
+import { openAttempt, requireBinding, scopeMatches, type NativeAttempt, type PortContext, type RetainedAttempt } from "./session-preview-attempt.js";
 import { label, type SessionCommandBinding, type SessionPreviewCommandPort, type SessionPreviewOperation, type SessionPreviewRequest } from "./session-preview-contract.js";
 import { sendCommand } from "./session-preview-send.js";
 import type { SessionControl } from "./sessions-view-model.js";
@@ -25,10 +25,7 @@ function retainedOperation(ctx: PortContext, binding: SessionCommandBinding, ret
   if (control === undefined || !attemptUnresolved(retained) && !settled || !scopeMatches(binding, retained)) return undefined;
   const { command } = control;
   const request: SessionPreviewRequest = { id: command.commandId, target: control.workerId, action: control.action };
-  if (!ctx.attempts.has(request.id)) {
-    const attempt: NativeAttempt = { body: JSON.stringify(request), actor: binding.scope.actorId, client: binding.client, authority: binding.scope.authority, commands: [command], expected: 1 };
-    ctx.attempts.set(request.id, attempt);
-  }
+  if (!ctx.attempts.has(request.id)) openAttempt(ctx, binding, request, [command]);
   return operationState(request, retained);
 }
 

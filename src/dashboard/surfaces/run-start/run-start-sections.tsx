@@ -1,14 +1,15 @@
 import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, DialogBody, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
+import { Banner, Button, DialogBody, KeyValueList, MetaLine } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
 import type { RunDialogView } from "./run-dialog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
-import { RunChoice, RunOptionsLayout } from "./run-launch-layout.js";
+import { RetryNotice, RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
+import { workflowById } from "./run-start-model.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
 import { RunStartSteps } from "./run-start-steps.js";
@@ -61,11 +62,11 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
   const { retrySource, replay } = actions;
   return <>
     {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
-    {sourceError !== null && <FailureNotice sentence={sourceError} {...(retrySource === null ? {} : { action: { label: "Retry", onClick: retrySource } })} />}
+    {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
     {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
     {recovery !== null && !readback && !busy && (
       <Banner tone="warning" title="A previous submission needs readback">
-        <MetaLine items={[workflows.find(candidate => candidate.workflowId === recovery.target.workflowId)?.label ?? "An earlier start"]} />
+        <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
         <Button disabled={busy} onClick={replay}>Replay exact submission</Button>
       </Banner>
     )}
@@ -103,9 +104,11 @@ function FiledBySource({ view, stepLabel }: { view: RunDialogView; stepLabel: (k
 function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][number]; view: RunDialogView }) {
   const { input: { pdfInput, sending } } = view;
   if (field.kind === "boolean") {
-    return <RunListRow title={field.label} {...(field.description === undefined ? {} : { description: field.description })}><Switch hideLabel disabled={sending} label={field.label} checked={pdfRunSwitchValue(field, pdfInput.picks)} onCheckedChange={next => pdfInput.pick(field.field, next === true)} className="!min-h-0 !w-auto !py-0" /></RunListRow>;
+    return <RunSwitchRow label={field.label} description={field.description} locked={sending} checked={pdfRunSwitchValue(field, pdfInput.picks)} onChange={next => pdfInput.pick(field.field, next)} />;
   }
-  return <RunListRow title={field.label}><RunChoice locked={sending} label={field.label} value={pdfRunSelectValue(field, pdfInput.picks)} onChange={value => pdfInput.pick(field.field, value)} options={field.options} /></RunListRow>;
+  return <RunListRow title={field.label}>
+    <RunChoice locked={sending} label={field.label} value={pdfRunSelectValue(field, pdfInput.picks)} onChange={value => pdfInput.pick(field.field, value)} options={field.options} />
+  </RunListRow>;
 }
 
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
@@ -116,10 +119,12 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     update(current => ({ ...(next ? current : launchDraft.leaveCustomization(current, workflow)),
       stepSelection: { workflowId, keys: defaultStepKeys } }));
   };
-  return <RunOptionsLayout locked={sending} priority={priority} onPriorityChange={next => update(current => launchDraft.changePriority(current, next))} browserMode={browserMode} onBrowserModeChange={next => update(current => launchDraft.changeBrowserMode(current, next))}
+  return <RunOptionsLayout locked={sending} priority={priority} onPriorityChange={next => update(current => launchDraft.changePriority(current, next))}
+    browserMode={browserMode} onBrowserModeChange={next => update(current => launchDraft.changeBrowserMode(current, next))}
     flags={<>
-      {!isRerun && <RunListRow title="Customize steps" description="Choose optional steps."><Switch hideLabel disabled={sending} label="Customize steps" checked={customizeSteps} onCheckedChange={next => changeCustomizeSteps(next === true)} className="!min-h-0 !w-auto !py-0" /></RunListRow>}
-      {!isRerun && supportsDryRun && <RunListRow title="Dry run" description={dryRunDescription}><Switch hideLabel disabled={sending} label="Dry run" checked={dryRun} onCheckedChange={next => update(current => launchDraft.changeDryRun(current, next === true))} className="!min-h-0 !w-auto !py-0" /></RunListRow>}
+      {!isRerun && <RunSwitchRow label="Customize steps" description="Choose optional steps." locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
+      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" description={dryRunDescription} locked={sending} checked={dryRun}
+        onChange={next => update(current => launchDraft.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
 }
