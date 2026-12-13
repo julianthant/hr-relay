@@ -26,14 +26,13 @@ const kind = params.get('kind') === 'logs' ? 'logs' : 'queue';
 const count = Number(params.get('count') ?? 1240);
 if (!Number.isInteger(count) || count < 1 || count > 20000) throw new Error('PERFORMANCE_FIXTURE_COUNT_INVALID');
 const rows = Array.from({ length: count }, (_, index) => ({ ...base, runId: RunIdSchema.parse(uuid(index + 1)), itemId: base.itemId }));
-// Unique logical items, preserving the same strict queue row grammar.
 const surfaces = rows.map(row => ({ ...row, itemId: ItemIdSchema.parse(row.runId), title: `Synthetic record ${row.runId.slice(-6)}` }));
 const steps: readonly LogStep[] = Array.from({ length: count }, (_, index) => ({ id: `step-${index}`, time: '10:00 AM', title: `Synthetic step ${index}`, entries: [{ kind: 'note', id: `entry-${index}`, time: '10:00 AM', message: `Synthetic action ${index}` }] }));
 
 function Fixture() {
   const [selected, setSelected] = useState<string>();
   return <main className="h-screen p-4"><div className="flex h-full min-h-0 flex-col" style={{ width: kind === 'queue' ? 420 : 900 }}>
-    {kind === 'queue' ? <QueuePanel surfaces={surfaces} panelLabel="Performance fixture" day="2026-08-03" state={{ selectedRunId: selected, nowIso: now, openWells }} handlers={{ onSelect: setSelected }} workflowLabelOf={label} />
+    {kind === 'queue' ? <QueuePanel surfaces={surfaces} panel={{ panelLabel: "Performance fixture", day: "2026-08-03" }} state={{ selectedRunId: selected, nowIso: now, openWells }} handlers={{ onSelect: setSelected }} workflowLabelOf={label} />
       : <LogFeed steps={steps} navigation={jump => <button onClick={() => jump(`step-${count - 1}`)}>Jump to final step</button>} />}
     <button onClick={noop}>End fixture</button>
   </div></main>;
