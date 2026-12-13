@@ -21,7 +21,8 @@ import { ProtectedSettingsCommandRequestSchema } from "../../src/rules/commands/
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { runDevDashboard } from "../dev/dashboard.js";
-import { assertCopySigninTarget, driveCopySignin, readCopySigninCredentials } from "../profiles/copy-signin.js";
+import { assertCopySigninTarget, driveCopySignin } from "../profiles/copy-signin.js";
+import { readCopySigninCredentials } from "../profiles/copy-signin-credentials.js";
 import {
   BuildSchema, CommitSchema, digest, ProofRefusal, refused, RegistrySchema, requireProof, runAccountsUpgradeProof,
   type Build, type InspectedCopy, type ProofSession, type ProofState, type Snapshot, type TestPasswords, type UpgradeProofDependencies,

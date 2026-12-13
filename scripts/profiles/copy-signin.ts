@@ -4,12 +4,11 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseEnv } from "node:util";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { z } from "zod";
 import { applicationDataWorkspace, disposableProfileWorkspace, rebuildRuntimeIsolation, runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
-import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
+import { noSymlinkAncestry, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
 import { RuntimeProfileSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import type { CopyDuoScreen } from "../../src/models/profiles/profile.js";
@@ -17,19 +16,13 @@ import type { PublicProfileState } from "../../src/models/profiles/public-profil
 import { systemClock } from "../../src/rules/time/clock.js";
 import { resolveCheckoutProfile } from "../dev/checkout-profile.js";
 import { runDevDashboard } from "../dev/dashboard.js";
+import { CopySigninError, readCopySigninCredentials, type SignInCredentials } from "./copy-signin-credentials.js";
 import { readSigninLaunch } from "./copy-signin-launch.js";
 
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
-const SignInCredentialsSchema = z.strictObject({
-  RELAY_EMAIL: z.string().min(1), RELAY_PASSWORD: z.string().min(1),
-  UCPATH_USERNAME: z.string().min(1), UCPATH_PASSWORD: z.string().min(1),
-});
-type SignInCredentials = z.infer<typeof SignInCredentialsSchema>;
 export const stateRoute = "/api/v1/profile/state", resumeRoute = "/api/v1/profile/resume";
 export const resumeKey = "relay.profile.resume";
-
-export class CopySigninError extends Error { constructor(code: string) { super(code); this.name = "CopySigninError"; } }
 
 function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string | undefined): void {
   if (profile !== "development" || runtimeProfile !== "development" || fixtureWorkspace !== undefined || disposableProfileWorkspace === undefined) {
@@ -50,15 +43,6 @@ export function parseCopySigninLaunch(argv: readonly string[], checkout = fileUR
   if (profile === undefined) throw new CopySigninError(SIGNIN_USAGE);
   if (skipQueuedRestore) assertCopySigninReplay(profile, shape.fixtureWorkspace);
   return { profile, child: shape.child, fixtureWorkspace: shape.fixtureWorkspace, skipQueuedRestore };
-}
-
-export function readCopySigninCredentials(path: string): SignInCredentials {
-  let file: ReturnType<typeof readPrivateFile>;
-  try {
-    if (noSymlinkAncestry(dirname(path), new Map())) file = readPrivateFile(path, { label: "launcher", maxBytes: 8192 });
-  } catch { throw new CopySigninError("copy-signin-env-unavailable"); }
-  if (file === undefined || (Number(file.stat.mode) & 0o7777) !== 0o600) throw new CopySigninError("copy-signin-env-unavailable");
-  try { return SignInCredentialsSchema.parse(parseEnv(file.bytes.toString("utf8"))); } catch { throw new CopySigninError("copy-signin-env-invalid"); }
 }
 
 export function assertCopySigninTarget(profile: CopyProfile, workspace: string,

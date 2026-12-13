@@ -18,7 +18,8 @@ import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard
 import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
 import { resolveCheckoutProfile } from "../dev/checkout-profile.js";
-import { assertCopySigninTarget, CopySigninError, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
+import { assertCopySigninTarget, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
+import { CopySigninError } from "./copy-signin-credentials.js";
 
 const profile = "development";
 const ports = runtimeProfiles[profile];
