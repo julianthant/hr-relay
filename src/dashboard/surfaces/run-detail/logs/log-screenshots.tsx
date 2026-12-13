@@ -4,7 +4,7 @@ import { Select, Button, Dialog, DialogBody, DialogContent, DialogTrigger, IconB
 import { cn } from "../../../lib/utils.js";
 import { useAuthenticatedImage } from "../../shared/authenticated-image.js";
 import type { LogScreenshot } from "./log-feed-model.js";
-import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions, type CaptureMode } from "./log-screenshots-model.js";
+import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDimensions } from "./log-screenshots-model.js";
 import { useCaptureViewer, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
@@ -44,10 +44,12 @@ function CapturePreview({ screenshot, onChoose, submit = false }: { screenshot: 
     <figcaption><span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}</span>{submit && !failed && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}{failed && <Button size="sm" variant="ghost" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry screenshot</Button>}</figcaption>
   </figure>;
 }
-function ImagePane({ capture, mode, zoom, rotation, size, attachSize }: { capture: LogScreenshot; mode: CaptureMode; zoom?: number; rotation: number; size: { width: number; height: number }; attachSize: (element: HTMLElement | null) => (() => void) | undefined }) {
+function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: CaptureViewer; pane: CaptureViewer["main"] }) {
+  const { mode, zoom, rotation } = viewer;
   const viewport = useRef<HTMLDivElement | null>(null);
+  const attachSize = pane.attach;
   const attach = useCallback((node: HTMLDivElement | null) => { viewport.current = node; return attachSize(node); }, [attachSize]);
-  const geometry = captureGeometry(capture, size, mode, zoom, rotation);
+  const geometry = captureGeometry(capture, pane.size, mode, zoom, rotation);
   useEffect(() => { viewport.current?.scrollTo({ top: 0, left: 0 }); }, [capture.src, mode]);
   return <div ref={attach} className="log-image-viewport" role="region" aria-label={`${capture.system ?? "Capture"} screenshot image`} tabIndex={0}>
     <div className="log-image-canvas" style={{ minWidth: geometry.width + 32, minHeight: geometry.height + 32 }}><div className="log-image-stage" style={{ width: geometry.width, height: geometry.height }}>
@@ -55,10 +57,8 @@ function ImagePane({ capture, mode, zoom, rotation, size, attachSize }: { captur
     </div></div>
   </div>;
 }
-function CaptureSidebar({ screenshots, selected, onSwitch }: { screenshots: readonly LogScreenshot[]; selected: number; onSwitch: (index: number) => void }) {
-  return <aside className="log-capture-sidebar" aria-label="Capture selection"><p>{screenshots.length} {screenshots.length === 1 ? "capture" : "captures"}</p>{screenshots.map((item, index) => <button key={`${item.src}-${index}`} type="button" className="log-capture-tab" aria-pressed={index === selected} onClick={() => onSwitch(index)}><CaptureThumb src={item.src} /><strong>{item.system ?? "Capture"}</strong><span>{item.label ?? captureKindLabel(item.kind)}</span></button>)}</aside>;
-}
-function ViewerToolbar({ viewer, selected, count }: { viewer: CaptureViewer; selected: number; count: number }) {
+const captureSidebar = (screenshots: readonly LogScreenshot[], selected: number, onSwitch: (index: number) => void) => <aside className="log-capture-sidebar" aria-label="Capture selection"><p>{screenshots.length} {screenshots.length === 1 ? "capture" : "captures"}</p>{screenshots.map((item, index) => <button key={`${item.src}-${index}`} type="button" className="log-capture-tab" aria-pressed={index === selected} onClick={() => onSwitch(index)}><CaptureThumb src={item.src} /><strong>{item.system ?? "Capture"}</strong><span>{item.label ?? captureKindLabel(item.kind)}</span></button>)}</aside>;
+function viewerToolbar(viewer: CaptureViewer, selected: number, count: number) {
   const shown = viewer.zoom ?? viewer.scale;
   return <div className="log-viewer-toolbar"><SegmentedChoice label="Image size" hideLabel value={viewer.zoom === undefined ? viewer.mode : "width"} onChange={viewer.reset} options={[{ value: "width", label: "Fit width" }, { value: "whole", label: "Whole image" }, { value: "actual", label: "100%" }]} />
     <IconButton size="md" label="Zoom out" icon={<Minus aria-hidden className="size-4" />} onClick={() => viewer.zoomBy(-1)} disabled={shown <= .1} /><span className="log-zoom" role="status">{Math.round(shown * 100)}%</span><IconButton size="md" label="Zoom in" icon={<Plus aria-hidden className="size-4" />} onClick={() => viewer.zoomBy(1)} disabled={shown >= 4} />
@@ -66,22 +66,18 @@ function ViewerToolbar({ viewer, selected, count }: { viewer: CaptureViewer; sel
     <span className="log-dimensions">{viewer.capture.width} × {viewer.capture.height}</span><IconButton size="md" label="Previous screenshot" icon={<ChevronLeft aria-hidden className="size-4" />} disabled={selected === 0} onClick={() => viewer.switchCapture(selected - 1)} /><span className="text-caption tabular-nums">{selected + 1} / {count}</span><IconButton size="md" label="Next screenshot" icon={<ChevronRight aria-hidden className="size-4" />} disabled={selected === count - 1} onClick={() => viewer.switchCapture(selected + 1)} />
   </div>;
 }
-function PaneTitle({ capture }: { capture: LogScreenshot }) {
-  return <div className="log-pane-title">{capture.system ?? "Capture"}<span>{capture.label}</span></div>;
-}
-function ViewerPanes({ viewer, screenshots }: { viewer: CaptureViewer; screenshots: readonly LogScreenshot[] }) {
-  const { capture, compare, mode, zoom, rotation, main, second } = viewer;
+const paneTitle = (capture: LogScreenshot) => <div className="log-pane-title">{capture.system ?? "Capture"}<span>{capture.label}</span></div>;
+function viewerPanes(viewer: CaptureViewer, screenshots: readonly LogScreenshot[]) {
+  const { capture, compare, main, second } = viewer;
   const partner = screenshots[viewer.other];
-  return <div className={cn("log-image-panes", compare && "log-image-panes--compare")}><div className="log-image-pane">{compare && <PaneTitle capture={capture} />}<ImagePane capture={capture} mode={mode} zoom={zoom} rotation={rotation} size={main.size} attachSize={main.attach} /></div>{compare && partner && <div className="log-image-pane"><PaneTitle capture={partner} /><ImagePane capture={partner} mode={mode} zoom={zoom} rotation={rotation} size={second.size} attachSize={second.attach} /></div>}</div>;
+  return <div className={cn("log-image-panes", compare && "log-image-panes--compare")}><div className="log-image-pane">{compare && paneTitle(capture)}<ImagePane capture={capture} viewer={viewer} pane={main} /></div>{compare && partner && <div className="log-image-pane">{paneTitle(partner)}<ImagePane capture={partner} viewer={viewer} pane={second} /></div>}</div>;
 }
-function ViewerCaption({ viewer, screenshots, selected }: { viewer: CaptureViewer; screenshots: readonly LogScreenshot[]; selected: number }) {
-  return <div className="log-viewer-caption"><span>{captureKindLabel(viewer.capture.kind)}</span>{viewer.compare && <label>Compare with<Select aria-label="Comparison capture" value={viewer.other} onChange={event => viewer.setOther(Number(event.target.value))}>{screenshots.map((item, index) => index !== selected && <option key={index} value={index}>{item.system ?? "Capture"} · {item.label ?? index + 1}</option>)}</Select></label>}</div>;
-}
+const viewerCaption = (viewer: CaptureViewer, screenshots: readonly LogScreenshot[], selected: number) => <div className="log-viewer-caption"><span>{captureKindLabel(viewer.capture.kind)}</span>{viewer.compare && <label>Compare with<Select aria-label="Comparison capture" value={viewer.other} onChange={event => viewer.setOther(Number(event.target.value))}>{screenshots.map((item, index) => index !== selected && <option key={index} value={index}>{item.system ?? "Capture"} · {item.label ?? index + 1}</option>)}</Select></label>}</div>;
 function CaptureWorkspace({ screenshots, selected, choose }: { screenshots: readonly LogScreenshot[]; selected: number; choose: (index: number) => void }) {
   const viewer = useCaptureViewer({ screenshots, selected, choose });
   return <div className={cn("log-viewer", screenshots.length === 1 && "log-viewer--single")} onKeyDown={viewer.onKeyDown}>
-    {screenshots.length > 1 && <CaptureSidebar screenshots={screenshots} selected={selected} onSwitch={viewer.switchCapture} />}
-    <div className="log-image-workspace"><ViewerToolbar viewer={viewer} selected={selected} count={screenshots.length} /><ViewerPanes viewer={viewer} screenshots={screenshots} /><ViewerCaption viewer={viewer} screenshots={screenshots} selected={selected} /></div>
+    {screenshots.length > 1 && captureSidebar(screenshots, selected, viewer.switchCapture)}
+    <div className="log-image-workspace">{viewerToolbar(viewer, selected, screenshots.length)}{viewerPanes(viewer, screenshots)}{viewerCaption(viewer, screenshots, selected)}</div>
   </div>;
 }
 export function LogScreenshots({ screenshots, presentation }: { screenshots: readonly LogScreenshot[]; presentation?: "submit" }) {

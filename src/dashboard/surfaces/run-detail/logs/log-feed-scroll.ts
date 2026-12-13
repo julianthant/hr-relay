@@ -5,20 +5,20 @@ import type { LogStep } from "./log-feed-model.js";
 const JUMP_FRAMES = 10;
 const AT_END_SLACK = 48;
 
-type ScrollRefs = Readonly<{
-  scroller: RefObject<HTMLDivElement | null>;
-  list: RefObject<VirtuosoHandle | null>;
-  headings: RefObject<Map<string, HTMLHeadingElement>>;
-  entryTargets: RefObject<Map<string, HTMLDivElement>>;
-  jumpFrame: RefObject<number | undefined>;
-}>;
+type ScrollRefs = readonly [
+  scroller: RefObject<HTMLDivElement | null>,
+  list: RefObject<VirtuosoHandle | null>,
+  headings: RefObject<Map<string, HTMLHeadingElement>>,
+  entryTargets: RefObject<Map<string, HTMLDivElement>>,
+  jumpFrame: RefObject<number | undefined>,
+];
 
 function placeViewport(root: HTMLElement, target: Element): void {
   root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(root).paddingTop || "0");
 }
 
-function cancelJump(refs: ScrollRefs): void {
-  if (refs.jumpFrame.current !== undefined) cancelAnimationFrame(refs.jumpFrame.current);
+function cancelJump(jumpFrame: RefObject<number | undefined>): void {
+  if (jumpFrame.current !== undefined) cancelAnimationFrame(jumpFrame.current);
 }
 
 function resolveJump(order: readonly LogStep[], stepId: string, entryId: string | undefined) {
@@ -40,31 +40,31 @@ function settleJump(heading: HTMLHeadingElement | undefined, target: HTMLElement
   (target.querySelector<HTMLElement>("form[aria-label][tabindex=\"-1\"]") ?? target).focus({ preventScroll: true });
 }
 
-function startJump(refs: ScrollRefs, order: readonly LogStep[], stepId: string, entryId: string | undefined): void {
+function startJump([scroller, list, headings, entryTargets, jumpFrame]: ScrollRefs, order: readonly LogStep[], stepId: string, entryId: string | undefined): void {
   const { index, entryTarget, targetEntryId } = resolveJump(order, stepId, entryId);
-  cancelJump(refs);
-  const land = (frames: number) => { refs.jumpFrame.current = requestAnimationFrame(() => {
-    const heading = refs.headings.current.get(stepId);
-    const target = heading && targetEntryId ? refs.entryTargets.current.get(JSON.stringify([stepId, targetEntryId])) : heading;
-    if (refs.list.current && !target && frames > 0) { refs.list.current.scrollToIndex({ index, align: "start" }); land(frames - 1); return; }
-    settleJump(heading, target, refs.scroller.current, entryTarget);
-    refs.jumpFrame.current = undefined;
+  cancelJump(jumpFrame);
+  const land = (frames: number) => { jumpFrame.current = requestAnimationFrame(() => {
+    const heading = headings.current.get(stepId);
+    const target = heading && targetEntryId ? entryTargets.current.get(JSON.stringify([stepId, targetEntryId])) : heading;
+    if (list.current && !target && frames > 0) { list.current.scrollToIndex({ index, align: "start" }); land(frames - 1); return; }
+    settleJump(heading, target, scroller.current, entryTarget);
+    jumpFrame.current = undefined;
   }); };
   land(JUMP_FRAMES);
 }
 
-function useInitialStepScroll(refs: ScrollRefs, initialStepId: string | undefined, windowed: boolean): void {
+function useInitialStepScroll([scroller, list, headings]: ScrollRefs, initialStepId: string | undefined, windowed: boolean): void {
   useEffect(() => {
-    if (!initialStepId || refs.list.current || windowed) return;
-    const section = refs.headings.current.get(initialStepId)?.closest("section");
-    const root = refs.scroller.current;
+    if (!initialStepId || list.current || windowed) return;
+    const section = headings.current.get(initialStepId)?.closest("section");
+    const root = scroller.current;
     if (!section || !root) throw new Error("log-initial-step-missing");
     placeViewport(root, section);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a log that grows past the window must not jump back to the initial step
   }, [initialStepId]);
 }
 
-export function useLogScroll({ visual, windowed, initialStepId }: { visual: readonly LogStep[]; windowed: boolean; initialStepId?: string }) {
+export function useLogScroll(visual: readonly LogStep[], windowed: boolean, initialStepId: string | undefined) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const [atEnd, setAtEnd] = useState(true);
@@ -72,24 +72,24 @@ export function useLogScroll({ visual, windowed, initialStepId }: { visual: read
   const headings = useRef(new Map<string, HTMLHeadingElement>());
   const entryTargets = useRef(new Map<string, HTMLDivElement>());
   const jumpFrame = useRef<number | undefined>(undefined);
-  const refs: ScrollRefs = { scroller, list, headings, entryTargets, jumpFrame };
+  const refs: ScrollRefs = [scroller, list, headings, entryTargets, jumpFrame];
   const attachScroller = useCallback((node: HTMLDivElement | null) => { scroller.current = node; setViewport(node); }, []);
   useInitialStepScroll(refs, initialStepId, windowed);
-  useEffect(() => () => { if (jumpFrame.current !== undefined) cancelAnimationFrame(jumpFrame.current); }, []);
+  useEffect(() => () => cancelJump(jumpFrame), []);
   const measureEnd = () => { const node = scroller.current; if (node) setAtEnd(node.scrollHeight - node.scrollTop - node.clientHeight <= AT_END_SLACK); };
   useEffect(measureEnd, [visual]);
   const reveal = (range: Range | undefined) => {
     const view = scroller.current, match = range?.startContainer.parentElement;
     if (!view || !match) return;
-    cancelJump(refs);
+    cancelJump(jumpFrame);
     const box = match.getBoundingClientRect();
     view.scrollTop += box.top - view.getBoundingClientRect().top - (view.clientHeight - box.height) / 2;
   };
   const goLatest = () => {
-    cancelJump(refs);
-    refs.jumpFrame.current = undefined;
-    refs.list.current?.scrollToIndex({ index: "LAST", align: "end" });
+    cancelJump(jumpFrame);
+    jumpFrame.current = undefined;
+    list.current?.scrollToIndex({ index: "LAST", align: "end" });
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "instant" });
   };
-  return { ...refs, viewport, atEnd, attachScroller, measureEnd, reveal, goLatest, jump: (stepId: string, entryId?: string) => startJump(refs, visual, stepId, entryId) };
+  return { scroller, list, headings, entryTargets, viewport, atEnd, attachScroller, measureEnd, reveal, goLatest, jump: (stepId: string, entryId?: string) => startJump(refs, visual, stepId, entryId) };
 }

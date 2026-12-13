@@ -10,19 +10,20 @@ import type { LogDecisionAnswer } from "./log-decision-model.js";
 import { LogScreenshots, RequiredCaptureStatus } from "./log-screenshots.js";
 
 type EntryOf<K extends LogEntry["kind"]> = Extract<LogEntry, { kind: K }>;
-type EntryHandlers = Readonly<{ onDecision?: (id: string, option: DecisionOptionWire, answer: LogDecisionAnswer) => void; onCancelRun?: (entryId: string) => void }>;
+type DecisionHandler = (id: string, option: DecisionOptionWire, answer: LogDecisionAnswer) => void;
+type CancelHandler = (entryId: string) => void;
 
 const STEP_STATE_ICON = { done: CircleCheck, active: LoaderCircle, failed: CircleX } as const;
 
 const submitPresentation = (screenshots: readonly LogScreenshot[]) => screenshots.some(shot => shot.boundary === "before-submit" || shot.boundary === "after-submit") ? "submit" as const : undefined;
 
-function LogNote({ entry }: { entry: EntryOf<"note"> }) {
+function logNote(entry: EntryOf<"note">) {
   const Icon = entry.state === undefined ? undefined : STEP_STATE_ICON[entry.state];
   return <NoteLine message={entry.message} tone={entry.tone} announce={entry.announce} announceKey={entry.id}
     icon={Icon === undefined ? undefined : <Icon aria-hidden className="size-3.5 self-start translate-y-0.5" />} />;
 }
 
-function DecisionEntry({ entry, timeInStep, onDecision, onCancelRun }: { entry: EntryOf<"decision">; timeInStep: boolean } & EntryHandlers) {
+function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   const { decision } = entry;
   if (decision.title === "Screenshot" && decision.state === "recorded" && decision.screenshots) return <LogScreenshots screenshots={decision.screenshots} presentation={submitPresentation(decision.screenshots)} />;
   const block = <LogDecisionBlock decision={decision} onAnswer={onDecision ? (option, answer) => onDecision(entry.id, option, answer) : undefined} onCancel={onCancelRun ? () => onCancelRun(entry.id) : undefined} />;
@@ -30,7 +31,7 @@ function DecisionEntry({ entry, timeInStep, onDecision, onCancelRun }: { entry: 
   return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-4 text-caption tabular-nums text-ui-muted">{entry.time}</time>{block}</div>;
 }
 
-function FieldsEntry({ entry }: { entry: EntryOf<"fields"> }) {
+function fieldsEntry(entry: EntryOf<"fields">) {
   const framed = entry.title !== undefined || entry.result !== undefined;
   return <PageCard className="[--ds-surface-1:var(--ui-table)]" title={entry.title} bare={!framed}>
     <FieldRows padded={framed}>
@@ -40,23 +41,21 @@ function FieldsEntry({ entry }: { entry: EntryOf<"fields"> }) {
   </PageCard>;
 }
 
-function NoteEntry({ entry }: { entry: EntryOf<"note"> }) {
-  return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-2 text-caption tabular-nums text-ui-muted">{entry.time}</time><div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}><LogNote entry={entry} />{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}</div></div>;
-}
+const noteEntry = (entry: EntryOf<"note">) => <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-2 text-caption tabular-nums text-ui-muted">{entry.time}</time><div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>{logNote(entry)}{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}</div></div>;
 
-function EntryBody({ entry, timeInStep, onDecision, onCancelRun }: { entry: LogEntry; timeInStep: boolean } & EntryHandlers) {
+function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   switch (entry.kind) {
-    case "decision": return <DecisionEntry entry={entry} timeInStep={timeInStep} onDecision={onDecision} onCancelRun={onCancelRun} />;
-    case "fields": return <FieldsEntry entry={entry} />;
+    case "decision": return decisionEntry(entry, timeInStep, onDecision, onCancelRun);
+    case "fields": return fieldsEntry(entry);
     case "click": return <ClickLine label={entry.label} />;
-    case "note": return <NoteEntry entry={entry} />;
+    case "note": return noteEntry(entry);
   }
 }
 
-export function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: { entry: LogEntry; timeInStep: boolean } & EntryHandlers) {
+export function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: { entry: LogEntry; timeInStep: boolean; onDecision?: DecisionHandler; onCancelRun?: CancelHandler }) {
   const screenshots = entry.kind === "fields" || entry.kind === "click" ? entry.screenshots : undefined;
   return <>
-    <EntryBody entry={entry} timeInStep={timeInStep} onDecision={onDecision} onCancelRun={onCancelRun} />
+    {entryBody(entry, timeInStep, onDecision, onCancelRun)}
     {screenshots && <LogScreenshots screenshots={screenshots} presentation={submitPresentation(screenshots)} />}
   </>;
 }

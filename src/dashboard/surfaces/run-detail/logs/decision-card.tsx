@@ -13,37 +13,28 @@ const answeredGlyph = {
   cancelled: <Ban aria-hidden className="size-4 shrink-0 text-ui-muted" />,
 } as const;
 
-function AnsweredLine({ answered }: { answered: DecisionAnswered }) {
-  return <p className={cn("m-0 flex gap-2 text-body text-ui-secondary", answered.evidenceHref ? "items-start [&>svg]:mt-0.5" : "items-center")} data-answered={answered.kind}>
-    {answeredGlyph[answered.kind]}
-    <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span> · {answered.by}
-      {answered.evidenceHref && <a className={cn("block w-fit font-medium text-ui-info underline underline-offset-2", dsFocus)} href={answered.evidenceHref}>Check in UCPath</a>}
-    </span>
-  </p>;
-}
-
-function DecisionActions({ answered, preview, confirm = {}, onCancel }: Pick<DecisionCardProps, "answered" | "confirm" | "onCancel"> & { preview: boolean }) {
-  if (answered) return <AnsweredLine answered={answered} />;
-  if (preview) return null;
-  const { label = "Confirm", disabled = false, none = false, extra } = confirm;
-  return <div className="flex flex-wrap gap-2">
-    {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
-    {extra}
-    {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
-  </div>;
-}
+const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex gap-2 text-body text-ui-secondary", answered.evidenceHref ? "items-start [&>svg]:mt-0.5" : "items-center")} data-answered={answered.kind}>
+  {answeredGlyph[answered.kind]}
+  <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span> · {answered.by}
+    {answered.evidenceHref && <a className={cn("block w-fit font-medium text-ui-info underline underline-offset-2", dsFocus)} href={answered.evidenceHref}>Check in UCPath</a>}
+  </span>
+</p>;
 
 type DecisionCardProps = {
-  title: string; context?: string;
-  header?: Readonly<{ tone?: "danger"; badge?: string }>;
+  title: string; context?: string; state?: string;
   confirm?: Readonly<{ label?: string; disabled?: boolean; none?: boolean; extra?: ReactNode }>;
   answered?: DecisionAnswered; preview?: boolean; inline?: boolean;
   onConfirm?: () => void; onCancel?: () => void; children?: ReactNode;
 };
 
-export function DecisionCard({ title, context, header, confirm, answered, preview = false, inline = false, onConfirm, onCancel, children }: DecisionCardProps) {
-  const actions = <DecisionActions answered={answered} preview={preview} confirm={confirm} onCancel={onCancel} />;
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!preview && !answered && !confirm?.disabled) onConfirm?.(); };
+export function DecisionCard({ title, context, state, confirm = {}, answered, preview = false, inline = false, onConfirm, onCancel, children }: DecisionCardProps) {
+  const { label = "Confirm", disabled = false, none = false, extra } = confirm;
+  const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap gap-2">
+    {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
+    {extra}
+    {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
+  </div>;
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!preview && !answered && !disabled) onConfirm?.(); };
   if (inline) return <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
     {children}
     <p className="m-0 flex items-center gap-2.5 text-body">
@@ -55,7 +46,7 @@ export function DecisionCard({ title, context, header, confirm, answered, previe
   return <Panel variant="card" className="gap-3 p-4">
     <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
       <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2"><h4 className={cn("m-0 text-heading", header?.tone === "danger" && "text-ui-danger")}>{title}</h4>{header?.badge && <Badge tone="warning">{header.badge}</Badge>}</div>
+        <div className="flex items-center gap-2"><h4 className={cn("m-0 text-heading", state === "failed" && "text-ui-danger")}>{title}</h4>{state === "held" && <Badge tone="warning">Held</Badge>}</div>
         {context && <p className="m-0 text-body text-ui-secondary">{context}</p>}
       </div>
       {children}

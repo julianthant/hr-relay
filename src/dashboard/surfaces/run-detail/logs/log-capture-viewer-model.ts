@@ -2,26 +2,12 @@ import { useCallback, useState, type KeyboardEvent } from "react";
 import type { LogScreenshot } from "./log-feed-model.js";
 import { captureGeometry, type CaptureMode } from "./log-screenshots-model.js";
 
-type ViewerKeyAction = "next" | "previous" | "zoom-in" | "zoom-out" | "rotate";
-
-const hasModifier = (event: KeyboardEvent) => event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey;
-const inImageViewport = (target: EventTarget) => target instanceof Element && target.closest(".log-image-viewport") !== null;
-
-function arrowAction(key: string, selected: number, count: number): ViewerKeyAction | undefined {
-  if (key === "ArrowRight" && selected < count - 1) return "next";
-  if (key === "ArrowLeft" && selected > 0) return "previous";
-  return undefined;
-}
-
-function viewerKeyAction(event: KeyboardEvent, selected: number, count: number): ViewerKeyAction | undefined {
-  if (hasModifier(event)) return undefined;
-  if (inImageViewport(event.target)) {
-    const arrow = arrowAction(event.key, selected, count);
-    if (arrow !== undefined) return arrow;
-  }
-  if (event.key === "+" || event.key === "=") return "zoom-in";
-  if (event.key === "-") return "zoom-out";
-  return event.key.toLowerCase() === "r" ? "rotate" : undefined;
+function viewerKey(event: KeyboardEvent, selected: number, count: number): string | undefined {
+  if (event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey) return undefined;
+  const key = event.key.toLowerCase();
+  const inViewport = event.target instanceof Element && event.target.closest(".log-image-viewport") !== null;
+  if (inViewport && (key === "arrowright" ? selected < count - 1 : key === "arrowleft" && selected > 0)) return key;
+  return key === "+" || key === "=" || key === "-" || key === "r" ? key : undefined;
 }
 
 function useElementSize() {
@@ -53,12 +39,14 @@ export function useCaptureViewer({ screenshots, selected, choose }: { screenshot
   const zoomBy = (amount: number) => setZoom(Math.max(.1, Math.min(4, Math.round((zoom ?? scale) * 100 + amount * 25) / 100)));
   const rotate = () => setRotation(value => (value + 90) % 360);
   const toggleCompare = () => { setCompare(value => !value); reset("whole"); };
-  const keyActions: Record<ViewerKeyAction, () => void> = { next: () => switchCapture(selected + 1), previous: () => switchCapture(selected - 1), "zoom-in": () => zoomBy(1), "zoom-out": () => zoomBy(-1), rotate };
   const onKeyDown = (event: KeyboardEvent) => {
-    const action = viewerKeyAction(event, selected, screenshots.length);
-    if (action === undefined) return;
+    const key = viewerKey(event, selected, screenshots.length);
+    if (key === undefined) return;
     event.preventDefault();
-    keyActions[action]();
+    if (key === "arrowright") switchCapture(selected + 1);
+    else if (key === "arrowleft") switchCapture(selected - 1);
+    else if (key === "r") rotate();
+    else zoomBy(key === "-" ? -1 : 1);
   };
   return { mode, zoom, rotation, compare, other, setOther, capture, scale, main, second, reset, switchCapture, zoomBy, rotate, toggleCompare, onKeyDown };
 }

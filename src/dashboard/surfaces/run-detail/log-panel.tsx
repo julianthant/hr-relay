@@ -65,32 +65,8 @@ export type LogPanelBody = Readonly<{
   trailingContent?: ReactNode;
 }>;
 
-type PanelChrome = Readonly<{
-  title: string;
-  header: LogPanelHeader;
-  timeline: readonly LogTimelineStage[];
-  navigation: ReactNode;
-  actions: ReactNode;
-  searching: boolean;
-  onSearchingChange: (open: boolean) => void;
-}>;
-
 const NO_HEADER: LogPanelHeader = {};
 const NO_BODY: LogPanelBody = {};
-
-function PanelHeader({ chrome, tools }: { chrome: PanelChrome; tools?: LogTools }) {
-  const { title, header, searching, onSearchingChange } = chrome;
-  const { status, subtitle, toolbar, linkedRuns, onOpenLinkedRun, rerun, records } = header;
-  return <LogHeader title={title} status={status} subtitle={subtitle} searching={searching} layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]}>
-    {toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}
-    {tools && <><span role="status" className="text-caption text-ui-muted">{tools.copyState === "copied" ? "Copied" : tools.copyState === "failed" ? "Copy unavailable" : ""}</span><LogSearch tools={tools} onOpenChange={onSearchingChange} /></>}
-    <LogActionsMenu title={title} tools={tools} rerun={rerun} records={records} />
-  </LogHeader>;
-}
-
-const feedNavigation = (chrome: PanelChrome, jump: (stepId: string) => void, tools: LogTools) => <>
-  <PanelHeader chrome={chrome} tools={tools} /><LogTimeline stages={chrome.timeline} onJump={stepId => jump(stepId)} />{chrome.navigation}{chrome.actions}
-</>;
 
 export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY }: {
   title: string;
@@ -103,10 +79,15 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
 }) {
   const [searching, setSearching] = useState(false);
   const { navigation, content, initialStepId, searchNotes, afterStep, timeNote, trailingContent } = body;
-  const actions = header.runActions && <div role="group" aria-label="Run actions" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ui-stroke px-4 py-2 empty:hidden">{header.runActions}</div>;
-  const chrome: PanelChrome = { title, header, timeline, navigation, actions, searching, onSearchingChange: setSearching };
+  const { status, subtitle, toolbar, linkedRuns, onOpenLinkedRun, runActions, rerun, records } = header;
+  const head = (tools?: LogTools) => <LogHeader title={title} status={status} subtitle={subtitle} searching={searching} layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]}>
+    {toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}
+    {tools && <><span role="status" className="text-caption text-ui-muted">{tools.copyState === "copied" ? "Copied" : tools.copyState === "failed" ? "Copy unavailable" : ""}</span><LogSearch tools={tools} onOpenChange={setSearching} /></>}
+    <LogActionsMenu title={title} tools={tools} rerun={rerun} records={records} />
+  </LogHeader>;
+  const actions = runActions && <div role="group" aria-label="Run actions" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ui-stroke px-4 py-2 empty:hidden">{runActions}</div>;
   return <section id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className="ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]">
-    {content ? <><PanelHeader chrome={chrome} />{navigation}{actions}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote} trailingContent={trailingContent} initialStepId={initialStepId} onDecision={onDecision} onCancelRun={onCancelRun} searchNotes={searchNotes}
-      navigation={(jump, tools) => feedNavigation(chrome, jump, tools)} />}
+    {content ? <>{head()}{navigation}{actions}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote} trailingContent={trailingContent} initialStepId={initialStepId} onDecision={onDecision} onCancelRun={onCancelRun} searchNotes={searchNotes}
+      navigation={(jump, tools) => <>{head(tools)}<LogTimeline stages={timeline} onJump={stepId => jump(stepId)} />{navigation}{actions}</>} />}
   </section>;
 });

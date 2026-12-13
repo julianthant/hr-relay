@@ -49,29 +49,24 @@ export function lookupTyped(table: CandidateTableWire, typed: string): string | 
   const value = typed.trim();
   return table.typed?.lookup === true && new RegExp(table.typed.pattern, "u").test(value) ? value : undefined;
 }
-type OptionInput = NonNullable<DecisionOptionWire["input"]>;
-
-function candidateAnswerValid(input: Extract<OptionInput, { kind: "candidate" }>, answer: LogDecisionAnswer): boolean {
-  const picked = answer.candidate !== undefined && input.table.rows.some(row => row.id === answer.candidate);
-  const typed = answer.typed !== undefined && answer.typed.trim() !== ""
-    && (typedPickRow(input.table, answer.typed) !== undefined || lookupTyped(input.table, answer.typed) !== undefined);
-  return picked !== typed;
-}
-function textAnswerValid(input: Extract<OptionInput, { kind: "text" }>, answer: LogDecisionAnswer): boolean {
-  const text = answer.text?.trim() ?? "";
-  return text.length > 0 && (input.pattern === undefined || new RegExp(input.pattern, "u").test(text));
-}
-function dateAnswerValid(answer: LogDecisionAnswer): boolean {
-  if (!answer.date || !/^\d{4}-\d{2}-\d{2}$/u.test(answer.date)) return false;
-  const date = new Date(`${answer.date}T00:00:00Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === answer.date;
-}
 export function decisionAnswerValid(option: DecisionOptionWire, answer: LogDecisionAnswer): boolean {
   const input = option.input;
   switch (input?.kind) {
-    case "candidate": return candidateAnswerValid(input, answer);
-    case "text": return textAnswerValid(input, answer);
-    case "date": return dateAnswerValid(answer);
+    case "candidate": {
+      const picked = answer.candidate !== undefined && input.table.rows.some(row => row.id === answer.candidate);
+      const typed = answer.typed !== undefined && answer.typed.trim() !== ""
+        && (typedPickRow(input.table, answer.typed) !== undefined || lookupTyped(input.table, answer.typed) !== undefined);
+      return picked !== typed;
+    }
+    case "text": {
+      const text = answer.text?.trim() ?? "";
+      return text.length > 0 && (input.pattern === undefined || new RegExp(input.pattern, "u").test(text));
+    }
+    case "date": {
+      if (!answer.date || !/^\d{4}-\d{2}-\d{2}$/u.test(answer.date)) return false;
+      const date = new Date(`${answer.date}T00:00:00Z`);
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === answer.date;
+    }
     case undefined: return true;
   }
 }
@@ -82,8 +77,6 @@ export function answeredRow(option: DecisionOptionWire, answer: LogDecisionAnswe
   return answer.typed === undefined ? undefined : typedPickRow(table, answer.typed);
 }
 
-const prefilledAnswer = (option: DecisionOptionWire): LogDecisionAnswer => option.input?.kind === "text" && option.input.prefill !== undefined ? { text: option.input.prefill } : {};
-
 export function useServedDraft(served: RunDecisionWire) {
   const drafts = useContext(ServedDraftsContext);
   const draftKey = JSON.stringify(served);
@@ -93,13 +86,13 @@ export function useServedDraft(served: RunDecisionWire) {
   });
   const choices = choiceOptions(served);
   const option = choices.find(candidate => candidate.id === draft.selected) ?? recommendedOption(served);
-  const answer = option === undefined ? {} : draft.answers[option.id] ?? prefilledAnswer(option);
+  const prefill = option?.input?.kind === "text" ? option.input.prefill : undefined;
+  const answer: LogDecisionAnswer = option === undefined ? {} : draft.answers[option.id] ?? (prefill === undefined ? {} : { text: prefill });
   const save = (next: ServedDraft) => { setDraft(next); drafts?.set(draftKey, next); };
-  return {
-    choices, option, answer,
-    select: (selected: string) => save({ ...draft, selected }),
-    setAnswer: (next: LogDecisionAnswer) => { if (option !== undefined) save({ ...draft, answers: { ...draft.answers, [option.id]: next } }); },
-  };
+  return [choices, option, answer,
+    (selected: string) => save({ ...draft, selected }),
+    (next: LogDecisionAnswer) => { if (option !== undefined) save({ ...draft, answers: { ...draft.answers, [option.id]: next } }); },
+  ] as const;
 }
 
 export type AnsweredKind = "done" | "retry" | "rejected" | "cancelled";

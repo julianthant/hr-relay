@@ -43,7 +43,7 @@ function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes:
     });
     return () => controller.abort();
   }, [needle, searchNotes, steps]);
-  return { served: servedSearch?.query === needle ? servedSearch : undefined, resetServed: () => setServedSearch(undefined) };
+  return [servedSearch?.query === needle ? servedSearch : undefined, () => setServedSearch(undefined)] as const;
 }
 
 function useFoundRanges(needle: string, served: ServedSearch | undefined, { scroller, viewport, headings, reveal }: SearchScroll): Found {
@@ -77,9 +77,9 @@ function useMatchHighlights(found: Found, position: number): void {
   }, [found, position]);
 }
 
-export function useLogSearch({ needle, steps, searchNotes, scroll }: { needle: string; steps: readonly LogStep[]; searchNotes?: SearchLogNotes; scroll: SearchScroll }) {
+export function useLogSearch(needle: string, steps: readonly LogStep[], searchNotes: SearchLogNotes | undefined, scroll: SearchScroll) {
   const [active, setActive] = useState(0);
-  const { served, resetServed } = useServedSearch(needle, steps, searchNotes);
+  const [served, resetServed] = useServedSearch(needle, steps, searchNotes);
   const found = useFoundRanges(needle, served, scroll);
   const total = found.ranges.length;
   const position = total === 0 ? 0 : Math.min(active, total - 1) + 1;
