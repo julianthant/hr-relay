@@ -28,13 +28,19 @@ describe("shape arms", () => {
         class Example { method(a, ...args: Tail) {} }
         function forwarded(a, ...args: Parameters<typeof four>) {}
         function four(a, b, c, d) {}
+        const contextual: (a: A, b: B, c: C, d: D, e: E) => void = (...[a, , , , e]) => {};
+        function inferred(a, ...[b, , d, e]) {}
       `);
       writeFileSync(join(root, "allowed.ts"), `
         function fixed(a, ...[b, c, d]: [B, C, D]) {}
+        const contextual: (a: A, b: B, c: C, d: D) => void = (...[a, , , d]) => {};
+        function inferred(a, ...[b, , d]) {}
         function many<T>(...args: T[]) {}
         function options({ a, b, c, d, e }: Options) {}
       `);
-      assert.deepEqual(restTupleFindings(root, ["over.ts", "allowed.ts"]), { "over.ts#fixed": 1, "over.ts": 1, "over.ts#method": 1, "over.ts#forwarded": 1 });
+      assert.deepEqual(restTupleFindings(root, ["over.ts", "allowed.ts"]), {
+        "over.ts#fixed": 1, "over.ts": 2, "over.ts#method": 1, "over.ts#forwarded": 1, "over.ts#inferred": 1,
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
