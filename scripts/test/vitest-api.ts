@@ -5,8 +5,9 @@ import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import type { Reporter, SerializedError, TestCase, TestModule, TestSuite, Vitest } from "vitest/node";
 import { z } from "zod";
+import { platformSkipped } from "./platform-skips.js";
 
-export type { TestCase, TestRunResult, TestSpecification } from "vitest/node";
+export type { TestCase, TestModule, TestRunResult, TestSpecification, TestSuite } from "vitest/node";
 
 const reportSchema = z.strictObject({
   testResults: z.array(z.discriminatedUnion("status", [
@@ -105,7 +106,7 @@ export function modulesOf(result: { testModules: readonly TestModule[] }) {
   });
 }
 
-type RunnerTask = typeof import("vitest/node").experimental_getRunnerTask;
+export type RunnerTask = typeof import("vitest/node").experimental_getRunnerTask;
 
 function observedState(test: TestCase, task: RunnerTask): string {
   const result = test.result();
@@ -185,62 +186,17 @@ function unhandledText(error: SerializedError): string {
   return causeChain(error).map(link => `${link.name ?? "Error"}: ${link.message}`).join("\nCaused by: ");
 }
 
-function enabledCallback(args: readonly ts.Expression[]): boolean {
-  const [, second, third] = args;
-  if (args.length < 2 || args.length > 3) return false;
-  if (ts.isArrowFunction(second) || ts.isFunctionExpression(second)) return !third || ts.isNumericLiteral(third);
-  return args.length === 3 && (ts.isArrowFunction(third) || ts.isFunctionExpression(third)) && ts.isObjectLiteralExpression(second)
-    && second.properties.every(p => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "timeout");
-}
-
-function declaration(source: ts.SourceFile, item: TestCase | TestSuite): string | undefined {
-  if (!item.location) return undefined;
-  const offset = source.getLineStarts()[item.location.line - 1] + item.location.column - 1;
-  function find(node: ts.Node): string | undefined {
-    if (offset < node.pos || offset > node.end) return undefined;
-    if (ts.isCallExpression(node) && offset >= node.getStart(source) && offset <= node.expression.end) {
-      if (!enabledCallback(node.arguments)) return undefined;
-      const callee = node.expression;
-      if (ts.isCallExpression(callee) && ts.isPropertyAccessExpression(callee.expression)
-        && callee.expression.name.text === "each") return callee.expression.expression.getText(source);
-      return callee.getText(source);
-    }
-    return ts.forEachChild(node, find);
-  }
-  return find(source);
-}
-
-const platformGate = /^(it|test|describe|suite)\.(skipIf|runIf)\(\s*process\.platform\s*(===|!==)\s*["'](win32|darwin|linux)["']\s*\)$/u;
-
-function platformSkipped(source: ts.SourceFile, test: TestCase): boolean {
-  let gated = false;
-  let item: TestCase | TestSuite | TestModule = test;
-  while (item.type !== "module") {
-    const callee = declaration(source, item);
-    if (!callee) return false;
-    const gate = platformGate.exec(callee);
-    if (gate) {
-      const matches = (process.platform === gate[4]) === (gate[3] === "===");
-      if (matches === (gate[2] === "skipIf")) gated = true;
-    } else if (!/^(it|test|describe|suite)$/u.test(callee)) return false;
-    item = item.parent;
-  }
-  return gated;
-}
-
 function checkTests(tests: TestCase[], task: RunnerTask, runErrors: string[], skipped: string[]): void {
   let source: ts.SourceFile | undefined;
+  const parse = (file: string) => source ??= ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
   for (const test of tests) {
+    const file = test.module.moduleId;
+    if (platformSkipped(test, task, () => parse(file))) {
+      skipped.push(`${relative(process.cwd(), file).replaceAll("\\", "/")}: ${test.fullName}`);
+      continue;
+    }
     const outcome = observedState(test, task);
     if (outcome === "passed" || (outcome !== "skipped" && test.module.state() === "failed")) continue;
-    const file = test.module.moduleId;
-    if (outcome === "skipped" && !task(test).result?.attempts?.length) {
-      source ??= ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
-      if (platformSkipped(source, test)) {
-        skipped.push(`${relative(process.cwd(), file).replaceAll("\\", "/")}: ${test.fullName}`);
-        continue;
-      }
-    }
     runErrors.push(`${file}: ${test.fullName}: ${outcome}`);
   }
 }
