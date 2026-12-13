@@ -143,8 +143,11 @@ function notificationFirstPasses() {
 function holdStorageHealthReads() {
   const read = vi.mocked(readNotificationHealth), passThrough = read.getMockImplementation();
   assert.ok(passThrough);
-  onTestFinished(() => { read.mockImplementation(passThrough); });
   const hold = Promise.withResolvers<void>();
+  onTestFinished(() => {
+    hold.resolve();
+    read.mockImplementation(passThrough);
+  });
   read.mockImplementation(async input => {
     await hold.promise;
     return passThrough(input);
