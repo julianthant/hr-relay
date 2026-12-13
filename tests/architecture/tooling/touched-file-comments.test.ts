@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
 import keptComments from "./helpers/kept-comments.json" with { type: "json" };
-import { auditTouchedFile, changedTypeScriptFiles } from "./helpers/touched-file-comments.js";
+import { auditTouchedFile, changedTypeScriptFiles, readChangedSources } from "./helpers/touched-file-comments.js";
 
 const sourcePath = "src/example.ts";
 const statement = "export const value = 1;";
@@ -16,6 +16,29 @@ describe("touched-file comments", () => {
       after: git(["show", `HEAD:${path}`]).toString("utf8"),
     }, keptComments));
     expect(violations).toEqual([]);
+  });
+
+  it("batches committed sources by revision and keeps additions out of the base read", () => {
+    const added = "tests/new file.tsx";
+    const batches: string[] = [];
+    const files = readChangedSources(([command, , revision, , ...paths], input) => {
+      if (command === "diff") return Buffer.from(`M\0${sourcePath}\0A\0${added}\0`);
+      if (command === "ls-tree") return Buffer.from(paths.map(path => `100644 blob ${revision}-${path.length}\t${path}\0`).join(""));
+      if (command !== "cat-file" || !input) throw new Error("Expected a nonempty blob batch");
+      batches.push(input);
+      return Buffer.from(input.trimEnd().split("\n").map(oid => `${oid} blob ${oid.length}\n${oid}\n`).join(""));
+    }, "base");
+    expect(batches).toHaveLength(2);
+    expect(files).toEqual([
+      { path: sourcePath, before: `base-${sourcePath.length}`, after: `HEAD-${sourcePath.length}` },
+      { path: added, before: undefined, after: `HEAD-${added.length}` },
+    ]);
+    expect(batches).toContain(`base-${sourcePath.length}\n`);
+  });
+
+  it("fails when a changed source is missing from the committed tree", () => {
+    expect(() => readChangedSources(([command]) => Buffer.from(command === "diff" ? `A\0${sourcePath}\0` : ""), "base"))
+      .toThrow(sourcePath);
   });
 
   it.each([
