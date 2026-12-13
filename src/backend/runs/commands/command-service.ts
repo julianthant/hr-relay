@@ -203,17 +203,18 @@ async function submit(context: CommandContext, input: unknown): Promise<CommandR
     return result;
   }
   if (!parsed.success || parsed.data.type === "recover-run") return executeOne(context, input);
-  return submitRequest(context, parsed.data);
-}
-
-async function submitRequest(context: CommandContext, request: CommandRequest): Promise<CommandResult> {
-  const { deps, inWorkflowLane } = context;
+  const request = parsed.data;
   if (request.family === "settings" && request.type === "apply-settings" && request.source === "dashboard"
     && deps.executeOrdinarySettings !== undefined) {
     const result = await deps.executeOrdinarySettings(request);
     publish(context, request, result);
     return result;
   }
+  return submitRequest(context, request);
+}
+
+function submitRequest(context: CommandContext, request: CommandRequest): CommandResult | Promise<CommandResult> {
+  const { deps, inWorkflowLane } = context;
   const capacity = deps.startWorkerCapacity;
   const key = needsWorkerCapacity(request) ? capacity?.workflowOf(request) : undefined;
   if (request.family === "start") {
