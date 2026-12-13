@@ -104,7 +104,7 @@ async function preparePublication(context: LayoutContext, machine: RuntimeAdmiss
     const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, processLockRoot);
     sources.push({ admission, closure });
     const { backupStoppedAuthority } = await import("./upgrade.js");
-    const backup = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "schema-migration");
+    const backup = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });
     const manifest = backup.manifests[0];
     if (backup.manifests.length !== 1 || manifest === undefined || manifest.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("fixed-layout-current-backup-required");
     const database = openFixedLayoutSource(machine, admission, clock);

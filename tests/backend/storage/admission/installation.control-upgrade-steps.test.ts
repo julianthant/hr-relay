@@ -55,14 +55,14 @@ async function stopAfterReceipt(workspace: string, lifetime: RuntimeLifetimeLock
   try {
     const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
-      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createProbe),
+      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } },
+        { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe }),
         /fixture stopped after the receipt/u);
     } finally { stopped.release(); }
   } finally { fault.mockRestore(); syncBuiltinESMExports(); }
   assert.equal(fired, true);
 }
 
-/** An empty installation whose schema-5 machine control upgrade stopped right after writing a receipt in `phase`. */
 async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true } = {}) {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "control-upgrade-steps-")));
   const held: { lifetime: RuntimeLifetimeLock } = { lifetime: await RuntimeLifetimeLock.acquire(0) };
@@ -87,7 +87,6 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   return { workspace, held, intent, archives, receipt, prefix, registry, control, browsers, retained };
 }
 
-/** One registered schema-1 predecessor profile whose upgrade stopped after the publishing receipt, so its authority backup is verified. */
 async function profileStoppedAtPublishing() {
   const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
   cleanups.push(() => f.close());

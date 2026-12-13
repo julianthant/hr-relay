@@ -418,7 +418,7 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
       const held = lifetime = await RuntimeLifetimeLock.acquire(0);
       const upgrade = (async () => {
         if (target !== undefined) {
-          await prepareApplicationDataWorkspace(workspace, target, held, hostFacts, f.clock);
+          await prepareApplicationDataWorkspace(workspace, target, held, { hostFacts, clock: f.clock });
           currentWorkspace = target; currentPath = join(target, ".tracker", "data", "profiles", profileId, "state.db");
         }
         await upgradeRegisteredPersonStores(currentWorkspace, held, hostFacts, f.clock);
@@ -527,7 +527,7 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       assert.equal(readdirSync(join(f.stateRoot, "backups", "authority")).filter(name => name.endsWith(".manifest.json")).length, 1);
       let workspace = f.workspace, stateRoot = f.stateRoot;
       if (target !== undefined) {
-        await prepareApplicationDataWorkspace(f.workspace, target, lifetime, hostFacts);
+        await prepareApplicationDataWorkspace(f.workspace, target, lifetime, { hostFacts });
         workspace = target; stateRoot = join(target, ".tracker", "data", "profiles", profileId);
         operationPath = join(target, ".tracker", "data", "machine", "operations", `${pending.operationId}.json`);
         const layout = readFixedLayoutIntent(target);

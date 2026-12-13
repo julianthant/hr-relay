@@ -36,7 +36,7 @@ export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descri
     const conversion = plan.pending[0];
     if (conversion === undefined) return result;
     const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot);
-    const backed = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "schema-migration");
+    const backed = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });
     const manifest = backed.manifests.at(-1);
     if (manifest === undefined) throw new Error("evidence-schema-conversion-backup-missing");
     const backup = verifyStoppedBackupManifestAtPath(admission, join(admission.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));

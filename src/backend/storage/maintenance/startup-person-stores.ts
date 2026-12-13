@@ -192,7 +192,7 @@ export function createStartupPersonStores(dependencies: StartupPersonStoreDepend
         () => initializePersonStores({ dependencies, workspace, lifetime, hostFacts, clock })));
     },
     async prepareApplicationDataWorkspace(sourceWorkspace: string, targetWorkspace: string, lifetime: RuntimeLifetimeLock,
-      ...[hostFacts, clock = systemClock]: [hostFacts: HostConfigFacts, clock?: Clock]) {
+      { hostFacts, clock = systemClock }: { hostFacts: HostConfigFacts; clock?: Clock }) {
       await prepareLayout({ dependencies, workspace: sourceWorkspace, lifetime, hostFacts, clock }, targetWorkspace, prepareRegisteredPersonStores);
     },
   });

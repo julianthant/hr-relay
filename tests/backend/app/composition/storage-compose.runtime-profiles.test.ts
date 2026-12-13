@@ -12,11 +12,10 @@ it.each(["staging", "development"])("initializes %s without probing a legacy pro
     const { prepareApplicationDataWorkspace } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
     const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
     const source = join(root, "legacy"), target = join(root, "isolated");
-    // Any attempt to look up the old checkout's .tracker below this file fails with ENOTDIR.
     writeFileSync(source, "synthetic checkout");
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     try {
-      await prepareApplicationDataWorkspace(source, target, lifetime, { primaryDisplay: null });
+      await prepareApplicationDataWorkspace(source, target, lifetime, { hostFacts: { primaryDisplay: null } });
       assert.deepEqual(readdirSync(target), []);
     } finally { await lifetime.close(); }
   } finally { rmSync(root, { recursive: true, force: true }); vi.unstubAllEnvs(); vi.resetModules(); }

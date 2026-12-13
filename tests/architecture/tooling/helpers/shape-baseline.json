@@ -561,7 +561,6 @@
     "src/backend/storage/sqlite/storage-doctor.ts": 4,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 1,
     "src/dashboard/app/commands/command-dispatch.ts": 1,
-    "src/dashboard/state/activity-wiring-adapter.ts": 1,
     "src/dashboard/surfaces/run-start/run-checks-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-dialog-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-launch-draft-model.ts": 3,

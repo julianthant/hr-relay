@@ -25,7 +25,7 @@ export async function upgradeProtectedSettings(admission: RuntimeAdmission, brow
     admission.upgrade.assertStoppedProtectedSettingsUpgrade();
     assertStoppedBackupClosure(closure, admission, operation);
   };
-  const backed = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "schema-migration");
+  const backed = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });
   const manifest = backed.manifests.at(-1);
   if (manifest === undefined) throw new Error("protected-settings-upgrade-backup-missing");
   await admission.upgrade.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot,

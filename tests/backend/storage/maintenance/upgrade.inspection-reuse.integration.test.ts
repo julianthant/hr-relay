@@ -21,7 +21,7 @@ it("fully verifies an unchanged READY source once while qualifying and planning 
   const fixture = await readyBoundEight();
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
   try {
-    const report = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { plan: true, hostFacts }, systemClock);
+    const report = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { input: { plan: true, hostFacts }, clock: systemClock });
     assert.equal(report.state, "planned");
     assert.equal(sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length, 1);
   } finally {
@@ -133,7 +133,8 @@ it("shares full inspection across backup publication while verifying the manifes
       const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
       try {
         await AuthorityDatabase.stopped.withUpgradeInspections(async () => {
-          const backup = await backupStoppedAuthority(closure, owner, fixture.stateRoot, systemClock, fixture.processLockRoot, operation, "schema-migration");
+          const backup = await backupStoppedAuthority(closure, owner, { stateRoot: fixture.stateRoot,
+            clock: systemClock, processLockRoot: fixture.processLockRoot, restore: operation, trigger: "schema-migration" });
           const manifest = backup.manifests[0];
           assert.ok(manifest);
           const path = join(fixture.stateRoot, "backups", "authority", manifest.backupFileName);

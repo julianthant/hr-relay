@@ -75,20 +75,22 @@ export async function verifyBackupManifestAtPath(path: string) {
   return realVerifyBackupManifestAtPath(syntheticStateRoot(backupRoot(path)), path);
 }
 
-export async function backupStoppedAuthority(browserClosure: ProfileBrowserClosure, stateRoot: string, clock: Parameters<typeof realBackupStoppedAuthority>[3],
-  { processLockRoot, heldRestore }: { processLockRoot: string; heldRestore?: Parameters<typeof realBackupStoppedAuthority>[5] }) {
+export async function backupStoppedAuthority(browserClosure: ProfileBrowserClosure, stateRoot: string, clock: Parameters<typeof realBackupStoppedAuthority>[2]["clock"],
+  { processLockRoot, heldRestore }: { processLockRoot: string; heldRestore?: Parameters<typeof realBackupStoppedAuthority>[2]["restore"] }) {
   const admission = syntheticStateRoot(stateRoot);
   return heldRestore === undefined
-    ? withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot).then(closure => realBackupStoppedAuthority(closure, admission, stateRoot, clock, processLockRoot, operation, "schema-migration")))
-    : prepareStoppedBackupClosure(browserClosure, admission, heldRestore, clock, processLockRoot).then(closure => realBackupStoppedAuthority(closure, admission, stateRoot, clock, processLockRoot, heldRestore, "schema-migration"));
+    ? withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot).then(closure =>
+      realBackupStoppedAuthority(closure, admission, { stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" })))
+    : prepareStoppedBackupClosure(browserClosure, admission, heldRestore, clock, processLockRoot).then(closure =>
+      realBackupStoppedAuthority(closure, admission, { stateRoot, clock, processLockRoot, restore: heldRestore, trigger: "schema-migration" }));
 }
 
-export async function upgradeStorage(browserClosure: ProfileBrowserClosure, input: Parameters<typeof realUpgradeStorage>[2], clock: Parameters<typeof realUpgradeStorage>[3],
-  operation?: Parameters<typeof realUpgradeStorage>[4]) {
+export async function upgradeStorage(browserClosure: ProfileBrowserClosure, input: Parameters<typeof realUpgradeStorage>[2], clock: Parameters<typeof realUpgradeStorage>[3]["clock"],
+  operation?: Parameters<typeof realUpgradeStorage>[3]["restore"]) {
   const admission = syntheticStateRoot(input.stateRoot);
   return operation === undefined
-    ? withOfflineMaintenance(admission, issued => realUpgradeStorage(browserClosure, admission, input, clock, issued))
-    : realUpgradeStorage(browserClosure, admission, input, clock, operation);
+    ? withOfflineMaintenance(admission, issued => realUpgradeStorage(browserClosure, admission, input, { clock, restore: issued }))
+    : realUpgradeStorage(browserClosure, admission, input, { clock, restore: operation });
 }
 
 export async function doctorAuthorityStorage(options: Parameters<typeof realDoctorAuthorityStorage>[1], clock?: Parameters<typeof realDoctorAuthorityStorage>[2]) {

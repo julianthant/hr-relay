@@ -174,7 +174,8 @@ function activityNotice(range: ActivityRange, view: ActivityBrowseState, state: 
   return state.pending && (state.retain || history !== undefined) ? "Refreshing Analytics selection…" : "";
 }
 
-export function useActivityWiring(client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy, enabled: boolean) {
+export function useActivityWiring(client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null,
+  { sources, enabled }: { sources: WorkflowSourcePolicy; enabled: boolean }) {
   const activityRange = useActivityRange(client, range, enabled);
   const view = useActivityBrowse(activityRange, browse, sources);
   const state = useBrowseView(activityRange, view, browse);

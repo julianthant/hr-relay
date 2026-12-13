@@ -101,7 +101,7 @@ export async function takeStoppedProfileBackupFixture(admission: RuntimeAdmissio
     try {
       const processLockRoot = join(context.workspace, rebuildRuntimeIsolation.processLockRoot);
       const closure = await prepareStoppedBackupClosure(profileBrowserClosure, stopped, operation, clock, processLockRoot);
-      return await backupStoppedAuthority(closure, stopped, stopped.stateRoot, clock, processLockRoot, operation, "schema-migration");
+      return await backupStoppedAuthority(closure, stopped, { stateRoot: stopped.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });
     } catch (error) {
       retain = hasUnprovedSourceClosure(error);
       if (retain) retainUnprovedSourceOwners(error, { admission: stopped, restore: operation });

@@ -47,9 +47,9 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
     assert.ok((before.commands?.length ?? 0) >= 2);
     assert.ok((before.command_audits?.length ?? 0) >= 2);
     assert.throws(() => f.machine.profiles.admitProfile(f.claim), { message: "profile-database-schema-mismatch" });
-    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: true, hostFacts }, systemClock)).state, "planned");
+    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: true, hostFacts }, clock: systemClock })).state, "planned");
     assert.deepEqual(rawEight(f.path), before);
-    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
+    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     assert.deepEqual(result, { state: "upgraded", fromSchemaVersion: 8, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path);
@@ -87,7 +87,7 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
       } finally { database.close(); }
     } finally { fresh.release(); }
     const currentBefore = storageTree(f.stateRoot);
-    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.binding.profileId, { plan: false, hostFacts }, systemClock)).state, "already-upgraded");
+    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.binding.profileId, { input: { plan: false, hostFacts }, clock: systemClock })).state, "already-upgraded");
     assert.deepEqual(storageTree(f.stateRoot), currentBefore);
   } finally { await f.close(); }
 });
@@ -112,7 +112,8 @@ it("confines the issued READY purpose and its verified backup copy to their exac
     assert.throws(() => AuthorityDatabase.stopped.initializeProfile(issued), { message: "profile-initialization-authority-required" });
     assert.throws(() => issued.copies.verifiedReadOnlyCopy(f.path, digest(f.path)), { message: "profile-stopped-upgrade-copy-refused" });
     assert.throws(() => issued.stopped.stoppedStagedAuthority(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`)), { message: "profile-stopped-upgrade-exclusive-refused" });
-    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, issued, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, issued, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
+    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, issued, restore, systemClock, f.processLockRoot).then(closure =>
+      backupStoppedAuthority(closure, issued, { stateRoot: f.stateRoot, clock: systemClock, processLockRoot: f.processLockRoot, restore, trigger: "schema-migration" }));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(issued, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     const copy = issued.copies.verifiedReadOnlyCopy(verified.backupPath, verified.manifest.sha256);
@@ -152,7 +153,7 @@ it("refuses a genuine live server role and leaves every profile byte unchanged",
   plantOldBuildArtifact(f.processLockRoot);
   try {
     const before = storageTree(f.stateRoot);
-    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock),
+    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock }),
       { code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
     assert.deepEqual(storageTree(f.stateRoot), before);
   } finally { await f.close(); }
@@ -163,7 +164,7 @@ it("refuses a genuine canonical queued run despite stopped global process roles"
   try {
     const rows = rawEight(f.path), before = storageTree(f.stateRoot);
     assert.ok((rows.runs?.length ?? 0) > 0);
-    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock),
+    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock }),
       { message: "credential-maintenance-custody-unproved" });
     assert.deepEqual(storageTree(f.stateRoot), before);
     assert.deepEqual(rawEight(f.path), rows);
@@ -179,7 +180,7 @@ it("automatically upgrades schema 25 with queued work intact", async () => {
     assert.equal(tables().includes("assistant_conversations"), false);
     const before = rawEight(f.path, 25);
     assert.ok(before.runs.length > 0); assert.ok(before.artifacts.length > 0);
-    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)).state, "upgraded");
+    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: systemClock })).state, "upgraded");
     assert.deepEqual(tables(), [...migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION), ...AUTHORITY_DERIVED_TABLES].sort());
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => !retiredAuthorityTables.has(table)), "assistant_applied_edits", "assistant_attachments", "assistant_chain_steps", "assistant_chains",
@@ -204,7 +205,7 @@ it("automatically upgrades schema 28 at startup, retiring the empty grant table 
   try {
     const before = rawEight(f.path, 28);
     assert.ok(before.runs.length > 0);
-    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)).state, "upgraded");
+    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: systemClock })).state, "upgraded");
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.deepEqual(Object.keys(after).sort(), [...Object.keys(before).filter(table => !retiredAuthorityTables.has(table)), "assistant_applied_edits", "assistant_chain_steps", "assistant_chains",
@@ -230,7 +231,7 @@ it.each([8, 11, 12, 13, 14, 15, 16, 19, 20] as const)("automatically upgrades sc
     const before = rawEight(f.path);
     assert.ok((before.runs?.length ?? 0) > 0); assert.ok((before.artifacts?.length ?? 0) > 0);
     const outputBytes = readFileSync(join(f.stateRoot, "files", "upgrade-proof.txt"));
-    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)).state, "upgraded");
+    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: systemClock })).state, "upgraded");
     const backupDirectory = join(f.stateRoot, "backups", "authority");
     const manifests = readdirSync(backupDirectory).filter(name => name.endsWith(".manifest.json"))
       .map(name => AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(backupDirectory, name), "utf8"))));
@@ -274,7 +275,8 @@ it("requires a real verified own backup before changing the ready source schema"
       processLockRoot: f.processLockRoot, clock: systemClock, expectedFingerprint: inspection.authorityContentFingerprint }),
       { message: "upgrade-verified-backup-required" });
     assert.deepEqual(storageTree(f.stateRoot), before);
-    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
+    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure =>
+      backupStoppedAuthority(closure, owner, { stateRoot: f.stateRoot, clock: systemClock, processLockRoot: f.processLockRoot, restore, trigger: "schema-migration" }));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     const backedBefore = storageTree(f.stateRoot);
@@ -299,7 +301,8 @@ it("refuses changed source content inside the real migration transaction and can
   const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock });
-    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
+    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure =>
+      backupStoppedAuthority(closure, owner, { stateRoot: f.stateRoot, clock: systemClock, processLockRoot: f.processLockRoot, restore, trigger: "schema-migration" }));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     const raw = new DatabaseSync(f.path);
@@ -416,7 +419,7 @@ it("refuses an unowned copy before issuing any READY migration or backup authori
   try {
     writeFileSync(join(f.stateRoot, "owned-unclassified-copy"), "{}", { mode: 0o600, flag: "wx" });
     const before = storageTree(f.stateRoot);
-    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock),
+    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock }),
       { message: "profile-inventory-unowned-entry" });
     assert.deepEqual(storageTree(f.stateRoot), before);
     assert.equal(existsSync(join(f.stateRoot, "backups")), false);
@@ -447,7 +450,7 @@ it("upgrades a frozen schema 23 older-build store through its original fingerpri
   try {
     const originalFingerprint = replantOlderBuildAuthority(f.path, 23);
     const before = rawEight(f.path, 23);
-    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
+    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     assert.deepEqual(result, { state: "upgraded", fromSchemaVersion: 23, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     for (const [table, rows] of Object.entries(before)) {
@@ -533,7 +536,7 @@ it.each([20, 21, 22] as const)("converts populated schema %s worker custody thro
     const { runId, retryId } = plantPredecessorWorkerCustody(f.path);
     const stopped = new DatabaseSync(f.path, { readOnly: true });
     try { assert.equal(inspectNativeAuthority(stopped, sourceVersion).schemaVersion, sourceVersion); } finally { stopped.close(); }
-    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)).state, "upgraded");
+    assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: systemClock })).state, "upgraded");
     const backupDirectory = join(f.stateRoot, "backups", "authority");
     assert.ok(readdirSync(backupDirectory).filter(name => name.endsWith(".manifest.json"))
       .some(name => AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(backupDirectory, name), "utf8"))).schemaVersion === sourceVersion));

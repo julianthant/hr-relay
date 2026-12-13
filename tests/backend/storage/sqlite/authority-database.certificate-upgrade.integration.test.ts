@@ -42,7 +42,8 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
         const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
         try {
           const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
-          const backed = await backupStoppedAuthority(closure, owner, fixture.stateRoot, systemClock, fixture.processLockRoot, operation, "schema-migration");
+          const backed = await backupStoppedAuthority(closure, owner, { stateRoot: fixture.stateRoot,
+            clock: systemClock, processLockRoot: fixture.processLockRoot, restore: operation, trigger: "schema-migration" });
           assert.equal(backed.manifests.length, 1);
           const manifest = backed.manifests[0];
           assert.ok(manifest);
@@ -72,7 +73,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
         return { owner, retained, encoded, recordKey: statement.recordKey };
       } finally { native.close(); }
     })();
-    const result = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { plan: false, hostFacts }, systemClock);
+    const result = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     assert.equal(result.state, "upgraded");
     assert.equal(result.fromSchemaVersion, 28);
     const readback = new DatabaseSync(fixture.path, { readOnly: true });
@@ -93,7 +94,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
     const target = realpathSync(mkdtempSync(join(tmpdir(), "relay-certificates-layout-")));
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     try {
-      await prepareApplicationDataWorkspace(fixture.workspace, target, lifetime, hostFacts);
+      await prepareApplicationDataWorkspace(fixture.workspace, target, lifetime, { hostFacts });
       assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
       const machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
       try {
@@ -172,7 +173,7 @@ it("retires an audited settled legacy action into its verified pre-upgrade backu
       }
       insert.run(id, chatId, command.commandId, 4, "settled", canonicalJsonStringify(action), at, expiresAt);
     } finally { source.close(); }
-    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { plan: false, hostFacts }, systemClock)).state, "upgraded");
+    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { input: { plan: false, hostFacts }, clock: systemClock })).state, "upgraded");
     const current = new DatabaseSync(fixture.path, { readOnly: true });
     try {
       assert.equal(current.prepare("SELECT id FROM assistant_actions WHERE id=?").get(id), undefined);

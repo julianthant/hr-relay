@@ -34,8 +34,10 @@ export async function storageRecoveryFixture(version = 0) {
   if (version > 0) seedRecoveryDatabase({ fixture, version, clock });
   const input = { stateRoot: root, processLockRoot: join(fixture.workspace, rebuildRuntimeIsolation.processLockRoot), environmentFile: join(root, ".env"), plan: false };
   return { root, path, clock, input, get admission() { return fixture.admission; },
-    backup: () => withOfflineMaintenance(fixture.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, fixture.admission, operation, clock, input.processLockRoot).then(closure => backupStoppedAuthority(closure, fixture.admission, root, clock, input.processLockRoot, operation, "schema-migration"))),
-    run: (plan = false) => withOfflineMaintenance(fixture.admission, operation => upgradeStorage(profileBrowserClosure, fixture.admission, { ...input, plan }, clock, operation)),
+    backup: () => withOfflineMaintenance(fixture.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, fixture.admission,
+      operation, clock, input.processLockRoot).then(closure => backupStoppedAuthority(closure, fixture.admission,
+      { stateRoot: root, clock, processLockRoot: input.processLockRoot, restore: operation, trigger: "schema-migration" }))),
+    run: (plan = false) => withOfflineMaintenance(fixture.admission, operation => upgradeStorage(profileBrowserClosure, fixture.admission, { ...input, plan }, { clock, restore: operation })),
     dispose: async () => await fixture.close() };
 }
 

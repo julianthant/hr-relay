@@ -113,7 +113,7 @@ export const { resumePendingAutomaticRestore, restoreNewestPersonBackup, upgrade
   async upgradeStoppedControl(control, hostFacts, clock) {
     const { upgradeStoppedMachineControl } = await import("../../storage/maintenance/upgrade.js");
     const { composeStoppedControlCredentialInventory } = await import("./profile-credential-inventory.js");
-    await upgradeStoppedMachineControl(control, { plan: false, hostFacts }, clock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+    await upgradeStoppedMachineControl(control, { plan: false, hostFacts }, { clock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   },
   openFixedLayoutSource(machine, admission, clock) {
     const slowOperations = createSlowOperationEvents("http", clock);

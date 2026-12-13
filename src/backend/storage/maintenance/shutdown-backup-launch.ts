@@ -96,7 +96,7 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     }, admission, operation, clock, processLockRoot);
     const { backupStoppedAuthority } = await import("./upgrade.js");
     source.assertUnchanged();
-    const report = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "graceful-drain");
+    const report = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "graceful-drain" });
     const manifest = report.manifests.at(-1);
     if (manifest === undefined) throw new Error("shutdown-backup-result-missing");
     const backupPath = join(admission.stateRoot, "backups", "authority", manifest.backupFileName);

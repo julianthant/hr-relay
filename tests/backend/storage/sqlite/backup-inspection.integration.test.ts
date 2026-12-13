@@ -54,8 +54,9 @@ it("keeps a current authority unchanged through stopped plan and no-op apply", a
 try {
 
   const f = await fixture(), before = inspectAuthorityBackupReadOnly(f.admission, f.path), bytes = readFileSync(f.path);
-  assert.equal((await withOfflineMaintenance(f.admission, operation => upgradeStorage(profileBrowserClosure, f.admission, { ...f, plan: true }, clock, operation))).state, "planned");
-  assert.equal((await withOfflineMaintenance(f.admission, operation => upgradeStorage(profileBrowserClosure, f.admission, { ...f, plan: false }, clock, operation))).state, "already-upgraded");
+  assert.equal((await withOfflineMaintenance(f.admission, operation => upgradeStorage(profileBrowserClosure, f.admission, { ...f, plan: true }, { clock, restore: operation }))).state, "planned");
+  assert.equal((await withOfflineMaintenance(f.admission, operation => upgradeStorage(profileBrowserClosure,
+    f.admission, { ...f, plan: false }, { clock, restore: operation }))).state, "already-upgraded");
   assert.deepEqual(inspectAuthorityBackupReadOnly(f.admission, f.path), before);
   assert.deepEqual(readFileSync(f.path), bytes);
 
@@ -73,7 +74,8 @@ try {
   try {
     held.assertHeld();
     assert.throws(() => f.admission.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
-    const report = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.stateRoot, clock, f.processLockRoot, held, "schema-migration"));
+    const report = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure =>
+      backupStoppedAuthority(closure, f.admission, { stateRoot: f.stateRoot, clock, processLockRoot: f.processLockRoot, restore: held, trigger: "schema-migration" }));
     assert.equal(report.state, "verified");
     assert.equal(report.manifests.length, 1);
     const manifest = report.manifests[0]; assert.ok(manifest);
@@ -98,7 +100,8 @@ try {
   const f = await fixture(), bytes = readFileSync(f.path), before = inspectAuthorityBackupReadOnly(f.admission, f.path);
   const held = f.admission.machine.acquireOfflineMaintenance();
   held.release();
-  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.stateRoot, clock, f.processLockRoot, held, "schema-migration")), /offline-maintenance-unissued/u);
+  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure =>
+    backupStoppedAuthority(closure, f.admission, { stateRoot: f.stateRoot, clock, processLockRoot: f.processLockRoot, restore: held, trigger: "schema-migration" })), /offline-maintenance-unissued/u);
   assert.deepEqual(readFileSync(f.path), bytes);
   assert.deepEqual(inspectAuthorityBackupReadOnly(f.admission, f.path), before);
   assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
@@ -160,9 +163,10 @@ for (const fault of ["missing", "copied", "foreign", "expired", "census-changed"
     if (fault === "census-changed") mkdirSync(join(f.stateRoot, "browsers", "w99", "ucpath"), { recursive: true, mode: 0o700 });
     await assert.rejects(async () => {
         if (fault === "missing") {
-          const result: unknown = Reflect.apply(backupStoppedAuthority, undefined, [undefined, f.admission, f.stateRoot, f.clock, f.processLockRoot, operation]);
+          const result: unknown = Reflect.apply(backupStoppedAuthority, undefined, [undefined, f.admission,
+            { stateRoot: f.stateRoot, clock: f.clock, processLockRoot: f.processLockRoot, restore: operation }]);
           await result;
-        } else await backupStoppedAuthority(candidate, f.admission, f.stateRoot, f.clock, f.processLockRoot, operation, "schema-migration");
+        } else await backupStoppedAuthority(candidate, f.admission, { stateRoot: f.stateRoot, clock: f.clock, processLockRoot: f.processLockRoot, restore: operation, trigger: "schema-migration" });
     }, { code: "STORAGE_BACKUP_CLOSURE_UNPROVED" });
     assert.deepEqual(readFileSync(f.path), before);
     assert.equal(existsSync(join(f.stateRoot, "backups")), false);
@@ -210,7 +214,8 @@ it("backs up with a verified empty registry without an OS census or a second nat
     const native = vi.spyOn(profileBrowserClosure, "probeClosed").mockRejectedValue(new Error("backup-must-not-launch-browser"));
     try {
       const before = readFileSync(f.path);
-      const report = await backupStoppedAuthority(closure, f.admission, f.stateRoot, f.clock, f.processLockRoot, operation, "schema-migration");
+      const report = await backupStoppedAuthority(closure, f.admission, { stateRoot: f.stateRoot,
+        clock: f.clock, processLockRoot: f.processLockRoot, restore: operation, trigger: "schema-migration" });
       assert.equal(report.state, "verified"); assert.equal(native.mock.calls.length, 0); assert.equal(query.mock.calls.length, 0);
       assert.deepEqual(createBrowserRoots(f.admission).inventory().roots, []);
       assert.deepEqual(readFileSync(f.path), before);
