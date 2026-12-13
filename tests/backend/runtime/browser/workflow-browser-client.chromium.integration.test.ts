@@ -87,8 +87,8 @@ const WORKER = `
     } else await route.fulfill({ contentType: "text/html", body: input.form, headers: { "set-cookie": "relay-session=" + input.session + "; Path=/; Secure" } });
   });
   await page.goto(input.sso);
-  await submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: input.password }), () => {}, 10000,
-    "/tritON/profile/SAML2/Redirect/SSO");
+  await submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: input.password }), () => {},
+    { timeout: 10000, path: "/tritON/profile/SAML2/Redirect/SSO" });
   const cookies = await context.cookies(input.sso);
   const result = { kind: "result", pages: context.pages().length, body: await page.locator("body").textContent(), posted: posted === input.password,
     session: cookies.some(cookie => cookie.value === input.session), refusals };
