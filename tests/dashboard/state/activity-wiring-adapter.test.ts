@@ -7,7 +7,9 @@ import { ActivityPopulationSelectionSchema, type ActivityPopulationSelection, ty
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { projectActivityPopulation, projectActivityBrowse, useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { projectActivityPopulation } from "../../../src/dashboard/state/activity-population.js";
+import { projectActivityBrowse } from "../../../src/dashboard/state/activity-browse.js";
 import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-view.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
@@ -67,11 +69,11 @@ it("uses authoritative page rows once and refuses fixture logs for served identi
   const selected = selection(Array.from({ length: 21 }, () => ({ status: "done" as const, durationMs: 1000 })));
   const client = clientOf(selected);
   const browse = browseResult(selected, { metric: "completed", page: 1, sort: { column: "duration", direction: "descending" } });
-  const result = await projectActivityBrowse(client, selected, browse, sources, new AbortController().signal);
+  const result = await projectActivityBrowse(client, { selection: selected, result: browse, sources }, new AbortController().signal);
   assert.equal(result.state, "loaded"); if (result.state !== "loaded") throw new Error("loaded expected");
   assert.equal(result.totalMatches, 21); assert.equal(result.start, 20); assert.equal(result.rows.length, 1);
   const run = selected.population[0];
-  const refused = await projectActivityBrowse(client, selected, browseResult(selected, { metric: "completed", page: 0, run: run.runId }), sources, new AbortController().signal);
+  const refused = await projectActivityBrowse(client, { selection: selected, result: browseResult(selected, { metric: "completed", page: 0, run: run.runId }), sources }, new AbortController().signal);
   assert.deepEqual(refused, { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text });
   assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
 });

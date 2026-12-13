@@ -2,7 +2,7 @@ import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { DashboardClient } from '../client/index.js';
 import { DashboardClientError } from '../client/errors.js';
-import { useDashboardClient, useDashboardCommandBinding } from './client-context.js';
+import { useDashboardClient, useDashboardCommandBinding } from './client-context-model.js';
 import { type SavedWorkbook, type WorkbookSummary, type WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibraryAction, WorkbookLibraryActionResult } from '../../models/dashboard/workbook-library.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';

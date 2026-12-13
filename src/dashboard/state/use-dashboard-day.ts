@@ -5,7 +5,7 @@ import type { MonthCountsState } from "../client/subscriptions/month-counts.js";
 import { createRowStore, type RowStore, type SubscriptionState } from "../client/index.js";
 import { protocolError } from "../client/errors.js";
 import { createKeptResults, dropKeptResults, failed, loaded, loadingWith, type AsyncResource, type KeptResult } from "./async-resource.js";
-import { useDashboardClient } from "./client-context.js";
+import { useDashboardClient } from "./client-context-model.js";
 import { noteRunData } from "./run-data-changes.js";
 
 export type QueueRowSignal = "row" | "retired";
