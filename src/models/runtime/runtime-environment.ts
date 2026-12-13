@@ -2,7 +2,8 @@ import { z } from "zod";
 import { MIGRATED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_PROTECTED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_TEST_TARGET_ENVIRONMENT_KEYS } from "../config/catalog.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../config/host-display.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { BRANCH_BINDING_ENV, WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, SecretSpecSchema, DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PARENT_BUILD_ID_ENV, PREVIEW_RUNTIME_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
+import { BRANCH_BINDING_ENV, WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, SecretSpecSchema, DEVELOPMENT_DEBUG_MIRROR_ENV,
+  DISPOSABLE_PROFILE_WORKSPACE_ENV, PARENT_BUILD_ID_ENV, PREVIEW_RUNTIME_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
 
 const EnvironmentKeySchema = z.union([z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.enum(["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"])]);
 const PROCESS_MECHANICS_ENVIRONMENT_OWNER = "src/models/config/secrets.ts";
@@ -183,14 +184,7 @@ const TEST_ONLY_ENVIRONMENT_OWNERS = {
 export const RUNTIME_ENVIRONMENT_EXACT = deepFreeze(RuntimeEnvironmentExactSpecSchema.array().parse([
   ...["ProgramFiles", "ProgramFiles(x86)"].map(key => ({ key, classification: "non-secret-config", disposition: "active",
     channel: "host-programs", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true })),
-  {
-    key: "LOCALAPPDATA",
-    classification: "direct-identifier",
-    disposition: "active",
-    channel: "host-storage",
-    owner: "src/models/config/secrets.ts",
-    documented: true,
-  },
+  { key: "LOCALAPPDATA", classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: "src/models/config/secrets.ts", documented: true },
   { key: RUNTIME_PROFILE_ENV, classification: "non-secret-config", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
   { key: BRANCH_BINDING_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
   { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: false },
@@ -316,7 +310,10 @@ function computedReader(input: ComputedReaderInput): z.input<typeof ComputedEnvi
 
 export const COMPUTED_ENVIRONMENT_READERS = deepFreeze(ComputedEnvironmentReaderSchema.array().parse([
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "assertNoMigratedEnvironmentKeys", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: RETIRED_ENVIRONMENT_KEYS, families: [] } }),
-  computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "workerBootstrapEnvironment", accessKind: "bulk", occurrenceCount: 5, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: [...RETIRED_ENVIRONMENT_KEYS, HOST_PRIMARY_DISPLAY_ENV, RUNTIME_PROFILE_ENV, BRANCH_BINDING_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, "LOCALAPPDATA"], families: [] } }),
+  computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "workerBootstrapEnvironment", accessKind: "bulk", occurrenceCount: 5,
+    expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor",
+    targets: { kind: "closed-targets", families: [],
+      exact: [...RETIRED_ENVIRONMENT_KEYS, HOST_PRIMARY_DISPLAY_ENV, RUNTIME_PROFILE_ENV, BRANCH_BINDING_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, "LOCALAPPDATA"] } }),
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "workerBootstrapEnvironment", accessKind: "unresolved", occurrenceCount: 1, expressionFingerprint: "72b51583d255ce06b58a1fb09a91cfed0e89cd4cf7406fc6dea176093c81757c", classification: "target-accessor", targets: { kind: "closed-process-mechanics", exact: WORKER_PROCESS_MECHANIC_KEYS } }),
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "hostAwareResolutionEnvironment", accessKind: "bulk", occurrenceCount: 2, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: [HOST_PRIMARY_DISPLAY_ENV], families: [] } }),
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "hostAwareResolutionEnvironmentAsync", accessKind: "bulk", occurrenceCount: 2, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: [HOST_PRIMARY_DISPLAY_ENV], families: [] } }),

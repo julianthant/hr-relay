@@ -44,8 +44,7 @@ function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string |
 const SIGNIN_USAGE = "Usage: tsx scripts/profiles/copy-signin.ts [branch] [--skip-queued-restore]";
 
 export function parseCopySigninLaunch(argv: readonly string[], checkout = fileURLToPath(new URL("../..", import.meta.url))) {
-  const skipQueuedRestore = argv.at(-1) === "--skip-queued-restore";
-  const shape = readSigninLaunch(skipQueuedRestore ? argv.slice(0, -1) : argv);
+  const skipQueuedRestore = argv.at(-1) === "--skip-queued-restore", shape = readSigninLaunch(skipQueuedRestore ? argv.slice(0, -1) : argv);
   if (shape === undefined) throw new CopySigninError(SIGNIN_USAGE);
   const { profile, branch } = selectCopyProfile(shape, checkout);
   if (profile === undefined) throw new CopySigninError(SIGNIN_USAGE);
@@ -55,11 +54,8 @@ export function parseCopySigninLaunch(argv: readonly string[], checkout = fileUR
 
 function selectCopyProfile(shape: SigninLaunchShape, checkout: string): Partial<CheckoutProfile> {
   if (!shape.fromCheckout) return { profile: CopyProfileSchema.safeParse(shape.named).data };
-  const selected = resolveCheckoutProfile(checkout);
-  const name = selected.branch?.binding.branch ?? selected.profile;
-  if (shape.named !== undefined && shape.named !== name) {
-    throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${name}`);
-  }
+  const selected = resolveCheckoutProfile(checkout), name = selected.branch?.binding.branch ?? selected.profile;
+  if (shape.named !== undefined && shape.named !== name) throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${name}`);
   return selected;
 }
 

@@ -28,7 +28,7 @@ export function readRegistry(root: string): BranchRow[] {
   } catch (cause) { throw new BranchProfileRefusedError("branch-registry-invalid", { cause }); }
 }
 
-const BranchLaunchSchema = RowSchema.extend({ workspace: z.string() }).readonly();
+const BranchLaunchSchema = RowSchema.extend({ binding: BranchProfileSchema.readonly(), workspace: z.string() }).readonly();
 export type BranchLaunch = z.infer<typeof BranchLaunchSchema>;
 
 export function findBranch(root: string, branch: string): BranchLaunch | undefined {
@@ -43,7 +43,7 @@ export function findBranch(root: string, branch: string): BranchLaunch | undefin
     if (!file.isFile() || file.nlink !== 1 || readFileSync(owner, "utf8") !== JSON.stringify(row)
       || !clone.isFile() || clone.nlink !== 1 || clone.size !== 0) throw new Error("marker");
   } catch (cause) { throw new BranchProfileRefusedError("branch folder or marker invalid", { cause }); }
-  return Object.freeze({ ...row, binding: Object.freeze(row.binding), workspace });
+  return BranchLaunchSchema.parse({ ...row, workspace });
 }
 
 const LaunchSchema = z.strictObject({ id: z.uuid(), binding: z.strictObject(BranchProfileSchema.shape) });

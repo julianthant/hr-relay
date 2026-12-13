@@ -53,8 +53,14 @@ function installedDevelopmentCheckout(namedProfile: string | undefined) {
   return { checkout, branch };
 }
 
-async function enrolledProfile(workspace: string, branch: CheckoutProfile["branch"], beforeStart?: (profile: CopyProfile) => void) {
-  const ports = branch?.binding ?? runtimeProfiles[profile];
+type CopyTarget = Readonly<{ branch: CheckoutProfile["branch"]; ports: Readonly<{ backendPort: number; frontendPort: number; lockPort: number }>; workspace: string }>;
+
+function copyTarget(branch: CheckoutProfile["branch"]): CopyTarget {
+  if (branch === undefined) return { branch, ports: runtimeProfiles[profile], workspace: applicationDataWorkspace(undefined, profile) };
+  return { branch, ports: branch.binding, workspace: branch.workspace };
+}
+
+async function enrolledProfile({ branch, ports, workspace }: CopyTarget, beforeStart?: (profile: CopyProfile) => void) {
   assertCopySigninTarget(profile, workspace, ports, branch);
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
@@ -101,9 +107,8 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
 } = {}, namedProfile?: string): Promise<T> {
   options.signal?.throwIfAborted();
   const { checkout, branch } = developmentCopyCheckout(namedProfile);
-  const ports = branch?.binding ?? runtimeProfiles[profile];
-  const workspace = branch?.workspace ?? applicationDataWorkspace(undefined, profile);
-  const selected = await enrolledProfile(workspace, branch, options.beforeStart);
+  const target = copyTarget(branch), { ports, workspace } = target;
+  const selected = await enrolledProfile(target, options.beforeStart);
   const head = checkoutGit(checkout, ["rev-parse", "HEAD"]);
   const requireHead = (expected: string) => {
     if (head !== expected || checkoutGit(checkout, ["rev-parse", "HEAD"]) !== expected) {
