@@ -262,17 +262,18 @@ function requireInstance(instanceSelection: string | undefined, runId: string, n
   }
 }
 
-function retainOperation({ deps, runId, claim, envelope }: TaskEnvironment["context"]) {
-  return deps.retainCallback === undefined ? undefined : (operation: Promise<unknown>) => {
-    deps.retainCallback?.({ runId, claimGeneration: claim.claimGeneration, attempt: envelope.attempt }, operation);
-  };
+function rethrowOperationFailure(errors: ReturnType<typeof captureState>["errors"], error: unknown): never {
+  errors.operationFailure = { error };
+  throw error;
 }
 
 async function runArmed(env: TaskEnvironment, details: Invocation, prepared: ReturnType<typeof prepareInvocation>) {
-  const { deps, clock, envelope, runId, drainBrowserActions } = env.context;
+  const { deps, claim, clock, envelope, runId, drainBrowserActions } = env.context;
   const { need, node, task, contract, spanPath, failureCauses } = details;
   const { controller, taskLogger, parsedInput, run, ctxCommon, ctxExtras } = prepared;
-  const retain = retainOperation(env.context);
+  const retain = deps.retainCallback === undefined ? undefined : (operation: Promise<unknown>) => {
+    deps.retainCallback?.({ runId, claimGeneration: claim.claimGeneration, attempt: envelope.attempt }, operation);
+  };
   if (need === undefined) {
     return await withBrowserActionNotes(clock, () => raceAbortable(
       Promise.resolve().then(() => run({ input: parsedInput, ctx: { ...ctxCommon, ...ctxExtras } })),
@@ -294,10 +295,7 @@ async function runArmed(env: TaskEnvironment, details: Invocation, prepared: Ret
             controller.signal, contract.id, retain,
           ), { taskId: contract.id, nodeId: String(node.id), attempt: envelope.attempt, log: screenshotLog }),
           controller.signal, contract.id, retain,
-        ).catch((error: unknown) => {
-          errors.operationFailure = { error };
-          throw error;
-        }),
+        ).catch((error: unknown) => rethrowOperationFailure(errors, error)),
         (actions) => {
           try { drainBrowserActions(spanPath, actions, contract.id); }
           catch (error) {
