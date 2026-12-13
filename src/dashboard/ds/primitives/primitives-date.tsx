@@ -3,7 +3,7 @@ import { parseDate, type CalendarDate } from "@internationalized/date";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Input } from "./primitives-form.js";
-import { Popover, PopoverAnchor, PopoverContent } from "./primitives-overlay.js";
+import { Popover, PopoverAnchor, PopoverContent } from "./primitives-popover.js";
 
 type DateBounds = { min?: string; max?: string };
 type DateLabel = { text: string; hidden?: boolean; inline?: boolean };

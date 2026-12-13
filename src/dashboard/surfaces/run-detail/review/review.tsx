@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ZoomIn, ZoomOut, Maximize, Minimize } from "lucide-react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
-import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import type { LogSelection } from "../logs/log-selection-model.js";

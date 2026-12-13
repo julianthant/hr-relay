@@ -1,7 +1,8 @@
 import { useMemo, type ReactNode } from "react";
 import type { DashboardAuthority } from "../../../../../../src/dashboard/app/dashboard-app-model.js";
 import { LOADING } from "../../../../../../src/dashboard/state/async-resource.js";
-import { DashboardCommandBindingProvider, useDashboardClient, useDashboardCommandExecutor } from "../../../../../../src/dashboard/state/client-context.js";
+import { DashboardCommandBindingProvider } from "../../../../../../src/dashboard/state/client-context.js";
+import { useDashboardClient, useDashboardCommandExecutor } from "../../../../../../src/dashboard/state/client-context-model.js";
 import { serverLocalDay } from "../../../../../../src/dashboard/surfaces/shell/date-navigation-model.js";
 import { ActorIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import { RUN_DIALOG_ACTOR, RUN_DIALOG_BOOTSTRAP } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";

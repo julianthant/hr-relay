@@ -19,6 +19,11 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `main` | `production` |
 
 The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
+
+I keep Fleet on `development` and deploy releases to a separate production worktree. The
+[release command](../../scripts/release/README.md) fetches the tag and updates `origin/main`
+before detaching HEAD at the verified commit. The operator performs the
+[one-time move](../../scripts/release/README.md#move-production-to-its-own-checkout).
 Cursor Bugbot reviews pushes and only comments. The [PR flow](../../AGENTS.md#pr-instructions)
 owns reviewer/coder responsibility, repairs and escalation. `needs-human` identifies work requiring
 the operator; red required checks prevent merging.
