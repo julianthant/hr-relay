@@ -1,7 +1,7 @@
 import { Alert as HeroAlert } from "@heroui/react";
 import type { ReactNode } from "react";
 import { CircleAlert, Info, ShieldAlert, TriangleAlert, CheckCircle2 } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsIcon, dsRadius, dsText } from "../theme/tokens.js";
 import { MetaLine } from "./primitives-list.js";
 

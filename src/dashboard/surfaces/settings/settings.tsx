@@ -2,7 +2,7 @@ import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
 import { useMemo, useRef, type ReactNode } from "react";
 import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame, dsSurface } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";
 import { useEditableSettings } from "./editor/settings-editor-model.js";

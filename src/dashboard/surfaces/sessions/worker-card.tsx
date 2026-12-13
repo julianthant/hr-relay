@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Monitor, Pause, Play, RotateCw, Square, Trash2 } from "lucide-react";
 import { Button, Tooltip, TooltipProvider } from "../../ds/ui.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { IDLE_REFRESH_MS, type IdleSessionCountdown } from "./session-idle-model.js";
 import { SESSION_STATE_LABELS, sessionStateColor, type SessionControl, type SessionWorker } from "./sessions-view-model.js";

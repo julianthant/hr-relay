@@ -8,7 +8,8 @@ import { useChatEditing, useHistoryList, useShellAssistant, useShellChats, useSh
 import "./hub-shell.css";
 import { useDashboardClient } from '../../state/client-context-model.js';
 import { FirstScreenRevealedContext, STARTUP_READ_DEADLINE_MS } from '../../app/startup/first-screen.js';
-import { CodeLoading, preloadable } from '../../lib/preloadable.js';
+import { CodeLoading } from '../../lib/code-loading.js';
+import { preloadable } from '../../lib/preloadable.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';
 import { useAssistantHistory } from '../assistant/assistant-history-model.js';
 import type { AssistantDataTarget } from '../../../models/dashboard/assistant.js';
