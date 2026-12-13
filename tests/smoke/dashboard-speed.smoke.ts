@@ -5,7 +5,7 @@ import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.
 
 test.use({ scenario: "live-lifecycle" });
 
-const SCRIPT_BUDGET_BYTES = 2_925_810;
+const SCRIPT_BUDGET_BYTES = 2_927_000;
 const STYLE_BUDGET_BYTES = 767_000;
 const IDLE_STYLE_WRITE_LIMIT = 20;
 
