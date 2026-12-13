@@ -64,7 +64,10 @@ describe("required browser task captures", () => {
     const withDriver: typeof h.manager.withDriver = (...args) => {
       const [need, instance, signal, { operation, screenshotOwner: owner }] = args;
       return original(need, instance, signal, { operation:
-        (driver, capture) => operation(driver, async () => { if (owner !== undefined) captures.push(owner.nodeId); await capture(); }), screenshotOwner: owner });
+        (driver, capture) => operation(driver, async () => {
+          if (owner !== undefined) captures.push(owner.nodeId);
+          await capture();
+        }), screenshotOwner: owner });
     };
     vi.spyOn(h.manager, "withDriver").mockImplementation(withDriver);
     const outcome = await executeClaimedRun(h.deps, { ...claimed, signal: SIGNAL });

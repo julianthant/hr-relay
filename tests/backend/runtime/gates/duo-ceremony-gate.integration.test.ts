@@ -118,6 +118,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
       events.push("B:driver");
       return "b";
     } });
+    const workers = Promise.allSettled([runA, runB]);
     await flush();
     for (let i = 0; i < 8; i += 1) await advance(clock, scheduler, POLL_MS);
     assert.deepEqual(events, ["A:ceremony-begin"]);
@@ -126,8 +127,9 @@ describe("two workers, one credential, one ceremony at a time", () => {
 
     holdA.resolve();
     await flush();
-    assert.equal(await runA, "a");
     await advance(clock, scheduler, POLL_MS);
+    await workers;
+    assert.equal(await runA, "a");
     assert.equal(await runB, "b");
     assert.deepEqual(events, [
       "A:ceremony-begin",
