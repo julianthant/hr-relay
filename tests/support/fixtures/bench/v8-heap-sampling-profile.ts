@@ -2,7 +2,7 @@ type Frame = { functionName: string; scriptId: string; url?: string; lineNumber?
 const frame = ({ functionName, scriptId, url = "", lineNumber = -1, columnNumber = -1 }: Frame) => ({ functionName, scriptId, url, lineNumber, columnNumber });
 const script = "file:///checkout/heap-sampling.mjs";
 
-export const heapProfileReadWhileSampling = {
+export const heapProfileWithUnsampledNode = {
   head: { id: 1, callFrame: frame({ functionName: "(root)", scriptId: "0" }), selfSize: 0, children: [
     { id: 2, callFrame: frame({ functionName: "", scriptId: "0" }), selfSize: 0, children: [
       { id: 3, callFrame: frame({ functionName: "", scriptId: "95", url: "node:internal/modules/run_main", lineNumber: 190, columnNumber: 40 }), selfSize: 0, children: [
@@ -26,6 +26,9 @@ export const heapProfileReadWhileSampling = {
   samples: [
     { size: 7984, nodeId: 12, ordinal: 267 }, { size: 4104, nodeId: 4, ordinal: 12 }, { size: 4128, nodeId: 5, ordinal: 31 },
     { size: 4160, nodeId: 10, ordinal: 266 }, { size: 4288, nodeId: 6, ordinal: 58 }, { size: 23568, nodeId: 7, ordinal: 140 },
-    { size: 4104, nodeId: 13, ordinal: 32894 },
   ],
+};
+
+export const heapProfileWithMissingNodeSample = {
+  ...heapProfileWithUnsampledNode, samples: [...heapProfileWithUnsampledNode.samples, { size: 4104, nodeId: 13, ordinal: 32894 }],
 };
