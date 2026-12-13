@@ -25,6 +25,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+function assertRefusedAdd(panel: Element, trigger: HTMLButtonElement) {
+  assert.equal(panel.querySelector('[role="alert"]')?.textContent, undefined, "a refusal is a toast, not an inline panel");
+  assert.deepEqual([...document.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Couldn't add workers"]);
+  assert.match(document.querySelector('[data-slot="toast-description"]')?.textContent ?? "", /Worker control was refused/);
+  assert.equal(panel.querySelectorAll("article").length, 0);
+  assert.equal(trigger.disabled, false);
+}
+
 it.each(["normal", "refused", "uncertain"] as const)("shows add progress in the panel and success and refusal in toasts and settles a %s add without the operator", async outcome => {
   vi.useFakeTimers();
   window.history.replaceState(null, "", `/?sessionsPreview=empty${outcome === "normal" ? "" : `&workerCommandPreview=${outcome}`}`);
@@ -56,11 +64,7 @@ it.each(["normal", "refused", "uncertain"] as const)("shows add progress in the 
   assert.equal(trigger.hasAttribute("aria-busy"), false);
   assert.doesNotMatch(panel.textContent ?? "", /Check outcome|uncertain|Response unavailable/, "an unknown outcome is read back, never shown");
   if (outcome === "refused") {
-    assert.equal(panel.querySelector('[role="alert"]')?.textContent, undefined, "a refusal is a toast, not an inline panel");
-    assert.deepEqual([...document.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Couldn't add workers"]);
-    assert.match(document.querySelector('[data-slot="toast-description"]')?.textContent ?? "", /Worker control was refused/);
-    assert.equal(panel.querySelectorAll("article").length, 0);
-    assert.equal(trigger.disabled, false);
+    assertRefusedAdd(panel, trigger);
     return;
   }
   assert.equal(panel.querySelector('[role="alert"]') === null, true);

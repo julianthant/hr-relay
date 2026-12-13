@@ -2,7 +2,7 @@ import { useContext, type ReactNode } from "react";
 import { useHubMotion } from "../ds/theme/motion.js";
 import { ToastProvider, TooltipProvider, useDemoTheme } from "../ds/ui.js";
 import { PersonPreferencesContext } from "../lib/person-preferences.js";
-import { useDashboardClient } from "../state/client-context.js";
+import { useDashboardClient } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import { ChatGptAccountContext } from "../surfaces/settings/general/chatgpt-account-model.js";
 import { PreflightOcrContext } from "../surfaces/settings/preflight/preflight-ocr-model.js";

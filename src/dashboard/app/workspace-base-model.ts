@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useToasts } from "../ds/ui.js";
 import { useApplicationLifecycle } from "../state/application-lifecycle-model.js";
-import { useDashboardClient } from "../state/client-context.js";
+import { useDashboardClient } from "../state/client-context-model.js";
 import { useConfirmCloseDuringRun } from "./confirm-close-during-run.js";
 import { useWorkspaceApplication } from "./workspace-application-model.js";
 import { useWorkspaceCatalog } from "./workspace-catalog-model.js";

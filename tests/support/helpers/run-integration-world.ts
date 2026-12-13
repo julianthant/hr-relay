@@ -148,7 +148,7 @@ export function createRunIntegrationTestWorld(CLOCK = manualClock(new Date(LATER
         { state: "resolved", nodeId: "active-status", checkpoint: activeCheckpoint },
         { state: "not-run", nodeId: "crm-dates", reason: "condition-false" },
       ],
-      CLOCK,
+      { clock: CLOCK },
     );
     const result = built.record;
     const authorization = {

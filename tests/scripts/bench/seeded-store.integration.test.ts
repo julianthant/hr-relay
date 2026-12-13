@@ -3,12 +3,13 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { nativeTemplates, seededHistory } from "../../../scripts/bench/seeded-store.js";
+import { nativeStatePath, nativeTemplates, seededHistory, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
+import { inspectNativeAuthority } from "../../../src/backend/storage/sqlite/authority-inspection.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 
 const run = promisify(execFile);
@@ -18,8 +19,30 @@ const SIZE_ARGS = ["--seed-runs", "12", "--seed-paused", "2", "--seed-timeline",
 const CountSchema = z.strictObject({ count: z.number() });
 
 const tmp = () => realpathSync(tmpdir());
+const workerRoot = tmp();
 const seededStores = () => readdirSync(tmp()).filter(name => name.startsWith(STORE_PREFIX)).sort();
 const entry = (name: string) => join(import.meta.dirname, "../../../scripts/bench", name);
+
+beforeEach(() => {
+  const root = mkdtempSync(join(workerRoot, "seed-"));
+  for (const key of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(key, root);
+  return () => {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  };
+});
+
+it("removes the seeded log probe store while preserving a concurrent peer", async () => {
+  const peer = mkdtempSync(join(workerRoot, STORE_PREFIX));
+  try {
+    await withSeededStore(SIZE, async owned => {
+      expect(seededStores()).toEqual([basename(owned)]);
+      expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE state='terminal' AND dry_run=1")).toBe(1);
+    }, { signin: true, logPush: true });
+    expect(seededStores()).toEqual([]);
+    expect(existsSync(peer)).toBe(true);
+  } finally { rmSync(peer, { recursive: true, force: true }); }
+});
 
 function bench(script: string, args: string[], env: NodeJS.ProcessEnv = {}) {
   return run(process.execPath, ["--import", "tsx", entry(script), "--seeded", ...args], {
@@ -54,8 +77,34 @@ it.each([
     expect(count(archive, `SELECT count(*) AS count FROM (SELECT run_id FROM timeline_events GROUP BY run_id HAVING count(*) < ${String(size.timelineEntries)})`)).toBe(0);
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
     expect(count(state, "SELECT count(*) AS count FROM runs WHERE pause_state='paused'")).toBe(size.pausedRuns);
+    expect(count(state, "SELECT count(*) AS count FROM runs WHERE workflow IN ('ocr', 'ocr-page')")).toBe(0);
     expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 180_000);
+
+it("adds one finished OCR review and its page only to the checkpoint's native store", async () => {
+  const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
+  try {
+    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-signin"],
+      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
+    const state = findFile(directory, "state.db");
+    expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs + 2);
+    for (const workflow of ["ocr", "ocr-page"]) {
+      expect(count(state, `SELECT count(*) AS count FROM runs WHERE workflow='${workflow}' AND state='terminal' AND outcome='done'`)).toBe(1);
+    }
+    expect(count(findFile(directory, "imported-history.sqlite"), "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 180_000);
+
+it("keeps the native store valid for startup after adding the log probe dry run", async () => {
+  await withSeededStore(SIZE, async directory => {
+    const database = new DatabaseSync(nativeStatePath(directory), { readOnly: true });
+    try {
+      expect(inspectNativeAuthority(database).profileId).toBeTruthy();
+      const targets = database.prepare("SELECT outcome FROM runs WHERE state='terminal' AND dry_run=1").all();
+      expect(targets).toEqual([{ outcome: "interrupted" }]);
+    } finally { database.close(); }
+  }, { signin: true, logPush: true });
 }, 180_000);
 
 it("sizes 20x archive and native pools with 25 paused runs", () => {

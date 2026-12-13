@@ -13,18 +13,18 @@ function reader(tables: Readonly<Record<string, readonly unknown[]>>) {
 it("preserves orphaned attempts and parked runs even when their intent row is absent", () => {
   const attempt = { id: WRITE_ATTEMPT.writeAttemptId, intent_id: WRITE_ATTEMPT.writeIntentId, generation: WRITE_ATTEMPT.generation,
     run_id: WRITE_ATTEMPT.runId, payload_json: JSON.stringify(WRITE_ATTEMPT) };
-  const source = readRestoreWriteFences(reader({ write_attempts: [attempt], runs: [{ state: "parked-write",
+  const source = readRestoreWriteFences(reader({ write_attempts: [attempt], runs: [{ id: "run", state: "parked-write",
     lifecycle_json: JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId: WRITE_ATTEMPT.writeIntentId } }) }] }));
   assert.deepEqual(source.unresolved, [WRITE_ATTEMPT.writeIntentId]);
   assert.equal(source.tables.find(table => table.name === "write_attempts")?.rows.length, 1);
 });
 
-const fencedSpan = { operation_id: null, payload_json: JSON.stringify({ kind: "span", event: { t: "transaction.fenced" } }) };
+const fencedSpan = { cursor: 1, operation_id: null, payload_json: JSON.stringify({ kind: "span", event: { t: "transaction.fenced" } }) };
 
 it("preserves standalone external-write spans in run evidence and refuses unreadable fence metadata", () => {
   const source = readRestoreWriteFences(reader({ sqlite_schema: [{ name: "run_evidence" }], run_evidence: [fencedSpan] }));
   assert.equal(source.tables.find(table => table.name === "run_evidence")?.rows.length, 1);
-  assert.throws(() => readRestoreWriteFences(reader({ runs: [{ state: "terminal", lifecycle_json: "unreadable" }] })));
+  assert.throws(() => readRestoreWriteFences(reader({ runs: [{ id: "run", state: "terminal", lifecycle_json: "unreadable" }] })));
 });
 
 it("preserves standalone external-write spans in a predecessor store's timeline", () => {
@@ -43,8 +43,8 @@ for (const table of ["deleted_runs", "artifacts"] as const) it(`preserves ${tabl
 });
 
 it("reads the stored lifecycle wrapper and refuses a hidden parked state", () => {
-  assert.doesNotThrow(() => readRestoreWriteFences(reader({ runs: [{ state: "queued", lifecycle_json: JSON.stringify({ lifecycle: { state: "queued" } }) }] })));
-  assert.throws(() => readRestoreWriteFences(reader({ runs: [{ state: "queued", lifecycle_json: JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId: WRITE_ATTEMPT.writeIntentId } }) }] })), /run-fence-record-invalid/u);
+  assert.doesNotThrow(() => readRestoreWriteFences(reader({ runs: [{ id: "run", state: "queued", lifecycle_json: JSON.stringify({ lifecycle: { state: "queued" } }) }] })));
+  assert.throws(() => readRestoreWriteFences(reader({ runs: [{ id: "run", state: "queued", lifecycle_json: JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId: WRITE_ATTEMPT.writeIntentId } }) }] })), /run-fence-record-invalid/u);
 });
 
 it("refuses repair that loses a held identity-session lease even without a write intent", () => {

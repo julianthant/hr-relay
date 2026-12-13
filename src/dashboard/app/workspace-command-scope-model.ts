@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { usePersonPreferences } from "../lib/person-preferences.js";
-import { useDashboardCommandExecutor } from "../state/client-context.js";
+import { useDashboardCommandExecutor } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import { settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
 import type { CommandExecutionScope, CommandExecutor, CommandOutcome, RetainedCommandRequest } from "./commands/command-executor.js";

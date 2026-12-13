@@ -37,18 +37,26 @@ export function createChatGptOcrTestService(deps: {
         const result = await deps.dispatch(input, signal, source);
         if (signal.aborted) throw new ChatGptAccountError("CHATGPT_OCR_CANCELLED");
         deps.assertCurrent();
-        const output = AdmittedExtractionSchema.parse(result);
-        if (output.formType !== input.formType || output.sourcePage !== 1 || output.sourceSha256 !== page.sha256
-          || output.source.kind !== "provider" || output.source.providerId !== "chatgpt-subscription" || output.pageKind !== "oath" || output.record === null)
-          throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-        const name = output.record.answers.find(answer => answer.path === "printedName");
-        const employeeId = output.record.answers.find(answer => answer.path === "employeeId");
-        if (name?.state !== "read" || name.value !== "Example, Avery" || employeeId?.state !== "read" || typeof employeeId.value !== "string"
-          || sha256Hex(employeeId.value) !== SYNTHETIC_EMPLOYEE_ID_SHA256)
-          throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
-        return { state: "completed" as const, model: output.source.modelId };
+        return verifiedOath(result, input.formType, page.sha256);
       } finally { live = false; }
     },
   });
 }
 export type ChatGptOcrTestService = ReturnType<typeof createChatGptOcrTestService>;
+
+function verifiedOath(result: unknown, formType: string, sha256: string) {
+  const output = AdmittedExtractionSchema.parse(result);
+  if (output.formType !== formType || output.sourcePage !== 1 || output.sourceSha256 !== sha256
+    || output.source.kind !== "provider" || output.source.providerId !== "chatgpt-subscription" || output.pageKind !== "oath" || output.record === null)
+    throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+  return verifiedAnswers(output.record, output.source.modelId);
+}
+
+function verifiedAnswers(record: NonNullable<z.infer<typeof AdmittedExtractionSchema>["record"]>, model: string) {
+  const name = record.answers.find(answer => answer.path === "printedName");
+  const employeeId = record.answers.find(answer => answer.path === "employeeId");
+  if (name?.state !== "read" || name.value !== "Example, Avery" || employeeId?.state !== "read" || typeof employeeId.value !== "string"
+    || sha256Hex(employeeId.value) !== SYNTHETIC_EMPLOYEE_ID_SHA256)
+    throw new ChatGptAccountError("CHATGPT_OCR_INVALID");
+  return { state: "completed" as const, model };
+}

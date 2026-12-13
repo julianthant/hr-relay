@@ -1,20 +1,7 @@
-import { Alert as HeroAlert, EmptyState as HeroEmptyState, Surface as HeroSurface } from "@heroui/react";
-import {
-  forwardRef,
-  useEffect,
-  useRef,
-  useState,
-  type HTMLAttributes,
-  type ReactNode,
-} from "react";
-import { CircleAlert, Info, ShieldAlert, TriangleAlert, CheckCircle2, ChevronRight } from "lucide-react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "../../lib/utils.js";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
-import { ShadcnTabs, ShadcnTabsContent, ShadcnTabsList, ShadcnTabsTrigger } from "./shadcn-tabs.js";
-import { useTabIndicator } from "./tab-indicator-model.js";
-import { dsBorder, dsElev, dsFocus, dsIcon, dsMotion, dsRadius, dsSize, dsSurface, dsText } from "../theme/tokens.js";
+import { dsBorder, dsRadius, dsSize, dsSurface, dsText } from "../theme/tokens.js";
 
-/** Shared frame for dashboard and full-page action bars, including optional bands. */
 export function ActionBar({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("flex shrink-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card, className)}>{children}</div>;
 }
@@ -23,62 +10,6 @@ export function ActionBarRow({ children, label, className }: { children: ReactNo
   return <div role={label ? "group" : undefined} aria-label={label} className={cn("flex min-w-0 items-center", dsSize.hBar, "gap-[var(--ds-space-snug)] px-[var(--ds-space-cozy)]", className)}>{children}</div>;
 }
 
-/** A compact disclosure composed from shadcn's Radix Collapsible parts. */
-export function Disclosure({
-  summary,
-  description,
-  meta,
-  children,
-  defaultOpen,
-  open,
-  onOpenChange,
-  variant = "default",
-  className,
-  summaryClassName,
-  contentClassName,
-  title,
-}: {
-  summary: ReactNode;
-  /** A quiet second line, shown by the compact body disclosure variant. */
-  description?: ReactNode;
-  /** Optional right-aligned value, such as a count, in the body variant. */
-  meta?: ReactNode;
-  children: ReactNode;
-  defaultOpen?: boolean;
-  /** Controlled open state; omit both `open` and `onOpenChange` for default behavior. */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  variant?: "default" | "body";
-  className?: string;
-  summaryClassName?: string;
-  contentClassName?: string;
-  title?: string;
-}) {
-  const bodyVariant = variant === "body";
-  return <Collapsible
-    defaultOpen={defaultOpen}
-    open={open}
-    onOpenChange={onOpenChange}
-    className={cn("group", bodyVariant && "ds-disclosure-body", className)}
-    title={title}
-  >
-    <CollapsibleTrigger className={cn("ds-disclosure-trigger flex w-full cursor-pointer items-center gap-[var(--ds-space-tight)] text-left", dsFocus, summaryClassName)}>
-      <ChevronRight aria-hidden className={cn(dsIcon.sm, "shrink-0 text-[color:var(--ds-fg-muted)] transition-transform group-data-[state=open]:rotate-90")} />
-      {bodyVariant ? (
-        <span className="ds-disclosure-body-copy min-w-0 flex-1">
-          <span className="ds-disclosure-body-title">{summary}</span>
-          {description && <span className="ds-disclosure-body-description">{description}</span>}
-        </span>
-      ) : (
-        <span className="min-w-0 flex-1">{summary}</span>
-      )}
-      {bodyVariant && meta && <span className="ds-disclosure-body-meta">{meta}</span>}
-    </CollapsibleTrigger>
-    <CollapsibleContent className={contentClassName}>{children}</CollapsibleContent>
-  </Collapsible>;
-}
-
-/** Scope the shared content-body density while leaving the product shell untouched. */
 export function DsBodyScope({
   className,
   children,
@@ -91,7 +22,6 @@ export function DsBodyScope({
   );
 }
 
-/** A content-page heading sized for the shared body scope. */
 export function PageHeading({
   title,
   description,
@@ -122,7 +52,6 @@ export function PageHeading({
   );
 }
 
-/** Shared search, optional filters/count and framed table for data libraries. */
 export function TableList({ search, controls, summary, summaryPosition, children }: {
   search: ReactNode; controls?: ReactNode; summary?: ReactNode; summaryPosition?: "end" | "near-search"; children: ReactNode;
 }) {
@@ -144,7 +73,6 @@ export function TableToolbar({ search, controls, summary, summaryPosition = "end
   </div>;
 }
 
-/** A labeled, rounded group of related body fields. */
 export function FormGroup({
   label,
   className,
@@ -161,7 +89,6 @@ export function FormGroup({
   );
 }
 
-/** A titled section for shared body pages, with consistent heading and group rhythm. */
 export function BodySection({
   title,
   description,
@@ -184,7 +111,6 @@ export function BodySection({
   );
 }
 
-/** A shared result row for checks, storage summaries and evidence. */
 export function ResultRow({
   label,
   description,
@@ -197,7 +123,6 @@ export function ResultRow({
   description?: ReactNode;
   value: ReactNode;
   evidence?: ReactNode;
-  /** Preferred value column for body rows; ignored outside DsBodyScope. */
   controlWidth?: "standard" | "wide";
   className?: string;
 }) {
@@ -214,92 +139,11 @@ export function ResultRow({
     </div>
   );
 }
-/** An uppercase micro heading above a group of things. Not a `<h*>` substitute. */
 export function SectionLabel({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <div className={cn(dsText.caps, "text-[color:var(--ds-fg-muted)]", className)}>{children}</div>
   );
 }
-
-
-
-const BANNER_TONE = {
-  info: {
-    shell: "border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)]",
-    icon: "text-[color:var(--ds-info-fg)]",
-    Icon: Info,
-    live: "status" as const,
-  },
-  success: {
-    shell: "border-[color:var(--ds-success-border)] bg-[var(--ds-success-bg)]",
-    icon: "text-[color:var(--ds-success-fg)]",
-    Icon: CheckCircle2,
-    live: "status" as const,
-  },
-  warning: {
-    shell:
-      "border-[color:var(--ds-status-waiting-border)] bg-[var(--ds-status-waiting-bg)]",
-    icon: "text-[color:var(--ds-status-waiting-fg)]",
-    Icon: CircleAlert,
-    live: "status" as const,
-  },
-  danger: {
-    shell: "border-[color:var(--ds-danger-border)] bg-[var(--ds-danger-quiet)]",
-    icon: "text-[color:var(--ds-danger)]",
-    Icon: TriangleAlert,
-    live: "alert" as const,
-  },
-};
-
-export type DsBannerTone = keyof typeof BANNER_TONE;
-export type DsBannerShape = "card" | "band";
-
-/** Persistent surface messages announce severity and provide a recovery action. */
-export function Banner({
-  tone = "info",
-  shape = "card",
-  title,
-  children,
-  icon,
-  action,
-  className,
-}: {
-  tone?: DsBannerTone;
-  /** `band` is the full-width shell band: bottom edge only, with no radius. */
-  shape?: DsBannerShape;
-  title: ReactNode;
-  children?: ReactNode;
-  icon?: ReactNode;
-  action?: ReactNode;
-  className?: string;
-}) {
-  const spec = BANNER_TONE[tone];
-  const Icon = spec.Icon;
-  return (
-    <HeroAlert.Root
-      role={spec.live}
-      className={cn(
-        "flex w-auto items-start gap-[var(--ds-space-base)] p-[var(--ds-space-cozy)] shadow-none",
-        shape === "card" ? cn("border", dsRadius.md) : "rounded-none border-b",
-        spec.shell,
-        className,
-      )}
-    >
-      <HeroAlert.Indicator className={cn("mt-px shrink-0 p-0", spec.icon)}>
-        {icon ?? <Icon aria-hidden className={dsIcon.lg} />}
-      </HeroAlert.Indicator>
-      <HeroAlert.Content className="flex min-w-0 flex-1 flex-col items-stretch gap-[var(--ds-space-tight)]">
-        <div className={cn(dsText.ui, "font-semibold text-[color:var(--ds-fg)]")}>{title}</div>
-        {children && (
-          <div className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>{children}</div>
-        )}
-      </HeroAlert.Content>
-      {action && <div className="shrink-0">{action}</div>}
-    </HeroAlert.Root>
-  );
-}
-
-
 
 export function PageHeader({
   title,
@@ -311,9 +155,7 @@ export function PageHeader({
 }: {
   title: ReactNode;
   icon?: ReactNode;
-  /** e.g. a read-only marker — sits with the title, not with the actions */
   badge?: ReactNode;
-  /** the way back to the dashboard, always leftmost */
   back?: ReactNode;
   actions?: ReactNode;
   className?: string;
@@ -337,398 +179,3 @@ export function PageHeader({
     </header>
   );
 }
-
-
-
-/** Focus the named frame uniformly; non-tab targets need no UA ring, and CSS handles reduced motion. */
-export function TakeoverFrame({
-  label,
-  direction = "column",
-  animateFrame = true,
-  className,
-  children,
-}: {
-  /** the accessible name of the region — "Settings", "Archive", … */
-  label: string;
-  /** `row` only for Settings' nav-beside-section layout */
-  direction?: "column" | "row";
-  /** Settings animates its content while its permanent rail stays in place. */
-  animateFrame?: boolean;
-  className?: string;
-  children: ReactNode;
-}) {
-  const enter = useDsEnterTransition();
-  const frame = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const node = frame.current;
-    // Refs attach before mount effects; null here is a type guard, not an absent takeover state.
-    if (node === null) return;
-    // Preserve descendant focus established in the same commit; parent effects must not steal it.
-    if (node.contains(document.activeElement)) return;
-    // Prevent focus from scrolling the shell during the enter transform.
-    node.focus({ preventScroll: true });
-  }, []);
-  return (
-    <section
-      ref={frame}
-      tabIndex={-1}
-      {...enter}
-      aria-label={label}
-      className={cn(
-        // Clip overflow at the frame boundary; suppress UA outlines only on this non-tab focus target.
-        "flex min-h-0 flex-1 overflow-hidden outline-none",
-        direction === "row" ? "flex-row" : "flex-col",
-        animateFrame && "data-[demo-enter=from]:translate-y-[calc(-1*var(--ds-travel-sm))] data-[demo-enter=from]:opacity-0 ds-motion-enter",
-        className,
-      )}
-    >
-      {children}
-    </section>
-  );
-}
-
-
-
-/** Drop absent metadata segments without leaving dangling separators. */
-export function MetaLine({
-  items,
-  tone = "muted",
-  className,
-}: {
-  items: ReactNode[];
-  /** `faint` for a footer's standing note; `muted` for a fact about this run */
-  tone?: "muted" | "faint";
-  className?: string;
-}) {
-  const shown = items.filter((item) => item !== null && item !== undefined && item !== false);
-  if (shown.length === 0) return null;
-  return (
-    <span
-      className={cn(
-        dsText.meta,
-        dsText.nums,
-        tone === "faint" ? "text-[color:var(--ds-fg-faint)]" : "text-[color:var(--ds-fg-muted)]",
-        className,
-      )}
-    >
-      {shown.map((item, index) => (
-        <span key={index}>
-          {index > 0 && <span aria-hidden> · </span>}
-          {item}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-
-
-/** Shared grid tracks keep peer facts aligned across wrapping rows. */
-export function ChipRow({
-  children,
-  /** the widest a single cell may be — defaults to `--ds-w-chip-cell` */
-  cell,
-  className,
-}: {
-  children: ReactNode;
-  cell?: string;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn("grid min-w-0 items-center gap-[var(--ds-space-tight)]", className)}
-      style={{ gridTemplateColumns: `repeat(auto-fit, minmax(${cell ?? "var(--ds-w-chip-cell)"}, 1fr))` }}
-    >
-      {children}
-    </div>
-  );
-}
-
-
-
-/** Refusals retain their code and unchanged outcome; distinguish declined work from product failures. */
-export function Refusal({
-  title,
-  code,
-  outcome,
-  meta = [],
-  action,
-  className,
-  children,
-}: {
-  title: ReactNode;
-  /** the machine-readable refusal code — required; a refusal without one is a shrug */
-  code: string;
-  /** what was NOT done, in the product's own words */
-  outcome?: ReactNode;
-  /** extra provenance segments beside the code */
-  meta?: ReactNode[];
-  action?: ReactNode;
-  className?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <Banner
-      tone="danger"
-      title={title}
-      icon={<ShieldAlert aria-hidden className={dsIcon.lg} />}
-      action={action}
-      className={className}
-    >
-      <span className="flex flex-col gap-[var(--ds-space-tight)]">
-        {children && <span>{children}</span>}
-        <MetaLine items={[`code ${code}`, ...meta, outcome]} />
-      </span>
-    </Banner>
-  );
-}
-
-
-
-/** Use real list semantics; literal text bullets would be spoken as content. */
-export function BulletList({
-  items,
-  tone = "secondary",
-  className,
-}: {
-  items: ReactNode[];
-  tone?: "secondary" | "muted";
-  className?: string;
-}) {
-  if (items.length === 0) return null;
-  return (
-    <ul className={cn("flex min-w-0 flex-col gap-[var(--ds-space-hair)]", className)}>
-      {items.map((item, index) => (
-        <li
-          key={index}
-          className={cn(
-            dsText.body,
-            "flex min-w-0 gap-[var(--ds-space-snug)]",
-            tone === "muted"
-              ? "text-[color:var(--ds-fg-muted)]"
-              : "text-[color:var(--ds-fg-secondary)]",
-          )}
-        >
-          <span aria-hidden className="select-none text-[color:var(--ds-fg-faint)]">
-            ·
-          </span>
-          <span className="min-w-0 flex-1">{item}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-
-
-/** Empty states explain what is missing, why, and the available next action. */
-export function EmptyState({
-  icon,
-  title,
-  description,
-  action,
-  className,
-}: {
-  icon?: ReactNode;
-  title: ReactNode;
-  description?: ReactNode;
-  action?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <HeroEmptyState
-      className={cn(
-        "flex flex-col items-center justify-center gap-[var(--ds-space-base)] p-[var(--ds-space-section)] text-center",
-        className,
-      )}
-    >
-      {icon && <span className="text-[color:var(--ds-fg-faint)]">{icon}</span>}
-      <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg-secondary)]")}>{title}</span>
-      {description && (
-        <span className={cn(dsText.body, "max-w-[46ch] text-[color:var(--ds-fg-muted)]")}>
-          {description}
-        </span>
-      )}
-      {action && <span className="mt-[var(--ds-space-tight)]">{action}</span>}
-    </HeroEmptyState>
-  );
-}
-
-
-
-/** Keep tab navigation and selection aligned with the rendered tab’s accessible state. */
-export function Tabs({
-  value,
-  onValueChange,
-  className,
-  children,
-}: {
-  value: string;
-  onValueChange: (v: string) => void;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <ShadcnTabs
-      activationMode="manual"
-      value={value}
-      onValueChange={onValueChange}
-      className={cn("flex min-h-0 min-w-0 flex-col", className)}
-    >
-      {children}
-    </ShadcnTabs>
-  );
-}
-
-export function TabList({
-  label,
-  className,
-  children,
-}: {
-  /** accessible name for the tab set */
-  label: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  const list = useRef<HTMLDivElement>(null);
-  const indicator = useRef<HTMLSpanElement>(null);
-  useTabIndicator(list, indicator);
-  return (
-    <ShadcnTabsList
-      ref={list}
-      aria-label={label}
-      onKeyDownCapture={() => { if (list.current) list.current.dataset.indicatorMotion = "instant"; }}
-      onPointerDownCapture={() => { if (list.current) delete list.current.dataset.indicatorMotion; }}
-      className={cn(
-        "ds-tab-list relative flex shrink-0 items-center gap-[var(--ds-space-tight)] border-b",
-        "border-[color:var(--ds-border)]",
-        className,
-      )}
-    >
-      {children}
-      <span ref={indicator} aria-hidden="true" className="ds-tab-indicator" />
-    </ShadcnTabsList>
-  );
-}
-
-export function Tab({
-  value,
-  count,
-  icon,
-  disabled,
-  className,
-  children,
-}: {
-  value: string;
-  /** a count beside the label — omit rather than render 0 */
-  count?: number;
-  icon?: ReactNode;
-  disabled?: boolean;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <ShadcnTabsTrigger
-      value={value}
-      disabled={disabled}
-      className={cn(
-        "relative inline-flex w-auto flex-none cursor-pointer items-center gap-[var(--ds-space-snug)]",
-        "h-[var(--ds-h-bar)] px-[var(--ds-space-base)]",
-        dsText.ui,
-        dsText.flush,
-        dsFocus,
-        dsMotion.fast,
-        "active:translate-y-px",
-        "border-b-2 border-transparent -mb-px",
-        "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
-        "data-[state=active]:font-semibold data-[state=active]:text-[color:var(--ds-fg)]",
-        "disabled:cursor-not-allowed disabled:opacity-45",
-        className,
-      )}
-    >
-      {icon}
-      {children}
-      {typeof count === "number" && count > 0 && (
-        <span className={cn(dsText.nums, dsText.micro, "text-[color:var(--ds-fg-muted)]")}>{count}</span>
-      )}
-    </ShadcnTabsTrigger>
-  );
-}
-
-export function TabPanel({
-  value,
-  className,
-  children,
-}: {
-  value: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <ShadcnTabsContent
-      value={value}
-      className={cn("min-h-0 flex-1 overflow-y-auto", dsFocus, className)}
-    >
-      {children}
-    </ShadcnTabsContent>
-  );
-}
-
-
-
-/** Only scrolling wells draw a boundary; it signals clipped content rather than decoration. */
-export function Well({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <HeroSurface variant="transparent"
-      className={cn(
-        "min-w-0 border bg-[var(--ds-recess-bg)] p-[var(--ds-space-base)]",
-        "border-[color:var(--ds-recess-border)]",
-        dsRadius.md,
-        dsText.body,
-        className,
-      )}
-    >
-      {children}
-    </HeroSurface>
-  );
-}
-
-
-
-/** Mount transitions remain interruptible; CSS tokens handle reduced motion. */
-export function useDsEnterTransition(): { "data-demo-enter": "from" | "to" } {
-  const [entered, setEntered] = useState(false);
-  useEffect(() => {
-    // Two frames commit the initial styles before starting the transition.
-    let inner = 0;
-    const outer = requestAnimationFrame(() => {
-      inner = requestAnimationFrame(() => setEntered(true));
-    });
-    return () => {
-      cancelAnimationFrame(outer);
-      cancelAnimationFrame(inner);
-    };
-  }, []);
-  return { "data-demo-enter": entered ? "to" : "from" };
-}
-
-/** Forward refs and props so positioning primitives can adopt the shared floating surface. */
-export const FloatingSurface = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
-  function FloatingSurface({ className, children, ...rest }, ref) {
-    return (
-      <HeroSurface variant="transparent"
-        ref={ref}
-        {...rest}
-        className={cn(
-          "border bg-[var(--ds-surface-overlay)]",
-          "border-[color:var(--ds-border-strong)]",
-          dsRadius.md,
-          dsElev.mid,
-          className,
-        )}
-      >
-        {children}
-      </HeroSurface>
-    );
-  },
-);

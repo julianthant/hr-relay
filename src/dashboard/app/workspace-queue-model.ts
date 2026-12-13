@@ -37,6 +37,6 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch, ac
     visibleQueueKeys: visibleKeys, attentionQueueKeys: attentionKeys,
     selectedQueueKey: queueMember === undefined ? route.run : queueMemberKey(queueMember), onSelectQueueKey,
   });
-  const filterScope = useMemo(() => queueFilterScope(filter), [filter]);
-  return { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf, filterScope };
+  const listing = useMemo(() => ({ sort, order, sortNowIso, filter: queueFilterScope(filter) }), [sort, order, sortNowIso, filter]);
+  return { surfaces, outcomes, viewState, queueHandlers, actionsOf, listing };
 }

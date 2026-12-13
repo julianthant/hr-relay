@@ -20,6 +20,66 @@ const recipes = Object.freeze({
   relationship: contactRecipes.rowFields.relationship,
 });
 
+function readPhoneSection(root: Element, selectors: typeof recipes) {
+  const read = {
+    visible(this: void, element: Element): boolean {
+      return element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+    },
+    text(parent: Element, selector: string): string {
+      const elements = [...parent.querySelectorAll(selector)].filter(read.visible);
+      if (elements.length !== 1) throw new Error("Other Phone Numbers display is missing or ambiguous");
+      return elements[0]?.textContent?.trim() ?? "";
+    },
+    input(row: Element, selector: string): string {
+      const elements = [...row.querySelectorAll(selector)].filter(read.visible);
+      const element = elements[0];
+      if (elements.length !== 1 || !(element instanceof HTMLInputElement)) {
+        throw new Error("Other Phone Numbers input is missing or ambiguous");
+      }
+      return element.value.trim();
+    },
+  };
+  return {
+    displayedEid: read.text(root, selectors.displayedEid), displayedName: read.text(root, selectors.displayedName),
+    groups: [...root.querySelectorAll(`[id^="${selectors.contact}"]`)].filter(read.visible).map(group => {
+      const suffix = group.id.slice(selectors.contact.length);
+      const count = read.text(group, selectors.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
+      if (count?.[1] === undefined) throw new Error("Other Phone Numbers count is unreadable");
+      const phoneRows = [...group.querySelectorAll(selectors.row)].filter(read.visible);
+      if (new Set(phoneRows.map(row => row.id)).size !== phoneRows.length) {
+        throw new Error("Other Phone Numbers rows are ambiguous");
+      }
+      return {
+        id: group.id, suffix,
+        name: read.text(group, `[id="${selectors.name}$${suffix}"]`),
+        relationship: read.text(group, `[id="${selectors.relationship}$${suffix}"]`),
+        total: Number(count[1]),
+        phones: phoneRows.map(row => {
+          const types = [...row.querySelectorAll(selectors.type)].filter(read.visible);
+          const type = types[0];
+          if (types.length !== 1 || !(type instanceof HTMLSelectElement) || type.selectedOptions.length !== 1) {
+            throw new Error("Other Phone Numbers type is missing or ambiguous");
+          }
+          return { type: type.selectedOptions[0]?.label.trim() ?? "", number: read.input(row, selectors.number),
+            extension: read.input(row, selectors.extension) || null };
+        }),
+      };
+    }),
+  };
+}
+
+function withPhoneGroups(contacts: UcpathContactSet, groups: ReturnType<typeof readPhoneSection>["groups"]) {
+  const phonesByRow = new Map(groups.map(group => [Number(group.suffix), group.phones]));
+  const parsed = UcpathContactsWithOtherPhonesSchema.safeParse({
+    ...contacts,
+    rows: contacts.rows.map(row => row.kind === "blank" ? row : {
+      ...row, effect: { ...row.effect, otherPhones: phonesByRow.get(row.rowIndex) },
+    }),
+  });
+  if (!parsed.success) throw new UcpathContactRefusedError("unreadable-contact-row", { cause: parsed.error });
+  return parsed.data;
+}
+
 export async function readContactOtherPhones(
   page: Page,
   access: Readonly<{
@@ -41,54 +101,7 @@ export async function readContactOtherPhones(
   await settle();
 
   async function snapshot() {
-    const section = await current(() => panel.evaluate((root, selectors) => {
-      // Object methods keep tsx's name helper out of the browser callback.
-      const read = {
-        visible(this: void, element: Element): boolean {
-          return element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
-        },
-        text(parent: Element, selector: string): string {
-          const elements = [...parent.querySelectorAll(selector)].filter(read.visible);
-          if (elements.length !== 1) throw new Error("Other Phone Numbers display is missing or ambiguous");
-          return elements[0]?.textContent?.trim() ?? "";
-        },
-        input(row: Element, selector: string): string {
-          const elements = [...row.querySelectorAll(selector)].filter(read.visible);
-          const element = elements[0];
-          if (elements.length !== 1 || !(element instanceof HTMLInputElement)) {
-            throw new Error("Other Phone Numbers input is missing or ambiguous");
-          }
-          return element.value.trim();
-        },
-      };
-      return {
-        displayedEid: read.text(root, selectors.displayedEid), displayedName: read.text(root, selectors.displayedName),
-        groups: [...root.querySelectorAll(`[id^="${selectors.contact}"]`)].filter(read.visible).map(group => {
-          const suffix = group.id.slice(selectors.contact.length);
-          const count = read.text(group, selectors.counter).match(/^(?:\d+\s*-\s*)?\d+\s+of\s+(\d+)$/iu);
-          if (count?.[1] === undefined) throw new Error("Other Phone Numbers count is unreadable");
-          const phoneRows = [...group.querySelectorAll(selectors.row)].filter(read.visible);
-          if (new Set(phoneRows.map(row => row.id)).size !== phoneRows.length) {
-            throw new Error("Other Phone Numbers rows are ambiguous");
-          }
-          return {
-            id: group.id, suffix,
-            name: read.text(group, `[id="${selectors.name}$${suffix}"]`),
-            relationship: read.text(group, `[id="${selectors.relationship}$${suffix}"]`),
-            total: Number(count[1]),
-            phones: phoneRows.map(row => {
-              const types = [...row.querySelectorAll(selectors.type)].filter(read.visible);
-              const type = types[0];
-              if (types.length !== 1 || !(type instanceof HTMLSelectElement) || type.selectedOptions.length !== 1) {
-                throw new Error("Other Phone Numbers type is missing or ambiguous");
-              }
-              return { type: type.selectedOptions[0]?.label.trim() ?? "", number: read.input(row, selectors.number),
-                extension: read.input(row, selectors.extension) || null };
-            }),
-          };
-        }),
-      };
-    }, recipes));
+    const section = await current(() => panel.evaluate(readPhoneSection, recipes));
     assertContactSubject({ ...section, pageStateId: contacts.pageStateId }, subject);
     if (section.groups.length !== saved.length) throw new UcpathContactRefusedError("contact-set-incomplete");
     for (const [index, group] of section.groups.entries()) {
@@ -116,13 +129,5 @@ export async function readContactOtherPhones(
   }
   if (groups.some(group => group.phones.length !== group.total)) throw new UcpathContactRefusedError("contact-set-incomplete");
 
-  const phonesByRow = new Map(groups.map(group => [Number(group.suffix), group.phones]));
-  const parsed = UcpathContactsWithOtherPhonesSchema.safeParse({
-    ...contacts,
-    rows: contacts.rows.map(row => row.kind === "blank" ? row : {
-      ...row, effect: { ...row.effect, otherPhones: phonesByRow.get(row.rowIndex) },
-    }),
-  });
-  if (!parsed.success) throw new UcpathContactRefusedError("unreadable-contact-row", { cause: parsed.error });
-  return parsed.data;
+  return withPhoneGroups(contacts, groups);
 }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { DelayedSpinner, EmptyState, FailureNotice, Panel, PanelBody } from "../ds/ui.js";
 import { FocusQueueHeader } from "../surfaces/queue/queue-focus.js";
 import { QueueHeader } from "../surfaces/queue/queue-header.js";
@@ -23,7 +23,9 @@ function QueueAbsence({ workspace: { dayView, catalog, rows } }: { workspace: Wo
 }
 
 function WorkspaceQueue({ workspace }: { workspace: Workspace }) {
-  const { queue, dayView, rows, workflow, launch, activeLabel, queueView: { sort, order } } = workspace;
+  const { queue, dayView, rows, workflow, launch, activeLabel } = workspace;
+  const { day, today } = dayView;
+  const panel = useMemo(() => ({ panelLabel: activeLabel, day, isToday: day === today, onStartRun: launch.openStart }), [activeLabel, day, today, launch.openStart]);
   if (dayView.shown === undefined && dayView.problem === undefined && !dayView.failed && !dayView.streamDown) return <QueueSkeleton />;
   if (dayView.shown === undefined || !rows.queueAvailable) {
     return <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><QueueAbsence workspace={workspace} /></PanelBody></Panel>;
@@ -32,18 +34,12 @@ function WorkspaceQueue({ workspace }: { workspace: Workspace }) {
     surfaces={queue.surfaces}
     outcomes={queue.outcomes}
     state={queue.viewState}
-    sortNowIso={queue.sortNowIso}
     handlers={queue.queueHandlers}
     actionsOf={queue.actionsOf}
     workflowLabelOf={workflow.labelOf}
-    panelLabel={activeLabel}
-    day={dayView.day}
-    isToday={dayView.day === dayView.today}
-    onStartRun={launch.openStart}
-    sort={sort}
-    order={order}
+    listing={queue.listing}
+    panel={panel}
     renderBody={renderQueueBody}
-    {...(queue.filterScope === undefined ? {} : { filter: queue.filterScope })}
   />;
 }
 

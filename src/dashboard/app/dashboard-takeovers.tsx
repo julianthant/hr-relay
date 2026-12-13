@@ -42,7 +42,7 @@ function dataContentOf(workspace: Workspace, section: string | undefined): React
     return <ActivityReport client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
       onRange={next => setRoute(current => ({ ...current, settings: "activity", activity: next }))} />;
   }
-  return section === "explorer" ? <div className="codex-text"><WorkflowExplorer catalog={workflowCatalog} client={client} /></div> : undefined;
+  return section === "explorer" ? <div className="codex-text"><WorkflowExplorer catalog={workflowCatalog} client={client} startingWorkflow={route.explore} /></div> : undefined;
 }
 
 function sectionRoute({ route, rows }: Workspace, next: string, settingsTarget: string | undefined): AppRouteState {

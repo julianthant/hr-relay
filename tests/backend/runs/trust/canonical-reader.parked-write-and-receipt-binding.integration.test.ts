@@ -28,6 +28,15 @@ afterAll(() => profileFixtures.close());
 {
 const { cleanup, roundTrip, parkedIntent, nextCommandId, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 
+async function parkedWrite(descriptor?: Parameters<typeof roundTrip>[0]) {
+  const harness = await roundTrip(descriptor);
+  await harness.park();
+  const intent = parkedIntent(harness.database);
+  const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(parked);
+  return { harness, intent, parked };
+}
+
 describe("post-fence park → typed outcome arm → typed operator resolution", () => {
 afterEach(cleanup);
 
@@ -95,18 +104,13 @@ afterEach(cleanup);
     assert.equal(run.lifecycle.writeIntentId, intent.writeIntentId);
     assert.equal(run.lifecycle.code, "unknown");
 
-
     assert.deepEqual(harness.database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID), []);
     assert.equal(harness.database.authority.runResults.get(WRITE_FIXTURE_RUN_ID), undefined);
     assert.equal(harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.completion, undefined);
   });
 
   it("files one new generation only after the fresh system read confirms absence", async () => {
-    const harness = await roundTrip();
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite();
 
     const result = harness.kernel.execute(resolutionCommand("resolve-write-absent", {
       runId: WRITE_FIXTURE_RUN_ID,
@@ -138,11 +142,7 @@ afterEach(cleanup);
   });
 
   it("keeps the original intent parked until the requested fresh read can resolve it", async () => {
-    const harness = await roundTrip();
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite();
 
     const result = harness.kernel.execute(resolutionCommand("resolve-write-absent", {
       runId: WRITE_FIXTURE_RUN_ID,
@@ -164,11 +164,7 @@ afterEach(cleanup);
   });
 
   it.each(["stale", "foreign", "failed"] as const)("keeps the write parked when the requested read is %s", async read => {
-    const harness = await roundTrip();
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite();
     harness.clock.advanceWall(1_000);
     assert.equal(harness.kernel.execute(resolutionCommand("resolve-write-absent", {
       runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
@@ -187,13 +183,8 @@ afterEach(cleanup);
     assert.equal(harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
   });
 
-
   it("resolves confirmed-absent after an unrelated edit moved the contract closure", async () => {
-    const harness = await roundTrip(writeFixtureDescriptorAfterUnrelatedEdit);
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite(writeFixtureDescriptorAfterUnrelatedEdit);
     assert.notEqual(
       parked.envelope.contractFingerprint,
       writeFixtureDescriptorAfterUnrelatedEdit.contractFingerprint,
@@ -218,11 +209,7 @@ afterEach(cleanup);
   });
 
   it("rechecks after an unrelated edit moved the contract closure", async () => {
-    const harness = await roundTrip(writeFixtureDescriptorAfterUnrelatedEdit);
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite(writeFixtureDescriptorAfterUnrelatedEdit);
 
     const result = harness.kernel.execute(resolutionCommand("recheck-write", {
       runId: WRITE_FIXTURE_RUN_ID,
@@ -238,11 +225,7 @@ afterEach(cleanup);
   });
 
   it("still refuses loudly when the permanent key itself moved, naming the exact check", async () => {
-    const harness = await roundTrip(writeFixtureDescriptorWithMovedKey);
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite(writeFixtureDescriptorWithMovedKey);
 
     assert.throws(
       () => harness.kernel.execute(resolutionCommand("resolve-write-absent", {
@@ -289,11 +272,7 @@ afterEach(cleanup);
   });
 
   it("refuses a stale resolution against the parked generation", async () => {
-    const harness = await roundTrip();
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite();
 
     const stale = harness.kernel.execute(resolutionCommand("resolve-write-absent", {
       runId: WRITE_FIXTURE_RUN_ID,
@@ -306,7 +285,6 @@ afterEach(cleanup);
     assert.equal(harness.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
   });
 });
-
 
 describe("cancel over an unresolved fenced write", () => {
 afterEach(cleanup);
@@ -324,11 +302,7 @@ afterEach(cleanup);
   }
 
   it("refuses the cancel by name and cancels nothing while the intent is parked", async () => {
-    const harness = await roundTrip();
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+    const { harness, intent, parked } = await parkedWrite();
 
     const result = harness.kernel.execute(cancelCommand(WRITE_FIXTURE_RUN_ID, parked.version));
     assert.ok(result.state === "rejected");
@@ -337,7 +311,6 @@ afterEach(cleanup);
     assert.match(result.message, /parked/);
     assert.match(result.message, /ref write-safety §4\.1/);
 
-    // Nothing moved — not the run, not the intent, not the version.
     const after = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(after && after.lifecycle.state === "parked-write");
     assert.equal(after.version, parked.version);
@@ -364,15 +337,11 @@ afterEach(cleanup);
     assert.equal(harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle.state, "parked-write");
   });
 
-  it("keeps cancellation refused while an absence resolution waits for its read", async () => {
-    const harness = await roundTrip();
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
+  async function expectCancellationRefused(type: "resolve-write-absent" | "recheck-write") {
+    const { harness, intent, parked } = await parkedWrite();
 
     assert.equal(
-      harness.kernel.execute(resolutionCommand("resolve-write-absent", {
+      harness.kernel.execute(resolutionCommand(type, {
         runId: WRITE_FIXTURE_RUN_ID,
         expectedVersion: parked.version,
         writeIntentId: intent.writeIntentId,
@@ -386,33 +355,16 @@ afterEach(cleanup);
     const cancelled = harness.kernel.execute(cancelCommand(WRITE_FIXTURE_RUN_ID, resumed.version));
     assert.equal(cancelled.state, "rejected");
     assert.equal(harness.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  }
+
+  it("keeps cancellation refused while an absence resolution waits for its read", async () => {
+    await expectCancellationRefused("resolve-write-absent");
   });
 
   it("keeps cancellation refused while a recheck waits for read proof", async () => {
-    const harness = await roundTrip();
-    await harness.park();
-    const intent = parkedIntent(harness.database);
-    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(parked);
-
-    assert.equal(
-      harness.kernel.execute(resolutionCommand("recheck-write", {
-        runId: WRITE_FIXTURE_RUN_ID,
-        expectedVersion: parked.version,
-        writeIntentId: intent.writeIntentId,
-        intentGeneration: intent.generation,
-      }, {})).state,
-      "applied",
-    );
-    const resumed = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
-    assert.ok(resumed);
-
-    const cancelled = harness.kernel.execute(cancelCommand(WRITE_FIXTURE_RUN_ID, resumed.version));
-    assert.equal(cancelled.state, "rejected");
-    assert.equal(harness.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+    await expectCancellationRefused("recheck-write");
   });
 });
-
 
 describe("kernel outer resolution rollback", () => {
 afterEach(cleanup);
@@ -445,7 +397,6 @@ const MOVED_CLOSURE = "9".repeat(64);
 
 const descriptor = separationsKualiFinalizationDescriptor;
 
-
 function runUnderMovedClosure(patch: Readonly<{
   envelope?: Record<string, unknown>;
   inputParsed?: Record<string, unknown>;
@@ -456,6 +407,14 @@ function runUnderMovedClosure(patch: Readonly<{
     envelope: { ...run.envelope, contractFingerprint: MOVED_CLOSURE, ...(patch.envelope ?? {}) },
     input: { ...run.input, parsed: { ...run.input.parsed, ...(patch.inputParsed ?? {}) } },
   };
+}
+
+const roots: string[] = [];
+const databases: AuthorityDatabase[] = [];
+
+async function cleanupReceipts() {
+  for (const database of databases.splice(0)) await closePersonLookupReceiptDatabase(database);
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 }
 
 function receiptFrom(overrides: Partial<ReceiptBuildInput> = {}): RunEvidenceReceipt {
@@ -471,13 +430,8 @@ function refusalFor(overrides: Partial<ReceiptBuildInput>): string {
   throw new Error("the derivation was expected to refuse and did not");
 }
 
-/* ── (a) the stranded receipt: a moved closure re-derives byte-identically ── */
-
 describe("receipt derivation binding — a moved closure does not strand a receipt", () => {
-afterEach(async () => {
-  for (const database of databases.splice(0)) await closePersonLookupReceiptDatabase(database);
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  afterEach(cleanupReceipts);
 
   it("stamps the closure the RUN executed under, never the build's", () => {
     const receipt = receiptFrom({ run: runUnderMovedClosure() });
@@ -497,13 +451,8 @@ afterEach(async () => {
   });
 });
 
-/* ── (b) a genuinely moved surface refuses, naming it ────────────────────── */
-
 describe("receipt derivation binding — a moved surface refuses by name", () => {
-afterEach(async () => {
-  for (const database of databases.splice(0)) await closePersonLookupReceiptDatabase(database);
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  afterEach(cleanupReceipts);
 
   it("refuses a run from another workflow's graph", () => {
     const message = refusalFor({ descriptor: personLookupDescriptor });
@@ -551,12 +500,6 @@ afterEach(async () => {
   });
 });
 
-/* ── (c) chunk 2's shape, through the real immutable insert ──────────────── */
-
-const roots: string[] = [];
-const databases: AuthorityDatabase[] = [];
-
-/** A stored receipt with one field replaced, re-parsed as authority would. */
 function storedVariant(
   receipt: RunEvidenceReceipt,
   mutate: (draft: Record<string, unknown>) => void,
@@ -567,11 +510,7 @@ function storedVariant(
 }
 
 describe("receipt derivation binding — the stored receipt survives a moved closure", () => {
-afterEach(async () => {
-  for (const database of databases.splice(0)) await closePersonLookupReceiptDatabase(database);
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
+  afterEach(cleanupReceipts);
 
   it("keeps divergent receipt sentences out of the service and HTTP divergence error", async () => {
     const database = await openPersonLookupReceiptDatabase(roots, databases, "hrauto-receipt-binding-http-", "receipt-binding-http-test");

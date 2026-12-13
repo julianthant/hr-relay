@@ -1,66 +1,16 @@
-/** Planted violations that prove each state rule bites, on the dashboard's real primitives. Never part of the catalogue. */
-import { useEffect, useState } from "react";
-import {
-  Button, Checkbox, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, PageHeading, SegmentedChoice, Skeleton, Switch, Tab, TabList, TabPanel, Tabs, useToasts,
-} from "../../../../../../src/dashboard/ds/ui.js";
-import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
+import { Button, Checkbox, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, PageHeading, SegmentedChoice, Skeleton, Switch, Tab, TabList, TabPanel, Tabs } from "../../../../../../src/dashboard/ds/ui.js";
 import type { StateRuleName } from "../state-rule-limits.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
+import { ToastOverSessions, ToastBelowTop, RaiseToasts, LateFailure } from "./rule-probe-feedback.js";
 
 export interface RuleProbe {
   readonly story: Story;
   readonly atBothDesktopWidths?: true;
-  /** What each rule must report on this story. */
+
   readonly finds: Readonly<Partial<Record<StateRuleName, readonly RegExp[]>>>;
-  /** Rules that must report nothing on this story. */
+
   readonly clean?: readonly StateRuleName[];
-}
-
-/** The Sessions panel open, with the toast viewport pushed off centre and down onto it. */
-function ToastOverSessions() {
-  const { toast } = useToasts();
-  useEffect(() => {
-    const timer = window.setTimeout(() => { toast({ tone: "success", sticky: true, title: "Workers added" }); }, 0);
-    return () => { window.clearTimeout(timer); };
-  }, [toast]);
-  return <>
-    <style>{'[data-slot="toast-viewport"] { top: auto !important; bottom: 24px !important; left: 25% !important; }'}</style>
-    <SessionsView data={{ state: "ready", workers: [] }} open onOpenChange={() => undefined} onControl={() => undefined} workflows={[]} />
-  </>;
-}
-
-/** The Sessions bar collapsed, with a centred toast inside the window that hangs lower than its place. */
-function ToastBelowTop() {
-  const { toast } = useToasts();
-  useEffect(() => {
-    const timer = window.setTimeout(() => { toast({ tone: "success", sticky: true, title: "Workers added" }); }, 0);
-    return () => { window.clearTimeout(timer); };
-  }, [toast]);
-  return <>
-    <style>{'[data-slot="toast-viewport"] { top: 66px !important; }'}</style>
-    <SessionsView data={{ state: "ready", workers: [] }} open={false} onOpenChange={() => undefined} onControl={() => undefined} workflows={[]} />
-  </>;
-}
-
-/** The Sessions panel open and, at the left edge clear of the toasts, a button that raises one more toast per press. */
-function RaiseToasts() {
-  const { toast } = useToasts();
-  const [raised, setRaised] = useState(0);
-  return <>
-    <div><Button onClick={() => { toast({ tone: "success", sticky: true, title: `Result ${String(raised + 1)}` }); setRaised(raised + 1); }}>Raise toast</Button></div>
-    <SessionsView data={{ state: "ready", workers: [] }} open onOpenChange={() => undefined} onControl={() => undefined} workflows={[]} />
-  </>;
-}
-
-/** Starts a request after first paint; it answers 404 and then the text changes. */
-function LateFailure() {
-  const [answered, setAnswered] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void fetch("/missing-slow-state").finally(() => { setAnswered(true); }); }, 600);
-    return () => { window.clearTimeout(timer); };
-  }, []);
-  return <section aria-label="Runs">{answered ? <p id="answered">Loaded</p> : <p>Loading</p>}</section>;
 }
 
 const TEN_WORDS = "One two three four five six seven eight nine ten";
