@@ -1,3 +1,4 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import { createBackupFixtures, takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -39,6 +40,7 @@ describe("DB-only authority backups", () => {
   it.skipIf(process.platform === "win32")("upgrades after interrupted backup publication and retains only a verified backup for recovery", async () => {
     const f = await readyBoundEight();
     try {
+      prepareUnenrolledPredecessor(f.machine, f.claim);
       const directory = join(f.stateRoot, "backups", "authority");
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       const stage = join(directory, `.authority-${randomUUID()}.sqlite.tmp`);
@@ -379,6 +381,7 @@ describe("backup log copy and state snapshot order", () => {
     await copyLiveLogDatabases(world.stateRoot, ordinaryLogs, true);
     assert.throws(() => sealBackupLogDatabases(world.authorityPath, ordinaryLogs, true), /log-database-state-schema-mismatch/u);
 
+    prepareUnenrolledPredecessor(world.machine, profileId);
     const report = await upgradeProfileAtStartup(profileBrowserClosure, world.machine, profileId, hostFacts, CLOCK);
     assert.equal(report.state, "upgraded");
     assert.equal(report.fromSchemaVersion, predecessor);

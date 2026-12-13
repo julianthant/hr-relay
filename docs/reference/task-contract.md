@@ -465,7 +465,7 @@ A later task receives only its declared input mapping and cannot replace a contr
 
 ## 5. Workflow composition
 
-`src/workflow-kit/workflow.ts` allows reads in ordinary task nodes and same-system
+`src/workflow-kit/workflow-validation.ts` allows reads in ordinary task nodes and same-system
 prepare/commit pairs in transactions. The write sequencer retains their lease.
 Prepare output is in-memory-only.
 

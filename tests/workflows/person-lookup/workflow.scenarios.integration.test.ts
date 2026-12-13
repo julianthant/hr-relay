@@ -205,89 +205,119 @@ describe("approved Person Lookup scenarios", () => {
     }
     const terminal = database.authority.runResults.get(queued.envelope.runId); assert.ok(terminal);
     const output = PersonLookupResultSchema.parse(terminal.result.value);
-    const receiptRun = database.authority.runs.get(queued.envelope.runId); assert.ok(receiptRun);
-    const actualReceipt = deriveRunEvidenceReceipt({ descriptor: personLookupDescriptor, run: receiptRun, result: terminal,
-      checkpoints: database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, queued.envelope.itemId) }).receipt;
-    const agreement = actualReceipt.verification.find(row => row.obligation === "identity.eid-agrees-across-sources");
-    const selection = actualReceipt.verification.find(row => row.obligation === "identity.ucpath-selection-is-unambiguous");
-    assert.ok(agreement); assert.ok(selection);
-    const verifiedRecord = terminal.dependencies.find(row => row.nodeId === "crm-selected-record")?.state === "resolved";
-    assert.equal(agreement.verdict === "verified", verifiedRecord);
-    assert.equal(selection.verdict === "verified", output.activeStatus.ucpathSelection === "resolved");
-    if (input.mode === "match" && input.ssn !== undefined) {
-      const run = database.authority.runs.get(queued.envelope.runId); assert.ok(run);
-      const receipt = deriveRunEvidenceReceipt({ descriptor: personLookupDescriptor, run, result: terminal,
+    const assertReceipt = () => {
+      const receiptRun = database.authority.runs.get(queued.envelope.runId); assert.ok(receiptRun);
+      const actualReceipt = deriveRunEvidenceReceipt({ descriptor: personLookupDescriptor, run: receiptRun, result: terminal,
         checkpoints: database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, queued.envelope.itemId) }).receipt;
-      const ssn = receipt.input.find(fact => fact.field === "ssn"); assert.ok(ssn?.state === "satisfied");
-      assert.equal(Object.hasOwn(ssn.value, "rawValue"), false);
-      assert.equal(JSON.stringify(receipt).includes(matchInput.ssn), false);
-      assert.equal(JSON.stringify(receipt).includes("6789"), false);
+      const agreement = actualReceipt.verification.find(row => row.obligation === "identity.eid-agrees-across-sources");
+      const selection = actualReceipt.verification.find(row => row.obligation === "identity.ucpath-selection-is-unambiguous");
+      assert.ok(agreement); assert.ok(selection);
+      const verifiedRecord = terminal.dependencies.find(row => row.nodeId === "crm-selected-record")?.state === "resolved";
+      assert.equal(agreement.verdict === "verified", verifiedRecord);
+      assert.equal(selection.verdict === "verified", output.activeStatus.ucpathSelection === "resolved");
+      if (input.mode === "match" && input.ssn !== undefined) {
+        const run = database.authority.runs.get(queued.envelope.runId); assert.ok(run);
+        const receipt = deriveRunEvidenceReceipt({ descriptor: personLookupDescriptor, run, result: terminal,
+          checkpoints: database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, queued.envelope.itemId) }).receipt;
+        const ssn = receipt.input.find(fact => fact.field === "ssn"); assert.ok(ssn?.state === "satisfied");
+        assert.equal(Object.hasOwn(ssn.value, "rawValue"), false);
+        assert.equal(JSON.stringify(receipt).includes(matchInput.ssn), false);
+        assert.equal(JSON.stringify(receipt).includes("6789"), false);
+      }
+    };
+    assertReceipt();
+    function assertStatus() {
+      if (testCase.crm !== undefined) assert.equal(output.activeStatus.details.crm, testCase.crm);
+      if (testCase.state === "multiple-matches") { assert.equal(output.activeStatus.details.eid, null); assert.deepEqual(output.activeStatus.candidateEids, [candidate.emplId, other.emplId]); }
+      if (testCase.id === "S2") { assert.equal(output.activeStatus.details.endDate, "09/01/2026"); assert.equal(output.activeStatus.details.terminationReason, "Resigned"); }
+      if (testCase.id === "S3") {
+        assert.equal(output.activeStatus.hdh, false);
+        const employment = readFixtureTimeline(database).find(event => event.payload.kind === "note" && event.payload.note.message === "Employment status");
+        assert.ok(employment?.payload.kind === "note");
+        assert.ok(employment.payload.note.spanPath.includes("/active-status#1"));
+        assert.ok(employment.payload.note.fields?.some(field => field.key === "HDH department" && field.value === "No"));
+        assert.deepEqual(employment.payload.note.fields?.map(field => field.key), ["status", "HDH department"]);
+      }
+      if (testCase.id === "S14") assert.equal(output.activeStatus.reason, "UCPath HR status is unreadable: Unreadable");
+      if (testCase.id === "S15") { assert.equal(harness.sessions.opens("crm"), 0); assert.equal(output.activeStatus.details.startDate, null); }
+      if (testCase.dates) { assert.ok(output.crmDates.state === "included"); assert.equal(output.crmDates.dates.employmentDate, "2026-07-01"); assert.equal(output.crmDates.dates.oathDate, "2026-06-25"); }
     }
-    assert.equal(output.activeStatus.state, testCase.state);
-    assert.equal(output.activeStatus.code, testCase.code ?? null);
     const ambiguous = testCase.state === "multiple-matches";
     const matchMode = input.mode === "match";
     const missing = ["not-found", "not-found-in-ucpath"].includes(testCase.state);
-    const expectedPerson = testCase.recovered ? candidate : testCase.candidates?.[0] ?? candidate;
     const resolved = !ambiguous && !missing;
     const expectedCrm = testCase.crm ?? (matchMode ? "Not checked" : ambiguous ? "Not found" : missing ? "Not found" : "Found");
-    assert.deepEqual(output.activeStatus.details, {
-      search: matchMode ? `Example, Person, 01/15/2000, ${input.ssn === undefined ? "x" : "[masked]"}` : "emplId" in input ? candidate.emplId : candidate.name,
-      name: resolved ? candidate.name : null, eid: resolved ? candidate.emplId : null,
-      department: resolved ? matchMode ? expectedCrm === "Found" ? record.department : null : testCase.state === "crm-only" ? record.department : expectedPerson.department : null,
-      hrStatus: resolved && !matchMode && testCase.state !== "crm-only" ? expectedPerson.hrStatus : null,
-      ucpath: matchMode ? missing ? "Not found" : "Found" : ["S4", "S5", "S10", "S11", "S12"].includes(testCase.id) ? "Not found" : "Found",
-      crm: expectedCrm, startDate: resolved && expectedCrm === "Found" ? record.firstDayOfService : null,
-      endDate: testCase.id === "S2" ? "09/01/2026" : null, terminationReason: testCase.id === "S2" ? "Resigned" : null,
-      foundInUcpath: matchMode ? !missing : null, matchedEid: matchMode && resolved ? candidate.emplId : null, matchedName: matchMode && resolved ? candidate.name : null,
-    });
-    if (testCase.crm !== undefined) assert.equal(output.activeStatus.details.crm, testCase.crm);
-    if (testCase.state === "multiple-matches") { assert.equal(output.activeStatus.details.eid, null); assert.deepEqual(output.activeStatus.candidateEids, [candidate.emplId, other.emplId]); }
-    if (testCase.id === "S2") { assert.equal(output.activeStatus.details.endDate, "09/01/2026"); assert.equal(output.activeStatus.details.terminationReason, "Resigned"); }
-    if (testCase.id === "S3") {
-      assert.equal(output.activeStatus.hdh, false);
-      const employment = readFixtureTimeline(database).find(event => event.payload.kind === "note" && event.payload.note.message === "Employment status");
-      assert.ok(employment?.payload.kind === "note");
-      assert.ok(employment.payload.note.spanPath.includes("/active-status#1"));
-      assert.ok(employment.payload.note.fields?.some(field => field.key === "HDH department" && field.value === "No"));
-      assert.deepEqual(employment.payload.note.fields?.map(field => field.key), ["status", "HDH department"]);
+    function identityDetails() {
+      return {
+        search: matchMode ? `Example, Person, 01/15/2000, ${input.ssn === undefined ? "x" : "[masked]"}` : "emplId" in input ? candidate.emplId : candidate.name,
+        name: resolved ? candidate.name : null, eid: resolved ? candidate.emplId : null,
+        foundInUcpath: matchMode ? !missing : null, matchedEid: matchMode && resolved ? candidate.emplId : null, matchedName: matchMode && resolved ? candidate.name : null,
+      };
     }
-    if (testCase.id === "S14") assert.equal(output.activeStatus.reason, "UCPath HR status is unreadable: Unreadable");
-    if (testCase.id === "S15") { assert.equal(harness.sessions.opens("crm"), 0); assert.equal(output.activeStatus.details.startDate, null); }
-    if (testCase.dates) { assert.ok(output.crmDates.state === "included"); assert.equal(output.crmDates.dates.employmentDate, "2026-07-01"); assert.equal(output.crmDates.dates.oathDate, "2026-06-25"); }
-    const endedIds = tasks.map((event) => event.t === "span.ended" && event.kind === "task" ? event.spanPath.split("/").at(-1)!.split("#")[0] : "");
-    const order = personLookupDescriptor.nodes.map((node) => String(node.id));
-    assert.deepEqual(endedIds, [...endedIds].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
-    const statuses = stepStatuses(harness);
-    assert.deepEqual(statuses, ["skipped", "completed", input.crmCheck && (!matchMode || testCase.state === "found") ? "completed" : "skipped", matchMode ? "skipped" : "completed", testCase.dates ? "completed" : "skipped"]);
+    function employmentDetails() {
+      const expectedPerson = testCase.recovered ? candidate : testCase.candidates?.[0] ?? candidate;
+      return {
+        department: resolved ? matchMode ? expectedCrm === "Found" ? record.department : null : testCase.state === "crm-only" ? record.department : expectedPerson.department : null,
+        hrStatus: resolved && !matchMode && testCase.state !== "crm-only" ? expectedPerson.hrStatus : null,
+      };
+    }
+    function assertDetails() {
+      assert.deepEqual(output.activeStatus.details, {
+        ...identityDetails(),
+        ...employmentDetails(),
+        ucpath: matchMode ? missing ? "Not found" : "Found" : ["S4", "S5", "S10", "S11", "S12"].includes(testCase.id) ? "Not found" : "Found",
+        crm: expectedCrm, startDate: resolved && expectedCrm === "Found" ? record.firstDayOfService : null,
+        endDate: testCase.id === "S2" ? "09/01/2026" : null, terminationReason: testCase.id === "S2" ? "Resigned" : null,
+      });
+    }
+    assert.equal(output.activeStatus.state, testCase.state);
+    assert.equal(output.activeStatus.code, testCase.code ?? null);
+    assertDetails();
+    assertStatus();
+    function assertTimeline() {
+      const endedIds = tasks.map((event) => event.t === "span.ended" && event.kind === "task" ? event.spanPath.split("/").at(-1)!.split("#")[0] : "");
+      const order = personLookupDescriptor.nodes.map((node) => String(node.id));
+      assert.deepEqual(endedIds, [...endedIds].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+      const statuses = stepStatuses(harness);
+      assert.deepEqual(statuses, ["skipped", "completed", input.crmCheck && (!matchMode || testCase.state === "found") ? "completed" : "skipped", matchMode ? "skipped" : "completed", testCase.dates ? "completed" : "skipped"]);
+    }
+    assertTimeline();
     const actions = readFixtureTimeline(database).flatMap((event) => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action] : []);
     const searchActions = ["ucpath.person-org.summary", "ucpath.person-org.criteria", "ucpath.person-org.search-button"];
     const byName = input.mode === "search" && !("emplId" in input);
     const people = testCase.candidates ?? [candidate];
-    const strongMatch = matchMode && "ssn" in input && input.ssn !== undefined && testCase.matches?.hits.length === 1;
-    const expectedActions = strongMatch ? ["ucpath.match.search", "ucpath.match.criteria", "ucpath.match.search", "ucpath.match.results", "ucpath.match.result"]
-      : matchMode ? ["ucpath.match.search", "ucpath.match.criteria", "ucpath.match.search", "ucpath.match.results", "ucpath.match.last-name-check",
-      ...(testCase.matches?.hits ?? []).flatMap(() => ["ucpath.match.person-org-confirmation", "ucpath.match.confirmed-name"]),
-      ...((testCase.matches?.hits.length ?? 0) > 0 ? ["ucpath.match.search", "ucpath.match.criteria", "ucpath.match.search", "ucpath.match.results"] : []), "ucpath.match.result"]
-      : [...(byName ? ["ucpath.person-org.search-attempt"] : []), ...searchActions,
+    function matchActions() {
+      const strongMatch = matchMode && "ssn" in input && input.ssn !== undefined && testCase.matches?.hits.length === 1;
+      return strongMatch ? ["ucpath.match.search", "ucpath.match.criteria", "ucpath.match.search", "ucpath.match.results", "ucpath.match.result"]
+        : ["ucpath.match.search", "ucpath.match.criteria", "ucpath.match.search", "ucpath.match.results", "ucpath.match.last-name-check",
+        ...(testCase.matches?.hits ?? []).flatMap(() => ["ucpath.match.person-org-confirmation", "ucpath.match.confirmed-name"]),
+        ...((testCase.matches?.hits.length ?? 0) > 0 ? ["ucpath.match.search", "ucpath.match.criteria", "ucpath.match.search", "ucpath.match.results"] : []), "ucpath.match.result"];
+    }
+    function searchResultActions() {
+      return [...(byName ? ["ucpath.person-org.search-attempt"] : []), ...searchActions,
         ...(byName ? ["ucpath.person-org.search-results", ...people.flatMap(() => ["ucpath.person-org.open-record", "ucpath.person-org.candidate", "ucpath.person-org.return-results"])] : []),
         ...(byName ? ["ucpath.person-org.department-filter"] : people.length > 0 ? ["ucpath.person-org.employment-instances"] : []),
         ...(people.length > 0 && !["S7", "S8", "S13"].includes(testCase.id) ? ["ucpath.person-org.person", ...(byName ? ["ucpath.person-org.open-record"] : [])] : [])];
-    if (input.crmCheck && (!matchMode || testCase.state === "found")) expectedActions.push("crm.onboarding.search-criteria", "crm.onboarding.search", ...(!testCase.crmFailure ? ["crm.onboarding.record-count"] : []));
-    if (expectedCrm === "Found") expectedActions.push("crm.onboarding.record", "crm.onboarding.record");
-    if (["S5", "S8", "S11", "S12"].includes(testCase.id)) expectedActions.push("crm.onboarding.search-criteria", "crm.onboarding.search", "crm.onboarding.record-count");
-    if (["S4", "S9", "S10", "S13"].includes(testCase.id)) expectedActions.push(...searchActions, ...(["S9", "S13"].includes(testCase.id) ? ["ucpath.person-org.employment-instances", "ucpath.person-org.person"] : []));
-    assert.deepEqual(actions.map(action => action.targetId), expectedActions);
-    assert.ok(actions.length > 0);
-    const systems = actions.map((action) => action.targetId.split(".")[0]);
-    const firstCrm = systems.indexOf("crm");
-    if (firstCrm >= 0) assert.ok(systems.slice(0, firstCrm).every((system) => system === "ucpath"));
-    if (matchMode) {
-      const surnameCheck = actions.findIndex((action) => action.targetId === "ucpath.match.last-name-check");
-      const confirmation = actions.findIndex((action) => action.targetId === "ucpath.match.person-org-confirmation");
-      if (confirmation >= 0) assert.ok(surnameCheck >= 0 && surnameCheck < confirmation);
-      assert.ok(actions.some((action) => action.targetId === "ucpath.match.result"));
     }
+    function assertActions() {
+      const expectedActions = matchMode ? matchActions() : searchResultActions();
+      if (input.crmCheck && (!matchMode || testCase.state === "found")) expectedActions.push("crm.onboarding.search-criteria", "crm.onboarding.search", ...(!testCase.crmFailure ? ["crm.onboarding.record-count"] : []));
+      if (expectedCrm === "Found") expectedActions.push("crm.onboarding.record", "crm.onboarding.record");
+      if (["S5", "S8", "S11", "S12"].includes(testCase.id)) expectedActions.push("crm.onboarding.search-criteria", "crm.onboarding.search", "crm.onboarding.record-count");
+      if (["S4", "S9", "S10", "S13"].includes(testCase.id)) expectedActions.push(...searchActions, ...(["S9", "S13"].includes(testCase.id) ? ["ucpath.person-org.employment-instances", "ucpath.person-org.person"] : []));
+      assert.deepEqual(actions.map(action => action.targetId), expectedActions);
+      assert.ok(actions.length > 0);
+      const systems = actions.map((action) => action.targetId.split(".")[0]);
+      const firstCrm = systems.indexOf("crm");
+      if (firstCrm >= 0) assert.ok(systems.slice(0, firstCrm).every((system) => system === "ucpath"));
+      if (matchMode) {
+        const surnameCheck = actions.findIndex((action) => action.targetId === "ucpath.match.last-name-check");
+        const confirmation = actions.findIndex((action) => action.targetId === "ucpath.match.person-org-confirmation");
+        if (confirmation >= 0) assert.ok(surnameCheck >= 0 && surnameCheck < confirmation);
+        assert.ok(actions.some((action) => action.targetId === "ucpath.match.result"));
+      }
+    }
+    assertActions();
 
   });
   it("preserves CRM person identity with conflicting forms and requested dates", async () => {

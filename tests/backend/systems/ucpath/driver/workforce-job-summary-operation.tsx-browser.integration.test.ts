@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "vitest";
 
-/** One auto-opened employee record, shaped like the live Workforce Job Summary detail page (frozen left table + tab-switched right table). */
 const jobSummaryPage = (blank: boolean) => `<!doctype html><html><body>
 <input aria-label="Empl ID" id="emplid"><button id="search">Search</button>
 <div id="detail" hidden>
@@ -33,27 +32,55 @@ describe("Workforce Job Summary read in a real browser", () => {
   it.each([
     {
       name: "reads populated position and job code cells",
+      campus: false,
       blank: false,
       positionNumber: { state: "present", value: "40000001" },
       jobCode: { state: "present", value: "004921" },
     },
     {
       name: "reads blank position and job code cells after the partial Work Location row clears",
+      campus: false,
       blank: true,
       positionNumber: { state: "absent", reason: "the Workforce Job Summary Position Number cell rendered empty" },
       jobCode: { state: "absent", reason: "the Workforce Job Summary Job Code cell rendered empty" },
     },
-  ])("$name through the tsx loader", ({ blank, positionNumber, jobCode }) => {
-    // Vitest compiles without keepNames; tsx wraps named inner functions in a __name helper the page realm lacks.
+    {
+      name: "reopens the component after campus discovery lands on portal home before entering the EID",
+      campus: true,
+      blank: false,
+      positionNumber: { state: "present", value: "40000001" },
+      jobCode: { state: "present", value: "004921" },
+    },
+  ])("$name through the tsx loader", ({ campus, blank, positionNumber, jobCode }) => {
     const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+      import assert from "node:assert/strict";
       import { chromium } from "playwright";
       import { readWorkforceJobSummaryOnPage } from "./src/backend/systems/ucpath/driver/workforce-job-summary-operation.ts";
       import { UCPATH_WORKFORCE_JOB_SUMMARY_UI } from "./src/backend/systems/ucpath/driver/workforce-job-summary-ui-registry.ts";
       const browser = await chromium.launch({ headless: true });
       try {
         const page = await browser.newPage();
-        await page.route(UCPATH_WORKFORCE_JOB_SUMMARY_UI.url, route => route.fulfill({ contentType: "text/html", body: ${JSON.stringify(jobSummaryPage(blank))} }));
+        const visits = [];
+        const component = UCPATH_WORKFORCE_JOB_SUMMARY_UI.url;
+        const home = new URL("/portal", component).href;
+        await page.route(home, route => {
+          visits.push("portal");
+          return route.fulfill({ contentType: "text/html", body: "<h1>Portal home</h1>" });
+        });
+        await page.route(component, route => {
+          if (${String(campus)} && visits.length === 0) {
+            visits.push("discovery");
+            return route.fulfill({
+              contentType: "text/html",
+              body: '<script>history.replaceState(null, "", "/ucpathdiscovery")</script><a href="/portal">University of California, San Diego</a>',
+            });
+          }
+          visits.push("component");
+          return route.fulfill({ contentType: "text/html", body: ${JSON.stringify(jobSummaryPage(blank))} });
+        });
         const read = await readWorkforceJobSummaryOnPage(() => undefined, page, { emplId: "10800003" }, "2026-11-17T10:00:00.000Z");
+        assert.deepEqual(visits, ${JSON.stringify(campus ? ["discovery", "portal", "component"] : ["component"])});
+        assert.equal(await page.locator("#emplid").inputValue(), "10800003");
         const row = read.summary?.jobRows[0];
         process.stdout.write(JSON.stringify({ state: read.state, rowCount: read.summary?.rowCount, positionNumber: row?.positionNumber, jobCode: row?.jobCode, jobTitle: row?.jobTitle }));
       } catch (error) { process.stdout.write(JSON.stringify({ failed: error.message.split("\\n")[0] })); }

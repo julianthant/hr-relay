@@ -5,6 +5,8 @@ import tsconfig from "../../../../tsconfig.json" with { type: "json" };
 import { REPO_ROOT, repoRelative } from "../../support/helpers/guard-files.js";
 import { KERNEL_PATH, REPLAY_PATH, RUN_LIFECYCLE_COMMANDS_PATH, SETTINGS_COMMAND_PATH, WORKER_COMMANDS_PATH } from "./control-command-single-path-scope.js";
 
+const INTAKE_COMMANDS_PATH = "src/backend/runs/commands/intake-commands.ts";
+const INTAKE_ENQUEUE_PATH = "src/backend/runs/commands/intake-enqueue.ts";
 const COMMAND_EXECUTOR_EXPORTS = new Map<string, readonly string[]>([
   [REPLAY_PATH, ["replay"]],
   [RUN_LIFECYCLE_COMMANDS_PATH, ["executeRetry", "executeCancel", "executeDelete", "executeBump", "executePauseResume"]],
@@ -12,7 +14,10 @@ const COMMAND_EXECUTOR_EXPORTS = new Map<string, readonly string[]>([
   [SETTINGS_COMMAND_PATH, ["executeSettings"]],
   [WORKER_COMMANDS_PATH, ["executeWorkerPoolCommand"]],
   ["src/backend/runs/commands/start-command.ts", ["executeStartRun"]],
-  ["src/backend/runs/commands/intake-commands.ts", ["executeIntake"]],
+  [INTAKE_COMMANDS_PATH, ["executeIntake"]],
+  [INTAKE_ENQUEUE_PATH, ["enqueueManifest"]],
+  ["src/backend/runs/commands/command-application.ts", ["applyAdministrative"]],
+  ["src/backend/runs/commands/run-command-context.ts", ["pauseApplication"]],
   ["src/backend/runs/commands/gate-command.ts", ["executeResolveGate"]],
   ["src/backend/runs/commands/notification-commands.ts", ["executeNotification"]],
   ["src/backend/runs/commands/write-resolution-command.ts", ["executeWriteResolution"]],
@@ -104,7 +109,10 @@ export function scanCommandExecutorImports(path: string, raw: string): string[] 
   return imports;
 }
 export function assertCommandExecutorImports(imports: readonly string[]): void {
-  const expected = [...COMMAND_EXECUTOR_EXPORTS].flatMap(([target, names]) => names.map(name => `${KERNEL_PATH} -> ${target}: ${name}`));
+  const expected = [...COMMAND_EXECUTOR_EXPORTS].flatMap(([target, names]) => {
+    const importer = target === INTAKE_ENQUEUE_PATH ? INTAKE_COMMANDS_PATH : KERNEL_PATH;
+    return names.map(name => `${importer} -> ${target}: ${name}`);
+  });
   expected.push(`${WORKER_COMMANDS_PATH} -> ${RUN_LIFECYCLE_COMMANDS_PATH}: executeCancel`,
     `${WORKER_COMMANDS_PATH} -> ${REPLAY_PATH}: replay`, `${SETTINGS_COMMAND_PATH} -> ${REPLAY_PATH}: replay`);
   assert.deepEqual([...imports].sort(), expected.sort());

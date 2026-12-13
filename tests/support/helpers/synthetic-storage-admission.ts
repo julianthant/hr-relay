@@ -109,7 +109,7 @@ export async function composeStorageCommand(isolation: Parameters<typeof realCom
   repoRoot: string = process.cwd()) {
   const { composeStorageCommand: realComposeStorageCommand } = await import("../../../src/backend/transports/cli/storage-command.js");
   const profile = findProfileFixtureInWorkspace(repoRoot);
-  return realComposeStorageCommand(isolation,args,clock,repoRoot,profile ?? syntheticStateRoot(resolve(repoRoot,isolation.stateRoot)));
+  return realComposeStorageCommand(isolation, args, clock, { admission: profile ?? syntheticStateRoot(resolve(repoRoot, isolation.stateRoot)) });
 }
 
 export function createCredentialStore(options: Omit<Parameters<typeof realCreateCredentialStore>[0],"admission">) {

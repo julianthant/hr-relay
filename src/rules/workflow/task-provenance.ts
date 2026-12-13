@@ -7,7 +7,6 @@ import {
 } from "../../models/workflow/operation-action-identity.js";
 export { DeclaredActionIdentitySchema } from "../../models/workflow/operation-action-identity.js";
 export type { DeclaredActionIdentity } from "../../models/workflow/operation-action-identity.js";
-/** Finalize reads only when declared provenance covers the complete output. */
 import { z } from "zod";
 import { DataObservationAliasSchema, DataObservationOriginsSchema } from "../../models/events/data-observation-origin.js";
 import { GateIdSchema } from "../identity/ids.js";
@@ -36,7 +35,6 @@ export const DataPointSchema = z.strictObject({
   value: JsonValueSchema,
   aliases: z.array(DataObservationAliasSchema).optional(),
 });
-/** Task-facing input; `recordData` performs the branding parse itself. */
 export type DataPoint = z.input<typeof DataPointSchema>;
 
 export const TaskExecutionIdentitySchema = z.strictObject({
@@ -48,7 +46,6 @@ export const TaskExecutionIdentitySchema = z.strictObject({
   taskId: TaskIdSchema,
 });
 
-/** The immediate source a declared browser field consumed; a task-output or transformation reference never pretends an older page observation is the later value entered. */
 export const ActionValueProducerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run-input"), path: ContractFieldPathSchema }),
   z.strictObject({ kind: z.literal("configuration"), key: ConfigurationReferenceKeySchema, schemaHash: FingerprintSchema }),
@@ -63,7 +60,6 @@ export const ActionValueProducerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("child-output"), entryId: NodeIdSchema, path: ContractFieldPathSchema, source: DeclaredActionIdentitySchema.optional(), result: OperationChildResultIdentitySchema.optional(), inputs: z.array(OperationInputLineageSchema).optional() }),
 ]);
 
-/** Exact local value when safe, otherwise the retained protected-source identity. */
 export const ActionConsumedValueSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("withheld"), reason: ActionProtectionRefusalReasonSchema }),
   z.strictObject({ state: z.literal("observed"), value: JsonValueSchema }),
@@ -77,7 +73,6 @@ export const ActionValueProvenanceSchema = z.strictObject({
   consumed: ActionConsumedValueSchema,
 });
 
-/** Identity for one completed declared driver gesture, self-contained so a retained note can be joined to its frozen structure without current code. */
 export const DeclaredActionOccurrenceSchema = DeclaredActionIdentitySchema.safeExtend({
   value: ActionValueProvenanceSchema.optional(),
 });
@@ -96,17 +91,14 @@ export const TaskProvenanceResultSchema = z.strictObject({
 });
 export type TaskProvenanceResult = z.infer<typeof TaskProvenanceResultSchema>;
 
-/** Whole authority checkpoints supplied as evidence by the later executor; the collector resolves the expected dependency ids from factory-authenticated descriptor metadata. */
 export const TaskUpstreamCheckpointEvidenceSchema = z.strictObject({
   conditionEvidence: z.strictObject({ checkpoints: z.array(RunCheckpointRecordSchema), gateResults: z.array(GateResultRecordSchema),
     skippedTasks: z.array(NodeIdSchema), skippedGates: z.array(GateIdSchema) }).default({ checkpoints: [], gateResults: [], skippedTasks: [], skippedGates: [] }),
   checkpoints: z.array(RunCheckpointRecordSchema),
   children: z.array(z.strictObject({ evidence: DelegationTerminalEvidenceSchema,
     results: z.array(RunResultRecordSchema).max(256), checkpoints: z.array(RunCheckpointRecordSchema).max(256) })).max(16).optional(),
-  /** A false descriptor condition, re-evaluated by the collector; no operator fact. */
   skippedGates: z.array(GateIdSchema).default([]),
   skippedTasks: z.array(NodeIdSchema).default([]),
-    /* A GATE dependency's durable evidence: a gate produces an operator decision, not a checkpoint row, so it is admitted as its own kind of upstream evidence contributing one `operator`-sourced fact. */
   gateResults: z.array(GateResultRecordSchema).default([]),
 }).superRefine((evidence, context) => {
   const checkpointNodes = new Set<string>();
@@ -133,6 +125,15 @@ export const TaskUpstreamCheckpointEvidenceSchema = z.strictObject({
       context.addIssue({ code: "custom", path: ["skippedTasks", index], message: `duplicate upstream evidence for node ${nodeId}` });
     }
   }
+  validateChildAndGateNodes(evidence, checkpointNodes, context);
+});
+export type TaskUpstreamCheckpointEvidence = z.infer<typeof TaskUpstreamCheckpointEvidenceSchema>;
+
+function validateChildAndGateNodes(
+  evidence: TaskUpstreamCheckpointEvidence,
+  checkpointNodes: ReadonlySet<string>,
+  context: z.RefinementCtx,
+): void {
   const childNodes = new Set<string>();
   for (const child of evidence.children ?? []) {
     if (childNodes.has(child.evidence.nodeId) || checkpointNodes.has(child.evidence.nodeId) || evidence.skippedTasks.includes(child.evidence.nodeId)
@@ -150,5 +151,4 @@ export const TaskUpstreamCheckpointEvidenceSchema = z.strictObject({
     }
     gateNodes.add(gate.gateId);
   }
-});
-export type TaskUpstreamCheckpointEvidence = z.infer<typeof TaskUpstreamCheckpointEvidenceSchema>;
+}
