@@ -6,7 +6,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { ActivityPopulationSelectionSchema, type ActivityPopulationSelection } from "../../../src/models/dashboard/activity.js";
 import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
-import { projectActivityPopulation, projectActivityBrowse, useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
+import { projectActivityPopulation } from "../../../src/dashboard/state/activity-population.js";
+import { projectActivityBrowse } from "../../../src/dashboard/state/activity-browse.js";
 import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-view.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
@@ -28,7 +30,9 @@ it("refuses a served detail without exact day membership before reading any logs
   const client = clientOf(selected);
   client.dashboardDay = vi.fn(async () => ({ ...FIXTURE_START_PICKER_DAY_WIRE, queueSurfaces: [] }));
   const run = selected.population[0];
-  await assert.rejects(projectActivityBrowse(client, selected, browseResult(selected, { metric: "completed", page: 0, run: run.runId }), { fixture: "served" }, new AbortController().signal), /The Analytics selection is out of date\. Select the period again\./u);
+  const result = browseResult(selected, { metric: "completed", page: 0, run: run.runId });
+  const browse = projectActivityBrowse(client, { selection: selected, result, sources: { fixture: "served" } }, new AbortController().signal);
+  await assert.rejects(browse, /The Analytics selection is out of date\. Select the period again\./u);
   assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
 });
 
@@ -69,8 +73,8 @@ it("opens registered and retained Logs from the same report and labels the retai
   assert.deepEqual(summary.analytics?.workflows.map(row => row.label), [registeredLabel, UNAVAILABLE_WORKFLOW_LABEL]);
   for (const [index, run] of selected.population.entries()) {
     const label = index === 0 ? registeredLabel : UNAVAILABLE_WORKFLOW_LABEL;
-    const result = await projectActivityBrowse(client, selected,
-      browseResult(selected, { metric: "completed", page: 0, workflow: run.workflowId, run: run.runId }), policy, signal);
+    const result = await projectActivityBrowse(client, { selection: selected,
+      result: browseResult(selected, { metric: "completed", page: 0, workflow: run.workflowId, run: run.runId }), sources: policy }, signal);
     assert.ok(result.state === "loaded");
     assert.equal(result.workflowLabel, label);
     assert.equal(result.rows[0]?.workflowLabel, label);
