@@ -200,7 +200,11 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
   expect(header).toBeGreaterThanOrEqual(0);
   const column = rows[header].indexOf("Run id");
   expect(column).toBeGreaterThanOrEqual(0);
-  expect(rows.slice(header + 1).map(row => row[column]).sort()).toEqual(expected);
+  const records = rows.slice(header + 1);
+  expect(records.map(row => row[column]).sort()).toEqual(expected);
+  const subject = rows[header].indexOf("Subject");
+  expect(subject).toBeGreaterThanOrEqual(0);
+  expect(records.find(row => row[column] === runs.damaged)?.[subject]).toBe("Fixture Subject");
   const diagnostic = await client.exportSearchMetadata({ format: "diagnostic", selection }, page.generatedAt);
   const exported = z.object({ rows: z.array(z.object({ runId: z.string(), displayTitle: z.string().optional() })) })
     .parse(JSON.parse(new TextDecoder().decode(diagnostic.bytes)));
