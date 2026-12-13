@@ -77,7 +77,7 @@ it.each(["missing guard", "late installation", "worker-controlled document", "re
     if (scenario === "late installation") await installNativeSsoGuard(context);
     let reads = 0;
     await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => { reads++; return { userId: "fixture", password: "" }; },
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO"), /UCSD_SSO_FIELDS/);
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }), /UCSD_SSO_FIELDS/);
     assert.equal(reads, 0);
     assert.equal(await page.locator("#ssopassword").inputValue(), "");
   } finally { await context.close(); }
@@ -95,7 +95,7 @@ it.each(["registration", "execution URL"] as const)("rechecks a changed %s after
         else document.forms[0]?.setAttribute("action", "?execution=changed");
       }, change);
       return { userId: "fixture", password: "fixture-password" };
-    }, () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO"), /UCSD_SSO_FIELDS/);
+    }, () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }), /UCSD_SSO_FIELDS/);
     assert.equal(await page.locator("#ssopassword").inputValue(), "");
   } finally { await context.close(); }
 });
@@ -114,7 +114,7 @@ it("checks the submitted form after its fields are serialized", async () => {
       form.addEventListener("formdata", () => form.setAttribute("method", "dialog"), { once: true });
     });
     await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "fixture", password: "" }),
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO"), /UCSD_SSO_FIELDS/);
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }), /UCSD_SSO_FIELDS/);
     assert.equal(posts, 0);
   } finally { await context.close(); }
 });
@@ -133,7 +133,7 @@ it("refuses a submit handler that changes the pinned execution URL", async () =>
       form.addEventListener("submit", () => form.setAttribute("action", "?execution=changed"));
     });
     await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "fixture", password: "" }),
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO"), /UCSD_SSO_FIELDS/);
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }), /UCSD_SSO_FIELDS/);
     await page.locator("form").waitFor();
     assert.equal(posts, 0);
   } finally { await context.close(); }
@@ -169,7 +169,7 @@ it.each(["prepare", "cancel click", "cancel submit"] as const)("honors the origi
     }, behavior);
     const actions: string[] = [];
     const signing = submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "fixture", password: "" }),
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO", kind => actions.push(kind));
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO", onAction: kind => actions.push(kind) });
     if (behavior === "prepare") {
       await signing;
       assert.deepEqual(posted, ["clicked-submitted"]);
@@ -220,7 +220,7 @@ it.each(["GET", "POST"] as const)("verifies the committed redirect receipt after
     }
     const actions: string[] = [];
     const signing = submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "fixture", password: "" }),
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO", kind => actions.push(kind));
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO", onAction: kind => actions.push(kind) });
     if (recordedMethod === "POST") {
       await assert.rejects(signing, /UCSD_SSO_SUBMIT_UNPROVED/);
       assert.equal(page.url(), landing);
@@ -307,7 +307,7 @@ it("refuses to fill the password if the native submit guard cannot attach", asyn
     const unavailable = new Error("fixture network guard unavailable");
     vi.spyOn(context, "newCDPSession").mockRejectedValue(unavailable);
     await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "fixture", password: "fixture-password" }),
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO"), error => error === unavailable);
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }), error => error === unavailable);
     assert.equal(await page.locator("#ssopassword").inputValue(), "");
   } finally { await context.close(); }
 });
@@ -321,7 +321,7 @@ it("requires the pinned POST to complete before recording submission", async () 
     await page.goto(SSO);
     const actions: string[] = [];
     await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "fixture", password: "" }),
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO", kind => actions.push(kind)));
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO", onAction: kind => actions.push(kind) }));
     assert.deepEqual(actions, ["typed", "typed"]);
   } finally { await context.close(); }
 });
@@ -465,7 +465,7 @@ it.each(["application", "duo", "embedded-duo"] as const)("binds terminal refusal
     }));
     await page.goto(surface === "duo" ? duo : app);
     const landing = context.duoCeremony.withCeremony(token => waitForAuthenticatedLanding(
-      "ucpath", { ...context, page }, token, () => false, 500,
+      "ucpath", { ...context, page }, token, { landed: () => false, timeoutMs: 500 },
     ));
     if (surface === "application") {
       await assert.rejects(landing, error => error instanceof BrowserLandingStallError && error.code === "AUTHENTICATED_LANDING_MISSING");
@@ -500,7 +500,7 @@ it("submits the exact UCSD form once and refuses wrong origin, action, fields an
       if (!(focused instanceof HTMLInputElement)) throw new Error("missing focus observation");
       form.addEventListener("focusin", () => { focused.value = "yes"; });
     });
-    await submitPinnedUcsdSsoCredentials(page, acquire, assertCurrent, 1000, "/tritON/profile/SAML2/Redirect/SSO");
+    await submitPinnedUcsdSsoCredentials(page, acquire, assertCurrent, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" });
     assert.equal(await page.locator("body").textContent(), "Awaiting native MFA");
     assert.equal(acquisitions, 1); assert.equal(submissions, 1);
     assert.equal(focused, "no");
@@ -521,11 +521,11 @@ it("submits the exact UCSD form once and refuses wrong origin, action, fields an
       [SSO, '<form><input id="ssousername"></form><form><input id="ssopassword" type="password"></form>'],
     ]) {
       assert.ok(url && body); html = body; await page.goto(url);
-      await assert.rejects(submitPinnedUcsdSsoCredentials(page, acquire, assertCurrent, 1000, "/tritON/profile/SAML2/Redirect/SSO"));
+      await assert.rejects(submitPinnedUcsdSsoCredentials(page, acquire, assertCurrent, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }));
       assert.equal(acquisitions, 1);
     }
     html = form(); await page.goto(SSO); current = false;
-    await assert.rejects(submitPinnedUcsdSsoCredentials(page, acquire, assertCurrent, 1000, "/tritON/profile/SAML2/Redirect/SSO"));
+    await assert.rejects(submitPinnedUcsdSsoCredentials(page, acquire, assertCurrent, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }));
     assert.equal(acquisitions, 1); assert.equal(submissions, 1);
   } finally { await context.close(); }
 });
@@ -544,7 +544,7 @@ it("refuses replacement, navigation and generation changes during acquisition an
         else if (change === "navigation") await page.goto("https://elsewhere.invalid/");
         else current = false;
         return { userId: "synthetic-user", password: "synthetic-password" };
-      }, assertCurrent, 1000, "/tritON/profile/SAML2/Redirect/SSO"));
+      }, assertCurrent, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }));
       assert.equal(await page.locator("#ssousername").inputValue(), "");
       assert.equal(await page.locator("#ssopassword").inputValue(), "");
     }
@@ -553,7 +553,7 @@ it("refuses replacement, navigation and generation changes during acquisition an
       if (!(element instanceof HTMLInputElement) || !element.form) throw new Error("fixture form missing");
       const form = element.form; element.addEventListener("input", () => { form.action = "https://elsewhere.invalid/"; });
     });
-    await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: "synthetic-password" }), assertCurrent, 1000, "/tritON/profile/SAML2/Redirect/SSO"));
+    await assert.rejects(submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: "synthetic-password" }), assertCurrent, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" }));
     assert.equal(await page.locator("#ssopassword").inputValue(), "");
   } finally { await context.close(); }
 });
@@ -585,7 +585,7 @@ it("fills the id-anchored username under a realm label and submits through the n
     const page = await context.newPage();
     await page.goto(SSO);
     await submitPinnedUcsdSsoCredentials(page, async () => ({ userId: "synthetic-user", password: "synthetic-password" }),
-      () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO");
+      () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" });
     assert.equal(posted.length, 1);
     assert.equal(posted[0]?.get("username"), "synthetic-user");
     assert.ok(posted[0]?.has("_eventId_proceed"));

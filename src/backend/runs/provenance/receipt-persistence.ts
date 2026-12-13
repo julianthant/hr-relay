@@ -9,7 +9,6 @@ import type { OperatorGateResultRecord } from "../../../models/workflow/gates.js
 import type { TransactionOutcome, WriteAttemptRecord, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 
-/* ── inputs ──────────────────────────────────────────────────────────────── */
 
 export interface ReceiptWriteEvidence {
   readonly intent: WriteIntentRecord;
@@ -26,15 +25,10 @@ export interface ReceiptBuildInput {
   readonly schemaReader?: EvidenceSchemaReader;
   readonly settlementVersion?: number;
   readonly descriptor: AnyWorkflowDescriptor;
-  /** The TERMINAL run record. A non-terminal run has no settled verdict. */
   readonly run: unknown;
-  /** Present exactly when the run ended `done`. */
   readonly result?: unknown;
-  /** Present exactly when the run ended `failed`. */
   readonly failure?: unknown;
-  /** Every checkpoint row for the run's logical item, any attempt. */
   readonly checkpoints: readonly unknown[];
-  /** Every write intent this run fenced, with its attempt rows. */
   readonly writes?: readonly ReceiptWriteEvidence[];
 
   readonly gateResults?: readonly unknown[];
@@ -46,9 +40,7 @@ export interface ReceiptBuildInput {
 export type ReceiptComposition = RunEvidenceReceipt["composition"];
 export const LATEST_RECEIPT_COMPOSITION = 5 satisfies ReceiptComposition;
 
-/* ── persistence ─────────────────────────────────────────────────────────── */
 
-/** What the ensure step needs from authority. Reads only, plus the one insert. */
 export interface EvidenceReceiptStore {
   readonly readConfirmedWrite?: ReadConfirmedWrite;
   readonly readReusedWrite?: ReadReusedWrite;
@@ -118,13 +110,15 @@ export function findHistoricalReceiptWrite(writes: readonly ReceiptWriteEvidence
   throw new Error("receipt-write-owner-conflict");
 }
 
-export function ensureReceiptFromStore(
-  store: EvidenceReceiptStore,
-  descriptor: AnyWorkflowDescriptor,
-  runId: string,
-  deriveReceipt: (input: ReceiptBuildInput, composition: ReceiptComposition, retained?: RunEvidenceReceipt) =>
-    Readonly<{ receipt: RunEvidenceReceipt }>,
-): EnsureReceiptOutcome {
+function receiptReaders(store: EvidenceReceiptStore, existing: RunEvidenceReceipt | undefined) {
+  return {
+    ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
+    ...(store.readReusedWrite === undefined ? {} : { readReusedWrite: store.readReusedWrite }),
+    ...(store.schemaReader === undefined ? {} : { schemaReader: store.schemaReader }),
+  };
+}
+
+function receiptSource(store: EvidenceReceiptStore, runId: string) {
   const run = RunRecordSchema.parse(store.getRun(runId));
   const { lifecycle } = run;
   if (lifecycle.state !== "terminal") {
@@ -138,10 +132,19 @@ export function ensureReceiptFromStore(
   const result = store.getResult(runId);
   const citeDelegations = existing !== undefined || (lifecycle.outcome === "done" && run.envelope.continuation !== undefined);
   const composition = existing?.composition ?? LATEST_RECEIPT_COMPOSITION;
+  return { run, lifecycle, existing, result, citeDelegations, composition } as const;
+}
+
+export function ensureReceiptFromStore(
+  store: EvidenceReceiptStore,
+  descriptor: AnyWorkflowDescriptor,
+  runId: string,
+  deriveReceipt: (input: ReceiptBuildInput, composition: ReceiptComposition, retained?: RunEvidenceReceipt) =>
+    Readonly<{ receipt: RunEvidenceReceipt }>,
+): EnsureReceiptOutcome {
+  const { run, lifecycle, existing, result, citeDelegations, composition } = receiptSource(store, runId);
   const { receipt: derived } = deriveReceipt({
-    ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
-    ...(store.readReusedWrite === undefined ? {} : { readReusedWrite: store.readReusedWrite }),
-    ...(store.schemaReader === undefined ? {} : { schemaReader: store.schemaReader }),
+    ...receiptReaders(store, existing),
     descriptor,
     run,
     result,

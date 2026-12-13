@@ -105,7 +105,6 @@ describe("run-detail section registration", () => {
       });
     }
 
-    // Notes of an unregistered workflow are redacted, so paging reads a registered one.
     const deps = { ...depsOf(current), descriptors: { resolve: () => personLookupDescriptor } };
     const first = await readRunSection(deps, uuidOf(1), "logs");
     assert.equal(first.section, "logs");
@@ -116,7 +115,7 @@ describe("run-detail section registration", () => {
     assert.equal(first.payload.nextCursor.state, "present");
     if (first.payload.nextCursor.state !== "present") throw new Error("expected a continuation cursor");
 
-    const second = await readRunSection(deps, uuidOf(1), "logs", first.payload.nextCursor.value);
+    const second = await readRunSection(deps, uuidOf(1), "logs", { cursorInput: first.payload.nextCursor.value });
     assert.equal(second.section, "logs");
     if (second.section !== "logs") throw new Error("expected Logs page");
     const secondRows = second.payload.rows;
