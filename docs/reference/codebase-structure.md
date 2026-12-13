@@ -587,7 +587,13 @@ In `tests/support/helpers/dashboard/`, `profiles/` wires seeded run services, lo
 The run-start dialog harness uses `run-start-dialog-fixtures.ts` for data and `run-start-dialog-controls.ts` for interactions.
 The state gallery is under `tests/smoke/`. In that folder, `dashboard-workflow-trace.smoke.ts` registers
 the workflow cases and uses `document-traces.ts` and `employment-traces.ts` for their Playwright callbacks.
-`tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
+`live-update-probes.ts` observes requests and stream events.
+`skeleton-measurements.ts` records browser frames and checks loading indicators and layout.
+`tests/perf/` holds performance checks. The dashboard fixture uses `dashboard-run-seed.ts` to enqueue and claim runs,
+`dashboard-run-outcomes.ts` to record their outcomes and `dashboard-population.ts` to seed the mix of runs and notes.
+`dashboard-measurements.ts` measures dashboard reads and updates with the timers and parse counters in `dashboard-sampling.ts`.
+`storage-benchmark-host.ts` identifies the machine and disk for storage read reports.
+`tests/types/` holds compile-time inputs and their checks.
 The graph budget compiles `tests/types/flow-graph.typecheck.ts`, which imports the contracts and workflow inputs
 from `flow-graph-inputs.ts` and the invalid builder calls from `flow-graph-negative.ts`.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
