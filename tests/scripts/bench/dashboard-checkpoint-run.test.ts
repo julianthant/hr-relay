@@ -48,6 +48,8 @@ function attach(session: Session, sessionId: string, workerId = sessionId) {
   session.emit("NodeWorker.attachedToWorker", { method: "NodeWorker.attachedToWorker", params: { sessionId, workerInfo, waitingForDebugger: true } });
 }
 
+const growthReplies = new Map<string, object>([["empty growth", {}], ["orphan peak", orphanSampleHeapProfile]]);
+
 function inspector(scenario: string) {
   const sessions: Session[] = [];
   let main = 0;
@@ -59,8 +61,8 @@ function inspector(scenario: string) {
         if (method === "Profiler.stop") return params(null, { profile: cpu });
         main += 1;
         if (scenario === "snapshot") vi.spyOn(process, "memoryUsage").mockReturnValue(memory(300, 90));
-        if (scenario === "empty growth" && main === 2) return params(null, { profile: {} });
-        if (scenario === "orphan" && main === 2) return params(null, { profile: orphanSampleHeapProfile });
+        const growthReply = main === 2 ? growthReplies.get(scenario) : undefined;
+        if (growthReply !== undefined) return params(null, { profile: growthReply });
         if (scenario === "reverse" && (main === 2 || main === 3)) {
           const profile = allocated(main * MiB);
           return reverse("main", () => { params(null, { profile }); });
@@ -91,7 +93,7 @@ function reverseGrowth() {
 
 function workerProfile(method: string, scenario: string, id: number, sessionId: string) {
   if (method === "Profiler.stop") return cpu;
-  if (scenario === "orphan" && id === 4) return orphanSampleHeapProfile;
+  if (scenario === "orphan peak" && id === 4) return orphanSampleHeapProfile;
   const growth = scenario === "reverse" && id > 3;
   return allocated((growth ? id : sessionId === "first" ? 1 : 2) * MiB);
 }
@@ -105,7 +107,7 @@ function reply(session: Session, params: Record<string, unknown>, scenario: stri
   const message = JSON.stringify({ id, result: { profile: workerProfile(method, scenario, id, sessionId) } });
   const emit = () => { session.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker", params: { sessionId, message } }); };
   if (scenario === "reverse" && method === "HeapProfiler.getSamplingProfile" && id > 3) reverse(sessionId, emit);
-  else if (scenario === "orphan" && sessionId === "3") setTimeout(emit, 5);
+  else if (scenario === "orphan peak" && sessionId === "3") setTimeout(emit, 5);
   else emit();
 }
 
@@ -113,7 +115,7 @@ function read(scenario: string, captures: Ledger, context: CaptureContext, obser
   const getHeapStatistics = () => {
     if (scenario === "statistics") return Promise.reject(new Error("live read failed"));
     if (scenario === "exited") return Promise.reject(Object.assign(new Error("gone"), { code: "ERR_WORKER_NOT_RUNNING" }));
-    return Promise.resolve({ used_heap_size: 1, total_heap_size: scenario === "orphan" ? 3 * MiB : 2, external_memory: 0 });
+    return Promise.resolve({ used_heap_size: 1, total_heap_size: scenario === "orphan peak" ? 3 * MiB : 2, external_memory: 0 });
   };
   return readHeapBreakdown([{ threadId: 1, threadName: "test", getHeapStatistics }], captures, context, observation);
 }
@@ -121,7 +123,7 @@ function read(scenario: string, captures: Ledger, context: CaptureContext, obser
 function attachWorkers(sessions: Session[], scenario: string) {
   if (scenario !== "no lane") attach(sessions[0], "1");
   if (scenario === "lane") attach(sessions[0], "2");
-  if (["worker", "reverse", "orphan"].includes(scenario)) attach(sessions[1], "3");
+  if (["worker", "reverse", "orphan peak"].includes(scenario)) attach(sessions[1], "3");
   if (scenario === "same title") {
     attach(sessions[1], "first", "7");
     attach(sessions[1], "second", "8");
@@ -144,6 +146,15 @@ async function reorderedReads(directory: string, profiled: boolean, captures: Le
   probe.quit((scenario === "quit peak" ? 132 : 100) * MiB);
 }
 
+async function grow(probe: ReturnType<typeof createHeapProbe>, scenario: string, captures: Ledger) {
+  if (["reverse", "empty growth", "snapshot"].includes(scenario)) {
+    await probe.rss(memory(164, 20));
+    await probe.rss(memory(228, 30));
+  }
+  if (scenario.endsWith("peak")) await probe.rss(memory(164, 20));
+  if (scenario === "orphan peak") await vi.waitFor(() => { expect(captures.entries.filter(entry => entry.kind === "worker profile" && entry.state === "pending")).toEqual([]); });
+}
+
 async function sample(directory: string, scenario: string, captures: Ledger) {
   const profiled = directory.includes("relay-checkpoint-profiled-");
   const sessions = profiled ? inspector(scenario) : [];
@@ -154,20 +165,15 @@ async function sample(directory: string, scenario: string, captures: Ledger) {
     profile?.write();
     return;
   }
-  let reading = scenario === "exited" || scenario === "orphan" ? scenario : "ok";
+  let reading = ["exited", "orphan peak"].includes(scenario) ? scenario : "ok";
   const probe = createHeapProbe({ directory, profiled, captures, read: (context, observation) => read(reading, captures, context, observation) });
   if (profiled) attachWorkers(sessions, scenario);
   await probe.ready(memory(100, 10));
-  if (["reverse", "empty growth", "snapshot"].includes(scenario)) {
-    await probe.rss(memory(164, 20));
-    await probe.rss(memory(228, 30));
-  }
+  await grow(probe, scenario, captures);
   if (profiled && scenario === "statistics") {
     reading = "statistics";
     await expect(probe.rss(memory(120, 10))).rejects.toThrow("checkpoint-heap-worker-read-failed");
   }
-  if (scenario.endsWith("peak") || scenario === "orphan") await probe.rss(memory(164, 20));
-  if (scenario === "orphan") await vi.waitFor(() => { expect(captures.entries.filter(entry => entry.kind === "worker profile" && entry.state === "pending")).toEqual([]); });
   profile?.stopLanes();
   probe.quit(100 * MiB);
   profile?.write();
@@ -176,7 +182,7 @@ async function sample(directory: string, scenario: string, captures: Ledger) {
 async function launch(directory: string, scenario: string) {
   const captures = launchLedger(directory);
   await sample(directory, scenario, captures);
-  const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228], ["snapshot", 228], ["empty growth", 228], ["orphan", 164]]);
+  const peak = new Map([["between", 128], ["quit peak", 132], ["ready last", 120], ["reverse", 228], ["snapshot", 228], ["empty growth", 228], ["orphan peak", 164]]);
   const probe = { pid: 1, readyEpochMs: 100, quitEpochMs: 200, quitMs: 1,
     rssReadyBytes: 100 * MiB, rssPeakBytes: (peak.get(scenario) ?? 100) * MiB, rssQuitBytes: (scenario === "quit peak" ? 132 : 100) * MiB,
     stalls: [], profileStartEpochMs: 1 };
@@ -338,7 +344,7 @@ it.each(["exited", "no lane"])("publishes a checkpoint without a peak request fo
 
 it("records the three peak-RSS heap rows when V8 first answers both growth profiles with a sample outside the tree", async () => {
   const initialExit = process.exitCode;
-  const { output, result } = run("orphan");
+  const { output, result } = run("orphan peak");
   try {
     await result;
     expect(process.exitCode).toBe(initialExit);
