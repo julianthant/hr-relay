@@ -507,6 +507,28 @@ results describe their observation time, rather than current external readiness.
 files with recursive discovery of `tests/architecture/`. Missing or duplicate registrations and
 entries for missing files fail the check.
 
+Register each CI entry point in `scripts/ci/` with a `ciFile` on its guard or repository check.
+The inventory and package scripts identify entry points. Workflow text is outside this check.
+The [exception growth guard](../../tests/architecture/tooling/exception-growth.test.ts) compares
+JSON pins and the reviewed catch register against the development merge base. It checks SQL
+counts in the [SQL register](../../tests/architecture/storage/fixtures/table-sql-owner/exceptions.json)
+and compares caller access for files present at both revisions. All matching private owners
+must allow a caller. Removing the last owner opens the file to every caller and needs a ruling.
+Adding protection or deleting the file needs no ruling for private access.
+Never increase an existing baseline ceiling. For an approved addition or SQL pin increase,
+copy the reported identity array into `key` in
+[`exception-rulings.json`](../../tests/architecture/tooling/helpers/exception-rulings.json).
+Include the repository-relative `path`, exact new `count` and a `ruling` link to the operator's
+issue comment in this repository. Reviewers verify the decision behind the link.
+Remove spent rows.
+
+For additions to top-level or exported arrays and sets under `tests/architecture/`, put the
+file path, `Ruling:` and the issue-comment URL together on one line in the PR body.
+The architecture check enforces these declarations when it receives `PR_BODY`. Without it,
+the check prints the files needing a ruling. Reviewers verify the linked decisions.
+The guard also rejects new fixture re-exports, joined statements and
+lines over 200 columns excluding literal content.
+
 A new guard accompanies a real recurring mistake. Its production target, violating fixture,
 inventory row, and owning documentation land together. A positive control establishes the valid
 case; a negative control establishes that the actual guard rejects the defect. An active scanner
@@ -583,8 +605,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `fix/<kebab>-<kebab>`, `chore/<kebab>-<kebab>`, `hotfix/<kebab>-<kebab>`, and `design/<kebab>`. A development pull request head must be `fix/*`, `chore/*`,
-`dependabot/*`, or `task/<kebab>/<kebab>`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -684,6 +706,20 @@ frozen entry that no longer matches fails. Architecture shards for development c
 to the manifest against development: a frozen re-export-only file must already only re-export there,
 and a frozen pair must already be an import there; a pair whose target development already listed as
 private is refused, so those lists only shrink.
+
+### Branch prefix scope
+
+`branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
+development pull request through `scripts/ci/branch-scope.ts`. A branch prefix promised a kind of change that nothing checked.
+
+| Prefix | Rule |
+| --- | --- |
+| `ci/` | The pull request carries the `needs-human` label. |
+| `docs/` | Every changed file is Markdown or sits under `docs/`. |
+| `test/` | No file under `src/` changes. |
+| `refactor/` | Every line with `expect` or `assert` in a changed test file survives unchanged. A line may move between test files. |
+
+The other prefixes carry no scope rule.
 
 ### 5.1 Required source scanners
 
