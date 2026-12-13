@@ -218,6 +218,18 @@ describe("full-suite run command", () => {
     expect(f.read().files[0]?.error).toContain("only");
   });
 
+  it("lists platform skips alongside the first failure in a red file", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: `
+      it.skipIf(process.platform === "${process.platform}")("native", { timeout: 1000 }, () => {});
+      it("fails", () => { throw new Error("first failure"); });
+    ` });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha], { ...f.host, run })).resolves.toBe(1);
+    expect(f.read().files[0]?.error).toContain("first failure");
+    expect(stdout.mock.calls.join("")).toContain(`${green}: native`);
+  });
+
   it("refuses undeclared skips even beside a platform gate", async () => {
     const f = fixture();
     const run = realVitest(f.host.root, { [green]: `
@@ -228,13 +240,27 @@ describe("full-suite run command", () => {
       it.runIf(process.platform === "${process.platform}")("dynamic", context => context.skip());
       describe.skipIf(process.platform === "${process.platform}")("suite", () => {
         it.skip("hidden", () => {});
+        it("parked option", { skip: true }, () => {});
+        it("pending option", { todo: true }, () => {});
+        it("missing");
+      });
+      it.skipIf(process.platform === "${process.platform}")("direct", { skip: true }, () => {});
+      it.skipIf(process.platform === "${process.platform}")("no callback");
+      describe.skipIf(process.platform === "${process.platform}")("disabled suite", { skip: true }, () => {
+        it("child", () => {});
       });
     ` });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(stderr.mock.calls.join("")).toContain("Vitest reported 5 run error(s)");
+    expect(stderr.mock.calls.join("")).toContain("Vitest reported 11 run error(s)");
+    expect(stdout.mock.calls.join("")).toContain("1 skipped");
+    expect(stdout.mock.calls.join("")).toContain(`${green}: gated`);
     expect(stderr.mock.calls.join("")).not.toContain(`${green}: gated: skipped`);
-    for (const title of ["parked", "unfinished", "disabled", "dynamic", "suite > hidden"]) {
+    for (const title of [
+      "parked", "unfinished", "disabled", "dynamic", "suite > hidden", "suite > parked option",
+      "suite > pending option", "suite > missing", "direct", "no callback", "disabled suite > child",
+    ]) {
       expect(stderr.mock.calls.join("")).toContain(`${green}: ${title}: skipped`);
     }
     expect(existsSync(f.resultFile)).toBe(false);
