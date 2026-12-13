@@ -133,8 +133,8 @@ async function copyBenchProfile(profile: BenchSource, target: string): Promise<v
 type PreparedProfile = Awaited<ReturnType<typeof prepareBenchProfile>>;
 
 export function withBenchProfileClone<T>(profile: BenchSource,
-  run: (workspace: string, retainClone: () => void, prepared: PreparedProfile) => Promise<T>): Promise<T> {
-  return withBenchCopy(profile, async (workspace, retain) => run(workspace, retain, await prepareBenchProfile(workspace)));
+  run: (workspace: string, retainClone: () => void, prepared: PreparedProfile) => Promise<T>, observe?: UpgradeObserver): Promise<T> {
+  return withBenchCopy(profile, async (workspace, retain) => run(workspace, retain, await prepareBenchProfile(workspace, observe)));
 }
 
 async function withBenchCopy<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
@@ -229,7 +229,9 @@ export async function refuseBenchKeychainWrites(): Promise<void> {
   Entry.prototype.deletePassword = refuse;
 }
 
-async function prepareBenchProfile(workspace: string) {
+export type UpgradeObserver = (workspace: string, lock: Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>) => Promise<() => void>;
+
+async function prepareBenchProfile(workspace: string, observe?: UpgradeObserver) {
   const [{ upgradeRegisteredPersonStores }, { hostConfigFacts }, { probePrimaryDisplay },
     { hostAwareResolutionEnvironment }, { acquireEntrypointAdmission }] = await Promise.all([
     import("../../src/backend/app/composition/startup-person-stores.js"), import("../../src/models/config/host-display.js"),
@@ -239,7 +241,9 @@ async function prepareBenchProfile(workspace: string) {
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
+    const upgraded = await observe?.(workspace, lock);
     await upgradeRegisteredPersonStores(workspace, lock, host);
+    upgraded?.();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try { return await inspectBenchProfile(machine, workspace, host); }
     finally { machine.release(); }

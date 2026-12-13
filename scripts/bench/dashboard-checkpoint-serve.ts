@@ -46,13 +46,13 @@ export type CheckpointProbe = z.infer<typeof CheckpointProbeSchema>;
 export const CheckpointFinisherSchema = z.strictObject({ pid: z.int().positive(), endEpochMs: z.number().positive(), code: z.int() });
 type CheckpointFinisher = z.infer<typeof CheckpointFinisherSchema>;
 
-export function createStallSampler(intervalMs: number, thresholdMs: number) {
+export function createStallSampler(intervalMs: number, thresholdMs: number, readyMs: number) {
   const stalls: CheckpointProbe["stalls"] = [];
-  let last: number | undefined;
+  let last = readyMs;
   return {
     stalls,
     sample(monotonicMs: number, epochMs: number) {
-      const late = last === undefined ? 0 : monotonicMs - last - intervalMs;
+      const late = monotonicMs - last - intervalMs;
       last = monotonicMs;
       if (late > thresholdMs) stalls.push({ atEpochMs: epochMs, ms: late });
     },
@@ -177,20 +177,21 @@ function isReadyMessage(message: unknown): boolean {
   return typeof message === "object" && message !== null && "type" in message && message.type === "hrauto-dashboard-ready";
 }
 
-function startCheckpointProbe(directory: string): void {
+function startCheckpointProbe(directory: string, onReady?: () => void): void {
   const profiled = checkpointProbeMode(directory) === "profiled";
   const captures = launchLedger(directory);
   const profile = profiled ? startBackendProfile(directory, captures) : undefined;
   const heap = createHeapProbe({ directory, profiled, captures });
   const send = process.send?.bind(process);
   if (send === undefined) throw new Error("checkpoint-probe-channel-required");
-  const sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS);
-  let ready: { epochMs: number; rss: number } | undefined;
+  let ready: { epochMs: number; rss: number; sampler: ReturnType<typeof createStallSampler> } | undefined;
   let peak = 0, samples = 0, quit: { at: number; epochMs: number; rss: number } | undefined, timer: NodeJS.Timeout | undefined;
   const markReady = () => {
     if (ready !== undefined) return;
+    const sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS, systemClock.monotonicMs());
     const memory = process.memoryUsage();
-    ready = { epochMs: systemClock.nowMs(), rss: memory.rss };
+    ready = { epochMs: systemClock.nowMs(), rss: memory.rss, sampler };
+    onReady?.();
     peak = ready.rss;
     void heap.ready(memory);
     timer = setInterval(() => {
@@ -209,7 +210,7 @@ function startCheckpointProbe(directory: string): void {
     if (quit === undefined) {
       profile?.stopLanes();
       clearInterval(timer);
-      sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
+      ready?.sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
       quit = { at: systemClock.monotonicMs(), epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
       heap.quit(quit.rss);
     }
@@ -220,7 +221,7 @@ function startCheckpointProbe(directory: string): void {
     if (ready === undefined || quit === undefined) return;
     const probe = {
       pid: process.pid, readyEpochMs: ready.epochMs, quitEpochMs: quit.epochMs, quitMs: systemClock.monotonicMs() - quit.at,
-      rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: sampler.stalls,
+      rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: ready.sampler.stalls,
       ...(profile === undefined ? {} : { profileStartEpochMs: profile.startEpochMs }),
     };
     writeFileSync(join(directory, CHECKPOINT_PROBE_FILE), JSON.stringify({ captures: captures.entries, probe }), { mode: 0o600 });
@@ -231,7 +232,8 @@ const entryPath = process.argv[1];
 if (entryPath !== undefined && (BACKEND_BUNDLE ? basename(entryPath) === `${CHECKPOINT_SERVE_ENTRY}.js` : pathToFileURL(entryPath).href === import.meta.url)) {
   try {
     const [, workspace, directory] = z.tuple([z.literal("--serve-clone"), z.string(), z.string()]).parse(process.argv.slice(2));
-    startCheckpointProbe(directory);
+    const speed = existsSync(join(directory, "speed-mode")) ? await import("./speed-profile-backend.js") : undefined;
+    startCheckpointProbe(directory, speed?.startSpeedProbe(directory));
     if (isSeededStoreWorkspace(workspace)) await bindSeededWorkspace(workspace);
     const [{ serveCloneDashboard }, { detachedShutdownBackup }, { workerBootstrapEnvironment }, { currentBuildId, PARENT_BUILD_ID_ENV }] = await Promise.all([import("./clone-dashboard.js"),
       import("../../src/backend/app/composition/shutdown-backup.js"), import("../../src/models/config/secrets.js"), import("../../src/backend/runtime/build-id.js")]);
