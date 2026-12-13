@@ -8,24 +8,40 @@ export function auditGrowth(path: string, before: string, after: string, ledger:
   return compareEntries(path, exceptionEntries(path, before), exceptionEntries(path, after), ledger);
 }
 
+function syntax(node: ts.Node, omit?: ts.Statement): string {
+  const children = node.getChildren().filter(child => !ts.isJSDoc(child));
+  if (!children.length) return JSON.stringify([node.kind, node.getText()]);
+  const parts = children.filter(child => child !== omit).map(child => syntax(child, omit));
+  return node.kind + "(" + parts.join(",") + ")";
+}
+
+function leadingCall(handler: ts.Block | undefined) {
+  const first = handler?.statements[0];
+  if (!first || !ts.isExpressionStatement(first) || !ts.isCallExpression(first.expression)) return undefined;
+  if (ts.isIdentifier(first.expression.expression) && !first.expression.arguments.length) return first;
+  return undefined;
+}
+
 function catchSources(path: string, text: string) {
-  const sources = new Map<string, { kind: string; statements: string[] }>();
+  const sources = new Map<string, { kind: string; hash: string; structure: string; operation: string }>();
   const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   function visit(node: ts.Node) {
     if (ts.isTryStatement(node) && node.catchClause) {
-      record(node, "try", [...node.tryBlock.statements, ...node.catchClause.block.statements]);
+      record(node, "try", node.catchClause.block);
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "catch") {
       const handler = node.arguments[0];
       if (handler && (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler))) {
-        record(node, "promise", ts.isBlock(handler.body) ? handler.body.statements : [handler.body]);
+        record(node, "promise", ts.isBlock(handler.body) ? handler.body : undefined);
       }
     }
     ts.forEachChild(node, visit);
   }
-  function record(node: ts.Node, kind: string, body: readonly ts.Node[]) {
+  function record(node: ts.Node, kind: string, handler: ts.Block | undefined) {
     const hash = createHash("sha256").update(node.getText()).digest("hex");
-    const statements = body.filter(item => ts.isExpressionStatement(item) || ts.isVariableStatement(item));
-    sources.set(JSON.stringify([path, kind, hash]), { kind, statements: [hash, ...statements.map(item => item.getText())] });
+    const structure = syntax(node);
+    const call = leadingCall(handler);
+    const operation = call ? syntax(node, call) : structure;
+    sources.set(JSON.stringify([path, kind, hash]), { kind, hash, structure, operation });
   }
   visit(tree);
   return sources;
@@ -46,13 +62,16 @@ export function auditCatchGrowth(path: string, change: { before: string; after: 
   const prior = exceptionEntries(path, change.before);
   const current = exceptionEntries(path, change.after);
   const removed = changedCatches(change.delta, prior, "before").filter(([id]) => !current.has(id));
-  for (const [id, next] of changedCatches(change.delta, current, "after")) {
-    if (prior.has(id)) continue;
-    const index = removed.findIndex(([key, old]) => prior.get(key) === current.get(id) && old.kind === next.kind
-      && old.statements.some(statement => next.statements.includes(statement)));
-    if (index < 0) continue;
-    removed.splice(index, 1);
-    current.delete(id);
+  const added = changedCatches(change.delta, current, "after").filter(([id]) => !prior.has(id));
+  for (const field of ["hash", "structure", "operation"] as const) {
+    for (const [id, next] of added) {
+      if (!current.has(id)) continue;
+      const index = removed.findIndex(([key, old]) => prior.get(key) === current.get(id)
+        && old.kind === next.kind && old[field] === next[field]);
+      if (index < 0) continue;
+      removed.splice(index, 1);
+      current.delete(id);
+    }
   }
   return compareEntries(path, prior, current, ledger);
 }

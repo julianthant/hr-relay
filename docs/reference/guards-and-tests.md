@@ -510,9 +510,11 @@ Adding protection or deleting the file needs no ruling for private access.
 A private caller can transfer its access when it loses both the permission and the import,
 and the new caller adds the same import clause for that target. A reviewed catch can move
 or change its fingerprint when both fingerprints match their source, the old catch disappears
-and the new catch retains the same kind and count. The guard matches the exact fingerprint
-or a shared expression or variable statement in the try block or handler. Each removed entry
-can account for one addition.
+and the new catch retains the same kind and count. The guard pairs exact fingerprints first,
+then compares the complete try statement or promise catch call without comments or whitespace
+between tokens. For a re-pin, it also compares those structures without a leading standalone
+call to a named function with no arguments in the handler. The protected operation and the
+default must still match. Each removed entry can account for one addition.
 Never increase an existing baseline ceiling. For an approved addition or SQL pin increase,
 copy the reported identity array into `key` in
 [`exception-rulings.json`](../../tests/architecture/tooling/helpers/exception-rulings.json).
