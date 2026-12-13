@@ -9,7 +9,7 @@ function focusRecord(body: RefObject<HTMLDivElement | null>, id: string | undefi
   card?.querySelector<HTMLElement>(selector)?.focus({ preventScroll });
 }
 
-export function useReviewFocus({ runId, cards, requestedFocus }: { runId: string; cards: readonly RecordReviewCard[]; requestedFocus: string | undefined }) {
+export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[], requestedFocus: string | undefined) {
   const body = useRef<HTMLDivElement>(null);
   const focusId = useRef(cards[0]?.record.id);
   const focused = useRef<string>(undefined);
@@ -42,8 +42,7 @@ export function useReviewFocus({ runId, cards, requestedFocus }: { runId: string
   }, [runId, requestedFocus, cards]);
   return {
     body, fullscreen,
-    enterFullscreen: (id: string) => setFullscreenId(id),
-    exitFullscreen: () => setFullscreenId(undefined),
+    setFullscreen: setFullscreenId,
     trackFocus: (id: string) => { focusId.current = id; },
     refocus: () => { requestAnimationFrame(() => focusRecord(body, focusId.current, HEADING, true)); },
   };

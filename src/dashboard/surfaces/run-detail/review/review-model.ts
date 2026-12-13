@@ -19,8 +19,6 @@ type Answer = RevisionRecord["fields"]["answers"][number];
 type InitialRecord = ReturnType<typeof initialOcrReviewRecords>[number];
 type FieldValues = Readonly<Record<string, string>>;
 type Drafts = Readonly<Record<string, FieldValues>>;
-type CardContext = Readonly<{ runId: string; review: OcrReview; form: OcrFormSpec; initial: readonly InitialRecord[]; drafts: Drafts; includes: Readonly<Record<string, boolean>>;
-  sourcePageUrl: (runId: string, revision: number, page: number) => string }>;
 
 const sourceField = (pageKind: string) => pageKind === "i9-section1" ? "section1" : pageKind === "i9-section2" ? "section2" : "sourcePage";
 const eidPathOf = (form: OcrFormSpec): string => form.fields.find(spec => spec.canonicalFieldId === "eid")?.path ?? "assertedEid";
@@ -72,17 +70,15 @@ function recordWarnings(record: RevisionRecord, label: (path: string) => string)
   return [...(record.provenance === undefined ? [] : ["Operator-added record"]), ...record.fields.answers.flatMap(flagged)];
 }
 
-function recordView(ctx: CardContext, record: RevisionRecord, fields: readonly ReviewField[], sourcePages: readonly number[]): ReviewRecordView {
-  const { review } = ctx;
+function recordView(review: OcrReview, record: RevisionRecord, fields: readonly ReviewField[], sourcePages: readonly number[]) {
   const labels = fieldLabels(fields);
   const label = (path: string) => labels.get(path) ?? path;
   const hold = record.assertedEid === null ? review.identityHolds.find(item => item.recordId === record.recordId) : undefined;
   const unconfirmed = record.assertedEid === null ? hold === undefined ? "Not confirmed" : IDENTITY_HOLD_LABELS[hold.reason] : undefined;
   return { id: record.recordId, page: sourcePages[0],
     ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]), ...record.fields.blockingPaths.map(path => `${label(path)} needs review`)],
-    kind: ctx.form.formType,
     ...(record.provenance === undefined ? {} : { manualEntry: true, sourcePageCount: review.revision.seed.review.accounting.manifest.pages.length }),
-    selected: ctx.includes[record.recordId] ?? !record.discarded, fields, warnings: recordWarnings(record, label) };
+    fields, warnings: recordWarnings(record, label) };
 }
 
 function originalField(field: ReviewField, source: SeedRecord, original: InitialRecord, eidPath: string): ReviewField {
@@ -93,47 +89,41 @@ function originalField(field: ReviewField, source: SeedRecord, original: Initial
   return { ...field, value: answerText(answer) };
 }
 
-function originalView({ model, fields, form, source, original }: { model: ReviewRecordView; fields: readonly ReviewField[]; form: OcrFormSpec; source: SeedRecord | undefined; original: InitialRecord | undefined }): ReviewRecordView | undefined {
-  if (source === undefined || original === undefined) return undefined;
-  const eidPath = eidPathOf(form);
-  return { ...model, fields: fields.map(field => originalField(field, source, original, eidPath)) };
-}
-
-function sourcePagesOf(ctx: CardContext, record: RevisionRecord, sourcePages: readonly number[]): readonly ReviewSourcePage[] {
-  const { revision } = ctx.review;
-  const manifest = revision.seed.review.accounting.manifest.pages;
+function sourcePagesOf(review: OcrReview, record: RevisionRecord, sourcePages: readonly number[], url: (page: number) => string): readonly ReviewSourcePage[] {
+  const manifest = review.revision.seed.review.accounting.manifest.pages;
   if (sourcePages.some(number => !manifest.some(page => page.sourcePage === number))) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
   return (record.provenance === undefined ? manifest.filter(page => sourcePages.includes(page.sourcePage)) : manifest)
-    .map(source => ({ page: source.sourcePage, identity: source.image.id, imageUrl: ctx.sourcePageUrl(ctx.runId, revision.revision, source.sourcePage) }));
+    .map(source => ({ page: source.sourcePage, identity: source.image.id, imageUrl: url(source.sourcePage) }));
 }
 
-function disposition(ctx: CardContext, record: RevisionRecord): Readonly<{ label: string; tone: "success" | "neutral" }> {
-  const { revision, approvedSnapshots } = ctx.review;
+function disposition(review: OcrReview, record: RevisionRecord): Readonly<{ label: string; tone: "success" | "neutral" }> {
+  const { revision, approvedSnapshots } = review;
   const approved = approvedSnapshots.some(snapshot => snapshot.revision === revision.revision && snapshot.selectedRecordIds.includes(record.recordId));
   return { label: record.discarded ? "Not approved" : approved ? "Approved" : "Pending", tone: approved ? "success" : "neutral" };
-}
-
-function reviewCard(ctx: CardContext, record: RevisionRecord) {
-  const { revision } = ctx.review;
-  const source = revision.seed.review.records.find(candidate => candidate.recordId === record.recordId);
-  if (source === undefined && record.provenance === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
-  const draft = ctx.drafts[record.recordId];
-  const bindings = record.provenance === undefined ? undefined : operatorPages(record, draft ?? {});
-  const sourcePages = bindings === undefined ? ocrRecordSourcePages(revision.seed.review.records, record) : [...new Set(bindings.map(page => page.sourcePage))];
-  const fields = recordFields(ctx.form, record, bindings, draft);
-  const model = recordView(ctx, record, fields, sourcePages);
-  const original = ctx.initial.find(candidate => candidate.recordId === model.id);
-  if (record.provenance === undefined && original === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
-  const originalRecord = originalView({ model, fields, form: ctx.form, source, original });
-  return { record: model, original: originalRecord, pages: sourcePagesOf(ctx, record, sourcePages),
-    name: ocrRecordName(record.fields) ?? (record.provenance === undefined ? `Page ${sourcePages[0]}` : "Unnamed record"), disposition: disposition(ctx, record) };
 }
 
 export function ocrReviewCards(page: ReviewPage, sourcePageUrl: (runId: string, revision: number, page: number) => string, drafts: Drafts = {}, includes: Readonly<Record<string, boolean>> = {}) {
   const review = page.ocr;
   if (review === undefined) throw new Error("RUN_REVIEW_OCR_UNAVAILABLE");
-  const ctx: CardContext = { runId: page.runId, review, form: ocrForm(review.revision.seed.review.formType), initial: initialOcrReviewRecords(review.revision.seed), drafts, includes, sourcePageUrl };
-  return review.revision.records.map(record => reviewCard(ctx, record));
+  const { revision } = review;
+  const form = ocrForm(revision.seed.review.formType);
+  const initial = initialOcrReviewRecords(revision.seed);
+  const url = (number: number) => sourcePageUrl(page.runId, revision.revision, number);
+  return revision.records.map(record => {
+    const source = revision.seed.review.records.find(candidate => candidate.recordId === record.recordId);
+    if (source === undefined && record.provenance === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
+    const draft = drafts[record.recordId];
+    const bindings = record.provenance === undefined ? undefined : operatorPages(record, draft ?? {});
+    const sourcePages = bindings === undefined ? ocrRecordSourcePages(revision.seed.review.records, record) : [...new Set(bindings.map(bound => bound.sourcePage))];
+    const fields = recordFields(form, record, bindings, draft);
+    const model: ReviewRecordView = { ...recordView(review, record, fields, sourcePages), kind: form.formType, selected: includes[record.recordId] ?? !record.discarded };
+    const original = initial.find(candidate => candidate.recordId === model.id);
+    if (record.provenance === undefined && original === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
+    const eidPath = eidPathOf(form);
+    return { record: model, pages: sourcePagesOf(review, record, sourcePages, url), disposition: disposition(review, record),
+      original: source === undefined || original === undefined ? undefined : { ...model, fields: fields.map(field => originalField(field, source, original, eidPath)) },
+      name: ocrRecordName(record.fields) ?? (record.provenance === undefined ? `Page ${sourcePages[0]}` : "Unnamed record") };
+  });
 }
 
 type Outcome = Revision["seed"]["review"]["accounting"]["outcomes"][number];
