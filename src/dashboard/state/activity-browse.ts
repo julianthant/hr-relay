@@ -1,0 +1,46 @@
+import type { ActivityPopulationBrowseResult, ActivityPopulationSelection } from "../../models/dashboard/activity.js";
+import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
+import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
+import { DashboardClientError } from "../client/errors.js";
+import type { ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
+import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
+import { readRunLogs } from "./run-log-adapter.js";
+import { projectRunLogs } from "./run-wiring-adapter.js";
+import { runRecord } from "./activity-population.js";
+import type { DashboardClient } from "../client/index.js";
+
+type ActivityBrowseClient = Pick<DashboardClient, "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
+
+export function refused(): DashboardClientError {
+  return new DashboardClientError({ kind: "protocol", code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", message: ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text });
+}
+
+interface ActivityBrowseRead {
+  readonly selection: ActivityPopulationSelection;
+  readonly result: ActivityPopulationBrowseResult;
+  readonly sources: WorkflowSourcePolicy;
+}
+
+export async function projectActivityBrowse(client: ActivityBrowseClient, { selection, result, sources }: ActivityBrowseRead, signal: AbortSignal): Promise<ActivityDrilldownData> {
+  signal.throwIfAborted();
+  const rows = result.rows.map(row => runRecord(row, selection));
+  const selected = result.run;
+  let run: ActivityRunRecord | undefined;
+  if (selected !== null) {
+    if (readWorkflowSource(selected.workflowId, sources) === "hidden") return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
+    const day = await client.dashboardDay(selected.day);
+    signal.throwIfAborted();
+    const row = day.queueSurfaces.find(row => row.runId === selected.runId);
+    if (row === undefined || row.workflowId !== selected.workflowId || row.attempt !== selected.attempt) throw refused();
+    const source = storedRunWorkflowSource(row, sources);
+    const metadata = { ...runRecord(selected, selection),
+      ...(source === "unavailable" ? { workflowLabel: UNAVAILABLE_WORKFLOW_LABEL } : {}) };
+    const logs = await readRunLogs(client, { row, workflowLabel: metadata.workflowLabel }, signal);
+    run = { ...metadata, ...projectRunLogs(logs, client) };
+  }
+  const workflowId = result.identity.browse.workflow;
+  const registration = selection.report.workflows.find(row => row.workflowId === workflowId)?.registration;
+  return { state: "loaded", total: result.total, totalMatches: result.totalMatches, start: result.start, rows, run,
+    workflowLabel: workflowId === undefined ? undefined : activityWorkflowLabel(registration) };
+}

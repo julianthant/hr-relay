@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { WorkbookLibraryAction, WorkbookLibraryActionResult, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import type { WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
-import { useDashboardClient, useDashboardCommandBinding } from './client-context.js';
+import { useDashboardClient, useDashboardCommandBinding } from './client-context-model.js';
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
 import { addLibrary, changeLibrary, copyMapping, saveType, settleLibrary } from './spreadsheet-changes.js';
 import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, readFileVersion } from './spreadsheet-files.js';

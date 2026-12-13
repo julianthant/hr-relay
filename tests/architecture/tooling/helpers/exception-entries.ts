@@ -68,7 +68,38 @@ function effectiveCallers(owners: Owner[], target: string) {
   return [folder + "/**", ...callers.filter(caller => !caller.startsWith(folder + "/"))];
 }
 
-export function moduleEntries(before: string, after: string, targets: readonly string[]) {
+export interface SourceChange {
+  path: string;
+  before: string;
+  after: string;
+}
+
+function importOf(path: string, text: string, target: string) {
+  const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  for (const node of tree.statements) {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+    const specifier = node.moduleSpecifier.text;
+    if (!specifier.startsWith(".")) continue;
+    const file = posix.join(posix.dirname(path), specifier);
+    if (file === target.replace(/\.tsx?$/u, ".js")) return node.importClause?.getText() ?? "";
+  }
+  return undefined;
+}
+
+function changedImport(change: SourceChange | undefined, target: string, side: "before" | "after") {
+  if (!change) return undefined;
+  const before = importOf(change.path, change.before, target);
+  const after = importOf(change.path, change.after, target);
+  if (side === "before" && after === undefined) return before;
+  if (side === "after" && before === undefined) return after;
+  return undefined;
+}
+
+type ModuleScope = readonly string[] | { targets: readonly string[]; delta: readonly SourceChange[] };
+
+export function moduleEntries(before: string, after: string, scope: ModuleScope) {
+  const { targets, delta } = "targets" in scope ? scope : { targets: scope, delta: [] };
+  const changes = new Map(delta.map(change => [change.path, change]));
   const base = before ? moduleManifest.parse(JSON.parse(before)) : { modules: [], frozenReexportFiles: [] };
   const head = moduleManifest.parse(JSON.parse(after));
   const prior: Entries = new Map();
@@ -78,8 +109,14 @@ export function moduleEntries(before: string, after: string, targets: readonly s
   for (const target of targets) {
     const previous = ownersFor(base.modules, target);
     if (!previous.length) continue;
-    for (const caller of effectiveCallers(ownersFor(head.modules, target), target)) {
-      if (!allows(previous, target, caller)) pin(current, ["privateImporters", target, caller]);
+    const owners = ownersFor(head.modules, target);
+    const removed = effectiveCallers(previous, target).filter(caller => !allows(owners, target, caller));
+    for (const caller of effectiveCallers(owners, target)) {
+      if (allows(previous, target, caller)) continue;
+      const added = changedImport(changes.get(caller), target, "after");
+      const index = added === undefined ? -1 : removed.findIndex(old => changedImport(changes.get(old), target, "before") === added);
+      if (index < 0) pin(current, ["privateImporters", target, caller]);
+      else removed.splice(index, 1);
     }
   }
   return { prior, current };

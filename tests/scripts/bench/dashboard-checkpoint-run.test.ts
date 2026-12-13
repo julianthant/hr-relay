@@ -10,12 +10,14 @@ import { createHeapProbe, readHeapBreakdown, type HeapBreakdown } from "../../..
 import { runCheckpointCommand } from "../../../scripts/bench/dashboard-checkpoint-run.js";
 import { CHECKPOINT_SCREENS } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, launchLedger, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+import type { withCheckpointStore } from "../../../scripts/bench/dashboard-checkpoint-store.js";
 
 const browser = vi.hoisted(() => vi.fn());
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: browser }));
 vi.mock("../../../scripts/bench/dashboard-checkpoint-store.js", () => ({
-  withCheckpointStore: (_mode: unknown, use: (store: object) => Promise<unknown>) => use({
-    workspace: "unused", retainClone: vi.fn(), targets: { data: "copy", logs: { runId: "run", day: "2026-01-01" }, review: { runId: "review", day: "2026-01-01" } },
+  withCheckpointStore: (_mode: unknown, use: Parameters<typeof withCheckpointStore>[1]) => use({
+    workspace: "unused", profileId: "copy", retainClone: vi.fn(),
+    targets: () => Promise.resolve({ data: "copy" as const, logs: { runId: "run", day: "2026-01-01" }, review: { runId: "review", day: "2026-01-01" } }),
   }),
 }));
 vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
