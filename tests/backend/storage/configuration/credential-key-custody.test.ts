@@ -102,7 +102,9 @@ it("keeps bound copy sign-in keys in the fixture workspace without opening the O
     assert.equal(store.get(account), null);
     assert.deepEqual([get.mock.calls, set.mock.calls, remove.mock.calls], [[], [], []]);
   } finally {
-    get.mockRestore(); set.mockRestore(); remove.mockRestore();
+    get.mockRestore();
+    set.mockRestore();
+    remove.mockRestore();
     vi.unstubAllEnvs();
     vi.resetModules();
     rmSync(workspace, { recursive: true, force: true });
