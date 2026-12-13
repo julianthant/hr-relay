@@ -17,10 +17,18 @@ function observation(event: z.input<typeof NotificationTriggerEventSchema>, iden
 export const NOTIFICATION_SOURCE_TABLES = Object.freeze(["runs", "deleted_runs", "run_failures", "run_receipts", "run_results", "notifications"] as const);
 
 type Candidate = { run: RunRecord; failures: readonly FailureRecord[]; receipt: RunEvidenceReceipt | undefined };
+type TriggerInput = z.input<typeof NotificationTriggerEventSchema>;
 type Publications = ReturnType<AuthorityDatabase["authority"]["notificationPublications"]["list"]>;
 
 function addReceipt(result: NotificationObservation[], receipt: RunEvidenceReceipt, run: RunRecord) {
-  if (receipt.runId !== run.envelope.runId || receipt.workflowId !== run.envelope.workflow || receipt.attempt !== run.envelope.attempt || receipt.traceId !== run.envelope.traceId || receipt.descriptorFingerprint !== run.envelope.contractFingerprint || receipt.configFingerprint !== run.envelope.configFingerprint) throw new Error("NOTIFICATION_RECEIPT_IDENTITY_MISMATCH");
+  if (
+    receipt.runId !== run.envelope.runId
+    || receipt.workflowId !== run.envelope.workflow
+    || receipt.attempt !== run.envelope.attempt
+    || receipt.traceId !== run.envelope.traceId
+    || receipt.descriptorFingerprint !== run.envelope.contractFingerprint
+    || receipt.configFingerprint !== run.envelope.configFingerprint
+  ) throw new Error("NOTIFICATION_RECEIPT_IDENTITY_MISMATCH");
   if (run.envelope.dryRun || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done" || receipt.result !== "verified-done" || receipt.confidence !== "verified") return;
   result.push(observation({ kind: "verified-done", runId: run.envelope.runId, workflowId: run.envelope.workflow }, receipt.receiptId, receipt.generatedAt));
 }
@@ -29,8 +37,14 @@ function addRun(result: NotificationObservation[], diagnostics: "NOTIFICATION_RE
   if (receipt !== undefined) addReceipt(result, receipt, run);
   const state = run.lifecycle;
   if (!run.envelope.dryRun && state.state === "terminal" && state.outcome === "done" && receipt === undefined) diagnostics.push("NOTIFICATION_RECEIPT_MISSING");
-  if (state.state === "parked-gate") result.push(observation({ kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: state.gateId }, `${run.envelope.runId}:${state.gateId}:${state.parkedAt}`, state.parkedAt));
-  if (state.state === "parked-write") result.push(observation({ kind: "write-parked", runId: run.envelope.runId, workflowId: run.envelope.workflow, writeIntentId: state.writeIntentId }, `${state.writeIntentId}:${String(state.intentGeneration)}:${state.parkedAt}`, state.parkedAt));
+  if (state.state === "parked-gate") {
+    const event: TriggerInput = { kind: "gate-opened", runId: run.envelope.runId, workflowId: run.envelope.workflow, gateId: state.gateId };
+    result.push(observation(event, `${run.envelope.runId}:${state.gateId}:${state.parkedAt}`, state.parkedAt));
+  }
+  if (state.state === "parked-write") {
+    const event: TriggerInput = { kind: "write-parked", runId: run.envelope.runId, workflowId: run.envelope.workflow, writeIntentId: state.writeIntentId };
+    result.push(observation(event, `${state.writeIntentId}:${String(state.intentGeneration)}:${state.parkedAt}`, state.parkedAt));
+  }
 }
 
 function subjectMismatch(failure: FailureRecord) {
@@ -46,8 +60,13 @@ function addFailures(result: NotificationObservation[], failures: Map<string, Fa
     const mismatch = !publishedFailed.has(failure.failureId) && subjectMismatch(failure);
     result.push(observation(mismatch ? { kind: "subject-mismatch", ...shared } : { kind: "run-failed", ...shared, code: failure.code }, failure.failureId, failure.occurredAt));
     const fingerprint = sha256Hex(canonicalJsonStringify({ workflow: failure.workflowId, step: failure.nodeId ?? failure.taskId ?? null, code: failure.code }));
-    const count = (groups.get(fingerprint) ?? 0) + 1; groups.set(fingerprint, count);
-    if (count >= 3 || repeated.has(failure.failureId)) result.push(observation(repeated.get(failure.failureId) ?? { kind: "repeating-failure", ...shared, failureFingerprint: fingerprint, occurrences: count, threshold: 3 }, failure.failureId, failure.occurredAt));
+    const count = (groups.get(fingerprint) ?? 0) + 1;
+    groups.set(fingerprint, count);
+    if (count >= 3 || repeated.has(failure.failureId)) {
+      const event: TriggerInput = repeated.get(failure.failureId)
+        ?? { kind: "repeating-failure", ...shared, failureFingerprint: fingerprint, occurrences: count, threshold: 3 };
+      result.push(observation(event, failure.failureId, failure.occurredAt));
+    }
   }
 }
 
