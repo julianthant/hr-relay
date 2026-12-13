@@ -5,7 +5,7 @@ import { ConsoleToggle } from "../../../../../../src/dashboard/surfaces/sessions
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import type { SessionBrowserState, SessionWorker, SessionWorkerState, SessionsViewState } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
-import type { SessionPreviewOperation } from "../../../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionPreviewOperation } from "../../../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import {
   QUIET_IDLE, SESSION_OPERATION_BY_STATE, SESSION_STORY_WORKFLOWS, SESSION_WORKER_BY_STATE, WIDE_WORKER, workerWithBrowser,
 } from "../../../../fixtures/dashboard/sessions-notifications-story-fixtures.js";

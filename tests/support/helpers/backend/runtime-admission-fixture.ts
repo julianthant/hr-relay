@@ -57,11 +57,15 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
   duo?: RuntimePreflightRunnerInput["duo"];
 }) {
   const repoRoot = profile.workspace;
-  let protectedRecord = initialProtectedStoreRecord();
+  let protectedRecord = initialProtectedStoreRecord(), protectedFault: Error | undefined;
   const faults = new Set<string>(); const probes: string[] = []; let supportMissing = false;
+  const readProtected = () => {
+    if (protectedFault !== undefined) throw protectedFault;
+    return protectedRecord;
+  };
   const freshPreflight = () => composeRuntimePreflight({ admission: profile.admission, credentials: boundProfileCredentials(profile.admission),
     database, clock, repoRoot, isolation: rebuildRuntimeIsolation, descriptors,
-    descriptorSetHash: personLookupDescriptor.contractFingerprint, protectedSecrets: { read: () => protectedRecord }, environment: {}, duo,
+    descriptorSetHash: personLookupDescriptor.contractFingerprint, protectedSecrets: { read: readProtected }, environment: {}, duo,
     runnerFactory: input => {
       const available = healthyRuntimePreflightRunners(input);
       const missing = supportMissing ? createRuntimePreflightRunners(input).find(runner => runner.check === "browser.duo-key") : undefined;
@@ -79,6 +83,7 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
         lastApplied: { commandId: "77777777-7777-4777-8777-777777777777", commandFingerprint: "7".repeat(64), expectedRevision: 1, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, writeId: "88888888-8888-4888-8888-888888888888" } });
     },
     missing() { supportMissing = true; },
+    failProtectedReads(fault: Error | undefined) { protectedFault = fault; },
   };
 }
 

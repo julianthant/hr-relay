@@ -6,7 +6,7 @@ import { cn } from "../../lib/class-names.js";
 import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
 import "./sessions.css";
 import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionWorker, type SessionsViewState } from "./sessions-view-model.js";
-import type { SessionPreviewOperation } from "./session-preview-command-model.js";
+import type { SessionPreviewOperation } from "./session-preview-contract.js";
 import { StartingCard, WorkerCard } from "./worker-card.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 

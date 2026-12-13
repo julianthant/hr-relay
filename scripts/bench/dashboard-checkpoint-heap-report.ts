@@ -12,10 +12,11 @@ type HeapNode = { id: number; callFrame: z.infer<typeof CallFrameSchema>; selfSi
 const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.strictObject({
   id: z.int().nonnegative(), callFrame: CallFrameSchema, selfSize: z.number().nonnegative(), children: z.array(HeapNodeSchema),
 }));
-export const HeapProfileSchema = z.strictObject({
+const HeapProfileShape = z.strictObject({
   head: HeapNodeSchema,
   samples: z.array(z.strictObject({ nodeId: z.int(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),
-}).superRefine(({ head, samples }, context) => {
+});
+export const HeapProfileSchema = HeapProfileShape.superRefine(({ head, samples }, context) => {
   const nodes = new Map<number, number>();
   const visit = (node: HeapNode) => {
     if (nodes.has(node.id)) context.addIssue({ code: "custom", message: `duplicate heap node ${String(node.id)}` });
@@ -33,6 +34,20 @@ export const HeapProfileSchema = z.strictObject({
     if ((size > 0) !== sampled.has(id)) context.addIssue({ code: "custom", message: `heap sample mismatch at node ${String(id)}` });
   }
 });
+
+export function hasOnlyMissingNodeSamples(value: unknown): boolean {
+  const shape = HeapProfileShape.safeParse(value);
+  if (!shape.success) return false;
+  const nodes = new Set<number>();
+  const visit = (node: HeapNode) => {
+    nodes.add(node.id);
+    node.children.forEach(visit);
+  };
+  visit(shape.data.head);
+  if (new Set(shape.data.samples.map(sample => sample.ordinal)).size < shape.data.samples.length) return false;
+  const samples = shape.data.samples.filter(sample => nodes.has(sample.nodeId));
+  return samples.length < shape.data.samples.length && HeapProfileSchema.safeParse({ ...shape.data, samples }).success;
+}
 const MiB = 1024 * 1024;
 const mib = (value: number) => `${(value / MiB).toFixed(1)} MiB`;
 
