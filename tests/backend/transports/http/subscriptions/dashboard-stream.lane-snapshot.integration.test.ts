@@ -55,7 +55,6 @@ interface LaneRead {
   readonly day: string;
   readonly signal: AbortSignal | undefined;
   readonly initialSnapshot: boolean;
-  /** The lane's body as its replica builds the day now, at the current process-facts revision. */
   capture(): Readonly<{ body: string; processRevision: number }>;
   answer(reply: Readonly<{ body: string; processRevision: number }>): void;
 }
@@ -67,7 +66,6 @@ function projectionDeps(w: DashboardWorld) {
     descriptors: { resolve: () => undefined },
   };
 }
-/** Main's projection served by a scripted navigation lane: each read waits until the test answers it with its replica's day. */
 async function laneHarness(options: Readonly<{ maxPending?: number; status?: true }> = {}) {
   const statusReads: PromiseWithResolvers<NotificationObservationStatus>[] = [];
   const statusListeners = new Set<() => void>();
@@ -83,7 +81,6 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
       const reply = Promise.withResolvers<Readonly<{ body: string; processRevision: number }>>();
       reads.push({ day, signal: request.signal, initialSnapshot: request.initialSnapshot === true,
         capture: () => {
-          // As the lane's queue-day read: the replica folds authority only.
           replica.ingestAuthority();
           const built = replica.buildLaneDay(day);
           return { body: JSON.stringify(built), processRevision: state.revision };
@@ -101,13 +98,16 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
     backfillGaps: { detected: input => Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) }) },
     notificationPublications: { subscribe: callback => inbox.onPublication(callback), project: publication => {
       const wire = NotificationPublicationWireSchema.parse({ sourceId: publication.sourceId, actorId: publication.notification.actorId, durable: publication.durable,
-        notification: notificationWireOf(publication.notification, w.clock.nowMs(), { state: "not-applicable" }, notificationSourceEventOf(publication.notification,
-          { actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false })) });
+        notification: notificationWireOf(publication.notification, w.clock.nowMs(), {
+          context: { state: "not-applicable" },
+          sourceEvent: notificationSourceEventOf(publication.notification, {
+            actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false,
+          }),
+        }) });
       return { publication: wire, listed: wire.notification };
     }, target: () => STORAGE_TARGET },
     notificationList: { read: () => w.database.authority.notifications.listByActor("local-operator").map(record => notificationWireOf(record, w.clock.nowMs())),
       onChange: () => () => undefined },
-    // With `status`, the observer status answers later: each read waits until the test settles it.
     ...options.status === undefined ? {} : {
       notificationStatus: {
         read: () => { const read = Promise.withResolvers<NotificationObservationStatus>(); statusReads.push(read); return read.promise; },
@@ -117,23 +117,19 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
     },
   });
   hubs.push(hub);
-  /** Folds new timeline records and run-state facts into main, as its ingest loop would. */
   const fold = () => { main.ingestFromTimeline(); main.ingestAuthority(); };
-  /** One distinct publication from its own source. Its authority rows move the change log, which main's observer folds. */
   const publish = async (identity: string) => {
     await inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
     main.ingestAuthority();
   };
   const status = {
     reads: statusReads,
-    /** The observer reports a move: the hub reads the row again for every connection. */
     move: () => { for (const listener of [...statusListeners]) listener(); },
     settle: async (read: PromiseWithResolvers<NotificationObservationStatus> | undefined, value: NotificationObservationStatus | "unavailable") => {
       assert.ok(read !== undefined, "the hub asked for the status row");
       if (value === "unavailable") read.reject(new Error("status read failed")); else read.resolve(value);
       await new Promise(resolve => setImmediate(resolve));
     },
-    /** The re-reads still armed: a settled read's deadline is cancelled, so these are retries. */
     armed: () => timers.filter(timer => !timer.cancelled),
   };
   return { w, main, hub, reads, state, changes, fold, publish, status };
@@ -150,7 +146,6 @@ function lastRead(reads: readonly LaneRead[]): LaneRead {
 }
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
-/** Answers each read the hub has asked from `from` on, and each it asks in answer, with the replica's day at that moment. */
 async function answerAll(reads: readonly LaneRead[], from = 0): Promise<void> {
   for (let index = from; index < reads.length; index++) {
     const read = reads[index];
@@ -171,13 +166,8 @@ async function drain(connection: DashboardStreamConnection): Promise<DashboardSt
 }
 
 const cursorOf = (cursor: string): number => Number(cursor.slice("pc:".length));
-/** The day without its stamp, as its JSON reads: a key the builder leaves undefined is not on the wire. */
 const unstamped = ({ snapshotCursor: _cursor, projectionGeneration: _generation, ...day }: DashboardDayWire): unknown => JSON.parse(JSON.stringify(day));
 
-/**
- * Applies everything after the snapshot to it and checks it reaches main's own day: no change is missing and none is applied
- * twice. Every cursor after the snapshot is above it and strictly increasing.
- */
 function assertConverges(main: RunQueueProjection, envelopes: readonly DashboardStreamEnvelope[]): DashboardStreamEnvelope & { type: "snapshot" } {
   const index = envelopes.findIndex(envelope => envelope.type === "snapshot");
   const snapshot = envelopes[index];
@@ -269,7 +259,6 @@ describe("a stream snapshot read on the navigation lane", () => {
     const dispatched = cursorOf(main.cursor());
     const read = lastRead(reads);
     const reply = read.capture();
-    // A step of the running run moves its row and no count.
     taskEventsOf(w, 1, "searching"); fold();
     assert.equal(reads.length, 1, "the write is a patch, not a new snapshot");
     read.answer(reply);
@@ -290,7 +279,6 @@ describe("a stream snapshot read on the navigation lane", () => {
     const reply = read.capture();
     const skipped = decodeLaneDay(reply.body).facts.position;
     taskEventsOf(w, 1, "searching");
-    // One batch passes the lane's position without stopping at it.
     fold();
     assert.ok(main.position() > skipped);
     assert.deepEqual(main.foldCursor(skipped), { state: "at", cursor: dispatched }, "a skipped position maps to the cursor before the batch that passed it");
@@ -327,7 +315,6 @@ describe("a stream snapshot read on the navigation lane", () => {
     claimRunOf(w, 1);
     const read = lastRead(reads);
     const reply = read.capture();
-    // Main folds the peer write after the publication, so the snapshot is framed above the publication's cursor.
     fold();
     read.answer(reply);
     await tick();
@@ -355,10 +342,8 @@ describe("a stream snapshot read on the navigation lane", () => {
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
     await publish("a");
-    // A step of the running run: a patch, which a resume replays without a new snapshot.
     taskEventsOf(w, 1, "searching");
     const reply = read.capture();
-    // Main folds the peer write after A, so the baseline passes A; B is published above that baseline before the read answers.
     fold();
     await publish("b");
     read.answer(reply);
@@ -403,7 +388,6 @@ describe("a stream snapshot read on the navigation lane", () => {
   it("re-reads a row whose last handed value was unavailable when that change read was dispatched before the snapshot's", async () => {
     const { hub, reads, status } = await laneHarness({ status: true });
     const connecting = hub.connect({ day: DAY });
-    // The status moves while the snapshot is pending: that change's read is dispatched first and queues behind the snapshot's place.
     status.move();
     assert.equal(status.reads.length, 1);
     lastRead(reads).answer(lastRead(reads).capture());
@@ -469,7 +453,6 @@ describe("a stream snapshot read on the navigation lane", () => {
     const { hub, reads, status } = await laneHarness({ maxPending: 4, status: true });
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
-    // The place and health are two; each status move queues one row change behind them.
     for (let move = 0; move < 3; move++) status.move();
     assert.equal(read.signal?.aborted, true, "the overflowed connection gives up its place");
     read.answer(read.capture());
@@ -522,7 +505,6 @@ describe("a stream snapshot read on the navigation lane", () => {
     const { w, main, hub, reads, changes, fold } = await laneHarness();
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
-    // The lane read its day before the fold: no publication is made and the process facts do not move.
     const stale = read.capture();
     queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 }); claimRunOf(w, 1); claimRunOf(w, 2); fold();
     assert.ok(changes.some(change => change.kind === "snapshot"), "the fold asks for a new snapshot");
@@ -581,7 +563,6 @@ describe("a stream snapshot read on the navigation lane", () => {
     const { main, hub, reads, publish } = await laneHarness();
     const first = hub.connect({ day: DAY });
     await publish("a");
-    // The second connection starts after the publication: its snapshot is read wholly above it.
     const second = hub.connect({ day: DAY });
     await answerAll(reads);
     for (const connection of [await first, await second]) {
@@ -633,7 +614,6 @@ describe("the day wire main stamps around the lane's body", () => {
   });
 });
 
-/** The settings row composed as the runtime composes it: the store part read on a real navigation lane, the protected facts on main. */
 async function settingsLaneHarness() {
   const world = await makeWorld(); worlds.push(world);
   const clock = manualClock(new Date(NOW));
@@ -650,10 +630,8 @@ async function settingsLaneHarness() {
     readLanes: { read: (definition, args, options) => faults.lane ? Promise.reject(new Error("lane read failed")) : lanes.read(definition, args, options) } });
   const listeners = new Set<() => void>();
   const timers: { task: () => void; cancelled: boolean }[] = [];
-  // The row-read deadline runs only on `fire`; a cold lane's start on a slow runner is not a late read.
   const hub = createDashboardStreamHub({ projection: world.projection, clock: { monotonicMs: () => 0 },
     backfillGaps: { detected: () => { throw new Error("no gap is expected"); } },
-    // As the dashboard wires it: ordinary commits through the kernel's source, protected commits and the rollover through Settings'.
     settings: { read: editable, onChange: listener => {
       listeners.add(listener);
       const stop = onChange(listener);
@@ -674,7 +652,6 @@ const settingsRowOf = (envelope: DashboardStreamEnvelope | undefined): SettingsR
   envelope?.type === "snapshot" || envelope?.type === "change"
     ? envelope.rows.find((row): row is Extract<StreamRow, { model: "settings" }> => row.model === "settings")?.value : undefined;
 
-/** The next settings row the connection is handed: from what it was already given, else from what it is handed next. */
 async function nextSettingsRow(connection: DashboardStreamConnection, given: readonly DashboardStreamEnvelope[] = []): Promise<SettingsRowValue> {
   for (const envelope of given) { const row = settingsRowOf(envelope); if (row !== undefined) return row; }
   for (;;) {

@@ -233,7 +233,7 @@ it("withholds raw subject-mismatch summaries when source evidence is unavailable
   assert(record.summary.includes(runId));
   for (const state of ["available", "unavailable"] as const) {
     const source = state === "available" ? { state, kind: "subject-mismatch" } : { state };
-    const wire = notificationWireOf(record, Date.parse(now), { state: "workflow-only", workflow: "Person Lookup" }, source);
+    const wire = notificationWireOf(record, Date.parse(now), { context: { state: "workflow-only", workflow: "Person Lookup" }, sourceEvent: source });
     const projection = inboxProjection([wire], now);
     assert(projection.state.state === "ready");
     const item = projection.state.items[0];

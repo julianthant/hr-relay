@@ -6,15 +6,18 @@ import type { NotificationDisplayContext } from "./notification-display-context.
 import { type NotificationSourceEventWireSchema, NotificationWireSchema, type NotificationWire } from "./notification-row.js";
 
 export { NotificationDisplayContextSchema, type NotificationDisplayContext } from "./notification-display-context.js";
+
+type NotificationWireOptions = {
+  context?: NotificationDisplayContext;
+  sourceEvent?: z.infer<typeof NotificationSourceEventWireSchema>;
+  readOnlyHistory?: true;
+  standing?: true;
+};
+
 export function notificationWireOf(
   record: z.infer<typeof NotificationRecordSchema>,
   nowMs: number,
-  ...[context, sourceEvent, readOnlyHistory, standing]: [
-    context?: NotificationDisplayContext,
-    sourceEvent?: z.infer<typeof NotificationSourceEventWireSchema>,
-    readOnlyHistory?: true,
-    standing?: true,
-  ]
+  { context, sourceEvent, readOnlyHistory, standing }: NotificationWireOptions = {},
 ): z.infer<typeof NotificationWireSchema> {
   const publication = notificationPublication(record, readOnlyHistory, sourceEvent);
   if (record.trigger === "backfill-gap") {
