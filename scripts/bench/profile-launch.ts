@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type { DashboardComposeInput } from "../../src/backend/app/composition/dashboard/compose.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV } from "../../src/models/config/secrets.js";
 import type { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 
 export type { ChildProcess };
@@ -25,11 +25,8 @@ export function benchDirectory(prefix: ScratchPrefix): string {
 }
 
 export function benchServeEnvironment(workspace: string, seeded: boolean, profile = "development"): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = { ...benchEnvironment(profile), [RUNTIME_PROFILE_ENV]: profile };
-  if (seeded) {
-    delete environment[DISPOSABLE_PROFILE_WORKSPACE_ENV];
-    delete environment.LOCALAPPDATA;
-  } else environment[DISPOSABLE_PROFILE_WORKSPACE_ENV] = workspace;
+  const environment = benchEnvironment(profile);
+  if (!seeded) environment[DISPOSABLE_PROFILE_WORKSPACE_ENV] = workspace;
   return environment;
 }
 

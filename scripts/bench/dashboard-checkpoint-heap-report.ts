@@ -9,7 +9,9 @@ function addSample(totals: Map<string, number>, label: string, amount: number): 
 }
 
 type HeapNode = { id: number; callFrame: z.infer<typeof CallFrameSchema>; selfSize: number; children: HeapNode[] };
-const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.strictObject({ id: z.int().nonnegative(), callFrame: CallFrameSchema, selfSize: z.number().nonnegative(), children: z.array(HeapNodeSchema) }));
+const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.strictObject({
+  id: z.int().nonnegative(), callFrame: CallFrameSchema, selfSize: z.number().nonnegative(), children: z.array(HeapNodeSchema),
+}));
 export const HeapProfileSchema = z.strictObject({
   head: HeapNodeSchema,
   samples: z.array(z.strictObject({ nodeId: z.int(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),

@@ -2,8 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, relative, sep } from "node:path";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, WORKER_PROCESS_MECHANIC_KEYS, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
-import { hostPrimaryDisplayEnvironment } from "../../src/models/config/host-display.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 
 const active = new AsyncLocalStorage<string>();
@@ -27,9 +26,10 @@ export function benchPath(path: string): string {
 }
 
 export function benchEnvironment(profile = "development") {
-  const env: NodeJS.ProcessEnv = { ...hostPrimaryDisplayEnvironment(process.env), [RUNTIME_PROFILE_ENV]: profile };
-  for (const key of WORKER_PROCESS_MECHANIC_KEYS) env[key] = process.env[key];
-  return workerBootstrapEnvironment(env);
+  const env: NodeJS.ProcessEnv = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile };
+  delete env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
+  delete env.LOCALAPPDATA;
+  return env;
 }
 
 function snapshotArgument() {
@@ -51,7 +51,6 @@ export function benchSnapshot() {
 }
 if (command) {
   delete process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
-  delete process.env.PORT;
   const index = process.argv.indexOf("--cloned-workspace", 2);
   if (index >= 0 && process.argv.includes("--shape") && !process.argv.includes("--seeded")) {
     const workspace = process.argv[index + 1];

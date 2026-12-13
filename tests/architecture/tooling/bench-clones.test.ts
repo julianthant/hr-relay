@@ -15,16 +15,14 @@ const restricted = new Set([
   "mkdtempDisposable", "mkdtempDisposableSync", "cpSync",
 ]);
 
-const storeOwners = new Set([lifecycle, "scripts/bench/bench-store.ts", "scripts/bench/bench-sqlite.ts"]);
-const storeOperations = new Set(["acquireEntrypointAdmission", "openReadOnlyDatabase", "openLogDatabases", "openReadLane",
-  "openPreviewReadLane", "openObserved", "openDatabase", "openStore"]);
+const storeOperation = /^(?:acquireEntrypointAdmission|openReadOnlyDatabase|openLogDatabases|openReadLane|openPreviewReadLane|openObserved|openDatabase|openStore)$/u;
 
 function storeAccess(node: ts.Node): boolean {
   if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
-  if (storeOperations.has(node.text)) return true;
+  if (storeOperation.test(node.text)) return true;
   if (node.text === "open") {
     const member = node.parent;
-    return (ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member))
+    return ((ts.isPropertyAccessExpression(member) && member.name === node) || (ts.isElementAccessExpression(member) && member.argumentExpression === node))
       && (ts.isCallExpression(member.parent) || ts.isVariableDeclaration(member.parent) || member.expression.getText() === "AuthorityDatabase");
   }
   if (node.text !== "DatabaseSync") return false;
@@ -49,10 +47,11 @@ function fixedPort(node: ts.Node): boolean {
 }
 
 function audit(path: string, source: string): string[] {
+  const ownsStore = path === lifecycle || path === "scripts/bench/bench-store.ts" || path === "scripts/bench/bench-sqlite.ts";
   const failures = new Set<string>();
   const visit = (node: ts.Node) => {
     if (path !== launcher && ts.isStringLiteralLike(node) && /^(?:node:)?child_process$/u.test(node.text)) failures.add("child_process");
-    if (!storeOwners.has(path) && storeAccess(node)) failures.add("store open");
+    if (!ownsStore && storeAccess(node)) failures.add("store open");
     if (path !== lifecycle && path !== launcher && (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && restricted.has(node.text)) failures.add(node.text);
     if (fixedPort(node)) failures.add("fixed local port");
     ts.forEachChild(node, visit);

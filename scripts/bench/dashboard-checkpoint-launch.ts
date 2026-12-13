@@ -126,7 +126,8 @@ function collectProfiles(directory: string, output: string, captures: Ledger, fi
     if (entry !== finisher && entry.state !== "measured") continue;
     const source = join(directory, entry.id);
     if (entry === finisher) {
-      runBench(entry.id, { cpu: measurement(parseCpuProfile) }, { cpu: JSON.parse(readFileSync(source, "utf8")) });
+      const cpu: unknown = JSON.parse(readFileSync(source, "utf8"));
+      runBench(entry.id, { cpu: measurement(parseCpuProfile) }, { cpu });
       entry.state = "measured";
     }
     copyFileSync(source, join(output, entry.id), constants.COPYFILE_EXCL);

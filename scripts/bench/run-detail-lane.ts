@@ -58,6 +58,9 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
   return { routes, panelMs: systemClock.monotonicMs() - started, panel };
 }
 
+const route = (name: string) => z.strictObject({ route: z.literal(name), ms: z.number(), bytes: z.int() });
+const RunDetailTrial = z.strictObject({ panelMs: z.number(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
+
 async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
   const [{ rebuildRuntimeIsolation }, { composeProfileRuntime },
     { benchAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
@@ -100,9 +103,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             results.push({ routes, panelMs });
           }
           unexpectedWorker.signal.throwIfAborted();
-          const route = (name: string) => z.strictObject({ route: z.literal(name), ms: z.number(), bytes: z.int() });
-          const trial = z.strictObject({ panelMs: z.number(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
-          runBench("run detail", { results: z.array(trial).length(repetitions) }, { results });
+          runBench("run detail", { results: z.array(RunDetailTrial).length(repetitions) }, { results });
           return { profile, node: process.version, commit: benchGit(),
             host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
         } finally { await runtime.stop(); }
