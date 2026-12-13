@@ -134,8 +134,8 @@ function observedState(test: TestCase, task: RunnerTask): string {
 
 export function readReport(report: string, files: readonly string[], root: string): ReportRow[] {
   const { testResults, runErrors, skipped } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
-  if (runErrors.length) throw new Error(`Vitest reported ${runErrors.length} run error(s):\n${runErrors.join("\n")}`);
   if (skipped.length) process.stdout.write(`Vitest: ${skipped.length} skipped (platform)\n${skipped.join("\n")}\n`);
+  if (runErrors.length) throw new Error(`Vitest reported ${runErrors.length} run error(s):\n${runErrors.join("\n")}`);
   const selected = new Set(files);
   const rows = new Map<string, ReportRow>();
   for (const row of testResults) {
@@ -185,13 +185,21 @@ function unhandledText(error: SerializedError): string {
   return causeChain(error).map(link => `${link.name ?? "Error"}: ${link.message}`).join("\nCaused by: ");
 }
 
+function enabledCallback(args: readonly ts.Expression[]): boolean {
+  const [, second, third] = args;
+  if (args.length < 2 || args.length > 3) return false;
+  if (ts.isArrowFunction(second) || ts.isFunctionExpression(second)) return !third || ts.isNumericLiteral(third);
+  return args.length === 3 && (ts.isArrowFunction(third) || ts.isFunctionExpression(third)) && ts.isObjectLiteralExpression(second)
+    && second.properties.every(p => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "timeout");
+}
+
 function declaration(source: ts.SourceFile, item: TestCase | TestSuite): string | undefined {
   if (!item.location) return undefined;
-  const { line, column } = item.location;
-  const offset = source.getLineStarts()[line - 1] + column - 1;
+  const offset = source.getLineStarts()[item.location.line - 1] + item.location.column - 1;
   function find(node: ts.Node): string | undefined {
     if (offset < node.pos || offset > node.end) return undefined;
     if (ts.isCallExpression(node) && offset >= node.getStart(source) && offset <= node.expression.end) {
+      if (!enabledCallback(node.arguments)) return undefined;
       const callee = node.expression;
       if (ts.isCallExpression(callee) && ts.isPropertyAccessExpression(callee.expression)
         && callee.expression.name.text === "each") return callee.expression.expression.getText(source);
@@ -220,13 +228,13 @@ function platformSkipped(source: ts.SourceFile, test: TestCase): boolean {
   return gated;
 }
 
-function checkPassedTests(tests: TestCase[], task: RunnerTask, runErrors: string[], skipped: string[]): void {
+function checkTests(tests: TestCase[], task: RunnerTask, runErrors: string[], skipped: string[]): void {
   let source: ts.SourceFile | undefined;
   for (const test of tests) {
     const outcome = observedState(test, task);
-    if (outcome === "passed") continue;
+    if (outcome === "passed" || (outcome !== "skipped" && test.module.state() === "failed")) continue;
     const file = test.module.moduleId;
-    if (outcome === "skipped") {
+    if (outcome === "skipped" && !task(test).result?.attempts?.length) {
       source ??= ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
       if (platformSkipped(source, test)) {
         skipped.push(`${relative(process.cwd(), file).replaceAll("\\", "/")}: ${test.fullName}`);
@@ -240,17 +248,16 @@ function checkPassedTests(tests: TestCase[], task: RunnerTask, runErrors: string
 function runReport(testModules: readonly TestModule[], unhandledErrors: readonly SerializedError[], task: RunnerTask) {
   const rows = new Map<string, ReportRow>();
   const unfinished = new Map<string, string>();
-  const runErrors: string[] = [];
-  const skipped: string[] = [];
+  const runErrors: string[] = [], skipped: string[] = [];
   for (const { module, tests } of modulesOf({ testModules })) {
     const name = module.moduleId;
     const state = module.state();
+    if (["failed", "passed", "skipped"].includes(state)) checkTests(tests, task, runErrors, skipped);
     if (state === "failed") {
       const error = taskError(module);
       if (!error) runErrors.push(`Vitest reported ${name} failed without an error`);
       else rows.set(name, { name, status: "failed", error });
     } else if ((state === "passed" || state === "skipped") && tests.length) {
-      checkPassedTests(tests, task, runErrors, skipped);
       rows.set(name, { name, status: "passed", error: null });
     } else unfinished.set(name, state === "passed" ? "no collected tests" : state);
   }
@@ -277,8 +284,7 @@ export async function writeVitestReport(args: readonly string[], projects: strin
     },
   };
   const runner = await createVitest({ run: true, watch: false, includeTaskLocation: true, allowOnly: false,
-    project: projects, maxWorkers: 3,
-    passWithNoTests: false, reporters: ["verbose", reporter] });
+    project: projects, maxWorkers: 3, passWithNoTests: false, reporters: ["verbose", reporter] });
   try {
     await runner.standalone();
     const specs = files.map(file => {

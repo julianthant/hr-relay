@@ -238,6 +238,10 @@ describe("full-suite run command", () => {
       it.todo("unfinished");
       it.skipIf(true)("disabled", () => {});
       it.runIf(process.platform === "${process.platform}")("dynamic", context => context.skip());
+      {
+        const process = { platform: "different" };
+        it.skipIf(process.platform === "${process.platform}")("attempted", context => context.skip());
+      }
       describe.skipIf(process.platform === "${process.platform}")("suite", () => {
         it.skip("hidden", () => {});
         it("parked option", { skip: true }, () => {});
@@ -253,12 +257,12 @@ describe("full-suite run command", () => {
     const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(stderr.mock.calls.join("")).toContain("Vitest reported 11 run error(s)");
+    expect(stderr.mock.calls.join("")).toContain("Vitest reported 12 run error(s)");
     expect(stdout.mock.calls.join("")).toContain("1 skipped");
     expect(stdout.mock.calls.join("")).toContain(`${green}: gated`);
     expect(stderr.mock.calls.join("")).not.toContain(`${green}: gated: skipped`);
     for (const title of [
-      "parked", "unfinished", "disabled", "dynamic", "suite > hidden", "suite > parked option",
+      "parked", "unfinished", "disabled", "dynamic", "attempted", "suite > hidden", "suite > parked option",
       "suite > pending option", "suite > missing", "direct", "no callback", "disabled suite > child",
     ]) {
       expect(stderr.mock.calls.join("")).toContain(`${green}: ${title}: skipped`);

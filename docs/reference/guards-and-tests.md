@@ -243,8 +243,10 @@ Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-
 each path to a single project and run exact specifications. Confirmation rejects duplicate or
 missing results and files with no collected cases. It lists skipped cases by file and title when
 a case or enclosing suite declares a matching `skipIf` or `runIf` comparison of `process.platform`
-with `win32`, `darwin` or `linux`. Other skips, pending cases and focused tests prevent a green
-receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
+with `win32`, `darwin` or `linux`. The summary includes verified skips even when a file fails or
+the run reports errors. Each declaration must have an inline callback. Only timeout options are
+accepted, and a case that started running cannot claim a platform skip. Other skips, pending
+cases and focused tests prevent a green receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
 The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
 report parsing there, including summary counts and the JSON success flag. The existing duration
 artifact reader retains its current fields.
