@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Browser } from "playwright";
-import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin, useCopySigninFixture, readCopySigninCredentials, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
+import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin,
+  useCopySigninFixture, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
+import { readCopySigninCredentials } from "../../../scripts/profiles/copy-signin-credentials.js";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";

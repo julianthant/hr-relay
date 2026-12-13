@@ -10,7 +10,7 @@ import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fix
 
 it("keeps initial ordinary settings readable after seeding the active runtime", async () => {
   const clock = manualClock(new Date("2026-08-03T17:00:00.000Z"));
-  const opened = await openBoundDatabaseFixture("initial-settings-fixture", clock, 1000);
+  const opened = await openBoundDatabaseFixture("initial-settings-fixture", clock, { busyTimeoutMs: 1000 });
   const { database } = opened;
   try {
     seedInitialSettingsRuntimeConfig(database, clock);

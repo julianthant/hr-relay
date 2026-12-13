@@ -35,7 +35,6 @@ describe("person-lookup full walk", () => {
     assert.equal(run.lifecycle.state, "terminal");
     assert.equal(run.lifecycle.state === "terminal" && run.lifecycle.outcome, "done");
 
-    // Durable terminal authority: result + authorization + pending outbox.
     const result = database.authority.runResults.get(RUN_ID);
     assert.ok(result);
     assert.deepEqual(
@@ -49,7 +48,6 @@ describe("person-lookup full walk", () => {
     assert.ok(database.authority.runs.get(RUN_ID)?.completion);
     assert.ok(database.authority.runs.get(RUN_ID)?.completion);
 
-    // Checkpoints: three executed nodes have rows; the skipped node has none.
     const itemId = run.envelope.itemId;
     for (const nodeId of ["searching", "search-identity", "cross-verify", "crm-identity", "crm-selected-record", "active-status"]) {
       assert.ok(database.authority.runCheckpoints.latest(WORKFLOW_ID, itemId, nodeId), nodeId);
@@ -57,13 +55,11 @@ describe("person-lookup full walk", () => {
     assert.equal(database.authority.runCheckpoints.latest(WORKFLOW_ID, itemId, "crm-results"), undefined);
     assert.equal(database.authority.runCheckpoints.latest(WORKFLOW_ID, itemId, "crm-dates"), undefined);
 
-    // One warm session per browser system, one login each; nothing poisoned.
     assert.equal(harness.sessions.opens("ucpath"), 1);
     assert.equal(harness.sessions.opens("crm"), 1);
     assert.equal(harness.sessions.logins(), 2);
     assert.deepEqual(harness.sessions.closeReasons(), []);
 
-    // Exact span sequence (ref workflow-model / ref dashboard-surfaces  identities).
     const trace = TraceIdSchema.parse(run.envelope.traceId);
     const node = (id: string) => NodeIdSchema.parse(id);
     const skippedReferenceSpans = (stage: string) =>
@@ -112,7 +108,6 @@ describe("person-lookup full walk", () => {
       ["span.ended", trace, "done"],
     ]);
 
-
     const crmResultsSpan = harness.emitter.events().find((event) =>
       event.t === "span.ended" && event.spanPath === taskSpanPath(trace, node("crm-results"), 1, 1));
     assert.ok(crmResultsSpan?.t === "span.ended" && crmResultsSpan.kind === "task" && crmResultsSpan.outcome === "skipped");
@@ -150,7 +145,7 @@ describe("failure, retry, and resume", () => {
         return healthyCrmDriver();
       },
     });
-    // Auto-fire the 2s retry backoff; the 60s task deadline stays pending.
+
     const retryingSearch = defineTask(crmDriver, CrmSearchOnboardingRecords, {
       retry: { attempts: 2, backoffMs: 2000, retryOn: "transient" },
       sessions: [{ system: "crm", access: "read", session: "reuse-worker" }],
@@ -167,7 +162,7 @@ describe("failure, retry, and resume", () => {
     const outcome = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "done");
     assert.equal(crmCalls, 1);
-    // First CRM session poison-closed after the failure; a fresh one served #2.
+
     assert.equal(harness.sessions.opens("crm"), 2);
     assert.deepEqual(harness.sessions.closeReasons(), ["poisoned"]);
     const run = database.authority.runs.get(RUN_ID);
@@ -200,8 +195,7 @@ describe("failure, retry, and resume", () => {
 
     const observed = harness.emitter.events()
       .filter((event) => event.t === "data.observed" && event.spanPath === searching);
-    // ONE event per `ctx.recordData` CALL: `searchPersonOrgTask` records both
-    // of its points in one batch, and a batch is one observation of the page.
+
     assert.equal(observed.length, 1);
     const event = observed[0];
     assert.ok(event !== undefined && event.t === "data.observed");
@@ -211,7 +205,6 @@ describe("failure, retry, and resume", () => {
     assert.deepEqual(event.points.map((point) => point.field), ["results", "selection"]);
     assert.deepEqual([...new Set(event.points.map((point) => point.direction))], ["read"]);
 
-    // Classification stays declared per leaf; the original is retained for the operator.
     const values = new Map(event.points.flatMap((point) => point.values.map((value) => [value.key, value])));
     assert.equal(values.get("results")?.transform, "allow");
     assert.equal(values.get("results")?.state, "allowed");
@@ -220,17 +213,18 @@ describe("failure, retry, and resume", () => {
     assert.equal(emplId?.transform, "allow");
     assert.equal(emplId?.state, "allowed");
 
-    // A point covering a populated object contributes one value PER LEAF, in
-    // the same path vocabulary a `FactProvenance` row is written under.
     const selection = event.points.find((point) => point.field === "selection");
     assert.ok((selection?.values.length ?? 0) > 1);
     assert.equal(selection?.values.every((value) => value.key.startsWith("selection.")), true);
 
-    // The whole identifier is retained alongside the classified projection.
     const checkpoint = database.authority.runCheckpoints.latest(WORKFLOW_ID, run.envelope.itemId, "searching");
-    const recorded = JSON.stringify(checkpoint?.output.value ?? {});
-    const wholeEid = /"emplId":"(\d+)"/.exec(recorded)?.[1];
-    assert.ok(wholeEid !== undefined && wholeEid.length > 4);
+    function recordedEmployeeId() {
+      const recorded = JSON.stringify(checkpoint?.output.value ?? {});
+      const wholeEid = /"emplId":"(\d+)"/.exec(recorded)?.[1];
+      assert.ok(wholeEid !== undefined && wholeEid.length > 4);
+      return wholeEid;
+    }
+    const wholeEid = recordedEmployeeId();
     assert.equal(emplId?.state === "allowed" ? emplId.value : undefined, wholeEid);
     assert.equal(JSON.stringify(event).includes(wholeEid), true);
   });
@@ -268,12 +262,11 @@ describe("failure, retry, and resume", () => {
     assert.ok(failureId);
     const failure = database.authority.failures.get(failureId);
     assert.ok(failure);
-    // The refusal names the task AND the field — the two things an author needs.
+
     assert.match(failure.summary, /crm\/search-onboarding-records/);
     assert.match(failure.summary, /undeclaredLeaf/);
     assert.match(failure.summary, /no declared evidence classification/);
 
-    // Nothing from that batch reached the stream, and no checkpoint landed.
     const trace = TraceIdSchema.parse(run.envelope.traceId);
     const crossVerify = taskSpanPath(trace, NodeIdSchema.parse("cross-verify"), 1, 1);
     assert.equal(

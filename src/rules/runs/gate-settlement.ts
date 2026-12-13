@@ -25,7 +25,15 @@ interface GateSettlementPorts {
   resume(request: Readonly<{ commandId: CommandId; runId: RunId; expectedVersion: number; lifecycle: { state: "queued" } }>): RunRecord;
 }
 
-/** The caller holds the authority transaction from reading the park through the requeue. */
+function resumeCommandId(resolver: GateResolver, runId: RunId, gateId: GateId, expectedVersion: number) {
+  return "source" in resolver
+    ? lifecycleCommandId("source-gate", {
+      sourceKind: resolver.source.kind, sourceId: resolver.source.sourceId, eventId: resolver.source.eventId,
+      runId, gateId, expectedVersion,
+    })
+    : lifecycleCommandId("operator-gate", resolver.commandId);
+}
+
 export function settleGate(
   { run, lifecycle: { gateId } }: GatePark,
   resolution: Readonly<{ resolver: GateResolver; result: SchemaBoundCanonicalValue; now: string; pid: number }>,
@@ -49,12 +57,7 @@ export function settleGate(
   if (inserted.state !== "inserted") {
     throw new Error(`gate ${gateId} on run ${runId} already holds a stored result while the run is still parked`);
   }
-  const commandId = "source" in resolver
-    ? lifecycleCommandId("source-gate", {
-      sourceKind: resolver.source.kind, sourceId: resolver.source.sourceId, eventId: resolver.source.eventId,
-      runId, gateId, expectedVersion,
-    })
-    : lifecycleCommandId("operator-gate", resolver.commandId);
+  const commandId = resumeCommandId(resolver, runId, gateId, expectedVersion);
   const publication = ports.timelineEvents.append({
     schemaVersion: 1,
     eventId: lifecycleCommandId("timeline-gate-resolved", "source" in resolver ? commandId : resolver.commandId),

@@ -116,7 +116,7 @@ async function harness(child: AnyWorkflowDescriptor, result: z.ZodType, binds: r
     const write = buildWriteFixtureRegistry(world), stores = [...plan1Stores.stores, ...write.stores];
     return defineTaskStoreRegistry(stores, { scenarioIds: [...new Set([...plan1Stores.corpus.scenarioIds, ...write.corpus.scenarioIds])],
       tasks: stores.flatMap((store) => Object.values(store.tasks)).map(({ contract }) => ({ id: contract.id, effect: contract.effect })) });
-  }, undefined, undefined, profiles.create, [child], undefined, true);
+  }, undefined, { profileFixture: profiles.create, childDescriptors: [child], durableSpans: true });
   disposers.push(h.dispose);
   return h;
 }

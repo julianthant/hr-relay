@@ -13,18 +13,26 @@ const forbiddenModules = new Set([
   "src/backend/transports/cli/storage-command.ts",
 ]);
 
+function importsValues(node: ts.ImportDeclaration): boolean {
+  const clause = node.importClause;
+  const bindings = clause?.namedBindings;
+  const typesOnly = clause?.isTypeOnly === true || (clause?.name === undefined && bindings !== undefined
+    && ts.isNamedImports(bindings) && bindings.elements.length > 0 && bindings.elements.every(binding => binding.isTypeOnly));
+  return !typesOnly;
+}
+
+function exportsValues(node: ts.ExportDeclaration): boolean {
+  const bindings = node.exportClause;
+  return bindings === undefined || !ts.isNamedExports(bindings) || bindings.elements.some(binding => !binding.isTypeOnly);
+}
+
 function valueSpecifiers(source: ts.SourceFile): string[] {
   const specifiers: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      const bindings = clause?.namedBindings;
-      const typesOnly = clause?.isTypeOnly === true || (clause?.name === undefined && bindings !== undefined
-        && ts.isNamedImports(bindings) && bindings.elements.length > 0 && bindings.elements.every(binding => binding.isTypeOnly));
-      if (!typesOnly) specifiers.push(node.moduleSpecifier.text);
+      if (importsValues(node)) specifiers.push(node.moduleSpecifier.text);
     } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-      const bindings = node.exportClause;
-      if (bindings === undefined || !ts.isNamedExports(bindings) || bindings.elements.some(binding => !binding.isTypeOnly)) specifiers.push(node.moduleSpecifier.text);
+      if (exportsValues(node)) specifiers.push(node.moduleSpecifier.text);
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const argument = node.arguments[0];
       if (argument !== undefined && ts.isStringLiteral(argument)) specifiers.push(argument.text);
