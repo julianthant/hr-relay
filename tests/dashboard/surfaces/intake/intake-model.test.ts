@@ -1,23 +1,12 @@
 
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
+import { headerCandidateOptionLabel, layoutFingerprint, layoutMetaItems, suggestionProposalText } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
 import {
-correctionEditorLabel,
-correctionText,
-exclusionEditorLabel,
-headerCandidateOptionLabel,
-INTAKE_REVIEW_CONTROL_NAMES,
-INTAKE_REVIEW_COPY,
-intakeListPage,
-intakeListPageForSelection,
-layoutFingerprint,
-layoutMetaItems,
-REJECT_KIND_LABEL,
-rejectionReviewEligibility,
-rejectionReviewLabel,
-startRunsLabel,
-suggestionProposalText,
-} from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+  correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
+  REJECT_KIND_LABEL, rejectionReviewEligibility, rejectionReviewLabel, startRunsLabel,
+} from "../../../../src/dashboard/surfaces/intake/intake-review-model.js";
+import { intakeListPage, intakeListPageForSelection } from "../../../../src/dashboard/surfaces/intake/intake-list-page-model.js";
 import { RowRejectSchema } from "../../../../src/models/intake/manifest.js";
 import { IntakeRowCorrectionSchema } from "../../../../src/models/intake/session.js";
 import { SuggestionSchema } from "../../../../src/models/intake/suggestions.js";

@@ -1,4 +1,3 @@
-/** What every assistant story mounts: the real panel on the real controller, a client that answers by script, and the ChatGPT account. */
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { PersonPreferencesContext } from "../../../../../../src/dashboard/lib/person-preferences.js";
 import { createPersonPreferences } from "../../../../../../src/dashboard/state/person-preferences-model.js";
@@ -19,7 +18,6 @@ import { assistantAccountPort, assistantChatsPort, assistantStoryClient, type As
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-/** What the panel is handed when a person picks a file: the file as an attachment, before the server is asked to stage it. */
 const attached = (file?: File): Promise<AssistantFile> => Promise.resolve({ id: "00000000-0000-4000-8000-0000000000b1", name: file?.name ?? "file", status: "Attached" });
 const CONVERSATION: AssistantConversationPort = { initial: () => ({ id: "story-chat", title: "New chat", files: [] }) };
 const ACTIVE = "00000000-0000-4000-8000-0000000000c1", QUEUED = "00000000-0000-4000-8000-0000000000c2";
@@ -32,7 +30,6 @@ export interface AssistantHostProps {
   readonly loading?: boolean;
   readonly historyNotice?: string;
   readonly modelPreference?: AssistantModelPreferenceView["preference"];
-  /** Publishes served model choices, as the shell does, so the composer's model menu can open. */
   readonly modelChoices?: boolean;
   readonly fullAccess?: boolean;
   readonly queue?: "waiting" | "queued";
@@ -41,7 +38,7 @@ export interface AssistantHostProps {
 function Panel({ props }: { props: AssistantHostProps }) {
   const client = useMemo(() => assistantStoryClient(props.client), [props.client]);
   const { toast } = useToasts();
-  const served = useAssistantController(client, client, undefined, false, "story-chat", undefined, { toast });
+  const served = useAssistantController(client, client, { shellMounted: false, chatId: "story-chat", toast });
   const [turnQueue, setTurnQueue] = useState<AssistantTurnQueue>({ revision: 1, activeId: ACTIVE,
     items: props.queue === "queued" ? [{ messageId: QUEUED, message: "Show me the open requests.", attachments: [] }] : [] });
   const queue: NonNullable<typeof served.queue> = {
@@ -62,7 +59,6 @@ function Panel({ props }: { props: AssistantHostProps }) {
     {...(props.modelPreference === undefined ? {} : { modelPreference: props.modelPreference })} title="New chat" onOpenSettings={noop} onClose={noop} onAttachFile={attached} />;
 }
 
-/** `wide` is the shipped panel's 480px, which the model menu's trigger is sized for. */
 function Dock({ children, wide }: { children: ReactNode; wide: boolean }) {
   return <div className={`ml-auto flex min-h-0 ${wide ? "w-[30rem]" : "w-[26rem]"} max-w-full flex-1 flex-col border-l border-ui-stroke`}>{children}</div>;
 }
@@ -76,7 +72,6 @@ export function AssistantHost({ props }: { props: AssistantHostProps }) {
 }
 
 const SHELL_CLIENT = inertDashboardClient();
-/** The assistant panel as the shell mounts it, open, over a chat list that does not change. */
 export function ChatListHost({ chats }: { chats: readonly HubChat[] }) {
   const port = useMemo(() => assistantChatsPort(chats), [chats]);
   useLayoutEffect(() => { assistantOpen.set(true); return () => { assistantOpen.set(false); }; }, []);
