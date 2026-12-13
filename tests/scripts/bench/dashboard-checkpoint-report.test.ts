@@ -67,6 +67,15 @@ it("parses a V8-shaped trace whose nodes omit unknown positions and keeps those 
   expect(() => parseTraceProfile(v8TraceWithTextLine)).toThrow("checkpoint-trace-chunk-invalid");
 });
 
+it("keeps same-named trace frames apart by URL and both coordinates, even on one stack", () => {
+  const node = (id: number, parent: number, callFrame: object) => ({ id, parent, callFrame: { scriptId: 1, ...callFrame } });
+  const local = { functionName: "load", url: "file:///checkout/src/a.ts", lineNumber: 0 };
+  const nodes = [{ id: 1, callFrame: frame("(root)") }, node(2, 1, { functionName: "render" }), node(3, 2, { functionName: "render", lineNumber: 9, columnNumber: 4 }),
+    node(4, 1, { ...local, columnNumber: 4 }), node(5, 4, local)];
+  const profile = parseTraceProfile([header, traceChunk({ cpuProfile: { nodes, samples: [3, 2, 5] }, timeDeltas: [1000, 2000, 4000] })]);
+  expect(topInclusive(profile, { checkout })).toEqual([{ name: "load (src/a.ts)", ms: 4 }, { name: "load (src/a.ts)", ms: 4 }, { name: "render", ms: 3 }, { name: "render", ms: 1 }]);
+});
+
 it("refuses an empty backend CPU capture", () => {
   expect(() => parseCpuProfile({ ...cpuProfile, samples: [], timeDeltas: [] })).toThrow("checkpoint-profile-samples-missing");
 });
