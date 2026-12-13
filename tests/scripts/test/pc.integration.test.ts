@@ -39,7 +39,7 @@ function fixture(reportFiles?: (selected: readonly string[]) => readonly string[
       writeFileSync(report, JSON.stringify({ testResults: (reportFiles?.(ran) ?? ran).map(file => ({
         name: file, status: file === red ? "failed" : "passed",
         error: file === red ? `Error: boom in ${root}\n    at ${root}/x.ts:1:1` : null,
-      })), runErrors }));
+      })), runErrors, skipped: [] }));
       return ran.includes(red) ? 1 : 0;
     },
   };
@@ -173,12 +173,43 @@ describe("full-suite run command", () => {
     expect(result?.error).toContain("collection failed before registration");
   });
 
-  it("refuses confirmation when a passing file contains a skipped callback", async () => {
+  it("summarizes platform skips from individual cases and suites without failing confirmation", async () => {
     const f = fixture();
-    const run = realVitest(f.host.root, { [green]: 'it("ran", () => {}); it.skip("parked", () => {});' });
+    const other = process.platform === "win32" ? "darwin" : "win32";
+    const run = realVitest(f.host.root, { [green]: `
+      it("ran", () => {});
+      it.runIf(process.platform === "${other}")("native case", () => {});
+      describe.skipIf(process.platform !== "${other}")("native suite", () => {
+        for (const name of ["first", "second"]) it(name, () => {});
+      });
+    ` });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(0);
+    expect(f.read().counts).toEqual({ files: 1, passed: 1, failed: 0 });
+    const summary = stdout.mock.calls.join("");
+    expect(summary).toContain("3 skipped");
+    for (const title of ["native case", "native suite > first", "native suite > second"]) {
+      expect(summary).toContain(`${green}: ${title}`);
+    }
+  });
+
+  it("refuses undeclared skips even beside a platform gate", async () => {
+    const f = fixture();
+    const run = realVitest(f.host.root, { [green]: `
+      it("ran", () => {});
+      it.skipIf(process.platform === "${process.platform}")("gated", () => {}); it.skip("parked", () => {});
+      it.todo("unfinished");
+      it.skipIf(true)("disabled", () => {});
+      it("dynamic", context => context.skip());
+      describe.skipIf(process.platform === "${process.platform}")("suite", () => {
+        it.skip("hidden", () => {});
+      });
+    ` });
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
-    expect(stderr.mock.calls.join("")).toContain("parked: skipped");
+    for (const title of ["parked", "unfinished", "disabled", "dynamic", "suite > hidden"]) {
+      expect(stderr.mock.calls.join("")).toContain(`${green}: ${title}: skipped`);
+    }
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
