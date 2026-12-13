@@ -507,6 +507,12 @@ counts in the [SQL register](../../tests/architecture/storage/fixtures/table-sql
 and compares caller access for files present at both revisions. All matching private owners
 must allow a caller. Removing the last owner opens the file to every caller and needs a ruling.
 Adding protection or deleting the file needs no ruling for private access.
+A private caller can transfer its access when it loses both the permission and the import,
+and the new caller adds the same import clause for that target. A reviewed catch can move
+or change its fingerprint when both fingerprints match their source, the old catch disappears
+and the new catch retains the same kind and count. The guard matches the exact fingerprint
+or a shared expression or variable statement in the try block or handler. Each removed entry
+can account for one addition.
 Never increase an existing baseline ceiling. For an approved addition or SQL pin increase,
 copy the reported identity array into `key` in
 [`exception-rulings.json`](../../tests/architecture/tooling/helpers/exception-rulings.json).
@@ -519,7 +525,9 @@ file path, `Ruling:` and the issue-comment URL together on one line in the PR bo
 The architecture check enforces these declarations when it receives `PR_BODY`. Without it,
 the check prints the files needing a ruling. Reviewers verify the linked decisions.
 The guard also rejects new fixture re-exports, joined statements and
-lines over 200 columns excluding literal content.
+lines over 200 columns excluding literal content. After matching unchanged findings within
+each file, it pairs each removed joined statement or long line with one identical addition
+elsewhere in the diff. Extra copies still fail.
 
 A new guard accompanies a real recurring mistake. Its production target, violating fixture,
 inventory row, and owning documentation land together. A positive control establishes the valid

@@ -376,8 +376,9 @@ describe("exception growth", () => {
       if (!path.startsWith("tests/architecture/")) continue;
       lists.push({ path, source, added: addedLines(base, path) });
     }
-    const register = delta.find(change => change.path === helpers + "reviewed-catch-defaults.ts");
-    if (register?.after) violations.push(...auditCatchGrowth(register.path, { ...register, delta }, permits));
+    for (const change of delta.filter(item => item.after && item.path.startsWith("tests/architecture/") && item.path.endsWith("/reviewed-catch-defaults.ts"))) {
+      violations.push(...auditCatchGrowth(change.path, { ...change, delta }, permits));
+    }
     violations.push(...auditShapeDelta(delta), ...listViolations(lists));
     const json = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", "tests/architecture"])
       .toString().split("\0").filter(path => path.endsWith(".json") && path !== ledger);
