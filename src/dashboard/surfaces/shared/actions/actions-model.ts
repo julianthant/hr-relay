@@ -1,5 +1,5 @@
 /** The action vocabulary's pure half — the pill shell and the placement folds. */
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
 import type { CommandSettlement } from "../../../app/commands/command-result.js";
 import {

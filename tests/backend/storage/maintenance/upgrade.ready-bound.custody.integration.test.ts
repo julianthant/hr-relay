@@ -1,3 +1,4 @@
+import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { RETIRED_WORKBOOK_TABLES } from "../../../../src/models/config/authority.js";
 import { z } from "zod";
 import { AUTHORITY_DERIVED_TABLES } from "../../../../src/models/config/authority.js";
@@ -64,7 +65,11 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
     }
     assert.equal(after.database_upgrades?.length, (before.database_upgrades?.length ?? 0) + 1);
     assert.equal(digest(join(f.stateRoot, "credentials", "protected.json")), protectedBefore);
-    assert.deepEqual(storageTree(join(f.machine.stateRoot, "machine")), machineBefore);
+    const witness = requireStoreWitness(storeOwner(f.machine, f.claim), f.path);
+    assert.equal(witness.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
+    const name = `stopped-store-${f.claim}.json`, root = join(f.machine.stateRoot, "machine");
+    assert.equal(Object.hasOwn(machineBefore, name), false);
+    assert.deepEqual(storageTree(root), { ...machineBefore, [name]: digest(join(root, name)) });
     const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try {
       const credentials = createCredentialStore({ admission: fresh, stateRoot: f.stateRoot,

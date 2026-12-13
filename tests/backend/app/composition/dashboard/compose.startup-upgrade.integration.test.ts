@@ -36,7 +36,7 @@ import { LogoutOperationSchema,SignUpOperationSchema } from "../../../../../src/
 import { seedRegisteredSignupBrowser } from "../../../../support/helpers/browser/browser-roots.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { createBoundProfileFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
 import { CANONICAL_WORKER_ID,createRunRecordServiceTestWorld } from "../../../../support/helpers/backend/run-record-service-world.js";
 import { assertRuntimeLifetimeHeld,runtimeLifetimeLock } from "../../../../support/helpers/backend/runtime-lifetime.js";
 
@@ -412,6 +412,7 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
     let currentPath = path, currentWorkspace = workspace;
     let lifetime: RuntimeLifetimeLock | undefined, machine: RuntimeAdmission | undefined, admission: RuntimeAdmission | undefined, database: AuthorityDatabase | undefined;
     try {
+      prepareUnenrolledPredecessor(f.machine, profileId);
       await f.closeController(); historicalTen(path);
       const before = rows(path, 10);
       const held = lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -498,7 +499,9 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       source = AuthorityDatabase.open(sourceAdmission, { path: f.path, migrationOwner: "startup-logout-source", busyTimeoutMs: 250 }, systemClock,
         undefined, undefined, undefined, createCredentialStore({ admission: sourceAdmission, stateRoot: sourceAdmission.stateRoot }));
       const pending = session.logOut(active.token, { at: new Date().toISOString() }); assert.ok(pending.state === "cancelling" && pending.operationId);
-      source.close(); historicalTen(f.path);
+      source.close();
+      prepareUnenrolledPredecessor(f.machine, profileId);
+      historicalTen(f.path);
       let operationPath = join(f.machine.stateRoot, "machine", "operations", `${pending.operationId}.json`);
       const old = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
       const fingerprint = withReadonlyAuthoritySnapshot(f.path, database => inspectOpenDatabase(database, 10).authorityContentFingerprint);

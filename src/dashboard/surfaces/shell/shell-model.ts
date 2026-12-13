@@ -6,27 +6,16 @@ QueueSurfaceWireSchema,
 StatusCountWireSchema,
 WorkflowCountWireSchema
 } from "../../../models/dashboard/projection.js";
-import { dsFocus,dsMotion,dsRadius,dsText } from "../../ds/ui.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import { cn } from "../../lib/utils.js";
 import { NEEDS_YOU_STATUSES, type QueueStatus } from "../shared/status/status-model.js";
-import {
-groupWorkflowsByCategory,
-type WorkflowCategoryGroup,
-} from "../workflows/workflow-category.js";
-
 
 export type WorkflowCountWire = z.infer<typeof WorkflowCountWireSchema>;
 
-
 export type StatusCountWire = z.infer<typeof StatusCountWireSchema>;
-
 
 export type QueueSurfaceWire = z.infer<typeof QueueSurfaceWireSchema>;
 
-
 export type WorkflowBootstrapPrimitive = z.infer<typeof WorkflowBootstrapPrimitiveSchema>;
-
 
 export function parseWorkflows(workflows: readonly unknown[]): WorkflowBootstrapPrimitive[] {
   return z.array(WorkflowBootstrapPrimitiveSchema).parse(workflows);
@@ -57,21 +46,9 @@ export function useSelectedWorkflow(workflows: readonly { readonly id: string }[
   return { selectedWorkflowId, setSelectedWorkflowId, canSelectWorkflowId };
 }
 
-function servedCount<Entry>(entries: readonly Entry[], match: (entry: Entry) => boolean): number {
-  const entry = entries.find(match);
-  return entry === undefined ? 0 : (entry as { count: number }).count;
-}
-
-
-export function workflowCount(counts: readonly WorkflowCountWire[], workflowId: string): number {
-  return servedCount(counts, (entry) => String(entry.workflowId) === workflowId);
-}
-
-
 export function statusCount(counts: readonly StatusCountWire[], status: QueueStatus): number {
-  return servedCount(counts, (entry) => entry.status === status);
+  return counts.find((entry) => entry.status === status)?.count ?? 0;
 }
-
 
 export function workflowStatusCounts(
   counts: readonly WorkflowCountWire[],
@@ -89,55 +66,19 @@ export function workflowStatusCounts(
   return [...totals].map(([status, count]) => ({ status, count }));
 }
 
-
 export function activeCount(counts: readonly StatusCountWire[]): number {
   return statusCount(counts, "queued") + statusCount(counts, "running") + statusCount(counts, "cancelling");
 }
-
 
 export function activeStatusWords(counts: readonly StatusCountWire[]): string {
   return statusCount(counts, "cancelling") > 0 ? "queued, running or cancelling" : "queued or running";
 }
 
-
 export function totalCount(counts: readonly StatusCountWire[]): number {
   return counts.reduce((total, entry) => total + entry.count, 0);
 }
 
-
-
-export const toolbarControl = (): string =>
-  cn(
-    "inline-flex shrink-0 cursor-pointer items-center border",
-    "h-[var(--ds-h-toolbar)] gap-[var(--ds-space-snug)] px-[var(--ds-space-base)]",
-    dsRadius.md,
-    dsText.meta,
-    dsFocus,
-    dsMotion.fast,
-    "active:translate-y-px",
-  );
-
-
-export type WorkflowRailGroup = WorkflowCategoryGroup<WorkflowBootstrapPrimitive>;
-
-
-export function buildWorkflowRailGroups(
-  workflows: readonly WorkflowBootstrapPrimitive[],
-): WorkflowRailGroup[] {
-  return groupWorkflowsByCategory(workflows)
-    .map((group) => ({
-      ...group,
-      entries: group.entries.filter(
-        (node) => node.entry.role.kind === "standalone" || node.entry.role.kind === "composition",
-      ),
-    }))
-    .filter((group) => group.entries.length > 0);
-}
-
-
-
 export type StatusBucket = "all" | "needsYou" | QueueStatus;
-
 
 const STATUS_PILL_ORDER: QueueStatus[] = [
   "queued",
@@ -152,15 +93,11 @@ const STATUS_PILL_ORDER: QueueStatus[] = [
   "cancelled",
 ];
 
-
 export function statusPillOrder(counts: readonly StatusCountWire[], active: StatusBucket): QueueStatus[] {
   return STATUS_PILL_ORDER.filter((status) =>
     status !== "cancelling" || active === status || statusCount(counts, status) > 0);
 }
 
-
 export function needsYouCount(counts: readonly StatusCountWire[]): number {
   return NEEDS_YOU_STATUSES.reduce((total, status) => total + statusCount(counts, status), 0);
 }
-export { ALWAYS_TALLIED,buildSessionPanelView,buildSessionPoolGroups,canStopWorker,capacityChip,connectionTone,planPoolIntent,poolFactsForWorkflow,poolIndexOfWorkerId,poolMemberWorkerId,poolSlotIsUnmet,sessionMembershipForWorker,sessionPoolGroupFor,WORKER_STATE_ORDER,WORKER_TONE,workerBrowserView,workerDirectiveNote,workerElapsedSeconds } from "../sessions/session-panel-model.js";
-export type { PoolPlanIntent,SessionPoolGroup,SessionPoolMemberSlot,WorkerBrowserSlot,WorkerCardWire,WorkerPoolFacts,WorkerPoolWire,WorkerSessionMembership,WorkerState } from "../sessions/session-panel-model.js";

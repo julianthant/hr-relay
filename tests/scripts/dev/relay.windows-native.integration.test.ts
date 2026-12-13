@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -122,7 +124,6 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       'process.send({ type: "hrauto-dashboard-ready" });',
       'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
       ""].join("\n"));
-    // The real start and build, pointed at this test's bind, control folder, bundle folder and backend.
     writeFileSync(join(root, "scripts", "dev", "relay-start.ts"), [
       'const { appendFileSync } = require("node:fs");',
       `void import(${JSON.stringify(new URL("../../../scripts/dev/relay-start.ts", import.meta.url).href)}).then(async ({ startRelayFromCheckout }) => {`,
@@ -151,23 +152,28 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true }); }
   });
 
-  it("locates actual Edge and loads the app URL in its dedicated profile", async () => {
+  it("locates actual Edge and loads the app URL in its dedicated profile", async ({ signal }) => {
     const root = mkdtempSync(join(tmpdir(), "relay-edge-"));
-    createPrivateDirectory(join(root, "launcher"), { mode: 0o700 });
-    let loaded = false;
-    const server = createServer((_request, response) => { loaded = true; response.end("<title>Relay native launcher test</title>"); });
-    await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
-    const address = server.address(); assert.ok(address !== null && typeof address !== "string");
+    const directory = join(root, "launcher");
+    createPrivateDirectory(directory, { mode: 0o700 });
     try {
-      await openRelayWindow(join(root, "launcher"), address.port);
+      let loaded = false;
+      await using app = createServer((request, response) => {
+        if (request.method === "GET" && request.url === "/") loaded = true;
+        response.end("<title>Relay native launcher test</title>");
+      });
+      app.listen(0, "127.0.0.1");
+      await once(app, "listening");
+      const address = app.address();
+      assert.ok(address !== null && typeof address !== "string");
+      await Promise.all([once(app, "connection", { signal }), openRelayWindow(directory, address.port)]);
       await vi.waitFor(() => { assert.equal(loaded, true); }, { timeout: scaledMs(5000) });
     } finally {
-      await new Promise<void>((resolve, reject) => { server.close(error => { if (error) reject(error); else resolve(); }); });
       const cleanup = spawnSync(systemPath("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command",
         "$ErrorActionPreference='Stop'; $profile=[Console]::In.ReadToEnd() | ConvertFrom-Json; Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {& ($env:SystemRoot+'\\System32\\taskkill.exe') /PID $_.ProcessId /T /F; if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}}"],
-      { input: JSON.stringify(join(root, "launcher", "edge")), encoding: "utf8", windowsHide: true });
+      { input: JSON.stringify(join(directory, "edge")), encoding: "utf8", windowsHide: true });
       assert.equal(cleanup.status, 0, cleanup.stderr);
-      rmSync(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 });

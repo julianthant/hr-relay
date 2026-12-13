@@ -1,4 +1,5 @@
-import { benchGit, launchBenchBackend, sampleBenchProcesses } from "./profile-launch.js";
+import { runBench, trials } from "./bench-result.js";
+import { benchGit, freeLockPort, launchBenchBackend, sampleBenchProcesses } from "./profile-launch.js";
 import { arch, availableParallelism, loadavg, release } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,7 +11,7 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import type { OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
 import type { Page } from "playwright";
 import { serveCloneDashboard } from "./footprint-serve.js";
-import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
+import { assertBenchRunsParked, withBenchClone } from "./profile-clone.js";
 
 const profile = "development";
 const usage = `npm run web:build
@@ -182,11 +183,10 @@ async function measure(rows: Classified[], signal: AbortSignal): Promise<Measure
 
 async function admitCopy(workspace: string, retainClone: () => void, outside: readonly string[]) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
-  const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
+  const { benchAdmission, benchReader } = await import("./bench-store.js");
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const registry = machine.readProfileRegistry();
       const row = registry.profiles.find(person => person.profileId === registry.activeProfileId);
@@ -196,7 +196,7 @@ async function admitCopy(workspace: string, retainClone: () => void, outside: re
       try {
         if (![person.stateRoot, person.artifactRoot].every(root => within(workspace, root))) throw new Error("footprint-clone-root-refused");
         const path = join(person.stateRoot, "state.db");
-        const existing = openReadOnlyDatabase(path, 250);
+        const existing = benchReader(path, 250);
         let logTarget: { runId: string; day: string };
         try {
           assertBenchRunsParked(existing);
@@ -225,7 +225,7 @@ let builtServe = "";
 async function buildServe() {
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
-  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid] }));
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid], lockPort: await freeLockPort() }));
   builtServe = join(serveBuild, await buildBackend(serveBuild, { "footprint-serve": "scripts/bench/footprint-serve.ts" },
     undefined, workers), "footprint-serve.js");
 }
@@ -490,26 +490,25 @@ function totals(rows: readonly Measured[]) {
 function metrics(run: Pick<Trial, "readyMs" | "samples">): Map<string, number> {
   const pending = new Set(checkpoints), values = new Map([["start to ready (ms)", run.readyMs]]);
   for (const { checkpoint, processes: rows } of run.samples) {
-    if (!pending.delete(checkpoint) || !rows.length) throw new Error("footprint-sample-missing");
+    if (!pending.delete(checkpoint) || !rows.length) throw new Error(`FAIL footprint-sample-missing: ${checkpoint}`);
     const groups = Map.groupBy(rows, row => row.role).set("total", rows);
     for (const [group, measurements] of groups) {
       for (const [metric, bytes] of Object.entries(totals(measurements))) values.set(`${checkpoint} / ${group} / ${metric}`, bytes);
     }
   }
-  if (pending.size || !Number.isFinite(run.readyMs)) throw new Error("footprint-sample-missing");
+  if (pending.size || !Number.isFinite(run.readyMs)) throw new Error(`FAIL footprint-sample-missing: ${[...pending].join(", ") || "readyMs"}`);
   return values;
 }
 
 export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "samples">[]) {
-  if (runs.length !== 3) throw new Error("footprint-sample-missing");
+  runBench("footprint-sample-missing", { readyMs: trials(3) }, { readyMs: runs.map(run => run.readyMs) });
   const tables = runs.map(metrics), keys = new Set(tables.flatMap(table => [...table.keys()]));
   const measures = [...keys].map(key => {
-    const ordered = tables.map(table => {
-      const value = table.get(key);
-      if (!table.has(key) && key.includes(" / ") && !key.includes(" / total / ")) return 0;
-      if (value === undefined || !Number.isFinite(value)) throw new Error("footprint-sample-missing");
-      return value;
-    }).sort((a, b) => a - b);
+    const { samples } = runBench(`footprint-sample-missing: ${key}`, { samples: trials(3) }, {
+      samples: tables.map(table => table.get(key)),
+    });
+    const ordered = samples.sort((a, b) => a - b);
+
     const spread = spreadPercent(ordered);
     const gate = key.endsWith(" / total / privateBytes") ? (spread > 10 ? "FAIL" : "PASS") : "reported";
     return { key, ordered, spread, gate };
@@ -553,7 +552,7 @@ async function runBenchmark(built: boolean) {
     for (let i = 1; i <= 3; i++) {
       stop.signal.throwIfAborted();
       process.stderr.write(`Footprint trial ${String(i)} of 3\n`);
-      await withBenchProfileClone(profile, async (workspace, retainClone, { outside }) => {
+      await withBenchClone(profile, async (workspace, retainClone, { outside }) => {
         const admitted = await admitCopy(workspace, retainClone, outside);
         const run = await trial(workspace, admitted, built, stop.signal, retainClone);
         printTrial(i, run);
@@ -569,7 +568,7 @@ async function runBenchmark(built: boolean) {
     throw new Error("footprint-checkout-changed");
   }
   if (runs.length !== 3) {
-    process.stdout.write(`Three-trial 10% gate: INCONCLUSIVE (${String(runs.length)} of 3 trials completed)\n`);
+    process.stdout.write(`Three-trial 10% gate: FAIL missing footprint trial (${String(runs.length)} of 3 trials completed)\n`);
     process.exitCode = 1;
     return;
   }
@@ -594,6 +593,7 @@ if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
       else await runBenchmark(values.built === true);
     }
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("FAIL footprint-sample-missing")) throw error;
     const ownError = error instanceof Error ? /^footprint-[\w-]+(?: \d+)?$/u.exec(error.message)?.[0] : undefined;
     const kind = error instanceof Error && /^(?:TimeoutError|ZodError|TypeError|SyntaxError)$/u.test(error.name) ? ` (${error.name})` : "";
     process.stderr.write(`${ownError ?? "footprint-benchmark-failed"}${kind}\n`);

@@ -13,7 +13,7 @@
   "iconLibrary": "lucide",
   "aliases": {
     "components": "@/surfaces",
-    "utils": "@/lib/utils",
+    "utils": "@/lib/class-names",
     "ui": "@/ds/primitives",
     "lib": "@/lib",
     "hooks": "@/ds/primitives/hooks"

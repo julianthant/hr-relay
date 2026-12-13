@@ -13,7 +13,7 @@ import {
 } from "../shared/status/status-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { elapsedSecondsBetween } from "../shared/status/format.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { formatDuration } from "../../lib/date-format.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";

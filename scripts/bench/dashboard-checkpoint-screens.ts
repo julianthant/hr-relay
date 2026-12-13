@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { CDPSession, Page, Request } from "playwright";
@@ -63,7 +64,7 @@ export function checkpointSteps({ data, logs, review }: CheckpointTargets): read
 }
 
 export function saveCheckpointTrace(path: string, events: readonly unknown[], completion: { dataLossOccurred: boolean }): void {
-  if (completion.dataLossOccurred !== false) throw new Error("checkpoint-trace-data-loss");
+  runBench("checkpoint-trace-data-loss", { dataLossOccurred: z.literal(false) }, { dataLossOccurred: completion.dataLossOccurred });
   writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600, flag: "wx" });
 }
 
@@ -149,9 +150,11 @@ async function closeAssistant(page: Page): Promise<void> {
   await page.locator('[aria-label="Assistant conversation"]').waitFor({ state: "hidden" });
 }
 
-export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: {
-  warmReads: number; traceDirectory?: string; captures: Ledger;
-}) {
+type WalkOptions = {
+  captures: Ledger; warmReads: number; traceDirectory?: string; afterQueue?: () => Promise<void>;
+};
+
+export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: WalkOptions) {
   const { page, context, origin } = session;
   page.setDefaultTimeout(readyTimeoutMs);
   let failures = 0;
@@ -186,6 +189,7 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
   if (queue === undefined || !("url" in queue.step.open)) throw new Error("checkpoint-queue-step-missing");
   const queueUrl = origin + queue.step.open.url;
   await record("Queue", () => loadQueue(page, queueUrl, queue.step.ready));
+  if (options.afterQueue) await options.afterQueue();
   for (let pass = 0; pass <= options.warmReads; pass++) {
     for (const { screen, step } of steps) {
       session.signal.throwIfAborted();

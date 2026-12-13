@@ -129,7 +129,7 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneC
         if (request.kind === "attempt-history") return attemptHistoryOf(deps).read(request.runId, request.request);
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
-        return buildRunSection(resources.forRun(request.runId), request.runId, request.section, request.cursor, noteScanCache);
+        return buildRunSection(resources.forRun(request.runId), request.runId, request.section, { cursorInput: request.cursor, noteScanCache });
       }));
     },
   });

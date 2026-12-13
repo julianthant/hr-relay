@@ -1,0 +1,182 @@
+[
+  {
+    "file": "tests/backend/storage/events/local-debug-log.test.ts",
+    "title": "allows ordinary reads while the Windows boot spool append lock is held",
+    "platform": "win32"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > accepts complete process/cwd framing without opening any profile",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > refuses incomplete or failed OS observations",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > accepts nonempty descriptor names with and without a type in each file set",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > refuses a type-absent descriptor under the supplied root",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > refuses a typed descriptor under the supplied root",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > does not inherit an empty-name type allowance from a preceding descriptor",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > refuses empty, missing, malformed or unframed untyped descriptor names",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with no type",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with VREG",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with VDIR",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with VLNK",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with VCHR",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with VBLK",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with DIR",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with REG",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with CHR",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with BLK",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with LINK",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with FIFO",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with GDIR",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > requires normalized absolute filesystem names with GREG",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path IPv4 descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path IPv6 descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path unix descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path PIPE descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path KQUEUE descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path NPOLICY descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path NEXUS descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > preserves non-path systm descriptor handling",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > validates path names even for other descriptor types",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > accepts the next fully resolved census after a descriptor closes mid-census",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > re-reads only the processes left unresolved by a full census",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > accepts an unresolved process that exited before its re-read",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > refuses a re-read that fails, is empty on success, is truncated, matches a root or stays unavailable",
+    "platform": "darwin"
+  },
+  {
+    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
+    "title": "complete process and descriptor closure observations > refuses a root match in a later census even after an unresolved one",
+    "platform": "darwin"
+  }
+]

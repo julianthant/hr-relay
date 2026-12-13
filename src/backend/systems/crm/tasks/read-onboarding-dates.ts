@@ -9,7 +9,6 @@ import {
 } from "../../../../models/ui/crm-onboarding.js";
 import { crmDriver } from "../driver-declaration.js";
 
-
 export const readOnboardingDatesTask = defineTask(crmDriver, CrmReadOnboardingDates, {
   sessions: [{ system: "crm", access: "read", session: "reuse-worker" }],
   retry: { attempts: 2, backoffMs: 2_000, retryOn: "transient" },
@@ -20,13 +19,14 @@ export const readOnboardingDatesTask = defineTask(crmDriver, CrmReadOnboardingDa
     if (!parsedBinding.success) return failBinding();
     const binding = parsedBinding.data;
     const output = ReadOnboardingDatesOutputSchema.parse(read.output);
+    const datesPresent = output.employmentDate !== null || output.oathDate !== null;
     if (binding.state === "not-read") {
       if (input.name !== undefined || binding.expectedEid !== input.eid || output.state !== "no-confident-record"
-        || output.emplId !== input.eid || output.employmentDate !== null || output.oathDate !== null) return failBinding();
+        || output.emplId !== input.eid || datesPresent) return failBinding();
     } else {
       const bindingEid = binding.state === "displayed-record" ? binding.observedEid : binding.queriedEid;
       if (binding.expectedEid !== input.eid || bindingEid !== input.eid || output.emplId !== input.eid
-        || binding.state === "absent-query" && (output.employmentDate !== null || output.oathDate !== null)) return failBinding();
+        || binding.state === "absent-query" && datesPresent) return failBinding();
     }
     ctx.recordData(Object.entries<unknown>(output).map(([field, value]) => ({ direction: "read" as const, field, value })));
     return output;

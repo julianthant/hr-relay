@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { act,createElement,useState } from "react";
 import { createRoot } from "react-dom/client";
 import { it,vi } from "vitest";
-import { OverlayLayerPresence,ToastProvider,useToasts } from "../../../../src/dashboard/ds/primitives/primitives-overlay.js";
+import { OverlayLayerPresence } from "../../../../src/dashboard/ds/primitives/primitives-overlay.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/primitives/primitives-toast.js";
+import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.js";
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "../../../../src/dashboard/ds/primitives/base-select.js";
 import { dsLayer } from "../../../../src/dashboard/ds/theme/tokens.js";
 

@@ -153,7 +153,7 @@
     "config/test-data.json",
     "src/backend/assistant/plugins/workflows/facts.json",
     "src/dashboard/assets/ocr/documents.json",
-    "src/dashboard/kit/sections/containers.tsx",
+    "src/dashboard/kit/sections/containers-column.tsx",
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts",
     "src/models/fields/registry.ts",
     "src/models/ocr/form-registry.ts",
@@ -196,16 +196,20 @@
     "src/models/workflows/work-study/read-transaction-plan.ts",
     "src/workflows/person-lookup/workflow.ts",
     "src/workflows/onbase/steps/import-document/step.ts",
-    "src/workflows/separations/steps/identity-check/step.ts",
-    "src/workflows/separations/steps/kronos-timecard/step.ts",
-    "src/workflows/separations/steps/kuali-extraction/step.ts",
-    "src/workflows/separations/steps/kuali-finalization/step.ts",
     "src/workflows/separations/steps/reference-check/step.ts",
+    "src/workflows/separations/steps/ucpath-transaction/display.ts",
     "src/workflows/separations/steps/ucpath-transaction/step.ts",
-    "src/workflows/onboarding/steps/hire-review/step.ts",
     "src/workflows/onboarding/steps/ucpath-search/step.ts",
     "src/workflows/work-study/steps/ucpath-auth/step.ts",
-    "src/workflows/work-study/workflow.ts"
+    "src/workflows/work-study/workflow.ts",
+    "src/workflows/onboarding/steps/hire-review/hire-review-display.ts",
+    "src/workflows/onboarding/steps/hire-review/hire-review-ucpath-display.ts",
+    "src/workflows/onboarding/steps/hire-review/hire-review-ucpath-pages.ts",
+    "src/workflows/separations/steps/identity-check/identity-check-display.ts",
+    "src/workflows/separations/steps/identity-check/identity-check-input.ts",
+    "src/workflows/separations/steps/kronos-timecard/kronos-timecard-input.ts",
+    "src/workflows/separations/steps/kuali-extraction/kuali-extraction-display.ts",
+    "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts"
   ],
   "eid": [
     "01839dc846761db26d645d18cd524ca4e789f0e3ed1f7c55279b60fc6fa73215",
@@ -960,7 +964,7 @@
       "paths": [
         "src/backend/systems/crm/driver/hire-operation.ts",
         "src/backend/systems/crm/driver/idocs-operation.ts",
-        "src/backend/systems/crm/driver/interpreter.ts",
+        "src/backend/systems/crm/driver/onboarding-page.ts",
         "src/backend/systems/crm/session.ts",
         "src/models/config/schema.ts",
         "src/models/systems/crm/read-hire-data.ts",
@@ -1033,8 +1037,8 @@
       "rule": "institution-tenant",
       "sha256": "f41e752925e9f6c20127ba4805aba05fb528cc4716bba968397c72f8f5961aaf",
       "paths": [
-        "src/backend/systems/kuali/driver/fake.ts",
-        "src/backend/systems/kuali/driver/interpreter.ts",
+        "src/backend/systems/kuali/driver/document-page.ts",
+        "src/backend/systems/kuali/driver/fake-separation.ts",
         "src/backend/systems/kuali/session.ts",
         "src/models/config/schema.ts",
         "src/models/trust/failure.ts",
@@ -1060,6 +1064,7 @@
       "rule": "internal-host",
       "sha256": "5be2fe577aaba3f39ad6b34ff17b7f83fd376c8118ae7b110d4d985420650472",
       "paths": [
+        "src/backend/runtime/browser/onboarding-duo-portal.ts",
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
         "tests/backend/runtime/browser/onboarding-duo-provider.portal.test.ts",
@@ -1083,7 +1088,7 @@
         "src/backend/profiles/profile-onboarding.ts",
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
         "src/backend/storage/sqlite/profile-local-databases.ts",
-        "src/backend/systems/browser-shared/ucsd-sso.ts",
+        "src/backend/systems/browser-shared/ucsd-sso-form.ts",
         "src/backend/systems/sharepoint/driver/interpreter.ts"
       ]
     },
@@ -1186,7 +1191,9 @@
       "rule": "internal-host",
       "sha256": "d5442863700f488d7d5e732168216b0b674733b1ac49d86ba033975b28fa8532",
       "paths": [
+        "src/backend/runtime/browser/onboarding-duo-portal.ts",
         "src/backend/runtime/browser/onboarding-duo-provider.ts",
+        "src/backend/systems/browser-shared/ucsd-sso-form.ts",
         "src/backend/systems/browser-shared/ucsd-sso-guard.ts",
         "src/backend/systems/browser-shared/ucsd-sso.ts",
         "src/backend/systems/crm/session.ts",
@@ -1310,21 +1317,21 @@
       "paths": [
         "src/models/fields/registry.ts",
         "src/models/systems/crm/read-onboarding-record.ts",
-        "src/workflows/separations/steps/identity-check/step.ts",
-        "src/workflows/separations/steps/kuali-finalization/step.ts",
         "src/workflows/separations/steps/ucpath-transaction/step.ts",
         "tests/backend/runs/commands/command-kernel.gate-resolution.integration.test.ts",
         "tests/backend/runs/provenance/evidence-receipt.redaction-canary.integration.test.ts",
-        "tests/backend/runs/provenance/task-provenance.binding-collection.test.ts"
+        "tests/backend/runs/provenance/task-provenance.binding-collection.test.ts",
+        "src/workflows/separations/steps/identity-check/identity-check-input.ts",
+        "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts"
       ]
     },
     {
       "rule": "subject-name",
       "sha256": "e8ca6d4adf279f74235e9325f85c07a69bb90198ffe0f23b2182da6e5ba122ef",
       "paths": [
-        "src/workflows/separations/steps/identity-check/step.ts",
         "tests/backend/runs/commands/command-kernel.gate-resolution.integration.test.ts",
-        "tests/workflows/person-lookup/workflow.test.ts"
+        "tests/workflows/person-lookup/workflow.test.ts",
+        "src/workflows/separations/steps/identity-check/identity-check-input.ts"
       ]
     },
     {
@@ -1720,7 +1727,7 @@
       "rule": "subject-name",
       "sha256": "f7f62d60d57826e030a88ce09794dabbb48b05338eff358e8282211f3eba3c9e",
       "paths": [
-        "src/workflows/separations/steps/identity-check/step.ts"
+        "src/workflows/separations/steps/identity-check/identity-check-input.ts"
       ]
     },
     {

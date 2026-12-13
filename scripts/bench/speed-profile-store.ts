@@ -1,0 +1,88 @@
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import { readLocalDebugLog } from "../../src/backend/storage/events/local-debug-log.js";
+import { systemClock } from "../../src/rules/time/clock.js";
+import { runSpeedSettings } from "./profile-launch.js";
+import type { UpgradeObserver } from "./profile-clone.js";
+import type { SpeedOptions } from "./speed-profile-report.js";
+import { withCheckpointStore, type CheckpointStore } from "./dashboard-checkpoint-store.js";
+import { G4LogRunSchema } from "./read-lanes-log-push.js";
+
+export type Stage = { name: string; ms: number };
+
+type UpgradeKind = "migration" | "continuation";
+type Marker = { name: string; at: number };
+const migration = ["admission", "backup-closure", "backup", "migration", "readback"];
+
+export function upgradeStages(plan: UpgradeKind[], events: Marker[], end: number): Stage[] {
+  const stages: Stage[] = [];
+  let index = 0;
+  for (const kind of plan) {
+    const expected = kind === "migration" ? [...migration] : ["admission"];
+    if (kind === "migration" && events[index + migration.length]?.name === "compaction-failed") expected.push("compaction-failed");
+    for (const name of expected) {
+      const current = events[index++];
+      if (current?.name !== name) throw new Error("speed-profile-upgrade-admission-incomplete");
+      const ms = (events[index]?.at ?? end) - current.at;
+      if (!Number.isFinite(ms) || ms < 0) throw new Error("speed-profile-upgrade-time-invalid");
+      if (kind === "migration") stages.push({ name, ms });
+    }
+  }
+  if (index !== events.length) throw new Error("speed-profile-upgrade-admission-incomplete");
+  return stages;
+}
+
+async function inspectUpgrades(workspace: string, lock: Parameters<UpgradeObserver>[1]) {
+  const { withStoppedMachineStorage } = await import("../../src/backend/app/composition/storage-compose.js");
+  const { AuthorityDatabase } = await import("../../src/backend/storage/sqlite/authority-database.js");
+  const { CURRENT_AUTHORITY_SCHEMA_VERSION } = await import("../../src/backend/storage/sqlite/migrations.js");
+  return AuthorityDatabase.stopped.withUpgradeInspections(() => withStoppedMachineStorage(workspace, lock, async machine => {
+    const plan: UpgradeKind[] = [];
+    for (const id of machine.machine.readStartupProfileIds()) {
+      const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, id);
+      if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) plan.push("migration");
+      else if (inspection.requiresContinuation) plan.push("continuation");
+    }
+    return plan;
+  }));
+}
+
+export function observeUpgrade(record: (stages: Stage[], pending: boolean) => void): UpgradeObserver {
+  return async (workspace, lock) => {
+    const plan = await inspectUpgrades(workspace, lock);
+    const root = join(workspace, ".tracker", "data");
+    const read = () => {
+      const log = readLocalDebugLog(root);
+      return log.state === "present" ? log.records : [];
+    };
+    const previous = new Set(read().map(row => row.eventId));
+    return () => {
+      const end = systemClock.nowMs();
+      const events = read().filter(row => !previous.has(row.eventId) && row.payload.event.area === "profile-startup-upgrade")
+        .map(row => ({ name: z.string().parse(row.payload.event.reason), at: Date.parse(row.recordedAt) }));
+      record(upgradeStages(plan, events, end), plan.includes("migration"));
+    };
+  };
+}
+
+export function withLogStore(mode: SpeedOptions["mode"], run: (store: CheckpointStore) => Promise<void>) {
+  return withCheckpointStore(mode, async store => run({ ...store, targets: await store.targets() }), undefined, true);
+}
+
+export async function logTarget(store: CheckpointStore) {
+  const { benchReader } = await import("./bench-store.js");
+  const database = benchReader(join(store.workspace, ".tracker", "data", "profiles", store.profileId, "state.db"), 250);
+  try {
+    const row = database.prepare(`SELECT id AS runId, local_day AS day FROM runs
+      WHERE state = 'terminal' AND dry_run = 1 ORDER BY enqueued_at DESC, id DESC LIMIT 1`).get();
+    if (row === undefined) throw new Error("speed-profile-log-target-missing");
+    return G4LogRunSchema.parse(row);
+  } finally { database.close(); }
+}
+
+export function settingsSamples(store: Pick<CheckpointStore, "workspace" | "signin">) {
+  const entry = fileURLToPath(new URL("./speed-profile-settings.ts", import.meta.url));
+  const output = runSpeedSettings(entry, store.workspace, store.signin !== undefined);
+  return z.array(z.number().nonnegative()).length(20).parse(JSON.parse(output));
+}

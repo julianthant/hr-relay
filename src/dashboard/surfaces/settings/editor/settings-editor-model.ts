@@ -1,256 +1,192 @@
-import { useCallback,useEffect,useEffectEvent,useMemo,useRef,useState,useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { deriveSettingsPatchFingerprint } from "../../../../models/config/settings.js";
-import { EditableSettingsWireSchema,type EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
-import { createErrorCatalogFailure,formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
+import type { EditableSettingsLeafWire, EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { SettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
-import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
-import type { CommandExecutionOptions } from "../../../app/commands/command-executor.js";
+import type { DashboardCommandBinding } from "../../../app/dashboard-app-model.js";
 import { readWithDeadline } from "../../../client/read-deadline.js";
 import { settingsRowAt } from "../../../client/subscriptions/row-store.js";
-import { useDashboardCommandBinding } from "../../../state/client-context.js";
-import { SettingsReadSuperseded,useSettingsRead } from "../../../state/settings-read-model.js";
+import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
+import { SettingsReadSuperseded } from "../../../state/settings-read-model.js";
 import { useProtectedSettings } from "../providers/settings-protected-model.js";
 import { routePresentation } from "../routes/settings-routes-model.js";
 import { settingTitle } from "../settings-presentation.js";
-import { checkedSettingsResult,commandSaveState,keepNewerProtected,ordinaryReadbackState,settingsSaveNotice,settingsSaveFailure,type OrdinarySettingsAttempt,type SettingsSaveListener,type SettingsSaveProblemListener,type SettingsSaveState } from "./settings-attempt-model.js";
-import { blurredSettingsPath,type SettingsBlurEvent } from "./settings-autosave-model.js";
+import { keepNewerProtected, settingsSaveFailure, settingsSaveNotice, type OrdinarySettingsAttempt, type SettingsSaveListener, type SettingsSaveProblemListener, type SettingsSaveState } from "./settings-attempt-model.js";
+import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave-model.js";
 import { useSettingsClient } from "./settings-client.js";
-import { readBack } from "../../../app/commands/command-readback.js";
-import { coupledSettingsLeaves,draftError,ordinaryReadbackConfirms,patchFromSettingsDraft,settingInput,settingsLeaves,type SettingsDraft,type SettingsDraftInput } from "./settings-draft-model.js";
+import { patchFromSettingsDraft, type SettingsDraft } from "./settings-draft-model.js";
+import { useSettingsDrafts } from "./settings-editor-drafts.js";
+import { runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
+import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, useEditorObservation, type EditableSettingsState } from "./settings-editor-reads.js";
 
-export type EditableSettingsState = { readonly state: "loading" } | { readonly state: "failed"; readonly message: string } | { readonly state: "loaded"; readonly document: EditableSettingsWire };
 export type { SettingsSaveState } from "./settings-attempt-model.js";
+export type { EditableSettingsState } from "./settings-editor-reads.js";
+
+type EditorInput = Readonly<{ actorId: string; descriptorFingerprint: string; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener }>;
+type Binding = DashboardCommandBinding | undefined;
 
 const IDLE_SAVE: SettingsSaveState = Object.freeze({ state: "idle" });
 const noRows = (): (() => void) => () => undefined;
 
-export function useEditableSettings(input: Readonly<{ actorId: string; descriptorFingerprint: string; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener }>) {
-  const client = useSettingsClient();
-  const binding = useDashboardCommandBinding();
-  const generation = useRef<object>({});
-  const request = useMemo(() => ({ client, scope: binding?.scope, actorId: input.actorId, descriptorFingerprint: input.descriptorFingerprint }), [client, binding?.scope, input.actorId, input.descriptorFingerprint]);
-  const acceptedRequest = useRef<typeof request | undefined>(undefined);
+function useRequestLifecycle(client: ReturnType<typeof useSettingsClient>, binding: Binding, { actorId, descriptorFingerprint }: EditorInput) {
+  const scope = binding?.scope;
+  const request = useMemo<object>(() => [client, scope, actorId, descriptorFingerprint], [client, scope, actorId, descriptorFingerprint]);
+  const generation = useRef<object | undefined>(undefined);
   generation.current = request;
-  const currentRequest = useRef(request);
-  currentRequest.current = request;
-  useEffect(() => { generation.current = request; return () => { if (generation.current === request) generation.current = {}; }; }, [request]);
-  const commandOwner = useMemo(() => ({ client, scope: binding?.scope, actorId: input.actorId, descriptorFingerprint: input.descriptorFingerprint }), [client, binding?.scope, input.actorId, input.descriptorFingerprint]);
-  const commandLife = useRef<object>(commandOwner);
-  commandLife.current = commandOwner;
-  useEffect(() => { commandLife.current = commandOwner; return () => { if (commandLife.current === commandOwner) commandLife.current = {}; }; }, [commandOwner]);
   const visitRead = useRef<AbortController | undefined>(undefined);
-  useEffect(() => { const controller = new AbortController(); visitRead.current = controller; return () => { controller.abort(); }; }, [request]);
-  const resource = useSettingsRead<EditableSettingsWire>(client, "editor", input);
-  const previousRead = useRef({ request, resource });
-  if (previousRead.current.request !== request) {
-    if (previousRead.current.resource === resource) resource.supersede();
-    previousRead.current = { request, resource };
-  }
-  const observation = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
-  const stale = useSyncExternalStore(resource.subscribe, resource.stale, resource.stale);
-  const held = observation.value;
-  const [observed, setObserved] = useState<{ resource: typeof resource; stale: number; editor: EditableSettingsState }>({ resource, stale, editor: held === undefined ? { state: "loading" } : { state: "loaded", document: held } });
-  const staleRef = useRef(stale);
-  staleRef.current = stale;
-  const shownEditor = useMemo<EditableSettingsState>(() => observation.state === "loaded" && (observed.resource !== resource || observed.editor.state !== "loaded" || observed.editor.document !== observation.value)
-    ? { state: "loaded", document: observation.value }
-    : observed.resource === resource && observed.stale === stale ? observed.editor : held === undefined ? { state: "loading" } : { state: "loaded", document: held }, [observed, resource, held, observation, stale]);
-  const setEditor = useCallback((editor: EditableSettingsState): void => setObserved({ resource, stale: staleRef.current, editor }), [resource]);
-  const [reportedReadProblem, setReadProblem] = useState<string | undefined>(undefined);
-  const rowStore = binding?.authority.dayState.rows;
-  const streamStopped = binding?.authority.dayState.connection.state === "stopped";
+  useEffect(() => {
+    generation.current = request;
+    const controller = visitRead.current = new AbortController();
+    return () => {
+      if (generation.current === request) generation.current = undefined;
+      controller.abort();
+    };
+  }, [request]);
+  return [request, generation, visitRead] as const;
+}
+
+function useStreamedRows(binding: Binding) {
+  const dayState = binding?.authority.dayState;
+  const rowStore = dayState?.rows;
+  const streamStopped = dayState?.connection.state === "stopped";
   const subscribeRows = useCallback((listener: () => void) => rowStore?.subscribe(listener) ?? noRows(), [rowStore]);
   const readRows = useCallback(() => rowStore?.settings(), [rowStore]);
   const streamed = useSyncExternalStore(subscribeRows, readRows, readRows);
-  const stream = useRef({ rows: rowStore, stopped: streamStopped });
-  stream.current = { rows: rowStore, stopped: streamStopped };
+  const stream = useRef([rowStore, streamStopped] as const);
+  stream.current = [rowStore, streamStopped];
   const rowWaiters = useRef(new Set<() => void>());
   useEffect(() => { for (const check of [...rowWaiters.current]) check(); }, [rowStore, streamStopped]);
+  const rowAt = (revision: number) => {
+    const [rows] = stream.current;
+    return settingsRowAt(rows, revision, () => stream.current[0] !== rows || stream.current[1], rowWaiters.current);
+  };
+  return [streamed, rowAt, () => stream.current[0]?.settings()?.document] as const;
+}
+
+function withStreamFailure(unavailable: boolean, editor: EditableSettingsState): EditableSettingsState {
+  return unavailable && editor.state === "loading" ? { state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) } : editor;
+}
+
+function acceptNewer(row: EditableSettingsWire | undefined, shown: EditableSettingsWire | undefined, adopt: (row: EditableSettingsWire) => void): void {
+  if (row !== undefined && (shown === undefined || row.revision > shown.revision)) adopt(row);
+}
+
+function useEditorReads(input: EditorInput, binding: Binding) {
+  const client = useSettingsClient();
+  const [request, generation, visitRead] = useRequestLifecycle(client, binding, input);
+  const [resource, observed, held, stale, shownEditor, setEditor] = useEditorObservation(client, input, request);
+  const [reportedProblem, setReadProblem] = useState<string>();
+  const acceptedRequest = useRef<object | undefined>(undefined);
+  const [streamed, rowAt, heldRow] = useStreamedRows(binding);
   const streamUnavailable = streamed?.unavailable === true;
-  const editor = useMemo<EditableSettingsState>(() => streamUnavailable && shownEditor.state === "loading"
-    ? { state: "failed", message: formatErrorCatalogFailure(createErrorCatalogFailure("SETTINGS_INITIAL_READ_UNAVAILABLE", {})).text } : shownEditor, [streamUnavailable, shownEditor]);
-  const [draft, setDraft] = useState<SettingsDraft>({});
-  const [saving, setSaving] = useState(false);
-  const [savingPaths, setSavingPaths] = useState<readonly string[]>([]);
-  const busy = useRef(false);
-  const saveAtOnce = useRef(false);
-  const readReady = acceptedRequest.current === request && observation.state === "loaded" && editor.state === "loaded" && editor.document === observation.value;
-  const readProblem = reportedReadProblem ?? (streamed?.unavailable === true
-    ? formatErrorCatalogFailure(createErrorCatalogFailure("SETTINGS_REFRESH_UNAVAILABLE", {})).text : undefined);
-  const verified = editor.state === "loaded" && (acceptedRequest.current === request || editor.document === observation.value);
-  const editable = verified && readProblem === undefined;
+  const editor = useMemo(() => withStreamFailure(streamUnavailable, shownEditor), [streamUnavailable, shownEditor]);
+  const isLive = useCallback(() => generation.current === request, [generation, request]);
+  const accept = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
+    acceptedRequest.current = generation.current;
+    resource.accept(document);
+    setEditor(editorShowing(document));
+    if (clearProblem) setReadProblem(undefined);
+  }, [generation, resource, setEditor]);
   const refresh = useCallback(async (publish = true, signal?: AbortSignal): Promise<EditableSettingsWire> => {
+    const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
     try {
-      const read = async (requestSignal: AbortSignal): Promise<EditableSettingsWire> => {
-        const document = EditableSettingsWireSchema.parse(await client.editableSettings({ signal: requestSignal }));
-        const previous = resource.snapshot().value;
-        if (previous !== undefined && (previous.revision > document.revision
-          || previous.revision === document.revision && (previous.settingsFingerprint !== document.settingsFingerprint
-            || canonicalJsonStringify(settingsLeaves(previous).map(leaf => [leaf.path, leaf.settingsValue ?? null]))
-              !== canonicalJsonStringify(settingsLeaves(document).map(leaf => [leaf.path, leaf.settingsValue ?? null])))
-          || (previous.protectedSettings.state === "available" && document.protectedSettings.state === "available"
-            && (previous.protectedSettings.readback.revision > document.protectedSettings.readback.revision
-              || previous.protectedSettings.readback.revision === document.protectedSettings.readback.revision
-                && (canonicalJsonStringify(previous.protectedSettings.readback) !== canonicalJsonStringify(document.protectedSettings.readback)
-                  || canonicalJsonStringify(previous.protectedSettings.entries) !== canonicalJsonStringify(document.protectedSettings.entries)))))) throw new Error("settings-readback-stale-or-divergent");
-        return document;
-      };
-      const document = await (publish ? resource.read(read, "SETTINGS_INITIAL_READ_UNAVAILABLE", undefined, visitRead.current?.signal) : readWithDeadline(read, "SETTINGS_INITIAL_READ_UNAVAILABLE", undefined, signal));
-      if (publish && generation.current === request) { acceptedRequest.current = request; resource.accept(document); setEditor({ state: "loaded", document }); setReadProblem(undefined); }
+      const document = await (publish ? resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, visitRead.current?.signal) : readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal));
+      if (publish && isLive()) accept(document);
       return document;
     } catch (error) {
       if (error instanceof SettingsReadSuperseded) throw error;
-      if (publish && generation.current === request) setReadProblem(formatErrorCatalogFailure(createErrorCatalogFailure("SETTINGS_REFRESH_UNAVAILABLE", {})).text);
+      if (publish && isLive()) setReadProblem(failureText("SETTINGS_REFRESH_UNAVAILABLE"));
       throw new Error("settings-read-unavailable", { cause: error });
     }
-  }, [client, request, resource, setEditor]);
+  }, [client, resource, visitRead, isLive, accept]);
   useEffect(() => {
     let active = true;
-    void refresh().catch(() => { if (active && resource.snapshot().value === undefined) setEditor({ state: "failed", message: formatErrorCatalogFailure(createErrorCatalogFailure("SETTINGS_INITIAL_READ_UNAVAILABLE", {})).text }); });
+    void refresh().catch(() => { if (active && resource.snapshot().value === undefined) setEditor({ state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) }); });
     return () => { active = false; };
   }, [refresh, resource, setEditor, stale]);
-  const keepProtected = useCallback((document: EditableSettingsWire): EditableSettingsWire => keepNewerProtected(document, resource.snapshot().value), [resource]);
+  const keepProtected = useCallback((document: EditableSettingsWire) => keepNewerProtected(document, resource.snapshot().value), [resource]);
   useEffect(() => {
     const document = streamed?.document;
-    if (document === undefined || streamed?.unavailable === true || generation.current !== request) return;
+    if (document === undefined || streamUnavailable || !isLive()) return;
     const shown = resource.snapshot().value;
-    if (shown === undefined ? editor.state !== "failed" : document.revision <= shown.revision) return;
-    const accepted = keepProtected(document);
-    acceptedRequest.current = request; resource.accept(accepted); setEditor({ state: "loaded", document: accepted }); setReadProblem(undefined);
-  }, [streamed, request, resource, editor.state, setEditor, keepProtected]);
-  const protectedEditor = useProtectedSettings({ actorId: input.actorId, readReady: readReady && reportedReadProblem === undefined, editable: verified && reportedReadProblem === undefined, document: editor.state === "loaded" ? editor.document : undefined, refresh, readCurrent: signal => refresh(false, signal), acceptReadback: document => { if (generation.current !== request) return; acceptedRequest.current = request; resource.accept(document); setEditor({ state: "loaded", document }); setReadProblem(undefined); }, onSaved: input.onSaved, onSaveProblem: input.onSaveProblem });
-  const leaves = editor.state === "loaded" ? settingsLeaves(editor.document) : [];
-  const errors = Object.fromEntries(Object.entries(draft).map(([path, operation]) => {
-    const leaf = leaves.find(candidate => candidate.path === path);
-    return [path, leaf === undefined ? "This setting is no longer served. Reset its draft." : draftError(leaf, operation)];
-  }));
-  const update = (path: string, raw: SettingsDraftInput, immediate = false): void => {
-    if (!editable) return;
-    saveAtOnce.current = immediate;
-    const leaf = leaves.find(candidate => candidate.path === path); if (leaf === undefined) return;
-    setDraft(previous => {
-      const next = { ...previous };
-      for (const coupled of coupledSettingsLeaves(leaf, leaves)) {
-        if (next[coupled.path] === undefined || next[coupled.path]?.kind === "clear") next[coupled.path] = { kind: "set", raw: settingInput(coupled), companion: true };
-      }
-      next[path] = { kind: "set", raw }; return next;
-    });
-  };
-  const clear = (path: string): void => {
-    if (!editable) return;
-    const leaf = leaves.find(candidate => candidate.path === path); if (leaf === undefined) return;
-    setDraft(previous => ({ ...previous, ...Object.fromEntries(coupledSettingsLeaves(leaf, leaves).map(value => [value.path, { kind: "clear" as const }])) }));
-  };
-  const reset = (path: string): void => {
-    if (!editable) return;
-    const leaf = leaves.find(candidate => candidate.path === path); if (leaf === undefined) return;
-    setDraft(previous => {
-      const next = { ...previous };
-      const coupled = coupledSettingsLeaves(leaf, leaves);
-      const keep = previous[path]?.kind !== "clear" && coupled.some(other => { const operation = next[other.path]; return other.path !== path && operation?.kind === "set" && !operation.companion; });
-      if (keep) next[path] = { kind: "set", raw: settingInput(leaf), companion: true };
-      else for (const other of coupled) delete next[other.path];
-      return next;
-    });
-  };
-  const discard = (): void => setDraft({});
-  const settle = (sent: SettingsDraft): void => setDraft(previous => Object.fromEntries(Object.entries(previous).filter(([path, operation]) => sent[path] !== operation)));
-  const failed = (sent: SettingsDraft, held = false): void => {
-    settle(sent);
+    if (shown === undefined ? editor.state === "failed" : document.revision > shown.revision) accept(keepProtected(document));
+  }, [streamed, streamUnavailable, isLive, resource, editor.state, accept, keepProtected]);
+  const acceptHeldRow = (): void => acceptNewer(heldRow(), resource.snapshot().value, row => accept(keepProtected(row), false));
+  const accepted = acceptedRequest.current === request;
+  const current = editor.state === "loaded" && editor.document === held;
+  const ports: EditorPorts = [isLive, accept, refresh, keepProtected, rowAt, acceptHeldRow];
+  const refreshProblem = reportedProblem ?? (streamUnavailable ? failureText("SETTINGS_REFRESH_UNAVAILABLE") : undefined);
+  return [editor, accepted && observed === "loaded" && current, editor.state === "loaded" && accepted || current, reportedProblem, refreshProblem, observed === "loading", ports] as const;
+}
+
+function ordinaryCommand(binding: DashboardCommandBinding, document: EditableSettingsWire, leaves: readonly EditableSettingsLeafWire[], draft: SettingsDraft): OrdinarySettingsAttempt {
+  const patch = patchFromSettingsDraft(leaves, draft);
+  return deepFreeze(SettingsCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: binding.authority.now(), requestedBy: binding.scope.actorId, source: "settings-surface", family: "settings", type: "apply-settings",
+    target: { expectedRevision: document.revision }, payload: { settingsSchemaHash: document.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }));
+}
+
+function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPorts, [{ draft, leaves }, , settle]: ReturnType<typeof useSettingsDrafts>) {
+  const [savingPaths, setSavingPaths] = useState<readonly string[]>([]);
+  const busy = useRef(false);
+  const refresh = ports[2];
+  const failed = (held = false): void => {
+    settle(draft);
     input.onSaveProblem?.(settingsSaveFailure());
     if (!held) void refresh().catch(() => undefined);
   };
-  const perform = async (command: OrdinarySettingsAttempt, sent: SettingsDraft): Promise<void> => {
-    if (busy.current) return;
-    busy.current = true; setSaving(true); setSavingPaths(Object.keys(sent));
+  const perform = async (command: OrdinarySettingsAttempt, owner: DashboardCommandBinding): Promise<void> => {
+    busy.current = true;
+    setSavingPaths(Object.keys(draft));
     try {
-      if (binding === undefined || command.requestedBy !== binding.scope.actorId) { failed(sent); return; }
-      let readDocument: EditableSettingsWire | undefined;
-      let joinFailure: unknown;
-      const saved = (replayed: boolean) => {
-        settle(sent);
-        input.onSaved?.(settingsSaveNotice(leaves.filter(leaf => leaf.path in command.payload.patch).map(leaf => leaf.path.startsWith("urls.") ? `${routePresentation(leaf).name} routes` : settingTitle(leaf)), replayed, readDocument?.runtimeStatus.state === "restart-required"));
-      };
-      const options: CommandExecutionOptions = {
-        scope: binding.scope,
-        readback: async (_request, reply) => {
-          const result = checkedSettingsResult(command, reply);
-          if ((result.state !== "applied" && result.state !== "already-applied") || result.settingsRevision === undefined) throw new Error("settings-result-unconfirmed");
-          const rows = stream.current.rows;
-          try {
-            readDocument = keepProtected(await settingsRowAt(rows, result.settingsRevision, () => stream.current.rows !== rows || stream.current.stopped, rowWaiters.current));
-          } catch (error) { joinFailure = error; throw error; }
-          const readback = ordinaryReadbackState(command, result, readDocument);
-          return { state: readback === "confirmed" ? "matched" : readback === "superseded" ? "conflict" : "mismatch", evidence: readDocument };
-        },
-        publish: outcome => {
-          if (commandLife.current !== commandOwner) return;
-          binding.feedback(outcome);
-          if (readDocument !== undefined) {
-            readDocument = keepProtected(readDocument);
-            acceptedRequest.current = currentRequest.current; resource.accept(readDocument); setEditor({ state: "loaded", document: readDocument }); setReadProblem(undefined);
-          }
-          const next = commandSaveState(outcome);
-          if (next.state === "unconfirmed") return;
-          if (next.state !== "applied") { failed(sent, readDocument !== undefined); return; }
-          saved(next.replayed);
-        },
-      };
-      const outcome = await binding.executor.execute(command, options);
-      if (commandSaveState(outcome).state !== "unconfirmed") return;
-      if (joinFailure !== undefined) {
-        binding.executor.resolve(command.commandId, false, binding.scope);
-        if (commandLife.current !== commandOwner) return;
-        const held = stream.current.rows?.settings()?.document;
-        const shown = resource.snapshot().value;
-        if (held !== undefined && (shown === undefined || held.revision > shown.revision)) {
-          const accepted = keepProtected(held);
-          acceptedRequest.current = currentRequest.current; resource.accept(accepted); setEditor({ state: "loaded", document: accepted });
-        }
-        failed(sent, true);
-        return;
-      }
-      const served = await readBack<EditableSettingsWire | undefined>(signal => binding.executor.isCurrentAuthority(binding.scope) ? refresh(false, signal) : Promise.resolve(undefined),
-        document => document === undefined || ordinaryReadbackConfirms(document, command.payload.patch));
-      if (!binding.executor.isCurrentAuthority(binding.scope)) return;
-      const landed = served !== undefined && ordinaryReadbackConfirms(served, command.payload.patch);
-      binding.executor.resolve(command.commandId, landed, binding.scope);
-      if (commandLife.current !== commandOwner) return;
-      if (!landed) { failed(sent); return; }
-      acceptedRequest.current = currentRequest.current; resource.accept(served); setEditor({ state: "loaded", document: served }); setReadProblem(undefined);
-      settle(sent);
-    } finally { busy.current = false; setSaving(false); setSavingPaths([]); }
+      await runOrdinarySave(owner, command, ports, [() => settle(draft), (replayed, document) => {
+        settle(draft);
+        const saved = leaves.filter(leaf => leaf.path in command.payload.patch);
+        const titles = saved.map(leaf => leaf.path.startsWith("urls.") ? `${routePresentation(leaf).name} routes` : settingTitle(leaf));
+        input.onSaved?.(settingsSaveNotice(titles, replayed, document?.runtimeStatus.state === "restart-required"));
+      }, failed]);
+    } finally {
+      busy.current = false;
+      setSavingPaths([]);
+    }
   };
+  const save = (document: EditableSettingsWire): void => {
+    if (binding === undefined) {
+      failed();
+      return;
+    }
+    try { void perform(ordinaryCommand(binding, document, leaves, draft), binding); } catch { failed(); }
+  };
+  return [savingPaths, busy, save] as const;
+}
 
-  const submit = (): void => {
-    if (!readReady || editor.state !== "loaded" || busy.current || Object.keys(draft).length === 0 || Object.values(errors).some(error => error !== undefined) || readProblem !== undefined) return;
-    if (binding === undefined) { failed(draft); return; }
-    try {
-      const patch = patchFromSettingsDraft(leaves, draft);
-      const command = deepFreeze(SettingsCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: binding.authority.now(), requestedBy: binding.scope.actorId, source: "settings-surface", family: "settings", type: "apply-settings",
-        target: { expectedRevision: editor.document.revision }, payload: { settingsSchemaHash: editor.document.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }));
-      void perform(command, draft);
-    } catch { failed(draft); }
-  };
+export function useEditableSettings(input: EditorInput) {
+  const binding = useDashboardCommandBinding();
+  const [editor, readReady, verified, reportedProblem, readProblem, refreshing, ports] = useEditorReads(input, binding);
+  const [isLive, accept, refresh] = ports;
+  const document = editor.state === "loaded" ? editor.document : undefined;
+  const editable = verified && readProblem === undefined;
+  const drafts = useSettingsDrafts(editable, document);
+  const [{ draft, errors, dirtyCount }, saveAtOnce] = drafts;
+  const [savingPaths, busy, save] = useOrdinarySave(binding, input, ports, drafts);
+  const protectedEditor = useProtectedSettings({ ...input, readReady: readReady && reportedProblem === undefined, editable: verified && reportedProblem === undefined,
+    document, refresh, readCurrent: signal => refresh(false, signal),
+    acceptReadback: readback => { if (isLive()) accept(readback); } });
+  const ready = readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
+  const submit = (): void => { if (ready && !busy.current && document !== undefined) save(document); };
   const autosave = useEffectEvent(submit);
-  const invalid = Object.values(errors).some(error => error !== undefined);
   useEffect(() => {
-    if (!readReady || editor.state !== "loaded" || saving || readProblem !== undefined
-      || Object.keys(draft).length === 0 || invalid) return;
+    if (!ready || savingPaths.length > 0) return;
     if (saveAtOnce.current) { autosave(); return; }
     const timer = window.setTimeout(() => autosave(), 700);
     return () => window.clearTimeout(timer);
-  }, [draft, editor, invalid, readProblem, readReady, saving]);
+  }, [ready, draft, editor, saveAtOnce, savingPaths]);
   const onFieldBlur = (event: SettingsBlurEvent): void => {
     const path = blurredSettingsPath(event);
     if (path === undefined) return;
     if (path.startsWith("protected.")) {
       if (protectedEditor.save.state === "idle" && !protectedEditor.explicitSave) protectedEditor.submit();
-    } else if (!busy.current && Object.keys(draft).some(key => path === key || path.startsWith(`${key}.`))) submit();
+    } else if (Object.keys(draft).some(key => path === key || path.startsWith(`${key}.`))) submit();
   };
-  const reload = (): void => { void refresh().catch(() => undefined); };
-  return Object.freeze({ editor, savingPaths, refreshing: observation.state === "loading", draft, errors, save: IDLE_SAVE, protectedEditor, leaves, readProblem,
-    dirtyCount: Object.keys(draft).length, locked: !editable,
-    update, reset, clear, discard, submit, reload, onFieldBlur, readCurrent: () => refresh() });
+  return Object.freeze({ ...drafts[0], editor, savingPaths, refreshing, save: IDLE_SAVE, protectedEditor, readProblem, locked: !editable, submit, onFieldBlur,
+    reload: (): void => { void refresh().catch(() => undefined); }, readCurrent: () => refresh() });
 }
