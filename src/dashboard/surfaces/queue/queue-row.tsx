@@ -1,5 +1,5 @@
 import type { ComponentPropsWithoutRef } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { BareButton, dsBorder, dsFocus, dsMotion, dsRadius, dsSurface } from "../../ds/ui.js";
 import { statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";

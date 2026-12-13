@@ -124,7 +124,6 @@ it("opens an upgraded pre-master workbook with current content and creation evid
       predecessor.prepare("INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)").run(...args);
       predecessor.prepare("INSERT INTO workbook_library_history(workbook_id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)").run(...args);
     }
-    prepareUnenrolledPredecessor(profile.machine, profile.claim);
     const upgrade = await upgradeReadyProfileStorage(profileBrowserClosure, profile.machine, profile.claim, { plan: false, hostFacts }, systemClock);
     assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: 12, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertWorkbookSchema(profile.path);

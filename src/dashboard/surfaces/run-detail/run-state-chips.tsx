@@ -3,7 +3,7 @@ import { dsStatusOf } from "../shared/status/status-model.js";
 import { NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, STARTING_LABEL, isNeedsDuo, isStarting, type QueueSurfaceWire } from "../queue/queue-model.js";
 import { useContext } from "react";
 import { OperatorLabelContext } from "../../state/operator-label.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsText } from "../../ds/ui.js";
 
 export function DryRunMark({ className, title = "Dry run — this rehearsal reads the systems and writes nothing." }: { className?: string; title?: string }) {

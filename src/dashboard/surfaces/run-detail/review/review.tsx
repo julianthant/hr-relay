@@ -5,7 +5,7 @@ import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
 import { Badge, Button, dsFocus, Notice, FailureNotice } from "../../../ds/ui.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { useProgressiveCount } from "./review-progressive.js";
 import { ocrReviewCards } from "./review-model.js";
 import { approvalSummary, reviewActions, type OcrEditor } from "./review-approval-model.js";

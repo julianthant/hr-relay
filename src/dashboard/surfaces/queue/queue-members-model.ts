@@ -2,7 +2,7 @@ import { Pause } from "lucide-react";
 import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import type { QueueBatch } from "./queue-batches-model.js";

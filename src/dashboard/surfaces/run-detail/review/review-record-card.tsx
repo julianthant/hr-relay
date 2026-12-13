@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { Badge, Checkbox, Field, Input, Panel, PanelBody, Select, Textarea, dsFocus } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { displayExtractedDate } from "../../../lib/date-format.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewFieldBlocks, reviewFieldGroups, reviewFieldPresentation, reviewPageChange, REVIEW_RELATIONSHIPS, type RecordReviewCard, type ReviewField, type ReviewRecordView } from "./review-record-model.js";

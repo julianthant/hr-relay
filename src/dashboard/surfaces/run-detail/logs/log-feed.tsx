@@ -2,7 +2,7 @@ import { useId, useMemo, useState, type ContextType, type ReactNode, type RefObj
 import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { logPlainText, visualLogSteps, type LogStep } from "./log-feed-model.js";
 import type { DecisionAnswerHandler } from "./log-decision.js";
 import { ServedDraftsContext } from "./log-decision-model.js";

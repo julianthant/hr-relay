@@ -1,3 +1,5 @@
+import { requireStoreWitness } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { stoppedProfileOwnsCredentialCommand } from "../../../../src/backend/storage/configuration/protected-settings-upgrade.js";
 import { removeSchema16PersonPreferences } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -9,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +28,7 @@ import { createBrowserRoots } from "../../../../src/backend/storage/browser-root
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { fixedLayoutEntries,fixedLayoutOutputPaths,readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
+import { assertFixedLayoutConfiguring, fixedLayoutEntries,fixedLayoutOutputPaths,readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService, backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
@@ -34,7 +36,7 @@ import { SETTINGS_SCHEMA_HASH,derivePersistedSettingsFingerprint,deriveRawSettin
 import { SettingsCommandRequestSchema,deriveSettingsCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { boundProfileCredentials,createBoundProfileFixture,readAuthenticatedCredentialFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials,createBoundProfileFixture,prepareUnenrolledPredecessor,readAuthenticatedCredentialFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
 
 const hostFacts = { primaryDisplay: null };
@@ -81,6 +83,7 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
     writeFileSync(join(profile.stateRoot, "files", "downloads", "preserved.txt"), "ordinary output bytes", { mode: 0o600 });
     const credentials = fixedLayoutEntries(join(profile.stateRoot, "credentials"));
     const keys = fixedLayoutEntries(join(profile.machine.stateRoot, "machine", "credential-keys"));
+    if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) prepareUnenrolledPredecessor(profile.machine, binding.profileId);
     await profile.closeController();
     if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
       const native = new DatabaseSync(profile.path);
@@ -186,6 +189,54 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
   } finally { publication.mockRestore(); database?.close(); profile?.release(); machine?.release(); await lifetime.close(); await f.profile.close(); rmSync(target, { recursive: true, force: true }); }
 });
+
+it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelated file"] as const)(
+  "refuses a changed layout after publishing settings: %s", async change => {
+    const f = await predecessor(), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-layout-witness-")));
+    const lifetime = await RuntimeLifetimeLock.acquire(0), binding = f.before.binding;
+    const control = join(target, ".tracker", "control"), stateRoot = join(target, ".tracker", "data");
+    const name = `stopped-store-${binding.profileId}`, witness = join(stateRoot, "machine", name + ".json"), pin = join(control, name + ".pin");
+    const activate = AuthorityDatabase.stopped.publishFixedLayoutActivation;
+    let changed = false;
+    const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(admission => {
+      const original = [readFileSync(witness), readFileSync(pin)] as const;
+      const result = activate(admission);
+      const journal = readFixedLayoutIntent(target);
+      assert.ok(journal);
+      assertFixedLayoutConfiguring(journal);
+      const image = requireStoreWitness({ control, stateRoot, binding });
+      if (change === "rollback") {
+        writeFileSync(witness, original[0]);
+        writeFileSync(pin, original[1]);
+      } else if (change === "invalid MAC") {
+        writeFileSync(witness, JSON.stringify({ value: image, mac: "0".repeat(64) }));
+      } else if (change === "unrelated file") {
+        writeFileSync(join(admission.stateRoot, "files", "downloads", "preserved.txt"), "changed");
+      } else {
+        const key = readFileSync(join(stateRoot, "machine", "profile-pepper"));
+        const next = change === "another person" ? { ...image, profileId: randomUUID() } : { ...image, generation: image.generation + 1 };
+        const signed = (role: string, value: unknown) => canonicalJsonStringify({ value,
+          mac: createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex") });
+        writeFileSync(witness, signed("witness", next));
+        writeFileSync(pin, signed("pin", { current: next }));
+        if (change === "generation +2") {
+          using db = new DatabaseSync(join(admission.stateRoot, "state.db"));
+          db.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
+        }
+      }
+      changed = true;
+      return result;
+    });
+    try {
+      await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), { message: "fixed-layout-entry-changed" });
+      assert.equal(changed, true);
+    } finally {
+      publish.mockRestore();
+      await lifetime.close();
+      await f.profile.close();
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
 
 it("resumes configuring at the next startup using the recorded backup and transaction identity", async () => {
   const f = await predecessor(true), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-replay-")));

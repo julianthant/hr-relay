@@ -1,6 +1,6 @@
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { dsClip, dsRadius, dsText } from "../../ds/theme/tokens.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, type ProposedStatus, type QueueStatus } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import { isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, STARTING_LABEL, type LinkedRunWire, type QueueSurfaceWire } from "./queue-model.js";
