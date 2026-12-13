@@ -163,7 +163,8 @@ function admittedRow(admitted: RunRecord, members: Map<string, CrossCheckRow>) {
   return row;
 }
 
-async function observeCheck(input: CheckInput, admitted: RunRecord, members: Map<string, CrossCheckRow>, counts: { completed: number; stopUnconfirmed: number }): Promise<CrossCheckObservation | undefined> {
+async function observeCheck(input: CheckInput, admitted: RunRecord, members: Map<string, CrossCheckRow>,
+  counts: { completed: number; stopUnconfirmed: number }): Promise<CrossCheckObservation | undefined> {
   const { runs, signal, operatorStopped } = input;
   const row = admittedRow(admitted, members);
   const runId = admitted.envelope.runId;

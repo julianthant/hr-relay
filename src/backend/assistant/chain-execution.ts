@@ -109,8 +109,7 @@ function reviewHistory(flow: Flow) {
     const id = proposalId(step);
     return id !== undefined && ports.proposals.hasCurrentChainAnswer(id, step.id);
   };
-  const mayRetryRun = (record: ReturnType<typeof run>) => record.envelope.dryRun
-    && record.lifecycle.state === "terminal" && record.lifecycle.outcome !== "done";
+  const mayRetryRun = (record: ReturnType<typeof run>) => record.envelope.dryRun && record.lifecycle.state === "terminal" && record.lifecycle.outcome !== "done";
   const needsReview = (step: Step) => retry && (step.state === "failed" || step.state === "stopped"
     && reviewedOutcomes(step).some(({ row, result }) => result.state === "refused" || result.state === "applied"
       && row.operation.kind !== "run-action" && result.runIds.some(id => mayRetryRun(run(id)))));
@@ -350,7 +349,10 @@ function nextOperation(flow: Flow, index: number) {
   if (operation === undefined) throw refused();
   const phase = step.events.at(-1)?.phase;
   if (phase === "unknown") return phase;
-  if (phase === "done") { flow.change("running", step, { next: "done" }); return; }
+  if (phase === "done") {
+    flow.change("running", step, { next: "done" });
+    return;
+  }
   return { step, operation: step.kind === "saving" ? savingStep(flow, step, index, operation) : operation };
 }
 

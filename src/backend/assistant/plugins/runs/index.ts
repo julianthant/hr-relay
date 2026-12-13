@@ -30,7 +30,8 @@ function runRow(result: CrossDateSearchResult, context: AssistantToolContext, wo
     version: result.metadata.version, dryRun: result.dryRun, failureCode: result.metadata.failureCode });
 }
 
-const findParameters = z.strictObject({ workflow: WorkflowIdSchema.nullable(), status: CrossDateSearchStateFacetSchema.nullable(), day: z.iso.date().nullable(), limit: z.number().int().min(1).max(20) });
+const findParameters = z.strictObject({ workflow: WorkflowIdSchema.nullable(), status: CrossDateSearchStateFacetSchema.nullable(), day: z.iso.date().nullable(),
+  limit: z.number().int().min(1).max(20) });
 const runParameters = z.strictObject({ run: referenceSchema("R") });
 const logsParameters = z.strictObject({ run: referenceSchema("R"), last: z.number().int().min(1).max(40) });
 const ReadRun = z.strictObject({
