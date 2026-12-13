@@ -49,12 +49,18 @@ async function readQuitView(read: (signal: AbortSignal) => Promise<View>, lifeti
   }
 }
 
-export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
+function lifecycleReader(input: Readonly<LifecycleInput>) {
   const { database, model } = input;
   if (model === undefined) throw new Error("dashboard-lifecycle-model-missing");
   const sequence = () => database.changes.capturedChangeKey().changeLogSeq;
-  const read = async (signal: AbortSignal) => readLifecycleView(model, sequence(), signal);
+  const read = (signal: AbortSignal, registered?: LifecycleInput["workflowRegistered"]) => readLifecycleView(model, sequence(), signal, registered);
   const current = (view: View) => model.position().state === "live" && model.position().generation === view.generation && view.seq === sequence();
+  return { read, current };
+}
+
+export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
+  const { read, current } = lifecycleReader(input);
+  const { database } = input;
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
   const clearScheduledQuit = () => {
@@ -78,7 +84,7 @@ export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
   };
   return Object.freeze({
     async snapshot(signal?: AbortSignal) {
-      const view = await readLifecycleView(model, sequence(), readDeadline(signal), input.workflowRegistered ?? (() => true));
+      const view = await read(readDeadline(signal), input.workflowRegistered ?? (() => true));
       return snapshotOf(input, view.facts, quitting);
     },
     quitAccepted() { if (!quitting && scheduled === undefined) scheduled = setTimeout(observeQuit, 0); },
