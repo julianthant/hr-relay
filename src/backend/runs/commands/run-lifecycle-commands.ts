@@ -2,7 +2,7 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { isTerminalRunState, runClaim, type RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
-import { descendantPauseCommandId, stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { descendantPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, workflowPlanning } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -23,26 +23,21 @@ import { lifecycleRefusal, lifecycleRun, requireDescriptorMatchesEnvelope, requi
 
 export type RunBasicCommand = Extract<RunCommand, { type: "retry" | "cancel" | "bump" | "pause" | "resume" }>;
 
-type RunRecoveryCommand = RunBasicCommand;
-
 type RunDeleteCommand = Extract<RunCommand, { type: "delete" }>;
 
 function storedRunDescriptors(dependencies: CommandKernelDependencies) {
   return dependencies.readableDescriptors ?? dependencies.descriptors;
 }
 
-function storedRunDescriptor(dependencies: CommandKernelDependencies, request: RunRecoveryCommand, run: RunRecord) {
+function storedRunDescriptor(dependencies: CommandKernelDependencies, request: RunBasicCommand, run: RunRecord) {
   const descriptor = storedRunDescriptors(dependencies).resolve(run.envelope.workflow);
   if (descriptor === undefined) reject(request, "target-not-found", `workflow ${run.envelope.workflow} is not registered in this build`);
   return descriptor;
 }
 
-export function executeRetry(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: RunRecoveryCommand,
-  _now: string,
-): CommandApplication {
+function retrySource(
+  dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand,
+) {
   const current = requireRun(repositories, request, request.target.runId);
   const filingAncestors = finishedEmergencyContactFilingAncestors(repositories, current);
   if (request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID && filingAncestors !== undefined)
@@ -75,7 +70,30 @@ export function executeRetry(
       );
     }
   }
+  return { current, filingAncestors, descriptor };
+}
 
+function verifyRetryParent(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,
+  { current, filingAncestors, descriptor }: ReturnType<typeof retrySource>) {
+  if (current.envelope.parent !== undefined && filingAncestors === undefined) {
+    const parent = repositories.runs.get(current.envelope.parent.runId);
+    const parentDescriptor = parent === undefined ? undefined : storedRunDescriptors(dependencies).resolve(parent.envelope.workflow);
+    const authorization = parent === undefined || parentDescriptor === undefined ? undefined : authorizeWorkflowDelegationRefresh(parentDescriptor, parent);
+    if (parent !== undefined && parent.lifecycle.state === "terminal" && authorization !== undefined
+      && workflowDelegationAccounting(authorization, parent) !== undefined) {
+      assertDelegationRetryUnwritten(repositories, current, descriptor);
+      if (dependencies.ensureReceipt === undefined) throw new RunContinuationRefusedError("delegation-accounting-receipt-service-unavailable");
+      dependencies.ensureReceipt(parent.envelope.runId);
+    }
+  }
+}
+
+export function executeRetry(
+  dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand,
+  _now: string,
+): CommandApplication {
+  const source = retrySource(dependencies, repositories, request);
+  const { current, descriptor } = source;
   const planning = workflowPlanning(descriptor);
   const value = current.input.parsed?.value;
   if (value === undefined) throw new Error("retry source lacks canonical input");
@@ -83,17 +101,7 @@ export function executeRetry(
   let record: RunRecord;
   let children: readonly RunRecord[] = [];
   try {
-    if (current.envelope.parent !== undefined && filingAncestors === undefined) {
-      const parent = repositories.runs.get(current.envelope.parent.runId);
-      const parentDescriptor = parent === undefined ? undefined : storedRunDescriptors(dependencies).resolve(parent.envelope.workflow);
-      const authorization = parent === undefined || parentDescriptor === undefined ? undefined : authorizeWorkflowDelegationRefresh(parentDescriptor, parent);
-      if (parent !== undefined && parent.lifecycle.state === "terminal" && authorization !== undefined
-        && workflowDelegationAccounting(authorization, parent) !== undefined) {
-        assertDelegationRetryUnwritten(repositories, current, descriptor);
-        if (dependencies.ensureReceipt === undefined) throw new RunContinuationRefusedError("delegation-accounting-receipt-service-unavailable");
-        dependencies.ensureReceipt(parent.envelope.runId);
-      }
-    }
+    verifyRetryParent(dependencies, repositories, source);
     record = lifecycleRun(request, dependencies.lifecycle.retry({
       commandId: lifecycleCommandId("operator-retry", request.commandId),
       runId: current.envelope.runId, expectedVersion: request.target.expectedVersion,
@@ -106,12 +114,11 @@ export function executeRetry(
       reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
     throw error;
   }
-  return recoveryApplication(request, repositories, record, current, children, relatedRunChanges);
-
+  return recoveryApplication(request, repositories, { record, original: current, children, related: relatedRunChanges });
 }
 
-function recoveryApplication(request: CommandRequest, repositories: AuthorityRepositories, record: RunRecord, original: RunRecord,
-  children: readonly RunRecord[], related: readonly RelatedRunChange[]) {
+function recoveryApplication(request: CommandRequest, repositories: AuthorityRepositories,
+  { record, original, children, related }: { record: RunRecord; original: RunRecord; children: readonly RunRecord[]; related: readonly RelatedRunChange[] }) {
   const targets = new Map([record, original, ...children].map(run => [run.envelope.runId,runTarget(run.envelope.runId)]));
   const changes = new Map<string, VersionChange>();
   for (const run of [record, ...children]) {
@@ -159,26 +166,7 @@ function refuseCancelOverUnresolvedWrite(
   }
 }
 
-export function executeCancel(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: RunBasicCommand,
-  now: string,
-  finishFencedWrite = false,
-): CommandApplication {
-  const current = requireRun(repositories, request, request.target.runId);
-  if (current.version !== request.target.expectedVersion) {
-    conflict(
-      request,
-      current.version,
-      `run ${request.target.runId} is at version ${String(current.version)}, not `
-      + `${String(request.target.expectedVersion)}; refresh before cancelling a tree`,
-    );
-  }
-  if (isTerminalRunState(current.lifecycle)) {
-    reject(request, "invalid-state", `run ${request.target.runId} is already terminal; there is nothing to cancel`);
-  }
-
+function cancellationTree(repositories: AuthorityRepositories, request: RunBasicCommand, current: RunRecord) {
   const targets: CancelTarget[] = [{ run: current }];
   const dependencyIds: string[] = [];
   const visited = new Set<string>([current.envelope.runId]);
@@ -201,6 +189,27 @@ export function executeCancel(
     }
   };
   walk(current);
+  return { targets, dependencyIds };
+}
+
+export function executeCancel(
+  dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand,
+  { now, finishFencedWrite }: { now: string; finishFencedWrite: boolean },
+): CommandApplication {
+  const current = requireRun(repositories, request, request.target.runId);
+  if (current.version !== request.target.expectedVersion) {
+    conflict(
+      request,
+      current.version,
+      `run ${request.target.runId} is at version ${String(current.version)}, not `
+      + `${String(request.target.expectedVersion)}; refresh before cancelling a tree`,
+    );
+  }
+  if (isTerminalRunState(current.lifecycle)) {
+    reject(request, "invalid-state", `run ${request.target.runId} is already terminal; there is nothing to cancel`);
+  }
+
+  const { targets, dependencyIds } = cancellationTree(repositories, request, current);
   for (const { run } of targets) {
     if (runClaim(run) !== undefined) requireStoredRunWorkflow(dependencies, request, run);
   }
@@ -224,7 +233,7 @@ export function executeCancel(
       after: cancelled.version,
     });
   }
-  return applied(request, affectedTargets, versionChanges, dependencyIds);
+  return applied(request, affectedTargets, versionChanges, { affectedDependencyIds: dependencyIds });
 }
 
 export function executeDelete(
@@ -300,9 +309,7 @@ function deleteTreeOrder(
 }
 
 export function executeBump(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: RunBasicCommand,
+  dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand,
   _now: string,
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
@@ -342,9 +349,7 @@ export function executeBump(
 }
 
 export function executePauseResume(
-  dependencies: CommandKernelDependencies,
-  repositories: AuthorityRepositories,
-  request: RunBasicCommand,
+  dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand,
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
   if (current.version !== request.target.expectedVersion) conflict(request, current.version, "run version changed");
@@ -368,10 +373,6 @@ export function executePauseResume(
 
 export function workerPauseCommandId(workerId: string, run: Pick<RunRecord, "envelope" | "claimGeneration">): string {
   return lifecycleCommandId("worker-pause", { workerId, runId: run.envelope.runId, claimGeneration: run.claimGeneration });
-}
-
-export function applicationPauseCommandId(repositories: AuthorityRepositories, request: CommandRequest, run: RunRecord): string {
-  return stopPauseCommandId(root => lifecycleCommandId("application-pause", { commandId: request.commandId, runId: root }), run, runId => repositories.runs.get(runId));
 }
 
 function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: CommandRequest, tree: Readonly<{ parentRunId: string; rootPauseId: string }>): VersionChange[] {

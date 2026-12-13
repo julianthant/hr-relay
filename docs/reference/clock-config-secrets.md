@@ -281,6 +281,8 @@ validated. Auth, token, discovery and JWKS JSON retain their 64,000-byte budget.
 Successful inference accepts `text/event-stream` or an absent Content-Type only after bounded SSE
 decoding, a valid `response.completed`, and operation-specific output validation. Explicit other
 media types, malformed bytes, incomplete streams and inconsistent output remain refused.
+An optional `[DONE]` marker may follow `response.completed`. An earlier marker ends the request
+with delivery uncertain, even if more events follow.
 The completed event supplies terminal success when its optional response status is absent; an explicit
 status must be `completed`. IDs, model, output and error/incomplete consistency remain validated.
 Output comes from finalized `response.output_item.done` events, ordered by their declared indices.
@@ -581,6 +583,30 @@ reading their contents and reports only the directory and the `private-test-data
 
 [Guards and tests](guards-and-tests.md) owns test command and fixture details.
 
+## Branch profiles
+
+`npm run profile -- <branch>` gives a branch its own development-class copy. The installed
+staging and development commands still prepare their worktrees. The command refuses `main`
+and `production` as copy names. Only installed copies accept `--source-person`.
+
+The machine's application data directory holds `Relay-branches/registry.json`. Each schema 1
+entry binds an ownership ID to the branch name, development class, relative folder and four
+consecutive ports in the 18000–18999 range. In order, the ports serve the backend, lifetime
+lock, launcher lock and frontend. Folder names start with `branch-` and use up to 96 normalized
+lowercase ASCII letters, digits, underscores and hyphens. Colliding names are refused. An
+exclusive directory lock serializes changes. A rename publishes the validated registry in one
+step. Unreadable, invalid or unknown versions stop the command.
+
+Creation holds the development lifetime lock while copying its tracker and rebinding the
+installation and owner records. The disposable clone marker stays in place. The copy retains
+the source keychain references and the restrictions on keychain writes and Duo signing.
+Preview stores, disposable workspaces and library import targets cannot overlap the branch
+directory. Repeating the command leaves the copy intact. `--remove` requires the registered
+folder's ownership marker and both branch locks. Each marker records the original ID and
+complete launch binding. A missing registry row or conflicting marker stops allocation.
+Removal marks the row pending and deletes the marker last. If cleanup fails, retry
+`--remove`. The pending copy cannot be reused and keeps its ports until cleanup succeeds.
+
 ## Installation roots, boot, and maintenance
 
 `applicationDataWorkspace()` selects `%LOCALAPPDATA%\Relay` on Windows and the OS user's
@@ -611,6 +637,9 @@ metadata. `profile-registry-proof.ts` holds dashboard and operation-local read p
 invalidates them around installation mutations. Stopped control receipts, their retained file
 witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
 `control-upgrade-files.ts`, and `control-upgrade-source.ts`.
+`control-upgrade-inventory.ts` uses one registry document for profile membership and source evidence.
+Each browser plan or credential publication check reads one receipt. Browser plan writes read back
+the new receipt before returning.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
 registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
 issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout
@@ -868,12 +897,12 @@ crash recovery fails interrupted work with rerun from that step and preserves mi
 A changed source fails with `source-changed: re-plan upgrade`. Startup completes automatic repair and upgrade through their stopped storage owners before ordinary admission.
 
 Startup repair tries the newest verified backup when a person's database is missing or SQLite
-reports corruption opening the database or reading its catalog or profile metadata. Restore
-admission still requires the source's identity and current write evidence. If the file is missing
-or that proof is unreadable, startup holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED`.
-A missing file with SQLite companions also holds the person. Once the catalog and profile
-metadata are readable, later SQLite corruption or a failed `PRAGMA integrity_check` holds the
-person with the same code and keeps the database in place.
+reports corruption opening the database or reading its catalog or profile metadata. The
+[stopped-store witness](../decisions/storage-stopped-store-witness.md) must authenticate the lost
+source's identity, generation and write evidence. Missing, stale or invalid proof holds that
+person with `STORAGE_STOPPED_STORE_WITNESS_REFUSED`. A missing file with SQLite companions, a
+backup that cannot preserve the evidence, or corruption after the catalog and profile metadata
+are readable holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and leaves the source in place.
 
 An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation
@@ -931,13 +960,15 @@ nanosecond metadata, membership and physical ancestry during the held operation,
 the bytes again before publication. Changed content, identity, permissions or ancestry refuses.
 `same-person-restore-candidate.ts` retains restore identity and manifest checks.
 
-Startup owns automatic same-person repair before ordinary admission, providers or HTTP. It selects the newest verified supported backup that preserves current write fences, attempts, evidence, deletion tombstones and generated-file publication records. It refuses when current critical evidence or immutable identity cannot be inspected, or when a backup would weaken it; it never unions databases. Current runtime roots must match the admitted person.
+Startup owns automatic same-person repair before ordinary admission, providers or HTTP. It selects the newest verified supported backup that preserves current write fences, attempts, evidence, deletion tombstones and generated-file publication records. It checks readable source rows directly. For a lost database it requires an exact match to the pinned digest. It never unions databases. Current runtime roots must match the admitted person.
 
 For backups from schema 57 onward, restore and interrupted replay install the verified timeline
 and dashboard databases. The next stopped upgrade uses that pair to take its own verified backup.
 
 The private `authority-restore-evidence.ts` validates the external control `journal.json` restore
-record (schema 3). The journal binds source, stage, quarantine and manifest bytes, the current
+record (schema 3). For a lost store it records the pinned witness and either the suspect file
+digest or explicit absence. Replay checks that proof before replacement and rotates the witness
+epoch before journal removal. The journal binds stage, quarantine and manifest bytes, the current
 canonical credential head, retained files and browser membership. `authority-restore-lease.ts`
 settles the exact held restore operation and retains an on-disk repair record with the backup time.
 Replacement advances the session epoch once, revokes old runtime authority and preserves the
@@ -953,7 +984,7 @@ removes them from current control.
 
 ### Isolated library import
 
-`npm run profile:<staging|development> -- --source-person <uuid>` uses `importIsolatedProfileData`
+`npm run profile -- <staging|development> --source-person <uuid>` uses `importIsolatedProfileData`
 in `storage/maintenance/isolated-library-import.ts` to seed one staging or development person from
 the newest backup for the selected production person. `importIsolatedWorkbookLibrary` in the same
 module imports only the workbook library.

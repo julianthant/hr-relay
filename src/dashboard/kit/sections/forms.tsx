@@ -41,8 +41,6 @@ import {
 } from "../../ds/ui.js";
 import { Section } from "./section.js";
 
-/* ----------------------------------------------------------------- Forms */
-
 export function FormsSection() {
   const [checked, setChecked] = useState<boolean | "indeterminate">("indeterminate");
   const [mode, setMode] = useState<"dry" | "live">("dry");
@@ -138,7 +136,7 @@ export function FormsSection() {
                   <DialogBody className="flex flex-col gap-[var(--ds-space-cozy)]">
                     <ChoicePicker label="Workbook" value={workbook} options={[{ value: "none", label: "None" }, { value: "sample-roster", label: "Sample roster", description: "Fictional workbook" }]} onChange={setWorkbook} />
                     <SegmentedChoice label="Browser mode" value={browserMode} options={[{ value: "headed", label: "Headed" }, { value: "headless", label: "Headless" }]} onChange={setBrowserMode} />
-                    <Field label="Last day worked"><DateInput label="Last day worked" value={launchDate} onChange={setLaunchDate} textEntry textDateFormat="MM/DD/YYYY" /></Field>
+                    <Field label="Last day worked"><DateInput label="Last day worked" value={launchDate} onChange={setLaunchDate} text={{ entry: true }} /></Field>
                   </DialogBody>
                   <DialogFooter><Button variant="secondary" onClick={() => setLaunchControlsOpen(false)}>Close controls</Button></DialogFooter>
                 </DialogContent>

@@ -44,3 +44,5 @@ Use the matching guard and baseline for the finding.
   the lowered entries in the architecture shards of task CI.
 - Adding a kept comment requires an operator ruling. Record the verified source for the fact in
   the PR body.
+- Remove a consumed loosened-assertion ruling in the PR that uses it or in a follow-up PR after
+  it lands.

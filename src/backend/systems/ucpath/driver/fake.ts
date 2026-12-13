@@ -23,20 +23,9 @@ import { deterministicContactOperations } from "./contact-fake.js";
 import type { UcpathContactPagePort, UcpathContactSavePort } from "./contact-operation.js";
 import { UCPATH_CONTACT_DISPLAYED_NAME } from "../../../../models/ui/ucpath-emergency-contact.js";
 
-export function createDeterministicUcpathPersonOrgDriver(
-  result?: SearchPersonOrgOutput,
-  jobSummary?: UcpathJobSummaryRead,
-  contactPage?: UcpathContactPagePort,
-  contactSave?: UcpathContactSavePort,
-): UcpathStoreDriver {
-  let screen: UcpathPersonOrgScreens = UCPATH_PERSON_ORG_SEARCH_SCREEN;
-  let eid: ReturnType<typeof EidSchema.parse> | undefined;
+function fixtureQueries(result?: SearchPersonOrgOutput, jobSummary?: UcpathJobSummaryRead):
+  Pick<UcpathStoreDriver, "searchPersonMatch" | "readJobSummary" | "searchPersonOrg"> {
   return {
-    ...refuseHireOperations(),
-    ...refusePayPathOperations(),
-    ...deterministicContactOperations(contactPage, contactSave),
-    ...refuseUnimplementedSmartHrHalf("the Person Org fixture"),
-    system: "ucpath",
     async searchPersonMatch() { throw new Error("Person Org fixture requires explicit Match results"); },
     async readJobSummary(input) {
       if (jobSummary === undefined) {
@@ -73,20 +62,38 @@ export function createDeterministicUcpathPersonOrgDriver(
         selection: { status: "resolved", selected: candidate, candidateEids: [input.emplId] },
       });
     },
+  };
+}
+
+function screenState(screen: UcpathPersonOrgScreens) {
+  return screen === UCPATH_PERSON_ORG_SEARCH_SCREEN ? UCPATH_PERSON_ORG_SEARCH_READY : UCPATH_PERSON_ORG_DETAIL_READY;
+}
+
+export function createDeterministicUcpathPersonOrgDriver(
+  result?: SearchPersonOrgOutput,
+  jobSummary?: UcpathJobSummaryRead,
+  contactPage?: UcpathContactPagePort,
+  contactSave?: UcpathContactSavePort,
+): UcpathStoreDriver {
+  let screen: UcpathPersonOrgScreens = UCPATH_PERSON_ORG_SEARCH_SCREEN;
+  let eid: ReturnType<typeof EidSchema.parse> | undefined;
+  return {
+    ...refuseHireOperations(),
+    ...refusePayPathOperations(),
+    ...deterministicContactOperations(contactPage, contactSave),
+    ...refuseUnimplementedSmartHrHalf("the Person Org fixture"),
+    system: "ucpath",
+    ...fixtureQueries(result, jobSummary),
     async goto(nextScreen) {
       if (nextScreen !== UCPATH_PERSON_ORG_SEARCH_SCREEN && nextScreen !== UCPATH_PERSON_ORG_DETAIL_SCREEN) {
         throw new Error(`the Person Org fixture has no screen ${String(nextScreen)}`);
       }
       screen = nextScreen;
-      const stateId = nextScreen === UCPATH_PERSON_ORG_SEARCH_SCREEN
-        ? UCPATH_PERSON_ORG_SEARCH_READY
-        : UCPATH_PERSON_ORG_DETAIL_READY;
+      const stateId = screenState(nextScreen);
       return PageStateProofSchema.parse({ system: "ucpath", stateId, matched: true });
     },
     async waitFor(stateId) {
-      const expected = screen === UCPATH_PERSON_ORG_SEARCH_SCREEN
-        ? UCPATH_PERSON_ORG_SEARCH_READY
-        : UCPATH_PERSON_ORG_DETAIL_READY;
+      const expected = screenState(screen);
       if (stateId !== expected) throw new Error(`fixture screen ${screen} does not satisfy ${stateId}`);
       return PageStateProofSchema.parse({ system: "ucpath", stateId, matched: true });
     },

@@ -44,18 +44,15 @@ const SafeToRetrySettlementSchema = z.strictObject({
   evidence: z.array(AbsentEvidenceSchema).min(2).max(3),
 });
 
-/** Typed absence permits retry for this intent generation; it neither erases history nor submits. */
 export const OperatorAbsenceResolutionSchema = z.strictObject({
   state: z.literal("operator-confirmed-absent"),
   writeIntentId: WriteIntentIdSchema,
-  /** The prior generation this resolution settles — never a future one. */
   generation: PositiveIntSchema,
   operator: ActorIdSchema,
   confirmedAt: IsoInstantSchema,
   evidence: AbsentEvidenceSchema.optional(),
 });
 
-/** Either stabilized negative evidence or a typed operator resolution. */
 export const WriteRetrySettlementSchema = z.discriminatedUnion("state", [
   SafeToRetrySettlementSchema,
   OperatorAbsenceResolutionSchema,
@@ -92,16 +89,11 @@ function decisionBase(
   };
 }
 
-export function evaluateNegativeSettlement(
-  input: unknown,
+function checkObservations(
+  parsed: z.infer<typeof NegativeSettlementEvaluationInputSchema>,
+  base: ReturnType<typeof decisionBase>,
   clock: Clock,
-): z.infer<typeof NegativeSettlementDecisionSchema> {
-  const parsed = NegativeSettlementEvaluationInputSchema.parse(input);
-  const base = decisionBase(parsed, clock);
-  if (parsed.policy.kind === "operator-only") {
-    return NegativeSettlementDecisionSchema.parse({ ...base, state: "parked", code: "operator-only", reason: parsed.policy.reason });
-  }
-
+) {
   for (const verdict of parsed.verdicts) {
     if (verdict.state === "present") {
       return NegativeSettlementDecisionSchema.parse({ ...base, state: "parked", code: "present", reason: "the recovery probe found a present transaction; negative settlement cannot authorize retry" });
@@ -133,6 +125,22 @@ export function evaluateNegativeSettlement(
     }
   }
 
+  return absences;
+}
+
+export function evaluateNegativeSettlement(
+  input: unknown,
+  clock: Clock,
+): z.infer<typeof NegativeSettlementDecisionSchema> {
+  const parsed = NegativeSettlementEvaluationInputSchema.parse(input);
+  const base = decisionBase(parsed, clock);
+  if (parsed.policy.kind === "operator-only") {
+    return NegativeSettlementDecisionSchema.parse({ ...base, state: "parked", code: "operator-only", reason: parsed.policy.reason });
+  }
+
+  const observations = checkObservations(parsed, base, clock);
+  if (!Array.isArray(observations)) return observations;
+  const absences = observations;
   const earliestQualifiedMs = Date.parse(parsed.fencedAt) + parsed.policy.minSinceFenceMs;
   const qualifying = absences.filter(({ observedAt }) => Date.parse(observedAt) >= earliestQualifiedMs);
   if (new Set(qualifying.map(({ evidenceRef }) => evidenceRef)).size !== qualifying.length) {

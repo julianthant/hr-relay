@@ -1,3 +1,4 @@
+import { cardRows, taskFailures } from "./explorer-traversal.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { OPERATOR_JSON_HEADERS, disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
@@ -31,13 +32,11 @@ async function review(id: string): Promise<ExplorerReviewSpec> {
 const personLookup = () => review("person-lookup");
 
 type Values = Readonly<Record<string, string>>;
-/** A gate holds when any of its alternatives has every key at one of its values. */
 const applies = (gate: ExplorerSpecGate, values: Values): boolean => gate.when === undefined
   || gate.when.some(alternative => Object.entries(alternative).every(([key, allowed]) => values[key] !== undefined && allowed.includes(values[key])));
 const valueOf = (value: ExplorerSpecValue, values: Values): string =>
   typeof value === "string" ? value : value.values[values[value.by] ?? ""] ?? value.otherwise;
 
-/** The reader's walk: chosen options, then each visible decision at its chosen or initial outcome, stopping at a stopping outcome. */
 function walk(spec: ExplorerReviewSpec, chosen: Values = {}, decisions: Values = {}) {
   const values: Record<string, string> = {};
   for (const option of spec.options) if (applies(option, values)) values[option.id] = chosen[option.id] ?? valueOf(option.initial, values);
@@ -128,7 +127,7 @@ it("titles each step from the one timeline declaration and serves its system, de
   assert.deepEqual([query.label, query.value], ["Name", "Quillan, Petra A."]);
   assert.deepEqual(spec.sources[query.source]?.reads, [{ system: "ucpath", step: "searching", page: "Person Organizational Summary detail", field: "Name" }]);
   assert.deepEqual(blocks(spec, "cross-verify", "click").map(click => click.target), ["Search"]);
-  for (const entry of spec.steps) for (const card of entry.blocks) if (card.kind === "card") for (const row of card.rows) {
+  for (const { entry, card, row } of cardRows(spec.steps)) {
     assert.ok(row.value !== undefined, `${entry.id}/${card.id}/${row.id} has a sample value`);
     assert.ok(spec.sources[row.source], `${entry.id}/${card.id}/${row.id} has a source`);
   }
@@ -258,7 +257,6 @@ it("serves a value for every Read row of every readable workflow", async () => {
   assert.deepEqual(missing, []);
 });
 
-/** The longest label that stays on one line in the Explorer's w-80 outcome select at 1280 px. */
 const LABEL_LIMIT = 38;
 const decisionsOf = (spec: ExplorerReviewSpec) => spec.steps.flatMap(entry => entry.blocks.flatMap(block => block.kind === "decision" ? [block] : []));
 
@@ -272,12 +270,14 @@ it("labels every outcome with a short operator choice, never a sentence", async 
 });
 
 it("keeps each listed failure's catalog sentence before what the run does", async () => {
-  for (const workflow of await served()) for (const node of workflow.nodes) for (const task of node.tasks) for (const code of task.errorCodes) {
-    const catalog = failureCodeFromTaskCode(code);
-    for (const decision of decisionsOf(workflow.reviewSpec)) for (const outcome of decision.outcomes.filter(candidate => candidate.value === code)) {
-      assert.ok(outcome.then.startsWith(`${operatorFailureSentence(catalog)} `), `${workflow.id}/${decision.id}/${code}`);
+  (await served()).forEach(workflow => {
+    for (const { code } of taskFailures(workflow.nodes)) {
+      const catalog = failureCodeFromTaskCode(code);
+      for (const decision of decisionsOf(workflow.reviewSpec)) for (const outcome of decision.outcomes.filter(candidate => candidate.value === code)) {
+        assert.ok(outcome.then.startsWith(`${operatorFailureSentence(catalog)} `), `${workflow.id}/${decision.id}/${code}`);
+      }
     }
-  }
+  });
 });
 
 it("names the delegated workflow on each child-run outcome", async () => {
@@ -295,7 +295,7 @@ const WORKBOOK_STORAGE_FAULTS = ["WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADA
 
 it("leaves workbook storage faults to the unlisted-failure rule because the operator cannot act on them in a review", async () => {
   let declared = 0;
-  for (const workflow of await served()) for (const node of workflow.nodes) for (const task of node.tasks) for (const code of task.errorCodes) {
+  for (const workflow of await served()) for (const { node, code } of taskFailures(workflow.nodes)) {
     const listed = decisionsOf(workflow.reviewSpec).some(decision => decision.outcomes.some(outcome => outcome.value === code));
     const storage = WORKBOOK_STORAGE_FAULTS.includes(failureCodeFromTaskCode(code));
     if (storage) declared += 1;

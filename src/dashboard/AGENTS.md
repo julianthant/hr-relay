@@ -45,12 +45,29 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
   Use the [shape lint config](../../.oxlintrc.shape.json) for JSX and component exports and the
   [shape arms](../../tests/architecture/tooling/helpers/shape-arms.ts) for hook and prop budgets.
 
+## Split cost
+
+The minifier shortens local names but never property names, so a behaviour-neutral split grows the
+bundle when closure variables become object properties. Apply these rules when splitting dashboard code.
+
+- Keep a factory's mutable state in its closure. When an inner function moves to module level, pass
+  the values it reads as positional parameters, up to four, and return what it changes. Above four
+  inputs, use the options object the [root code-shape rules](../../AGENTS.md#code-shape) require.
+  A shared mutable state record costs every field name at every read and write (+140 bytes on a
+  three-field example).
+- Pass a value only while it stays valid. A function that reads state after an `await` takes a
+  closure that reads it live, such as `current(request)` for the epoch and disposal check.
+- Within four inputs, prefer positional parameters to an options object. Each key in `{ client, open, nowMs }`
+  ships as text at every call site; positional arguments ship as one-letter names.
+- Before pushing a split, build the dashboard on the base and the head and state the script-byte delta
+  in the PR body.
+
 ## Before a change
 
 Use `/ui`. Keep absent product features absent unless assigned; the dashboard contract owns that scope.
-Read [DESIGN.md](../../DESIGN.md) and open the specimen page (`npm run web`, then
-`http://localhost:5174/kit.html`) before choosing primitives. Read [MOCKS.md](MOCKS.md) before
-judging a visual difference.
+Read [DESIGN.md](../../DESIGN.md) and open the specimen before choosing primitives. In a staging or
+development checkout, run `npm run web` and open `/kit.html` at the Vite address. Read
+[MOCKS.md](MOCKS.md) before judging a visual difference.
 
 ## Data and command rules
 

@@ -33,7 +33,7 @@ it("requires typed values when the reference read is switched off", () => {
 it("shows the contact-plan cascade and refuses a direct start that keeps either write", () => {
   const rows = startRowsOf({ steps: projectStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire) });
   assert.equal(rows.find(({ key }) => key === "contact-plan")?.note,
-    "Also skips: Preview primary contact changes, Import to OnBase");
+    "Also skips: Save primary contact changes in UCPath, Import to OnBase");
   for (const selected of ["contact-preview", "onbase-filing"]) {
     assert.throws(
       () => resolveStartStepOmissions(descriptor, ["reference-check", selected], [

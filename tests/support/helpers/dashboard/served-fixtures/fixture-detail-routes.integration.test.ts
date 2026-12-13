@@ -195,11 +195,11 @@ it("keeps each diagnostic bundle owned by one run while allowing same-run artifa
       assert.equal(section.payload.runId, runId);
       for (const capture of section.payload.artifacts) {
         memberships.push({ runId, artifactId: capture.artifact.artifactId, origins: capture.origins });
-        for (const origin of capture.origins) {
+        capture.origins.forEach(origin => {
           const owner = owners.get(origin.bundleId);
           if (owner !== undefined) assert.equal(owner, runId, `Diagnostic bundle ${origin.bundleId} is advertised by two different runs`);
           owners.set(origin.bundleId, runId);
-        }
+        });
       }
     }
     assert.deepEqual(memberships, [

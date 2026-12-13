@@ -29,32 +29,34 @@ import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
 
-/** The one person UCPath holds in this world. */
 export const REFERENCE_PERSON = UcpathCandidateSchema.parse({ emplId: "10000001", name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Assistant",
   employeeStatus: "active", hdh: true, hrStatus: "Active", startDate: "06/15/2026", effectiveDate: "07/01/2026", terminationDate: "", terminationReason: "" });
 
 const CRM_RECORD = CrmDiscoveredRecordSchema.parse({ recordId: "ONB-1", recordUrl: "https://act-crm.my.site.com/hr/ONB_ViewOnboarding?id=ONB-1", emplId: REFERENCE_PERSON.emplId,
   name: REFERENCE_PERSON.name, department: REFERENCE_PERSON.department, firstDayOfService: "07/01/2026", dateSigned: "06/25/2026" });
 
-/** Runs Person Lookup through the real start plan, start command and executor against real library spreadsheets. */
+function personSessions() {
+  const crmQueries: Readonly<{ name?: string; eid?: string }>[] = [];
+  const sessions = sessionFactoryHarness({ crm: () => ({ ...createDeterministicCrmOnboardingDriver({ discovery: [CRM_RECORD],
+    record: { state: "found", record: { recordId: CRM_RECORD.recordId, emplId: CRM_RECORD.emplId, fullName: CRM_RECORD.name, rawStage: "Completed" } },
+    dates: ReadOnboardingDatesOutputSchema.parse({ emplId: REFERENCE_PERSON.emplId, state: "read", employmentDate: "2026-07-01", oathDate: "2026-06-25", reason: "" }) }),
+    async searchOnboardingRecords(query: Readonly<{ name?: string; eid?: string }>) {
+      crmQueries.push(query);
+      return [CRM_RECORD].filter(record => query.eid === undefined ? record.name === query.name : record.emplId === query.eid);
+    } }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
+    async searchPersonOrg(input) { return i9Search([REFERENCE_PERSON].filter(person => input.kind === "by-name" ? person.name === input.name : person.emplId === input.emplId)); },
+    async searchPersonMatch(input) {
+      const confirmed = [REFERENCE_PERSON].filter(person => person.name === `${input.lastName}, ${input.firstName}`).map(({ emplId, name }) => ({ emplId, name }));
+      return { hits: confirmed, confirmed, dropped: [] };
+    },
+  }) });
+  return { sessions, crmQueries };
+}
+
 export function createPersonLookupReferenceWorld() {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, async fixture() {
-    /** Every CRM onboarding search this world served; a search finds the record under its Employee ID, else under its name. */
-    const crmQueries: Readonly<{ name?: string; eid?: string }>[] = [];
-    const sessions = sessionFactoryHarness({ crm: () => ({ ...createDeterministicCrmOnboardingDriver({ discovery: [CRM_RECORD],
-      record: { state: "found", record: { recordId: CRM_RECORD.recordId, emplId: CRM_RECORD.emplId, fullName: CRM_RECORD.name, rawStage: "Completed" } },
-      dates: ReadOnboardingDatesOutputSchema.parse({ emplId: REFERENCE_PERSON.emplId, state: "read", employmentDate: "2026-07-01", oathDate: "2026-06-25", reason: "" }) }),
-      async searchOnboardingRecords(query: Readonly<{ name?: string; eid?: string }>) {
-        crmQueries.push(query);
-        return [CRM_RECORD].filter(record => query.eid === undefined ? record.name === query.name : record.emplId === query.eid);
-      } }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
-      async searchPersonOrg(input) { return i9Search([REFERENCE_PERSON].filter(person => input.kind === "by-name" ? person.name === input.name : person.emplId === input.emplId)); },
-      async searchPersonMatch(input) {
-        const confirmed = [REFERENCE_PERSON].filter(person => person.name === `${input.lastName}, ${input.firstName}`).map(({ emplId, name }) => ({ emplId, name }));
-        return { hits: confirmed, confirmed, dropped: [] };
-      },
-    }) });
+    const { sessions, crmQueries } = personSessions();
     const { descriptor } = personLookupModule, harness = await world.executorHarness({ descriptor, sessions });
     const { database, path, clock } = harness.authority, admission = boundProfileAdmission(path);
     const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
@@ -71,7 +73,7 @@ export function createPersonLookupReferenceWorld() {
         adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
           references: { runId: run.envelope.runId, write: () => { throw new Error("Person Lookup must not write a reference"); },
             readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) });
-    /** Saves one library spreadsheet; `rows` follow the header row, so the first data row is sheet row 2. */
+
     const spreadsheet = (name: string, sheetName: string, fields: readonly string[], rows: readonly (readonly (string | number)[])[]): z.infer<typeof WorkbookActiveSelectionSchema> => {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: `column-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),

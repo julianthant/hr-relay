@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { z } from "zod";
 import { propertyText, sourceFile, walkSource } from "./runner-source-ast.js";
 
 interface AssertionLocation {
@@ -172,4 +173,34 @@ export function findLoosenedAssertions(path: string, before: string, after: stri
     }
   }
   return violations;
+}
+
+const rulingLedger = z.array(z.strictObject({
+  path: z.string().regex(/^tests\/.+\.test\.tsx?$/u),
+  title: z.string().min(1),
+  line: z.string().min(1),
+  ruling: z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*#issuecomment-[1-9]\d*$/u),
+}));
+
+export function formatViolation({ path, title, line, lineNumber }: AssertionViolation): string {
+  return `${path}:${lineNumber} [${title}] removed or weakened: ${line}`;
+}
+
+export function checkRulings(
+  changedPaths: ReadonlySet<string>,
+  violations: readonly AssertionViolation[],
+  text: string,
+): string[] {
+  const ledger = rulingLedger.safeParse(JSON.parse(text));
+  if (!ledger.success) throw new Error(`Invalid loosened-assertion ruling ledger: ${ledger.error.message}`);
+  const remaining = [...violations];
+  const problems: string[] = [];
+  for (const { path, title, line, ruling } of ledger.data) {
+    if (!changedPaths.has(path)) continue;
+    const index = remaining.findIndex(violation =>
+      violation.path === path && violation.title === title && violation.line === line);
+    if (index === -1) problems.push(`Unused assertion ruling for ${path} [${title}] ${line} (${ruling})`);
+    else remaining.splice(index, 1);
+  }
+  return [...problems, ...remaining.map(formatViolation)];
 }
