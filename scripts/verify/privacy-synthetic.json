@@ -201,6 +201,7 @@
     "src/workflows/separations/steps/kuali-extraction/step.ts",
     "src/workflows/separations/steps/kuali-finalization/step.ts",
     "src/workflows/separations/steps/reference-check/step.ts",
+    "src/workflows/separations/steps/ucpath-transaction/display.ts",
     "src/workflows/separations/steps/ucpath-transaction/step.ts",
     "src/workflows/onboarding/steps/hire-review/step.ts",
     "src/workflows/onboarding/steps/ucpath-search/step.ts",
