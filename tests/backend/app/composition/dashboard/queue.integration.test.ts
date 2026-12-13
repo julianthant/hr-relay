@@ -89,7 +89,10 @@ it("returns a retryable model error when the dashboard GET reaches the rebuild d
     const code = "DASHBOARD_READ_MODEL_UNAVAILABLE";
     assert.deepEqual(await result.json(), { state: "error", code, message: ERROR_CATALOG[code].text, retryable: true });
     assert.equal(failureStatus(Object.assign(new Error(code), { code })).status, 500);
-  } finally { vi.useRealTimers(); served.mockRestore(); }
+  } finally {
+    vi.useRealTimers();
+    served.mockRestore();
+  }
 });
 
 it("captures the Duo cutoff before a Queue render crosses the lease expiry", async () => {
@@ -113,5 +116,8 @@ it("captures the Duo cutoff before a Queue render crosses the lease expiry", asy
     assert.equal(result.validUntil, expiry);
     expect(result).toMatchObject({ builtAt: expiry - 1 });
     assert.equal(f.db.custody.nextDuoLeaseExpiry(expiry), Infinity);
-  } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
 });

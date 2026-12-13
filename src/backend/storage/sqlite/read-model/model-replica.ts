@@ -112,7 +112,7 @@ interface Replica {
 }
 
 function request(replica: Replica, message: ModelRequest): void {
-  if (message.kind === "model-touch") { replica.bodies.get(message.key); return; }
+  if (message.kind === "model-touch") return void replica.bodies.get(message.key);
   replica.acknowledged = message.request;
   if (message.kind === "model-tick") return;
   if (message.kind === "model-open" && message.queue !== undefined && message.queue.revision !== replica.queue?.revision) {
@@ -175,13 +175,14 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   for (const key of dirty) {
     const released = discardedOnRelease(replica, key);
     const item = released ? undefined : renderView(replica, model, key, seq);
-    if (item !== undefined) { outcomes.set(key, item); continue; }
-    if (!released) retry.add(key);
-    removed.add(key);
+    if (item !== undefined) outcomes.set(key, item);
+    else removed.add(key);
+    if (item === undefined && !released) retry.add(key);
   }
   const { failed, views } = applyPublications(bodies, removed, outcomes, key => activeRun(model, key));
   for (const { key } of failed) replica.opened.delete(key);
-  for (const key of removed) { observed.delete(key); replica.dependencies.delete(key); }
+  for (const key of removed) observed.delete(key);
+  for (const key of removed) replica.dependencies.delete(key);
   for (const { key } of views) observed.add(key);
   dirty.clear();
   replica.releasing.clear();

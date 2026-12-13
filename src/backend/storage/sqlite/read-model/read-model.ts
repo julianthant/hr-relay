@@ -54,9 +54,16 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
   return new Promise((resolve, reject) => {
     let mine = Infinity;
     const finish = () => { host.pending.delete(settle); signal.removeEventListener("abort", abort); };
-    const abort = () => { finish(); reject(new DashboardReadModelError(signal.reason)); };
+    const abort = () => {
+      finish();
+      reject(new DashboardReadModelError(signal.reason));
+    };
     const settle = (refused?: ReadonlySet<number>) => {
-      if (host.position.state === "degraded" || refused?.has(mine) === true) { finish(); reject(new DashboardReadModelError()); return; }
+      if (host.position.state === "degraded" || refused?.has(mine) === true) {
+        finish();
+        reject(new DashboardReadModelError());
+        return;
+      }
       const current = request.kind === "model-open" ? host.opens.get(request.key)?.get(mine) : mine;
       const value = current === undefined ? undefined : read(current);
       if (value !== undefined) { finish(); resolve(value); }
@@ -65,8 +72,13 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
     if (host.position.state === "degraded") { settle(); return; }
     host.pending.add(settle);
     signal.addEventListener("abort", abort, { once: true });
-    try { mine = issue(host, request); settle(); }
-    catch (error) { finish(); reject(new DashboardReadModelError(error)); }
+    try {
+      mine = issue(host, request);
+      settle();
+    } catch (error) {
+      finish();
+      reject(new DashboardReadModelError(error));
+    }
   });
 }
 

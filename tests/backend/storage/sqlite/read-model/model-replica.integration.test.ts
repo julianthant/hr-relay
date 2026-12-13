@@ -78,7 +78,10 @@ it("refuses only the first replay of two pending Queue opens and releases the se
   host.reopen();
   const frames: ModelFrame[] = [];
   let broken = true;
-  const replica = createModelReplica({ database, history: database, emit: frame => { frames.push(frame); host.publish(frame); },
+  const replica = createModelReplica({ database, history: database, emit: frame => {
+    frames.push(frame);
+    host.publish(frame);
+  },
     queueView: () => {
       if (broken) throw new Error("day unavailable");
       return { value: "recovered", partial: true };

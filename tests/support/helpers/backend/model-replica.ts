@@ -11,7 +11,10 @@ export function lane(database: Database, options: { queueView?: QueueView; histo
   const frames: ModelFrame[] = [];
   const host = createReadModel(request => { replica.request(request); }, options.hostLimit ?? options.limit);
   const replica = createModelReplica({ database, queueView: options.queueView ?? (() => ({ value: [] })), history: options.history ?? database, limit: options.limit, clock: options.clock,
-    emit: frame => { frames.push(frame); host.publish(frame); } });
+    emit: frame => {
+      frames.push(frame);
+      host.publish(frame);
+    } });
   const settle = () => {
     for (let index = 0; index < 50; index += 1) if (!replica.step()) return;
     throw new Error("fixture model did not settle");
@@ -34,11 +37,19 @@ export function claimRun(database: Database, run: ReturnType<typeof runRecordOf>
 export function databaseOf(database: Database, replace: { before?: () => void; dashboard?: unknown; authority?: unknown }) {
   return new Proxy(database, { get(target, property) {
     const { before } = replace;
-    if (before !== undefined && property === "withAuthorityReadSnapshot") return <Result>(read: () => Result): Result => { before(); return target.withAuthorityReadSnapshot(read); };
+    if (before !== undefined && property === "withAuthorityReadSnapshot") {
+      return <Result>(read: () => Result): Result => {
+        before();
+        return target.withAuthorityReadSnapshot(read);
+      };
+    }
     if (replace.dashboard !== undefined && property === "dashboard") return replace.dashboard;
     if (replace.authority !== undefined && property === "authority") return replace.authority;
     const value: unknown = Reflect.get(target, property, target);
     if (typeof value !== "function") return value;
-    return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
+    return (...args: unknown[]): unknown => {
+      const result: unknown = Reflect.apply(value, target, args);
+      return result;
+    };
   } });
 }
