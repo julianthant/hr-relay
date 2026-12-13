@@ -14,7 +14,7 @@ const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.strictObject({
 }));
 export const HeapProfileSchema = z.strictObject({
   head: HeapNodeSchema,
-  samples: z.array(z.strictObject({ nodeId: z.int(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),
+  samples: z.array(z.strictObject({ nodeId: z.int().nonnegative(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),
 }).superRefine(({ head, samples }, context) => {
   const nodes = new Set<number>();
   const visit = (node: HeapNode) => {
