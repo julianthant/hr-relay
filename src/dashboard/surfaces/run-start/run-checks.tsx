@@ -1,5 +1,6 @@
 import { Check, CircleAlert, TriangleAlert } from "lucide-react";
-import { Button, Spinner, dsIcon } from "../../ds/ui.js";
+import { Button, Spinner } from "../../ds/ui.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { failedCheckSentence, type RunCheckRow, type RunChecksState } from "./run-checks-model.js";

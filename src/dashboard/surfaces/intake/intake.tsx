@@ -5,7 +5,6 @@ import { CheckCircle2, GitCompare, X } from "lucide-react";
 import { useCallback, useState } from "react";
 import {
   Button,
-  dsIcon,
   FailureNotice,
   IconButton,
   Notice,
@@ -17,6 +16,7 @@ import {
   Tabs,
   TakeoverFrame,
 } from "../../ds/ui.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
 import type { CommandProblem } from "./intake-command-model.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";

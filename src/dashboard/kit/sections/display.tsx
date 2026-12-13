@@ -15,9 +15,8 @@ import {
   Skeleton,
   Spinner,
   TimelineSteps,
-  dsIcon,
-  dsText,
 } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { Row, Section } from "./section.js";
 import { SAMPLE_STEPS } from "./specimens.js";
 

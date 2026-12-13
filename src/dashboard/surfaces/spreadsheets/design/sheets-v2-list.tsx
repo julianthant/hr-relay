@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { BodySection, dsIcon } from '../../../ds/ui.js';
+import { BodySection } from '../../../ds/ui.js';
+import { dsIcon } from '../../../ds/theme/tokens.js';
 import { LoadingRegion } from '../../shared/loading/loading.js';
 import { type Sheet, stamp } from './sheets-v2-model.js';
 import { PinButton, SheetMenu, SyncStatus, TagMenu, TagsFit, V2Button, type MenuAction } from './sheets-v2-ui.js';

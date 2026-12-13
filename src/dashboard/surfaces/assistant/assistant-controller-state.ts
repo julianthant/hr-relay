@@ -8,7 +8,7 @@ import type {
 import { assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState } from './assistant-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
-import type { useToasts } from "../../ds/ui.js";
+import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
   authority: unknown;

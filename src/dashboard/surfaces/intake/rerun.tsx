@@ -4,7 +4,6 @@ import {
   Banner,
   Button,
   Chip,
-  dsText,
   EmptyState,
   Field,
   Input,
@@ -19,6 +18,7 @@ import {
   TR,
   Well,
 } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";

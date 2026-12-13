@@ -404,9 +404,6 @@
     "src/dashboard/surfaces/run-detail/log-panel.tsx": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed.tsx": 1
   },
-  "react/only-export-components": {
-    "src/dashboard/ds/ui.tsx": 23
-  },
   "shape/component-hooks": {
     "src/dashboard/app/dashboard-app.tsx": 1,
     "src/dashboard/app/loaded-app.tsx": 1,

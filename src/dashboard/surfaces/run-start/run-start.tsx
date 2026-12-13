@@ -4,7 +4,8 @@ import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow
 import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentation.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
-import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, dsFocus, dsIcon } from "../../ds/ui.js";
+import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState } from "../../ds/ui.js";
+import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import "./launch-presentation.css";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";

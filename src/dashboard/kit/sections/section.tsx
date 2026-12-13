@@ -1,6 +1,7 @@
 import { type ReactNode } from "react";
 import { cn } from "../../lib/class-names.js";
-import { SectionLabel, dsText } from "../../ds/ui.js";
+import { SectionLabel } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 
 export function Section({
   id,

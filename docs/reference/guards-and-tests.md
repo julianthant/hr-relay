@@ -615,8 +615,10 @@ change against the development merge base. Moving it within the file does not co
 Disabled tests and suites do not count. Reviewers judge whether the cited change enforces the requirement.
 
 The architecture check looks for changed candidates on push. The Task metadata check verifies
-each reference against those candidates. Run `npm run names:check -- --closing-line < pr-body.md`
-with a draft that includes the closing line. When passing a branch name locally, check out that
+each reference against those candidates. Draft mode (`npm run names:check -- --draft pr-body.md`)
+runs the same check against the merge base of `HEAD` with `origin/development`, so a passing draft
+gets the same verdict from the Task metadata check. `npm run names:check -- --closing-line < pr-body.md`
+also requires the closing line. When passing a branch name locally, check out that
 branch first. In a shallow PR merge checkout the command fetches the parents’ history first.
 Historical prose and descriptive table legends can use “before” or “after” without requiring enforcement.
 

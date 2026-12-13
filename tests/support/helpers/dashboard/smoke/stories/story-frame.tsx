@@ -1,7 +1,8 @@
 /** The dashboard's theme root and providers around one story, as `DashboardApp` nests them. */
 import { useLayoutEffect, type ReactNode } from "react";
 import { useHubMotion } from "../../../../../../src/dashboard/ds/theme/motion.js";
-import { DEMO_THEME_ATTR, ToastProvider, TooltipProvider } from "../../../../../../src/dashboard/ds/ui.js";
+import { ToastProvider, TooltipProvider } from "../../../../../../src/dashboard/ds/ui.js";
+import { DEMO_THEME_ATTR } from "../../../../../../src/dashboard/ds/theme/theme.js";
 import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
 import { PersonPreferencesContext } from "../../../../../../src/dashboard/lib/person-preferences.js";
 import { createPersonPreferences } from "../../../../../../src/dashboard/state/person-preferences-model.js";
