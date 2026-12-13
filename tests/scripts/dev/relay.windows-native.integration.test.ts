@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -156,23 +156,16 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     const root = mkdtempSync(join(tmpdir(), "relay-edge-"));
     const directory = join(root, "launcher");
     createPrivateDirectory(directory, { mode: 0o700 });
-    const listen = async (server: Server) => {
-      server.listen(0, "127.0.0.1");
-      await once(server, "listening");
-      const address = server.address(); assert.ok(address !== null && typeof address !== "string");
-      return address.port;
-    };
     try {
-      await using warmup = createServer((_request, response) => { response.end("<title>Edge warm-up</title>"); });
-      const warmupPort = await listen(warmup);
-      await Promise.all([once(warmup, "request", { signal }), openRelayWindow(directory, warmupPort)]);
-
       let loaded = false;
       await using app = createServer((request, response) => {
         if (request.method === "GET" && request.url === "/") loaded = true;
         response.end("<title>Relay native launcher test</title>");
       });
-      await openRelayWindow(directory, await listen(app));
+      app.listen(0, "127.0.0.1");
+      await once(app, "listening");
+      const address = app.address(); assert.ok(address !== null && typeof address !== "string");
+      await Promise.all([once(app, "connection", { signal }), openRelayWindow(directory, address.port)]);
       await vi.waitFor(() => { assert.equal(loaded, true); }, { timeout: scaledMs(5000) });
     } finally {
       const cleanup = spawnSync(systemPath("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command",
