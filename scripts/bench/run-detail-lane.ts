@@ -1,3 +1,4 @@
+import { runBench } from "./bench-result.js";
 import { benchGit, startBenchRuntime } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -57,17 +58,20 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
   return { routes, panelMs: systemClock.monotonicMs() - started, panel };
 }
 
+const route = (name: string) => z.strictObject({ route: z.literal(name), ms: z.number(), bytes: z.int() });
+const RunDetailTrial = z.strictObject({ panelMs: z.number(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
+
 async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
   const [{ rebuildRuntimeIsolation }, { composeProfileRuntime },
-    { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
+    { benchAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
     import("../../src/backend/app/composition/profile-runtime.js"),
-    import("../../src/backend/storage/admission/bootstrap-admission.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const admission = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const admission = benchAdmission(workspace, "exclusive", lock);
     try {
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
       try {
@@ -99,6 +103,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
             results.push({ routes, panelMs });
           }
           unexpectedWorker.signal.throwIfAborted();
+          runBench("run detail", { results: z.array(RunDetailTrial).length(repetitions) }, { results });
           return { profile, node: process.version, commit: benchGit(),
             host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
         } finally { await runtime.stop(); }

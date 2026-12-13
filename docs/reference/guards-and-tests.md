@@ -562,10 +562,11 @@ when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../
 Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
 
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
-child process imports, listeners, temporary directories and clone setup for the
-[clone lifecycle](../../scripts/bench/profile-clone.ts) and its
-[launcher](../../scripts/bench/profile-launch.ts). It rejects fixed local ports elsewhere in
-benchmark scripts. The lifecycle rebases settings before the callback runs. The launcher
+child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
+fixed local ports. The [clone lifecycle](../../scripts/bench/profile-clone.ts) owns preparation.
+[Store access](../../scripts/bench/bench-store.ts) and [SQLite opens](../../scripts/bench/bench-sqlite.ts)
+require a path in the active clone. The [result schema](../../scripts/bench/bench-result.ts)
+checks each benchmark’s declared trials before it grades the samples. The lifecycle rebases settings before the callback runs. The launcher
 filters the child environment and obtains the port from child readiness or the bound server.
 
 [Clone lifecycle tests](../../tests/scripts/bench/profile-clone.lifecycle.test.ts) exercise the

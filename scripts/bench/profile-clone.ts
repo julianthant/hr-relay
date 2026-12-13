@@ -1,3 +1,7 @@
+import { BenchResultError } from "./bench-result.js";
+import { benchSnapshot, inBenchWorkspace, runSeededClone } from "./bench-workspace.js";
+import { benchDirectory, launchReadBench } from "./profile-launch.js";
+import { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -8,7 +12,7 @@ import type { HostConfigFacts } from "../../src/models/config/host-display.js";
 import { runtimeProfiles, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 
 type BenchSource = Exclude<RuntimeProfile, "production">;
@@ -118,12 +122,12 @@ async function copyBenchProfile(profile: BenchSource, target: string): Promise<v
   const [{ applicationDataWorkspace, disposableProfileWorkspace }, { copyDisposableProfile, rebindControlWorkspace }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"), import("../verify/prelogin-rehearsal.js"),
   ]);
-  if (disposableProfileWorkspace !== undefined && (!isSnapshot(disposableProfileWorkspace)
-    || target.startsWith(join(tmpRoot(), "relay-bench-snapshot-")))) throw new Error("bench-clone-source-refused");
-  const source = applicationDataWorkspace(undefined, profile);
-  if (disposableProfileWorkspace !== undefined && source !== disposableProfileWorkspace) throw new Error("bench-clone-source-profile-mismatch");
+  if (disposableProfileWorkspace !== undefined) throw new Error("bench-clone-source-refused");
+  const snapshot = isSnapshot(target);
+  const source = snapshot ? applicationDataWorkspace(undefined, profile) : benchSnapshot();
+  if (!snapshot) readBenchOwner(ownerPath(source));
   if (realpathSync(source) !== source) throw new Error("bench-clone-source-refused");
-  const lock = await acquireRuntimeLifetimeLock(disposableProfileWorkspace === undefined ? runtimeProfiles[profile].lockPort : 0);
+  const lock = await acquireRuntimeLifetimeLock(snapshot ? runtimeProfiles[profile].lockPort : 0);
   try {
     copyDisposableProfile(source, target, "tracker");
     rebindControlWorkspace(target, target);
@@ -131,10 +135,18 @@ async function copyBenchProfile(profile: BenchSource, target: string): Promise<v
 }
 
 type PreparedProfile = Awaited<ReturnType<typeof prepareBenchProfile>>;
-
-export function withBenchProfileClone<T>(profile: BenchSource,
-  run: (workspace: string, retainClone: () => void, prepared: PreparedProfile) => Promise<T>, observe?: UpgradeObserver): Promise<T> {
-  return withBenchCopy(profile, async (workspace, retain) => run(workspace, retain, await prepareBenchProfile(workspace, observe)));
+type CloneRun<T> = (workspace: string, retain: () => void) => Promise<T>;
+type PreparedRun<T> = (workspace: string, retain: () => void, prepared: PreparedProfile) => Promise<T>;
+export function withBenchClone<T>(source: BenchSource, run: PreparedRun<T>, observe?: UpgradeObserver): Promise<T>;
+export function withBenchClone<T>(input: { source: "seed" | BenchSource; run: CloneRun<T> }): Promise<T>;
+export function withBenchClone<T>(...args: [BenchSource, PreparedRun<T>, UpgradeObserver?] | [{ source: "seed" | BenchSource; run: CloneRun<T> }]): Promise<T> {
+  delete process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
+  if (args.length === 1) {
+    const { source, run } = args[0];
+    return source === "seed" ? runSeededClone(benchDirectory(SEEDED_STORE_PREFIX), run) : withBenchCopy(source, run);
+  }
+  const [source, run, observe] = args;
+  return withBenchCopy(source, async (workspace, retain) => run(workspace, retain, await prepareBenchProfile(workspace, observe)));
 }
 
 async function withBenchCopy<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
@@ -148,7 +160,7 @@ async function withBenchCopy<T>(profile: BenchSource, run: (workspace: string, r
   try {
     await copyBenchProfile(profile, workspace);
     await refuseBenchKeychainWrites();
-    return await run(workspace, retainClone);
+    return await inBenchWorkspace(workspace, () => run(workspace, retainClone));
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) retainClone();
     throw error;
@@ -185,19 +197,23 @@ export async function runReadBenchOnClone(
   const { applicationDataWorkspace, disposableProfileWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
   if (disposableProfileWorkspace !== undefined && !isSnapshot(disposableProfileWorkspace)) {
     if (!basename(disposableProfileWorkspace).startsWith(RunCopyPrefix) || applicationDataWorkspace(undefined, profile) !== disposableProfileWorkspace) throw new Error("bench-clone-binding-unproved");
-    await prepareBenchProfile(disposableProfileWorkspace);
-    const passed = await run(disposableProfileWorkspace);
+    if (!process.send) throw new Error("bench-clone-closure-channel-required");
+    const passed = await inBenchWorkspace(disposableProfileWorkspace, async () => {
+      await prepareBenchProfile(disposableProfileWorkspace);
+      try { return await run(disposableProfileWorkspace); }
+      catch (error) {
+        if (!(error instanceof BenchResultError)) throw error;
+        process.stderr.write(`${error.message}\n`);
+        return false;
+      }
+    });
     const code = passed === false ? 1 : 0;
     await reportReadBenchClosure(code);
     process.exitCode = code;
     return;
   }
-  const { spawn } = await import("node:child_process");
-  await withBenchCopy(profile, async (workspace, retainClone) => {
-    const child = spawn(process.execPath, ["--import", "tsx", entry, ...process.argv.slice(2)], {
-      env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
-      stdio: ["inherit", "inherit", "inherit", "ipc"],
-    });
+  await withBenchClone({ source: profile, run: async (workspace, retainClone) => {
+    const child = launchReadBench(entry, workspace, profile);
     let receipt: 0 | 1 | undefined;
     child.on("message", (message: unknown) => {
       const parsed = ReadBenchClosedSchema.safeParse(message);
@@ -219,7 +235,7 @@ export async function runReadBenchOnClone(
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);
     }
-  });
+  } });
 }
 
 export async function refuseBenchKeychainWrites(): Promise<void> {
