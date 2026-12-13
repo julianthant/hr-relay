@@ -74,7 +74,7 @@ const RAIL = {
 } satisfies Record<RailState, Story>;
 
 type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
-const header = (title: string, changed: boolean, play?: Story["play"], extra: Partial<Story> = {}, dayMark?: ReactNode): Story => ({ title, ready: '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }), ...extra,
+const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({ title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop} day={changed ? "2026-10-29" : "2026-10-30"} today="2026-10-30" onDay={noop}
     sort={changed ? "oldest" : "attention"} order={changed ? "oldest" : "newest"} onSort={noop} active={changed ? ["failed"] : ["all"]} counts={[]} onFilter={noop} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
@@ -83,7 +83,7 @@ const openOptions: Story["play"] = async page => {
   await page.keyboard.press("End");
 };
 const HEADER = {
-  "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]' }, <KeptDayMark />),
+  "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
   "options-open": header("The Options menu open: Date, Sort by, Status, Attention first, Reset", false, openOptions),
   "options-changed": header("The queue header with options changed from their defaults", true),
@@ -91,14 +91,14 @@ const HEADER = {
 } satisfies Record<HeaderState, Story>;
 
 type ToggleState = "off" | "on" | "off-hover" | "on-hover" | "focus" | "locked-on" | "disabled-off" | "disabled-on";
-const toggle = (title: string, checked: boolean, disabled: boolean, play?: Story["play"], locked = false): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><Panel><PanelBody className="p-[var(--ds-space-base)]"><Switch label="Dry run" checked={checked} disabled={disabled} locked={locked} onCheckedChange={noop} /></PanelBody></Panel></StoryFrame> });
+const toggle = (title: string, checked: boolean, disabled: boolean | "locked", play?: Story["play"]): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><Panel><PanelBody className="p-[var(--ds-space-base)]"><Switch label="Dry run" checked={checked} disabled={disabled !== false} locked={disabled === "locked"} onCheckedChange={noop} /></PanelBody></Panel></StoryFrame> });
 const point: Story["play"] = page => page.locator(".ds-switch-row").hover();
 const TOGGLE = {
   off: toggle("A toggle that is off", false, false), on: toggle("A toggle that is on: blue track, white knob", true, false),
   "off-hover": toggle("A toggle that is off, under the pointer", false, false, point), "on-hover": toggle("A toggle that is on, under the pointer", true, false, point),
   focus: toggle("A toggle with keyboard focus: a ring with a gap", true, false, page => page.keyboard.press("Tab")),
-  "locked-on": toggle("A required toggle held on, with a lock in its knob", true, true, undefined, true),
+  "locked-on": toggle("A required toggle held on, with a lock in its knob", true, "locked"),
   "disabled-off": toggle("A toggle that is off and unavailable", false, true), "disabled-on": toggle("A toggle that is on and unavailable", true, true),
 } satisfies Record<ToggleState, Story>;
 

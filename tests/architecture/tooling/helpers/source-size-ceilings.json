@@ -84,12 +84,7 @@
     "tests/support/helpers/backend/storage-restore-world.ts": 352,
     "tests/support/helpers/backend/worker-composition-world.ts": 317,
     "tests/support/helpers/backend/write-sequencer-world.ts": 318,
-    "tests/support/helpers/browser/fake-login-page.ts": 316,
-    "tests/support/helpers/dashboard/smoke/state-rules.ts": 588,
-    "tests/support/helpers/dry-run-scenario-fixtures.ts": 541,
-    "tests/support/helpers/kuali-finalization-fixtures.ts": 698,
-    "tests/support/helpers/phase1f-executor-harness.ts": 401,
-    "tests/support/helpers/separations-composition-fixtures.ts": 479
+    "tests/support/helpers/browser/fake-login-page.ts": 316
   },
   "functions": {
     "src/backend/storage/browser-roots.ts#createBrowserRootRegistry": 291,

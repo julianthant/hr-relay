@@ -538,6 +538,10 @@ In `backend/`, `dashboard-harness.ts` combines `dashboard-authority.ts`, `dashbo
 
 In `tests/rules/runs/`, `activity-report-fixtures.ts` seeds runs, receipts and results for
 `summary-derivation.activity-report.integration.test.ts`. The suite owns world creation and cleanup.
+In `tests/support/helpers/`, `phase1f-executor-harness.ts` uses the scheduler and browser fakes in
+`executor-sessions.ts`. `kuali-finalization-fixtures.ts` builds preview evidence from
+`kuali-finalization-data.ts` and exposes the session setup in `kuali-finalization-harness.ts`.
+`separations-composition-fixtures.ts` uses the run inputs and scope in `separations-composition-data.ts`.
 
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
@@ -606,6 +610,9 @@ the workflow cases and uses `document-traces.ts` and `employment-traces.ts` for 
 `tests/types/` holds compile-time inputs and their checks.
 The graph budget compiles `tests/types/flow-graph.typecheck.ts`, which imports the contracts and workflow inputs
 from `flow-graph-inputs.ts` and the invalid builder calls from `flow-graph-negative.ts`.
+In `tests/support/helpers/dashboard/smoke/`,
+`state-rules.ts` registers the checks. `focus-rule.ts` walks the keyboard stops, `viewport-rule.ts`
+checks text clipping and `control-rules.ts` checks button colors and disabled controls.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
 in `config/runtime-isolation.json`; test fixtures are separate from that operator state.
 
@@ -626,8 +633,9 @@ The same installation folder keeps continuity schemas and predecessor conversion
 
 `runs/lifecycle/startup-crash-recovery.ts` coordinates stopped Logout2 recovery through `RunRecordService`; composition supplies that recovery and the native browser-closure port while SQLite owns the atomic settlement and custody boundary. `admission.ts` keeps `RuntimeAdmission` as the single storage-capability facade. It privately captures registered profile setup/runtime state and issues runtime, settlement and exact-operation stopped-maintenance admissions; ordinary storage and credential effects recheck current access. The [installation and maintenance reference](clock-config-secrets.md#installation-roots-boot-and-maintenance) documents its access and lifetime checks. `installation/registry-publication.ts` publishes registry, pending-operation, and Duo-purpose continuity under the installation mutation lock. `installation/machine-registry.ts` routes registry replay and issues operation-bound nonrecovering reads. `installation/profile-onboarding-finish.ts` owns verifier and registry publication for Finish. `installation/profile-draft.ts` reclassifies or erases incomplete drafts, and `installation/profile-account-deletion.ts` owns account deletion. `installation/stopped-profile-logout.ts` owns exact logout publication and completion. `installation/stopped-profile-upgrade.ts` binds stopped person upgrades, and `installation/profile-control-preflight.ts` owns the supported startup format conversions. `installation/profile-registry-evidence.ts` validates operation headers and browser registry formats at startup, and `installation/registry-file-witness.ts` checks the native logout database identity. `configuration/credential-safe-file.ts` supplies exact nonce/inode/bytes file locking for this control and the distinct profile locks in `profiles/registry.ts`. The current registry uses installation ID and revision with logical operation digests. Its existing stopped converter journals registry/control/marker together; general persisted inode/device continuity and recertification are absent, while exact credential, Duo and restore operation proofs remain.
 
-Rehearsal declarations remain in `models/trust/dry-run-scenario.ts`; verification-only evidence
-assertions and graph checks live in `tests/support/helpers/dry-run-scenario-fixtures.ts`.
+Rehearsal declarations live in `models/trust/dry-run-scenario.ts`. Under `tests/support/helpers/`,
+`dry-run-scenario-fixtures.ts` holds graph checks and sample records, `dry-run-evidence.ts` checks
+the evidence and `dry-run-runner.ts` runs the scenario.
 Workflow execution uses the signed-in dashboard Run and its canonical start-plan, command and worker owners.
 
 ### Assistant model preference

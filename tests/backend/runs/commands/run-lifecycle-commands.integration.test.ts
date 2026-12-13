@@ -266,7 +266,7 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
   const tasks = entries.flatMap(store => Object.values(store.tasks));
   const stores = defineTaskStoreRegistry(entries, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
   const sessions = sessionFactoryHarness({ onbase: filing.session(() => clock), ucpath: createUcpathSession(rejectBoth), crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
-  const manager = await sessionManagerFor(sessions, clock, undefined, undefined, duoCeremonyGatesOver(database, clock), { capture: async captureContext => { assert.equal(captureContext.screenshot.state, "available"); } });
+  const manager = await sessionManagerFor(sessions, clock, undefined, { duoCeremony: duoCeremonyGatesOver(database, clock), screenshotCapture: { capture: async captureContext => { assert.equal(captureContext.screenshot.state, "available"); } } });
   try {
     const scheduler = new ManualScheduler(clock, 0);
     const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
