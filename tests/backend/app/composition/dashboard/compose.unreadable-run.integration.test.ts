@@ -7,6 +7,7 @@ import { z } from "zod";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../../../src/backend/app/composition/startup-person-stores.js";
+import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { profileBrowserClosure } from "../../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -14,7 +15,6 @@ import { isStartupProfileHeld } from "../../../../../src/backend/storage/mainten
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import * as readHosts from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
-import * as retention from "../../../../../src/backend/storage/sqlite/authority-database/diagnostic-retention.js";
 import { historyArchivePath, writeHistoryArchive } from "../../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import type { ReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -34,14 +34,22 @@ type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 const ActivitySchema = z.object({ rows: z.array(z.object({ id: z.string() }).passthrough()) });
 const StartupSchema = z.object({ runs: z.array(z.object({ envelope: z.object({ runId: z.string() }) })) });
 
-async function attachArchive(fixture: Fixture) {
+function profileSnapshot({ admission }: Fixture, clock: ReturnType<typeof manualClock>) {
+  const { stateRoot, artifactRoot } = admission;
+  const resolved = resolveConfigWithProvenance({}, { primaryDisplay: null }, clock, { stateRoot, artifactRoot });
+  return { ...CONFIG_SNAPSHOT, ...resolved, capturedAt: AT };
+}
+
+async function attachArchive(fixture: Fixture, clock: ReturnType<typeof manualClock>) {
   const source = await createBoundProfileFixture();
   try {
-    using writer = AuthorityDatabase.open(source.admission, { ...OPEN, path: source.path }, manualClock(new Date(AT)), undefined, undefined, undefined,
+    using writer = AuthorityDatabase.open(source.admission, { ...OPEN, path: source.path }, clock, undefined, undefined, undefined,
       boundProfileCredentials(source.admission));
     const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
-    writer.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId });
+    const snapshot = profileSnapshot(source, clock);
+    writer.authority.runtimeConfig.initialize({ ...snapshot, configSnapshotId });
     const archived = runRecordOf({ seed: 936, enqueuedAt: AT });
+    archived.envelope.configFingerprint = snapshot.fingerprint;
     archived.envelope.configSnapshotId = configSnapshotId;
     writer.authority.runs.enqueue(archived);
     const path = historyArchivePath(fixture.stateRoot);
@@ -81,6 +89,7 @@ function seedDueDiagnostic(writer: AuthorityDatabase, run: ReturnType<typeof run
 }
 
 async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manualClock>) {
+  const snapshot = profileSnapshot(fixture, clock);
   const damaged = runRecordOf({ seed: 931, enqueuedAt: AT, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 932, enqueuedAt: AT });
   const finished = runRecordOf({ seed: 933, enqueuedAt: AT });
@@ -88,7 +97,8 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
   {
     using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
       boundProfileCredentials(fixture.admission));
-    writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    writer.authority.runtimeConfig.initialize(snapshot);
+    for (const run of [damaged, healthy, finished]) run.envelope.configFingerprint = snapshot.fingerprint;
     const backups = new AuthorityBackupService(fixture.admission, writer.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock);
     expect((await backups.request({ trigger: "schema-migration", requiredGeneration: writer.getMeta().authorityGeneration })).manifests).toHaveLength(1);
     writer.authority.runs.enqueue(healthy);
@@ -112,7 +122,7 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
   bytes[output + 256] = 89;
   writeFileSync(fixture.path, bytes);
   if (bundles === undefined) throw new Error("fixture diagnostics missing");
-  return { damaged: damaged.envelope.runId, healthy: healthy.envelope.runId, finished: finished.envelope.runId, bundles };
+  return { configFingerprint: snapshot.fingerprint, damaged: damaged.envelope.runId, healthy: healthy.envelope.runId, finished: finished.envelope.runId, bundles };
 }
 
 async function bootPerson(fixture: Fixture, profileId: string, clock: ReturnType<typeof manualClock>) {
@@ -154,7 +164,7 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
     snapshot: { ...page.snapshot, generatedAt: page.generatedAt } } }, page.generatedAt)).resolves.toBeDefined();
   const notices = await client.notificationSnapshot();
   expect(notices).toHaveLength(2);
-  expect(notices.filter(notice => notice.context.state === "unavailable")).toHaveLength(1);
+  expect(notices.filter(notice => notice.kind === "notification" && notice.context.state === "unavailable")).toHaveLength(1);
   const activity = ActivitySchema.parse(await (await fetch(`${baseUrl}/api/v1/assistant/activity`)).json()).rows;
   const unreadable = activity.find(row => row.id === runs.damaged);
   expect(unreadable).toMatchObject({ id: runs.damaged });
@@ -181,15 +191,16 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
     const { profileId } = fixture.admission.profileBinding;
-    const archived = archive ? [await attachArchive(fixture)] : [];
-    const { damaged, healthy, finished, bundles } = await seedConfinedRun(fixture, clock);
-    const sweeps = vi.spyOn(retention, "sweepOrdinaryDiagnostics");
+    const archived = archive ? [await attachArchive(fixture, clock)] : [];
+    const { configFingerprint, damaged, healthy, finished, bundles } = await seedConfinedRun(fixture, clock);
     await bootPerson(fixture, profileId, clock);
     const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(fixture.workspace, name));
     runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
     const active = runtime.storage.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: AT });
     if (active.state !== "active") throw new Error("fixture sign-in refused");
+    const { database } = runtime.storage.selectedContext(active.token);
+    const sweeps = vi.spyOn(database.custody, "sweepOrdinaryDiagnostics");
     dashboard = await composeDashboardRuntime({ admission: machine, lifetimeLock: fixture.lifetime, repoRoot: fixture.workspace,
       profile: { runtime, token: active.token }, isolation: rebuildRuntimeIsolation, clock, env: {}, backendPortOverride: 0,
       frontendPortOverride: 0, preflightRunnerFactory: healthyRuntimePreflightRunners,
@@ -199,7 +210,6 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
     const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
     expect(sweeps.mock.results.length).toBeGreaterThanOrEqual(2);
     expect(sweeps.mock.results.map(result => result.type)).not.toContain("throw");
-    const { database } = runtime.storage.selectedContext(active.token);
     expect(database.authority.diagnosticBundles.get(bundles.damaged)?.availability).toBeUndefined();
     const swept = database.authority.diagnosticBundles.get(bundles.finished);
     expect(swept === undefined || swept.availability?.state === "purged").toBe(true);
@@ -208,6 +218,7 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
     await expectHttpServes(baseUrl, before);
 
     const added = runRecordOf({ seed: 937, enqueuedAt: AT });
+    added.envelope.configFingerprint = configFingerprint;
     database.authority.runs.enqueue(added);
     lanes.refreshModel?.();
     await lanes.model.whenAt(database.changes.capturedChangeKey().changeLogSeq, AbortSignal.timeout(10_000));
