@@ -33,7 +33,10 @@ it('isolates retained chats, cancels cross-chat replies and invalidates every ch
   const publishAccount = (next: ChatGptAccountSnapshot) => { snapshot = next; for (const listener of listeners) listener(); };
   const loseAccount = () => publishAccount({ state: 'unavailable', message: 'Synthetic account loss' });
   let current!: ReturnType<typeof useAssistantController>;
-  function Harness({ chat, authority }: { chat: string; authority: number }) { current = useAssistantController(client, authority, { shellMounted: false, chatId: chat }); return null; }
+  function Harness({ chat, authority }: { chat: string; authority: number }) {
+    current = useAssistantController(client, authority, { shellMounted: false, chatId: chat });
+    return null;
+  }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   async function render(chat: string, authority = 1) { await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness, { chat, authority }) }))); }
   await render('a');
@@ -160,7 +163,10 @@ function setupAccount() {
 it('treats an unreadable usage meter as a working sign-in with no test gate', async () => {
   const account = setupAccount(); let calls = 0, current!: ReturnType<typeof useAssistantController>;
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { calls++; return { state: 'answered', text: 'Answered' }; } });
-  function Harness() { current = useAssistantController(client, 'profile', { shellMounted: false }); return null; }
+  function Harness() {
+    current = useAssistantController(client, 'profile', { shellMounted: false });
+    return null;
+  }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   try {
     await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness) })));
@@ -179,7 +185,10 @@ it('reads the model list again for each account the guarded check settles, inclu
     signIn: async () => {}, cancelSignIn: async () => {}, signOut: async () => undefined };
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { return { state: 'answered', text: 'Unused' }; },
     async assistantModels() { reads++; if (!observed) throw new Error('synthetic unobserved catalog'); return { models: [{ slug: 'synthetic-model', displayName: 'Synthetic model' }] }; } });
-  function Harness() { current = useAssistantController(client, 'profile', { shellMounted: false }); return null; }
+  function Harness() {
+    current = useAssistantController(client, 'profile', { shellMounted: false });
+    return null;
+  }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness) })));
   assert.equal(reads, 1); assert.equal(current.models, undefined);
@@ -204,7 +213,10 @@ it('holds composing through the expiry check and shows only the accepted account
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; },
     assistantModels: () => { const list = Promise.withResolvers<{ models: { slug: string; displayName: string }[] }>(); lists.push(list); return list.promise; },
     assistantModelPreference: async () => { preferenceReads++; throw new Error('unexpected preference read'); } });
-  function Harness() { current = useAssistantController(client, 'profile', { shellMounted: false }); return null; }
+  function Harness() {
+    current = useAssistantController(client, 'profile', { shellMounted: false });
+    return null;
+  }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   const connected = (name: string, expiresAt: string) => ({ state: 'connected', name, email: 'synthetic@example.com', planUsage: 'enabled', expiresAt });
   try {
@@ -235,7 +247,10 @@ it('holds composing through a Retry check and offers Retry again when that check
   const account = delayedAccount(() => Date.parse('2026-10-12T12:00:00.000Z'));
   const unread = { state: 'unavailable', code: 'CHATGPT_USAGE_UNAVAILABLE', message: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text };
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { return { state: 'answered', text: 'Unused' }; } });
-  function Harness() { current = useAssistantController(client, 'profile', { shellMounted: false }); return null; }
+  function Harness() {
+    current = useAssistantController(client, 'profile', { shellMounted: false });
+    return null;
+  }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   try {
     await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness) })));
@@ -367,7 +382,10 @@ it.each([
   const preview = createPreviewChatGptAccountPort(); await preview.signIn({ usePlan: true });
   const account = { ...preview, mode: 'live' as const };
   let current!: ReturnType<typeof useAssistantController>;
-  function Harness() { current = useAssistantController(client, 'current-person', { shellMounted: false, chatId: id, history }); return null; }
+  function Harness() {
+    current = useAssistantController(client, 'current-person', { shellMounted: false, chatId: id, history });
+    return null;
+  }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness) })));
   await act(async () => { current.onAction({ type: 'edit', value: 'Explain' }); current.onAction({ type: 'send' }); });

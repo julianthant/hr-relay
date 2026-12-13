@@ -44,10 +44,15 @@ export interface AssistantState {
 
 export type AssistantAction =
   | { readonly type: 'edit'; readonly value: string }
-  | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[]; readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode }
+  | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[];
+      readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode }
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
+
+export function sessionRunIds(state: AssistantState): string {
+  return state.messages.flatMap(message => message.parts?.flatMap(part => part.kind === 'session' ? [part.runId] : []) ?? []).join(',');
+}
 
 function awaitsReply(turn: AssistantTurn, requestId: number): turn is Exclude<AssistantTurn, { state: 'idle' }> {
   return turn.state === 'waiting' && turn.requestId === requestId;
@@ -64,7 +69,15 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
   const turn = state.turn;
   if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
   const requestId = state.sequence + 1;
-  return { ...state, sequence: requestId, messages: [...state.messages, { id: `operator-${requestId}`, role: 'operator', text: state.draft, ...(action.attachments?.length ? { attachments: action.attachments } : {}) }], turn: { state: 'waiting', requestId, prompt: state.draft, ...(action.staged?.length ? { staged: action.staged } : {}), ...(action.messageId === undefined ? {} : { messageId: action.messageId }), ...(action.approvalMode === undefined ? {} : { approvalMode: action.approvalMode }) } };
+  const { attachments, staged, messageId, approvalMode } = action;
+  return {
+    ...state, sequence: requestId,
+    messages: [...state.messages, { id: `operator-${requestId}`, role: 'operator', text: state.draft, ...(attachments?.length ? { attachments } : {}) }],
+    turn: {
+      state: 'waiting', requestId, prompt: state.draft, ...(staged?.length ? { staged } : {}),
+      ...(messageId === undefined ? {} : { messageId }), ...(approvalMode === undefined ? {} : { approvalMode }),
+    },
+  };
 }
 
 export function assistantReducer(state: AssistantState, action: AssistantAction): AssistantState {

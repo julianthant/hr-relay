@@ -28,10 +28,13 @@ export function importBatches(chatId: string, title: string, transcript: Transcr
   const base = importBase(chatId, title, transcript, messages.length);
   if (messages.length === 0) return [{ ...base, start: 1, messages: [] }];
   const batches: Import[] = [];
-  let start = 1, batch: Import['messages'] = [];
+  let start = 1;
+  let batch: Import['messages'] = [];
   for (const message of messages) {
     if (batch.length > 0 && bytes({ ...base, start, messages: [...batch, message] }) > ASSISTANT_HISTORY_BODY_MAX_BYTES) {
-      batches.push({ ...base, start, messages: batch }); start += batch.length; batch = [];
+      batches.push({ ...base, start, messages: batch });
+      start += batch.length;
+      batch = [];
     }
     batch.push(message);
   }
@@ -51,8 +54,10 @@ function chatImported(store: HistoryStore, old: OldData, chat: OldData['chats'][
   const batches = importBatches(chat.id, chat.title, transcript), expected = batches.flatMap(batch => batch.messages);
   return served !== undefined && served.title === chat.title && served.draft === (transcript?.draft ?? '') && served.composer === (transcript?.composer ?? '')
     && served.importTotal === expected.length && served.importNotice === batches[0]?.notice
-    && expected.every((message, index) => { const row = served.messages[index];
-      return row !== undefined && row.id === message.messageId && row.ordinal === index + 1 && row.role === message.role && replyText(row.payload.parts) === message.text; });
+    && expected.every((message, index) => {
+      const row = served.messages[index];
+      return row !== undefined && row.id === message.messageId && row.ordinal === index + 1 && row.role === message.role && replyText(row.payload.parts) === message.text;
+    });
 }
 
 async function importOld(store: HistoryStore, old: OldData): Promise<void> {
@@ -69,6 +74,12 @@ async function importOld(store: HistoryStore, old: OldData): Promise<void> {
 
 export async function convertOldHistory(store: HistoryStore, raw: string, forget: () => void): Promise<void> {
   let old: OldData;
-  try { old = parseOld(raw, store.profileId); } catch { block(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE); return; }
-  try { await importOld(store, old); forget(); } catch { block(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED); }
+  try { old = parseOld(raw, store.profileId); } catch {
+    block(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+    return;
+  }
+  try {
+    await importOld(store, old);
+    forget();
+  } catch { block(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED); }
 }

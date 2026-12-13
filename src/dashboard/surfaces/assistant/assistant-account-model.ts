@@ -19,7 +19,9 @@ export function useAccountAccess(): AccountAccess {
   const usingApiKey = access?.mode === 'api-key';
   const readChecking = () => accountPort.getAssistantAccess?.()?.mode !== 'api-key' && (accountPort.getChecking?.() ?? false);
   const checking = useSyncExternalStore(accountPort.subscribe, readChecking, readChecking);
-  return { accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding: usingApiKey ? access : account, readChecking, checking };
+  return {
+    accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding: usingApiKey ? access : account, readChecking, checking,
+  };
 }
 
 function accountResource(accountPort: ChatGptAccountPort) {
