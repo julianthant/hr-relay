@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { z } from "zod";
 import {
-  changedProofs, deletedObligations, missingProofs, readChanges, isEnvironmentDirective, isToolDirective, parseSource, scanComments,
+  changedProofs, deletedObligations, missingProofs, readChangedSources, isEnvironmentDirective, isToolDirective, parseSource, scanComments,
 } from "../../../../scripts/ci/names-check-obligations.js";
 import type { Comment } from "../../../../scripts/ci/names-check-obligations.js";
 import type { git } from "./development-ratchet.js";
@@ -21,10 +21,10 @@ export const keptCommentLedger = z.array(z.strictObject({
 
 type KeptComment = z.infer<typeof keptCommentLedger>[number];
 
-export { changedTypeScriptFiles } from "../../../../scripts/ci/names-check-obligations.js";
+export { changedTypeScriptFiles, readChangedSources } from "../../../../scripts/ci/names-check-obligations.js";
 
 export function auditChanges(readGit: typeof git, base: string, kept: readonly KeptComment[]): string[] {
-  const files = readChanges(readGit, base);
+  const files = readChangedSources(readGit, base);
   const candidates = changedProofs(files);
   return files.flatMap(file => auditTouchedFile(file, kept, candidates));
 }

@@ -1,4 +1,3 @@
-/** Generate every route's extraction instruction from the shared form registry. */
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { CANONICAL_FIELDS } from "../fields/registry.js";
 import { OcrPageKindSchema, fieldOnPageKind, ocrForm, type OcrFormType } from "./form-registry.js";
@@ -11,11 +10,8 @@ function expectationFor(spec: ReturnType<typeof ocrForm>["fields"][number]): str
   return `${field.label} — e.g. ${field.examples.map((example) => JSON.stringify(example)).join(" or ")}`;
 }
 
-/** The whole instruction for one form type; `sourceSha256` and `sourcePage` are named in the skeleton, because an extraction that cannot say which page it came from cannot be checked. */
-export function buildExtractionInstruction(formType: OcrFormType): string {
-  const form = ocrForm(formType);
-  const expectedKinds = form.pageKinds.map((kind) => `\`${kind}\``).join(" / ");
-  const lines: string[] = [
+function instructionRules(form: ReturnType<typeof ocrForm>, expectedKinds: string): string[] {
+  return [
     `# Extract: ${form.title}`,
     "",
     form.description,
@@ -51,6 +47,12 @@ export function buildExtractionInstruction(formType: OcrFormType): string {
     "6. `confidence` is your own 0–1 opinion of your reading. It gates nothing;",
     "   report it honestly rather than defensively.",
   ];
+}
+
+export function buildExtractionInstruction(formType: OcrFormType): string {
+  const form = ocrForm(formType);
+  const expectedKinds = form.pageKinds.map((kind) => `\`${kind}\``).join(" / ");
+  const lines = instructionRules(form, expectedKinds);
 
   if (form.pageKinds.length > 1) {
     lines.push(
@@ -93,14 +95,11 @@ export function buildExtractionInstruction(formType: OcrFormType): string {
   return lines.join("\n");
 }
 
-/** A filled-in-shape example the producer copies, deliberately showing one of each answer arm so neither looks like the exceptional case. */
 export function buildAnswerSkeleton(formType: OcrFormType): unknown {
   const form = ocrForm(formType);
   const exampleKind = form.pageKinds[0];
   const onKind = form.fields.filter((spec) => fieldOnPageKind(spec, exampleKind));
   const blankExample = onKind[onKind.length - 1];
-  // An index-signature literal rather than an open `Record`: this is a JSON
-  // object under construction, not a decision-bearing map crossing a boundary.
   const answers: { [path: string]: unknown } = {};
   for (const spec of form.fields) {
     answers[spec.path] = !fieldOnPageKind(spec, exampleKind)

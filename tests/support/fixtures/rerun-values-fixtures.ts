@@ -38,14 +38,14 @@ export function mappedReadDescriptor(mappings: readonly RerunValueMappingSpec[] 
     ? defineWorkflowDescriptor({ ...descriptor, flow: graphWithGate })
     : defineWorkflowDescriptor({ ...descriptor, flow: graphWithoutGate });
 }
-export async function rerunValuesHarness(profileFixture?: Parameters<typeof sourceBoundHarness>[4]) {
-  return await sourceBoundHarness(mappedReadDescriptor(), sourceBoundReadStores, undefined, undefined, profileFixture);
+export async function rerunValuesHarness(profileFixture?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["profileFixture"]) {
+  return await sourceBoundHarness(mappedReadDescriptor(), sourceBoundReadStores, undefined, { profileFixture });
 }
 export function rerunValuesDeps(h: Awaited<ReturnType<typeof sourceBoundHarness>>): RerunValuesDependencies {
   return { reader: h.lifecycle, database: h.database, descriptors: { resolve: () => h.descriptor } };
 }
 
-export async function valueShapeHarness(profileFixture?: Parameters<typeof sourceBoundHarness>[4]) {
+export async function valueShapeHarness(profileFixture?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["profileFixture"]) {
   const Input = z.strictObject({ eid: EidSchema, documentNumber: z.string().optional(), memo: z.string().optional() });
   const Output = z.strictObject({ eid: EidSchema, documentNumber: z.string().optional(), embedded: z.string(), missing: z.string().optional(), invalidEid: z.string() });
   const valueContract = defineTaskContract({ id: contract.id, title: "Read source values", effect: "read", input: Input, output: Output,
@@ -64,7 +64,7 @@ export async function valueShapeHarness(profileFixture?: Parameters<typeof sourc
       .build({ schema: Output, dependsOn: ["read"], derive: ({ outputs }) => outputs.read }),
   });
 
-  return await sourceBoundHarness(descriptor, () => defineTaskStoreRegistry([], { scenarioIds: [], tasks: [] }), undefined, undefined, profileFixture);
+  return await sourceBoundHarness(descriptor, () => defineTaskStoreRegistry([], { scenarioIds: [], tasks: [] }), undefined, { profileFixture });
 }
 
 export async function mappedTransactionHarness() {
@@ -138,7 +138,7 @@ async function startHarness({ profiles, disposers }: RerunFixtureScope, writes =
     const reads = sourceBoundReadStores(world, writes && !dependency ? 1 : 2), writeStores = buildWriteFixtureRegistry(world);
     return defineTaskStoreRegistry([...reads.stores, ...writeStores.stores], { scenarioIds: [...reads.corpus.scenarioIds, ...writeStores.corpus.scenarioIds],
       tasks: [...reads.corpus.tasks, ...writeStores.corpus.tasks] });
-  }, undefined, undefined, profiles.create);
+  }, undefined, { profileFixture: profiles.create });
   disposers.push(h.dispose);
   return h;
 }

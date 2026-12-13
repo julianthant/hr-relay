@@ -234,7 +234,7 @@ async function checkObligations(branch: string | undefined, draft: string): Prom
     execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
   }
   const { draftProblems } = await import("./names-check-obligations.ts");
-  const problems = draftProblems(args => execFileSync("git", args, { maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  const problems = draftProblems((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
   if (problems.length) reject(problems.join("\n"));
 }
 

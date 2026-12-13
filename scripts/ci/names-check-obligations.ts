@@ -138,7 +138,7 @@ export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: 
   });
 }
 
-type ReadGit = (args: string[]) => Buffer;
+type ReadGit = (args: string[], input?: string) => Buffer;
 
 const lintConfigs = [".oxlintrc.json", ".oxlintrc.shape.json"];
 
@@ -160,16 +160,45 @@ export function changedTypeScriptFiles(readGit: ReadGit, base: string): { path: 
   return changedFiles(readGit, base, false, "HEAD");
 }
 
-export function readChanges(readGit: ReadGit, base: string, head = "HEAD"): Change[] {
-  return changedFiles(readGit, base, true, head).map(({ path, status }) => ({
+function sourceReader(commit: string, paths: string[], readGit: ReadGit) {
+  const sources = new Map<string, string>();
+  if (paths.length) {
+    const entries = readGit(["ls-tree", "-rz", commit, "--", ...paths]).toString("utf8").split("\0");
+    const blobs = entries.filter(entry => entry.startsWith("100")).map(entry => {
+      const tab = entry.indexOf("\t");
+      return { path: entry.slice(tab + 1), oid: entry.slice(12, tab) };
+    });
+    const data = readGit(["cat-file", "--batch"], blobs.map(({ oid }) => `${oid}\n`).join(""));
+    let offset = 0;
+    for (const { path, oid } of blobs) {
+      const newline = data.indexOf(10, offset);
+      const header = data.toString("utf8", offset, newline).match(/^(\S+) blob (\d+)$/u);
+      const end = newline + 1 + Number(header?.[2]);
+      if (header?.[1] !== oid || data[end] !== 10) throw new Error(`Cannot read ${path} from ${commit}`);
+      sources.set(path, data.toString("utf8", newline + 1, end));
+      offset = end + 1;
+    }
+  }
+  return (path: string): string => {
+    const source = sources.get(path);
+    if (source === undefined) throw new Error(`Cannot read ${path} from ${commit}`);
+    return source;
+  };
+}
+
+export function readChangedSources(readGit: ReadGit, base: string, head = "HEAD"): Change[] {
+  const files = changedFiles(readGit, base, true, head);
+  const before = sourceReader(base, files.filter(file => file.status !== "A").map(file => file.path), readGit);
+  const after = sourceReader(head, files.filter(file => file.status !== "D").map(file => file.path), readGit);
+  return files.map(({ path, status }) => ({
     path,
-    before: status === "A" ? undefined : readGit(["show", `${base}:${path}`]).toString("utf8"),
-    after: status === "D" ? "" : readGit(["show", `${head}:${path}`]).toString("utf8"),
+    before: status === "A" ? undefined : before(path),
+    after: status === "D" ? "" : after(path),
   }));
 }
 
 export function draftProblems(readGit: ReadGit, base: string, draft: string, head: string): string[] {
-  const files = readChanges(readGit, base, head);
+  const files = readChangedSources(readGit, base, head);
   const rules = files.flatMap(file => deletedObligations(
     parseSource(file.path, file.before ?? ""), parseSource(file.path, file.after),
   ));

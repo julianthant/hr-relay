@@ -14,7 +14,6 @@ afterEach(world.cleanup);
 const tick = () => new Promise<void>(resolve => { setImmediate(resolve); });
 const NEXT_RUN_ID = "ffffffff-ffff-4fff-8fff-fffffffffffe";
 
-/** The first crm call settles only when its browser closes; every later call (and every ucpath call) is the healthy driver. */
 function blockingReadFixture() {
   const invocations: string[] = [];
   let blockedMethod: string | undefined;
@@ -77,7 +76,6 @@ function controls(h: Harness) {
   return { database, workerId, clock, lifecycle, run, taskSpans, blockedNode, checkpoint, endedOutcomes, setPaused, requestCancel, pauseRun, resume, isPausedAndQueued, isTerminal };
 }
 
-/** Fires the work-control poll and idle re-poll timers (never heartbeats) until the condition holds. */
 async function pump(h: Harness, until: () => boolean): Promise<void> {
   for (let i = 0; i < 400; i++) {
     if (until()) return;
@@ -89,6 +87,12 @@ async function pump(h: Harness, until: () => boolean): Promise<void> {
     await tick();
   }
   assert.fail("condition not reached while pumping the work-control poll");
+}
+
+function fireIdleRepolls(h: Harness) {
+  for (const timer of h.scheduler.pending()) {
+    if (timer.deadlineMonotonicMs - h.authority.clock.monotonicMs() === h.deps.idleRepollMs && !timer.cancelled()) timer.fire();
+  }
 }
 
 async function finish(h: Harness, loop: ReturnType<typeof runWorkerLoop>): Promise<void> {
@@ -142,7 +146,6 @@ describe("Pause and Stop cancel the current read step (ref workers-pause-cancels
       const polls = h.scheduler.pending().filter(timer => timer.deadlineMonotonicMs - now === WORK_CONTROL_POLL_MS && !timer.cancelled());
       assert.equal(polls.length, 1);
       polls[0]?.fire();
-      // The worker has aborted the step; Resume lands before the executor settles the pause.
       c.resume();
       assert.equal(c.run().pause, undefined);
       await pump(h, c.isTerminal("done"));
@@ -180,9 +183,7 @@ describe("Pause and Stop cancel the current read step (ref workers-pause-cancels
       assert.ok(c.checkpoint("searching"));
       assert.equal(c.checkpoint(node), undefined);
       for (let i = 0; i < 10; i++) {
-        for (const timer of h.scheduler.pending()) {
-          if (timer.deadlineMonotonicMs - h.authority.clock.monotonicMs() === h.deps.idleRepollMs && !timer.cancelled()) timer.fire();
-        }
+        fireIdleRepolls(h);
         await tick();
       }
       assert.equal(c.run().lifecycle.state, "queued");
@@ -193,7 +194,6 @@ describe("Pause and Stop cancel the current read step (ref workers-pause-cancels
       c.resume();
       const nextDone = () => { const next = c.database.authority.runs.get(NEXT_RUN_ID); return next?.lifecycle.state === "terminal" && next.lifecycle.outcome === "done"; };
       await pump(h, () => c.isTerminal("done")() && nextDone());
-      // The held run restarts its cancelled step once and replays its search; the next run reads once each.
       assert.equal(fx.blockedInvocations(), 3);
       assert.equal(fx.readerInvocations(), 2);
     } finally { await finish(h, loop); }
