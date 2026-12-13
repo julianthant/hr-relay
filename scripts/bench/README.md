@@ -195,6 +195,8 @@ of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the
 Successive growth requests have distinct files. The command validates every allocation profile before publication.
 V8 can answer with a sample whose node is missing from the profile tree. When that is the profile's only defect, the probe requests it
 up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. Any other defect is kept at once.
+Validation does not require a node to have a size exactly when a sample names it: V8 builds the tree before the sample list while
+sampling and garbage collection continue, so the two can disagree. Attribution uses node sizes only.
 The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
 
 Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
