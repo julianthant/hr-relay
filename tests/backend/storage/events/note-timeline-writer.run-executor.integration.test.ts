@@ -27,11 +27,9 @@ const {executorHarness, enqueueAndClaim, SIGNAL, ACTION_BINDING_WORKFLOW_ID, act
 const closers: (() => void)[] = [];
 afterEach(async () => { for (const close of closers.splice(0)) close(); await cleanup(); });
 
-/** Notes are log rows: what the store publishes to the log writer, in append order. */
 const publishedNotes = (logs: ReturnType<typeof captureLogs>) => logs.timeline().flatMap(({ payload }) =>
   payload.kind === "note" ? [NoteWireSchema.parse(payload.note)] : []);
 
-/** The published rows applied to the log files, with a timeline that reads them as the run-detail lane does. */
 function fileLogs(database: AuthorityDatabase, stateRoot: string) {
   const files = openLogDatabases(join(stateRoot, "state.db"), stateRoot);
   const logs = captureLogs(database, mutation => { files.apply([mutation]); });
@@ -229,7 +227,7 @@ describe("driver gesture notes", () => {
       stateRoot,
       projection: { runLogSnapshot: () => ({ entries: [] }) },
       descriptors: { resolve: () => actionBindingCompiled.descriptor },
-    } as unknown as RunDetailQueryDeps, UUID_5, undefined, terminal);
+    } as unknown as RunDetailQueryDeps, UUID_5, undefined, { authority: terminal });
     if (page.section !== "logs") throw new Error("expected action log page");
     assert.deepEqual(page.payload.rows?.map((row) => row.sequence), [0, 1, 2]);
     assert.deepEqual(page.payload.notes?.map((note) => note.message), [

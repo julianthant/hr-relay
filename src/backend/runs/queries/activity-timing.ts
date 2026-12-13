@@ -7,17 +7,31 @@ export type ActivityTimingSource = Readonly<{
   runTimingRows(runIds: readonly string[]): readonly TimelineEventRecord[];
 }>;
 
+function timingEvent(payload: TimelineEventRecord["payload"]) {
+  if (payload.kind !== "span") throw new Error("activity-timing-record-kind-invalid");
+  const event = payload.event;
+  if (event.t !== "run.queued" && (event.t !== "span.ended" || event.kind !== "run")) {
+    throw new Error("activity-timing-span-kind-invalid");
+  }
+  return event;
+}
+
+function elapsedTimes(queued: Map<string, number>, ended: Map<string, number>) {
+  const durations = new Map<string, number>();
+  for (const [runId, start] of queued) {
+    const end = ended.get(runId);
+    if (end !== undefined && end >= start) durations.set(runId, end - start);
+  }
+  return durations;
+}
+
 export function readActivityDurations(source: ActivityTimingSource, runs: readonly RunRecord[]): ReadonlyMap<string, number> {
   const terminals = new Map(runs.flatMap(run => run.lifecycle.state === "terminal"
     ? [[run.envelope.runId, { envelope: run.envelope, outcome: run.lifecycle.outcome, endedAt: Date.parse(run.lifecycle.endedAt) }] as const] : []));
   const queued = new Map<string, number>();
   const ended = new Map<string, number>();
   for (const { payload } of source.runTimingRows([...terminals.keys()])) {
-    if (payload.kind !== "span") throw new Error("activity-timing-record-kind-invalid");
-    const event = payload.event;
-    if (event.t !== "run.queued" && (event.t !== "span.ended" || event.kind !== "run")) {
-      throw new Error("activity-timing-span-kind-invalid");
-    }
+    const event = timingEvent(payload);
     const terminal = terminals.get(RunIdSchema.parse(event.runId));
     if (terminal === undefined || event.workflow !== terminal.envelope.workflow || event.traceId !== terminal.envelope.traceId
       || event.attempt > terminal.envelope.attempt) throw new Error("activity-timing-run-identity-mismatch");
@@ -27,12 +41,7 @@ export function readActivityDurations(source: ActivityTimingSource, runs: readon
       ended.set(event.runId, at);
     }
   }
-  const durations = new Map<string, number>();
-  for (const [runId, start] of queued) {
-    const end = ended.get(runId);
-    if (end !== undefined && end >= start) durations.set(runId, end - start);
-  }
-  return durations;
+  return elapsedTimes(queued, ended);
 }
 
 type TimingRow = { workflowId: string; status: string; parentRunId: string | null; durationMs: number | null };

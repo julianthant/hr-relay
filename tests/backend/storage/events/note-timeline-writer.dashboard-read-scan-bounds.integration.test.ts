@@ -395,7 +395,7 @@ describe("native logs snapshot scans a run once", () => {
     const messages: string[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 10; page += 1) {
-      const section = buildRunSection(depsOf(w), uuidOf(1), "logs", cursor, cache);
+      const section = buildRunSection(depsOf(w), uuidOf(1), "logs", { cursorInput: cursor, noteScanCache: cache });
       assert.equal(section.section, "logs");
       messages.push(...section.payload.notes.map((note) => note.message));
       if (section.payload.nextCursor.state === "absent") break;
