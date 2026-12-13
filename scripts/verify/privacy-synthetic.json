@@ -153,7 +153,7 @@
     "config/test-data.json",
     "src/backend/assistant/plugins/workflows/facts.json",
     "src/dashboard/assets/ocr/documents.json",
-    "src/dashboard/kit/sections/containers.tsx",
+    "src/dashboard/kit/sections/containers-column.tsx",
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.ts",
     "src/models/fields/registry.ts",
     "src/models/ocr/form-registry.ts",

@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -18,17 +19,33 @@ import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
+async function waitForStartup(lanes: Promise<void>, model: Promise<void>, signal: AbortSignal) {
+  signal.throwIfAborted();
+  await Promise.race([Promise.all([lanes, model]), once(signal, "abort")]);
+  signal.throwIfAborted();
+}
+
+it("rejects stalled navigation when the model is live and the startup deadline expires", async () => {
+  const deadline = new AbortController();
+  const navigation = Promise.withResolvers<void>();
+  const startup = waitForStartup(navigation.promise, Promise.resolve(), deadline.signal);
+  deadline.abort();
+  await expect(startup).rejects.toBe(deadline.signal.reason);
+});
+
 async function start() {
   const f = await openBoundDatabaseFixture("read-model");
   cleanups.push(() => f.close());
   f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "read-model-peer", busyTimeoutMs: 250 });
   cleanups.push(() => peer.close());
-  const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: systemClock, lanes: ["navigation", "model"] });
+  const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: systemClock, lanes: ["navigation", "model"], start: "parallel" });
   cleanups.push(() => lanes.close());
   const model = lanes.model;
   if (model === undefined) throw new Error("fixture missing model lane");
-  await model.whenAt(0, AbortSignal.timeout(5_000));
+  const ready = AbortSignal.timeout(5_000);
+  await waitForStartup(lanes.ready, model.whenAt(0, ready), ready);
+  expect(model.position().state).toBe("live");
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
 
