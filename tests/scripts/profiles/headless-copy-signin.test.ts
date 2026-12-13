@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { recordCheckoutBranch } from "../../../scripts/dev/checkout-profile.js";
 import { gitInCheckout, initGitCheckout } from "../../support/helpers/checkout-git.js";
-import { withHeadlessCopySignin } from "../../../scripts/profiles/headless-copy-signin.js";
+import { headlessChildEnvironment, withHeadlessCopySignin } from "../../../scripts/profiles/headless-copy-signin.js";
+import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../../src/models/dashboard/dashboard-frontend-owner.js";
 
 const seams = vi.hoisted(() => ({
   release: vi.fn(), close: vi.fn(async () => undefined),
@@ -66,4 +69,19 @@ it.each([
   expect(useSession).not.toHaveBeenCalled();
   expect(seams.release).toHaveBeenCalled();
   expect(seams.close).toHaveBeenCalled();
+});
+
+it("keeps the Windows data root and the branch binding in the headless children of a parent with no binding", () => {
+  const id = randomUUID(), binding = { branch: "task/demo", profile: "development", folder: "branch-task-demo",
+    backendPort: 18000, lockPort: 18001, launcherLockPort: 18002, frontendPort: 18003 } as const;
+  const env = headlessChildEnvironment({ LOCALAPPDATA: "C:\\Synthetic\\Local" }, { id, binding, workspace: "/synthetic/branch-task-demo" }, "nonce");
+  expect(env).toMatchObject({ LOCALAPPDATA: "C:\\Synthetic\\Local", [RUNTIME_PROFILE_ENV]: "branch:task/demo",
+    [BRANCH_BINDING_ENV]: JSON.stringify({ id, binding }), [DASHBOARD_LAUNCH_NONCE_ENV]: "nonce" });
+});
+
+it("keeps a parent's stray binding and Windows data root out of a development headless child", () => {
+  const env = headlessChildEnvironment({ LOCALAPPDATA: "C:\\Synthetic\\Local", [BRANCH_BINDING_ENV]: "{}" }, undefined, "nonce");
+  expect(env[RUNTIME_PROFILE_ENV]).toBe("development");
+  expect(env[BRANCH_BINDING_ENV]).toBeUndefined();
+  expect(env.LOCALAPPDATA).toBeUndefined();
 });

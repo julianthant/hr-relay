@@ -109,6 +109,37 @@ it("lets a disposable copy read the source key but refuses write and delete atte
   }
 });
 
+it("lets a validated branch read the source key but refuses write and delete attempts", async () => {
+  const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-branch-keychain-test-"));
+  const { identity } = fixture();
+  const account = `development:${identity.installationId}:${identity.profileId}`;
+  const entry = new FakeKeyringEntry("Relay", account);
+  const original = Buffer.alloc(32, 9).toString("base64");
+  entry.setPassword(original);
+  try {
+    vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+    vi.resetModules();
+    vi.doMock("../../../../src/backend/app/config/launch-workspace.js", async actual => ({
+      ...await actual<typeof import("../../../../src/backend/app/config/launch-workspace.js")>(),
+      runtimeBranch: { id: randomUUID(), workspace, binding: { branch: "task/demo", profile: "development", folder: "branch-task-demo",
+        backendPort: 18000, lockPort: 18001, launcherLockPort: 18002, frontendPort: 18003 } },
+    }));
+    const { credentialKeyCustody, selectedCredentialSecretStore } = await import("../../../../src/backend/storage/configuration/credential-key-custody.js");
+    const store = selectedCredentialSecretStore();
+    const metadata = { ...identity, schemaVersion: 2, keyDigest: createHash("sha256").update(Buffer.from(original, "base64")).digest("hex") };
+    assert.equal(store.get(account), original);
+    assert.throws(() => store.set(account, "replacement"), { code: "CREDENTIAL_KEYCHAIN_READ_ONLY" });
+    assert.throws(() => credentialKeyCustody.delete(metadata), { code: "CREDENTIAL_KEYCHAIN_READ_ONLY" });
+    assert.equal(entry.getPassword(), original);
+  } finally {
+    vi.doUnmock("../../../../src/backend/app/config/launch-workspace.js");
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    entry.deletePassword();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 it("isolates identical credential identities across all runtime profiles", () => {
   const f = fixture(), production = f.custody.create(f.identity, () => {});
   for (const profile of ["staging", "development"] as const) {
