@@ -36,8 +36,11 @@ async function renderLabel(served: () => Response): Promise<HTMLElement> {
 it.each([
   ["a preview", { kind: "preview", scenario: "everyday" }, { branch: "task/review", commit: "3bd36f7" }, "task/review · 3bd36f7 · Seeded · everyday"],
   ["production", { kind: "installed", profile: "production" }, { branch: "main", commit: "3bd36f7" }, "Production · 3bd36f7"],
-  ["a staging copy", { kind: "installed", profile: "staging" }, { commit: "3bd36f7" }, "Staging · 3bd36f7"],
-  ["a development copy", { kind: "installed", profile: "development" }, { branch: "development", commit: "3bd36f7" }, "Development · 3bd36f7"],
+  ["a staging copy", { kind: "installed", profile: "staging" }, { branch: "staging", commit: "3bd36f7" }, "staging · 3bd36f7"],
+  ["a development copy", { kind: "installed", profile: "development" }, { branch: "development", commit: "3bd36f7" }, "development · 3bd36f7"],
+  ["a branch copy", { kind: "installed", profile: "development" }, { branch: "task/demo", commit: "3bd36f7" }, "task/demo · 3bd36f7"],
+  ["an unstamped branch", { kind: "installed", profile: "staging" }, { commit: "3bd36f7" }, "Unknown environment"],
+  ["a missing commit", { kind: "installed", profile: "development" }, { branch: "development" }, "Unknown environment"],
   ["a preview without a stamped branch", { kind: "preview", scenario: "empty" }, { commit: "3bd36f7" }, "Unknown environment"],
   ["a build without a stamp", { kind: "installed", profile: "production" }, undefined, "Unknown environment"],
 ] as const)("labels %s from the served environment and the build stamp", async (_title, environment, build, text) => {
