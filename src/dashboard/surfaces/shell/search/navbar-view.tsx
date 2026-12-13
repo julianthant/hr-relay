@@ -35,8 +35,8 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
   return <div className="rail-search">
     <Tooltip side="bottom" content="Search" shortcut={preferences.bindings.search[0] && shortcutLabel(preferences.bindings.search[0])}><button ref={trigger} type="button" aria-label="Search" aria-haspopup="dialog" aria-expanded={open} className={iconButton} onClick={() => { setQuery(""); setOpen(true); }}><Search aria-hidden className="size-4" /></button></Tooltip>
     <SearchPalette open={open && revealed} onOpenChange={next => { setOpen(next); setQuery(""); if (!next) setNotice(""); }} query={query} onQuery={value => { setQuery(value); setNotice(""); }}
-      data={data} workflows={workflows} startKey={startKey} onAction={onAction} onWorkflow={onWorkflow}
-      onRun={result => onResult(result, () => { setOpen(false); setNotice(""); }, setNotice)} notice={notice}
+      data={data} workflows={workflows} startKey={startKey} notice={notice}
+      handlers={{ onAction, onWorkflow, onRun: result => onResult(result, () => { setOpen(false); setNotice(""); }, setNotice) }}
       onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />
   </div>;
 }
