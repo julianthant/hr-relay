@@ -39,9 +39,9 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
   const windows = job(workflow, "windows");
   expect(windows).toContain("needs: package-paths");
   expect(windows).toContain("runs-on: windows-latest");
-  for (const variable of ["TEMP", "TMP", "TMPDIR"]) {
-    expect(windows).toContain(variable + ": ${{ runner.temp }}");
-  }
+  expect(windows).not.toContain("${{ runner.temp }}");
+  expect(windows).toContain(`temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")`);
+  expect(windows).toContain('export TEMP="$temp" TMP="$temp" TMPDIR="$temp"');
   expect(windows).toContain("scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism");
   const condition = windows.match(/^ {4}if: (.+)$/mu)?.[1];
   assert.ok(condition);
