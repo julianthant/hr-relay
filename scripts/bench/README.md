@@ -226,6 +226,7 @@ The seeded checkpoint builds a disposable Development store at the current
 schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
+When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
 The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
 
 ```sh
