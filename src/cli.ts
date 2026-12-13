@@ -27,10 +27,11 @@ import { PERSON_LOOKUP_CANARY } from "./models/config/test-data.js";
 const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function composeCliTestData(admission: RuntimeAdmission, isolation: typeof rebuildRuntimeIsolation, args: readonly string[], repoRoot: string) {
-  return composeTestDataCommand(admission, isolation, args, repoRoot, {
+  const dependencies = {
     loadManifests: async () => Promise.all(listDryRunScenarioWorkflows().map(async workflow =>
       parseDryRunScenarioManifest(await loadDryRunScenarioManifest(workflow)))),
-  });
+  };
+  return composeTestDataCommand(admission, isolation, args, { repoRoot, dependencies });
 }
 
 export async function checkPersonLookupCanaryUnderReleaseLock(lifetime: RuntimeLifetimeLock, checkout: string) {
