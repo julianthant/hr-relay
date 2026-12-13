@@ -1,22 +1,20 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { readdirSync } from "node:fs";
 import { z } from "zod";
 import type { Clock } from "../../../rules/time/clock.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { BrowserRootSchema, BrowserRootsSchema, StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema } from "../browser-root-contract.js";
-import { BrowserRootUnavailableError, assertPrivateProfilePath, profileReservations, type BrowserProfileProbeFactory } from "../browser-roots.js";
+import { profileReservations, type BrowserProfileProbeFactory } from "../browser-roots.js";
 import { assertStoppedMachineMaintenance, type InstallationLease } from "../admission/installation.js";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
-import { fileIdentityObservation, fileStatus, sameDirectory } from "../file-identity.js";
-import { noSymlinkAncestry, readPrivateFile, removeExactPath, type DirectoryIdentity } from "../configuration/credential-safe-file.js";
+import { sameDirectory } from "../file-identity.js";
+import { removeExactPath } from "../configuration/credential-safe-file.js";
 import { createPrivateDirectory, fsyncPath, movePrivateDirectoryExclusive, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
-import { proveProfileRootsUnused } from "./process-closure.js";
 import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
-
+import { upgradeFiles, proveUnusedRoots, hash, encode, same, refuse } from "./browser-upgrade-files.js";
 const Integer = z.number().int().safe().nonnegative();
 const PriorDocument = z.union([StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema]);
 const Identity = z.strictObject({ device: z.union([Integer, z.string().regex(/^(0|[1-9]\d*)$/u)]),
@@ -34,7 +32,6 @@ type UpgradeJournal = z.infer<typeof Journal>;
 export type BrowserRootUpgradeState = UpgradeJournal["phase"] | "absent";
 export type BrowserRootUpgradeEvent = "back-up" | "probe" | "stage" | "publish";
 
-/** Each phase takes only its own next step; a failed step is revalidated and resumed forward, never rolled back. */
 const BROWSER_ROOT_UPGRADE_TRANSITIONS = deepFreeze({
   absent: { "back-up": "probing" },
   probing: { probe: "prepared" },
@@ -50,13 +47,8 @@ const awaitsProbe = (journal: UpgradeJournal): journal is z.infer<typeof Probing
 const awaitsStage = (journal: UpgradeJournal): journal is z.infer<typeof PreparedJournal> => browserRootUpgradeTransition(journal.phase, "stage") !== undefined;
 const awaitsPublish = (journal: UpgradeJournal): journal is z.infer<typeof ReadyJournal> => browserRootUpgradeTransition(journal.phase, "publish") !== undefined;
 
-const encode = (value: unknown): Buffer => Buffer.from(canonicalJsonStringify(value));
-const hash = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
-const same = (left: unknown, right: unknown): boolean => canonicalJsonStringify(left) === canonicalJsonStringify(right);
-const refuse = (message: string): never => { throw new BrowserRootUnavailableError({ cause: new Error(`browser-root-upgrade-${message}`) }); };
-
 type PriorRow = z.infer<typeof PriorDocument>["roots"][number];
-// A v3 worker owner is its identity only; nothing durable produces the lease or membership fields any more.
+
 const currentOwner = (owner: PriorRow["owner"]) => owner.kind === "worker"
   ? { kind: owner.kind, workerId: owner.workerId, workflowId: owner.workflowId, ordinal: owner.ordinal } : owner;
 
@@ -69,202 +61,225 @@ function upgraded(prior: z.infer<typeof PriorDocument>) {
       directory: row.owner.kind === "signup" ? `${row.profileRoot}/r${(index + 1).toString(36)}` : row.directory })) });
 }
 
-export async function upgradeBrowserRoots(lease: InstallationLease, operation: OfflineMaintenanceOperation,
-  createProbe: BrowserProfileProbeFactory, clock: Clock): Promise<"current" | "upgraded" | "deferred"> {
+function upgradeContext(lease: InstallationLease, operation: OfflineMaintenanceOperation) {
   const held = (): void => { assertStoppedMachineMaintenance(lease, operation); lease.lifetime.assertSourceCustody(); };
   held();
   const context = lease.readInstallationContext(), state = lease.locator.stateRoot;
   const control = join(context.workspace, ".tracker", "control"), machine = join(state, "machine");
   const path = join(machine, "browser-roots.json"), journalPath = join(control, "browser-root-upgrade.json");
-  const ancestors = new Map<string, DirectoryIdentity>();
-  const read = (name: string) => {
-    held(); if (!noSymlinkAncestry(dirname(name), ancestors)) return undefined;
-    return readPrivateFile(name, { label: "lock", maxBytes: 2 * 1024 * 1024 });
-  };
-  const required = (name: string) => read(name) ?? refuse("file-missing");
-  const decode = (bytes: Buffer): unknown => JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(bytes));
-  const witness = (file: NonNullable<ReturnType<typeof read>>) => ({ ...fileIdentityObservation(file.identity), digest: hash(file.bytes) });
-  const assertFile = (name: string, expected: z.infer<typeof FileWitness>) => {
-    const file = required(name);
-    if (!sameDirectory(file.identity, expected) || hash(file.bytes) !== expected.digest) refuse("file-substituted");
-    return file;
-  };
-  const publish = (name: string, value: unknown): void => {
-    const stage = `${name}.${randomUUID()}.tmp`, bytes = encode(value), before = read(name);
-    writePrivateStage(stage, bytes); fsyncPath(dirname(name));
-    const written = required(stage);
-    if (!written.bytes.equals(bytes)) refuse("stage-changed");
-    const current = read(name);
-    if (before === undefined ? current !== undefined : current === undefined || !sameDirectory(before.identity, current.identity)
-      || !before.bytes.equals(current.bytes)) refuse("publication-source-changed");
-    replacePrivateFile(stage, name); fsyncPath(dirname(name));
-    const observed = required(name);
-    if (!sameDirectory(observed.identity, written.identity) || !observed.bytes.equals(bytes)) refuse("publication-unproved");
-  };
-  let source = read(path), pending = read(journalPath);
+  const files = upgradeFiles(state, held);
+  const registryStages = () => readdirSync(machine).filter(name => name.startsWith("browser-roots.json.")
+    || name.startsWith(".browser-roots.") && name !== ".browser-roots.lock");
+  const backupRoot = join(control, "browser-root-upgrades");
+  const proveUnused = proveUnusedRoots(lease, operation, held);
+  return { ...files, held, path, lease, operation, state, machine, control, journalPath, registryStages, backupRoot, proveUnused };
+}
+
+type Context = ReturnType<typeof upgradeContext>;
+function openUpgrade(ctx: Context) {
+  const { read, decode, path, journalPath, control, machine } = ctx;
+  const source = read(path), pending = read(journalPath);
   if (read(join(control, "profile-control-upgrade.json")) !== undefined) {
     if (pending !== undefined) refuse("other-maintenance-pending");
-    return "deferred";
+    return "deferred" as const;
   }
   if (source === undefined) {
     const marker = read(join(machine, "profile-registry-version.json"));
     if (pending !== undefined || marker !== undefined && z.object({ schemaVersion: z.number() }).parse(decode(marker.bytes)).schemaVersion === 10) refuse("source-missing");
-    return "current";
+    return "current" as const;
   }
-  const registryStages = () => readdirSync(machine).filter(name => name.startsWith("browser-roots.json.")
-    || name.startsWith(".browser-roots.") && name !== ".browser-roots.lock");
+  return inspectRegistry(ctx, source, pending);
+}
+
+function inspectRegistry(ctx: Context, source: ReturnType<Context["required"]>, pending: ReturnType<Context["read"]>) {
+  const { registryStages, decode, lease, read, control } = ctx;
   if (pending === undefined && registryStages().length > 0) refuse("registry-stage-pending");
   const currentSource = BrowserRootsSchema.safeParse(decode(source.bytes));
   if (pending === undefined && currentSource.success) {
     if (currentSource.data.installationId !== lease.locator.installationId) refuse("installation-mismatch");
-    return "current";
+    return "current" as const;
   }
   if (pending === undefined && PriorDocument.parse(decode(source.bytes)).installationId !== lease.locator.installationId) refuse("installation-mismatch");
   assertMaintenanceCustodyAvailable("layout-migration");
   for (const name of ["journal.json", "profile-publication.json", "profile-control-upgrade.json", "account-deletion.json", "fixed-layout.json"]) {
     if (read(join(control, name)) !== undefined) refuse("other-maintenance-pending");
   }
-  const backupRoot = join(control, "browser-root-upgrades");
-  const proveUnused = (roots: readonly string[]): void => {
-    held();
-    try { if (roots.length > 0) proveProfileRootsUnused(roots); }
+  return { source, pending };
+}
+
+function beginUpgrade(ctx: Context, source: ReturnType<Context["required"]>) {
+  const { decode, lease, identityAt, rootPath, proveUnused, assertFile, path, witness, backupRoot, control, required, publish, journalPath } = ctx;
+  const prior = PriorDocument.parse(decode(source.bytes));
+  if (prior.installationId !== lease.locator.installationId) refuse("installation-mismatch");
+  const current = upgraded(prior), moves: z.infer<typeof Move>[] = [];
+  for (const [index, row] of prior.roots.entries()) {
+    const next = current.roots[index]; if (next === undefined) refuse("membership-changed");
+    const identity = identityAt(rootPath(row.directory));
+    if (identity === undefined && (row.launch.state !== "closed" || row.native !== undefined)) refuse("source-directory-missing");
+    if (row.directory !== next.directory && identityAt(rootPath(next.directory)) !== undefined) refuse("target-exists");
+    moves.push({ source: row.directory, target: next.directory, identity: identity ?? null });
+  }
+  const onboarding = rootPath("browsers/onboarding");
+  if (identityAt(onboarding) !== undefined) {
+    const names = new Set(prior.roots.filter(row => row.owner.kind === "signup").map(row => basename(row.directory)));
+    if (readdirSync(onboarding).some(name => !names.has(name))) refuse("directory-membership-changed");
+  }
+  const parents = [...new Set(prior.roots.map(row => rootPath(row.profileRoot)))];
+  proveUnused(parents);
+  assertFile(path, witness(source));
+  createPrivateDirectory(backupRoot, { recursive: true, mode: 0o700 });
+  const operationId = randomUUID(), backupPath = join(backupRoot, `${operationId}.before.json`);
+  writePrivateStage(backupPath, source.bytes); fsyncPath(backupRoot); fsyncPath(control);
+  const backup = required(backupPath);
+  if (!backup.bytes.equals(source.bytes)) refuse("backup-unproved");
+  const journal = Journal.parse({ schemaVersion: 1, phase: browserRootUpgradeTransition("absent", "back-up"), operationId, installationId: prior.installationId,
+    prior, current, source: witness(source), backup: witness(backup), moves });
+  publish(journalPath, journal);
+  return journal;
+}
+
+function validateMoves({ identityAt, rootPath }: Context, journal: UpgradeJournal) {
+  if (journal.moves.length !== journal.prior.roots.length) refuse("move-membership");
+  let unmoved = false;
+  for (const [index, move] of journal.moves.entries()) {
+    const row = journal.prior.roots[index];
+    if (row === undefined || row.directory !== move.source || journal.current.roots[index]?.directory !== move.target) refuse("move-binding");
+    const sourceIdentity = identityAt(rootPath(move.source)), targetIdentity = identityAt(rootPath(move.target));
+    const identity = movingIdentity(move, row, sourceIdentity, targetIdentity);
+    if (identity === undefined) continue;
+    unmoved = checkPrefix(journal, { row, identity, sourceIdentity, targetIdentity }, unmoved);
+  }
+}
+
+function checkPrefix(journal: UpgradeJournal, { row, identity, sourceIdentity, targetIdentity }: { row: PriorRow; identity: NonNullable<z.infer<typeof Move>["identity"]>; sourceIdentity: RootIdentity; targetIdentity: RootIdentity }, unmoved: boolean) {
+  if (row.owner.kind !== "signup") refuse("move-binding");
+  if (sourceIdentity !== undefined && sameDirectory(sourceIdentity, identity) && targetIdentity === undefined) return true;
+  if (awaitsProbe(journal) || sourceIdentity !== undefined || targetIdentity === undefined || !sameDirectory(targetIdentity, identity) || unmoved) refuse("move-prefix-changed");
+  return unmoved;
+}
+
+type RootIdentity = ReturnType<Context["identityAt"]>;
+function movingIdentity(move: z.infer<typeof Move>, row: PriorRow, sourceIdentity: RootIdentity, targetIdentity: RootIdentity) {
+  if (move.identity === null) {
+    if (sourceIdentity !== undefined || targetIdentity !== undefined || row.launch.state !== "closed" || row.native !== undefined) refuse("absent-directory-changed");
+    return undefined;
+  }
+  if (move.source === move.target) {
+    if (sourceIdentity === undefined || !sameDirectory(sourceIdentity, move.identity)) refuse("directory-substituted");
+    return undefined;
+  }
+  return move.identity;
+}
+
+function validateParents({ identityAt, rootPath }: Context, journal: UpgradeJournal) {
+  const parents = [...new Set(["browsers/onboarding", ...journal.prior.roots.filter(row => row.owner.kind === "signup").map(row => row.profileRoot)])];
+  for (const parent of parents) {
+    const directory = rootPath(parent);
+    if (identityAt(directory) === undefined) continue;
+    const names = new Set(journal.moves.filter(move => dirname(move.source) === parent)
+      .flatMap(move => [basename(move.source), basename(move.target)]));
+    if (readdirSync(directory).some(name => !names.has(name))) refuse("directory-membership-changed");
+  }
+}
+
+function validateJournal(ctx: Context, journal: UpgradeJournal) {
+  const { held, registryStages, lease, required, decode, journalPath, backupRoot, assertFile } = ctx;
+  held();
+  if (registryStages().some(name => name !== `.browser-roots.${journal.operationId}.compact.tmp`)) refuse("registry-stage-pending");
+  if (journal.installationId !== lease.locator.installationId || journal.prior.installationId !== journal.installationId
+    || !same(upgraded(journal.prior), journal.current)) refuse("journal-binding");
+  const actual = Journal.parse(decode(required(journalPath).bytes));
+  if (!same(actual, journal)) refuse("journal-changed");
+  const backup = assertFile(join(backupRoot, `${journal.operationId}.before.json`), journal.backup);
+  if (!same(PriorDocument.parse(decode(backup.bytes)), journal.prior) || hash(backup.bytes) !== journal.source.digest) refuse("backup-changed");
+  validateRegistry(ctx, journal);
+  validateMoves(ctx, journal);
+  validateParents(ctx, journal);
+}
+
+function validateRegistry({ required, path, decode, assertFile }: Context, journal: UpgradeJournal) {
+  const current = required(path);
+  const prior = PriorDocument.safeParse(decode(current.bytes));
+  if (prior.success && same(prior.data, journal.prior)) assertFile(path, journal.source);
+  else if (!awaitsPublish(journal) || !same(BrowserRootsSchema.parse(decode(current.bytes)), journal.current)
+    || !sameDirectory(current.identity, journal.stage) || hash(current.bytes) !== journal.stage.digest) refuse("source-changed");
+}
+
+async function probeMoves(ctx: Context, journal: UpgradeJournal, createProbe: BrowserProfileProbeFactory, clock: Clock) {
+  const { rootPath, proveUnused, state, lease, operation, identityAt } = ctx;
+  const parents = [...new Set(journal.prior.roots.map(row => rootPath(row.profileRoot)))];
+  proveUnused(parents);
+  const config = resolveConfigWithProvenance({}, { primaryDisplay: null }, clock, { stateRoot: state, artifactRoot: lease.locator.artifactRoot }).config;
+  const probe = createProbe({ clock, closeProofMs: config.browser.closeProofMs, launchTimeoutMs: config.timeouts.sessionAcquireMs, signal: new AbortController().signal });
+  for (const move of journal.moves) {
+    if (move.source === move.target || move.identity === null) continue;
+    const directory = rootPath(move.source);
+    if (profileReservations.has(directory)) refuse("profile-reserved");
+    profileReservations.add(directory);
+    try { await probe.probe(dirname(directory), directory); }
     catch (error) {
       const failure = retainAuthoritySourceClosure([error], { admission: lease, restore: operation });
       lease.retainSourceClosure(failure); throw failure;
-    }
-  };
-  let journal: UpgradeJournal;
-  const rootPath = (relative: string) => join(state, ...relative.split("/"));
-  const identityAt = (directory: string) => {
-    assertPrivateProfilePath(state, directory);
-    const value = fileStatus(directory, true);
-    if (value === undefined) return undefined;
-    if (!value.isDirectory()) refuse("directory-type");
-    return fileIdentityObservation({ device: value.dev, inode: value.ino });
-  };
-  if (pending === undefined) {
-    const prior = PriorDocument.parse(decode(source.bytes));
-    if (prior.installationId !== lease.locator.installationId) refuse("installation-mismatch");
-    const current = upgraded(prior), moves: z.infer<typeof Move>[] = [];
-    for (const [index, row] of prior.roots.entries()) {
-      const next = current.roots[index]; if (next === undefined) refuse("membership-changed");
-      const identity = identityAt(rootPath(row.directory));
-      if (identity === undefined && (row.launch.state !== "closed" || row.native !== undefined)) refuse("source-directory-missing");
-      if (row.directory !== next.directory && identityAt(rootPath(next.directory)) !== undefined) refuse("target-exists");
-      moves.push({ source: row.directory, target: next.directory, identity: identity ?? null });
-    }
-    const onboarding = rootPath("browsers/onboarding");
-    if (identityAt(onboarding) !== undefined) {
-      const names = new Set(prior.roots.filter(row => row.owner.kind === "signup").map(row => basename(row.directory)));
-      if (readdirSync(onboarding).some(name => !names.has(name))) refuse("directory-membership-changed");
-    }
-    const parents = [...new Set(prior.roots.map(row => rootPath(row.profileRoot)))];
-    proveUnused(parents);
-    assertFile(path, witness(source));
-    createPrivateDirectory(backupRoot, { recursive: true, mode: 0o700 });
-    const operationId = randomUUID(), backupPath = join(backupRoot, `${operationId}.before.json`);
-    writePrivateStage(backupPath, source.bytes); fsyncPath(backupRoot); fsyncPath(control);
-    const backup = required(backupPath);
-    if (!backup.bytes.equals(source.bytes)) refuse("backup-unproved");
-    journal = Journal.parse({ schemaVersion: 1, phase: browserRootUpgradeTransition("absent", "back-up"), operationId, installationId: prior.installationId,
-      prior, current, source: witness(source), backup: witness(backup), moves });
+    } finally { profileReservations.delete(directory); }
+    validateJournal(ctx, journal);
+    if (!sameDirectory(identityAt(directory) ?? refuse("source-directory-missing"), move.identity)) refuse("source-directory-substituted");
+  }
+  proveUnused(parents);
+}
+
+function publishUpgrade(ctx: Context, journal: Exclude<UpgradeJournal, z.infer<typeof ProbingJournal>>, stagedJournal: (next: UpgradeJournal) => void) {
+  const { machine, rootPath, identityAt, proveUnused, read, required, witness, publish, journalPath, path, assertFile, control } = ctx;
+  const validate = () => validateJournal(ctx, journal);
+  for (const move of journal.moves) {
+    if (move.source === move.target || move.identity === null) continue;
+    validate();
+    if (identityAt(rootPath(move.source)) === undefined) continue;
+    proveUnused([rootPath(move.source), rootPath(move.target)]);
+    validate();
+    movePrivateDirectoryExclusive(rootPath(move.source), rootPath(move.target)); fsyncPath(dirname(rootPath(move.source)));
+    validate();
+  }
+  const stagePath = join(machine, `.browser-roots.${journal.operationId}.compact.tmp`), bytes = encode(journal.current);
+  if (awaitsStage(journal)) {
+    let staged = read(stagePath);
+    if (staged === undefined) { writePrivateStage(stagePath, bytes); fsyncPath(machine); staged = required(stagePath); }
+    if (!staged.bytes.equals(bytes)) refuse("stage-changed");
+    journal = ReadyJournal.parse({ ...journal, phase: browserRootUpgradeTransition(journal.phase, "stage"), stage: witness(staged) });
+    stagedJournal(journal);
     publish(journalPath, journal);
-  } else journal = Journal.parse(decode(pending.bytes));
-  const validate = (): void => {
-    held();
-    if (registryStages().some(name => name !== `.browser-roots.${journal.operationId}.compact.tmp`)) refuse("registry-stage-pending");
-    if (journal.installationId !== lease.locator.installationId || journal.prior.installationId !== journal.installationId
-      || !same(upgraded(journal.prior), journal.current)) refuse("journal-binding");
-    const actual = Journal.parse(decode(required(journalPath).bytes));
-    if (!same(actual, journal)) refuse("journal-changed");
-    const backup = assertFile(join(backupRoot, `${journal.operationId}.before.json`), journal.backup);
-    if (!same(PriorDocument.parse(decode(backup.bytes)), journal.prior) || hash(backup.bytes) !== journal.source.digest) refuse("backup-changed");
-    const current = required(path);
-    const prior = PriorDocument.safeParse(decode(current.bytes));
-    if (prior.success && same(prior.data, journal.prior)) assertFile(path, journal.source);
-    else if (!awaitsPublish(journal) || !same(BrowserRootsSchema.parse(decode(current.bytes)), journal.current)
-      || !sameDirectory(current.identity, journal.stage) || hash(current.bytes) !== journal.stage.digest) refuse("source-changed");
-    if (journal.moves.length !== journal.prior.roots.length) refuse("move-membership");
-    let unmoved = false;
-    for (const [index, move] of journal.moves.entries()) {
-      const row = journal.prior.roots[index];
-      if (row === undefined || row.directory !== move.source || journal.current.roots[index]?.directory !== move.target) refuse("move-binding");
-      const sourceIdentity = identityAt(rootPath(move.source)), targetIdentity = identityAt(rootPath(move.target));
-      if (move.identity === null) {
-        if (sourceIdentity !== undefined || targetIdentity !== undefined || row.launch.state !== "closed" || row.native !== undefined) refuse("absent-directory-changed");
-        continue;
-      }
-      if (move.source === move.target) {
-        if (sourceIdentity === undefined || !sameDirectory(sourceIdentity, move.identity)) refuse("directory-substituted");
-        continue;
-      }
-      if (row.owner.kind !== "signup") refuse("move-binding");
-      if (sourceIdentity !== undefined && sameDirectory(sourceIdentity, move.identity) && targetIdentity === undefined) unmoved = true;
-      else if (awaitsProbe(journal) || sourceIdentity !== undefined || targetIdentity === undefined || !sameDirectory(targetIdentity, move.identity) || unmoved) refuse("move-prefix-changed");
-    }
-    const parents = [...new Set(["browsers/onboarding", ...journal.prior.roots.filter(row => row.owner.kind === "signup").map(row => row.profileRoot)])];
-    for (const parent of parents) {
-      const directory = rootPath(parent);
-      if (identityAt(directory) === undefined) continue;
-      const names = new Set(journal.moves.filter(move => dirname(move.source) === parent)
-        .flatMap(move => [basename(move.source), basename(move.target)]));
-      if (readdirSync(directory).some(name => !names.has(name))) refuse("directory-membership-changed");
-    }
-  };
+  }
+  validate();
+  const parents = [...new Set(journal.current.roots.map(row => rootPath(row.profileRoot)))];
+  proveUnused(parents);
+  const source = required(path);
+  if (hash(source.bytes) === journal.source.digest) {
+    assertFile(stagePath, journal.stage); assertFile(path, journal.source);
+    replacePrivateFile(stagePath, path); fsyncPath(machine);
+  }
+  validate();
+  proveUnused(parents);
+  const pending = required(journalPath);
+  removeExactPath(journalPath, pending.identity, false, "browser-root-upgrade-journal-changed"); fsyncPath(control);
+}
+
+export async function upgradeBrowserRoots(lease: InstallationLease, operation: OfflineMaintenanceOperation,
+  createProbe: BrowserProfileProbeFactory, clock: Clock): Promise<"current" | "upgraded" | "deferred"> {
+  const ctx = upgradeContext(lease, operation);
+  const opened = openUpgrade(ctx);
+  if (typeof opened === "string") return opened;
+  const { pending, source } = opened;
+  const { decode, publish, journalPath } = ctx;
+  let journal = pending === undefined ? beginUpgrade(ctx, source) : Journal.parse(decode(pending.bytes));
+  const validate = () => validateJournal(ctx, journal);
   try {
     validate();
     if (awaitsProbe(journal)) {
-      const parents = [...new Set(journal.prior.roots.map(row => rootPath(row.profileRoot)))];
-      proveUnused(parents);
-      const config = resolveConfigWithProvenance({}, { primaryDisplay: null }, clock, { stateRoot: state, artifactRoot: lease.locator.artifactRoot }).config;
-      const probe = createProbe({ clock, closeProofMs: config.browser.closeProofMs, launchTimeoutMs: config.timeouts.sessionAcquireMs, signal: new AbortController().signal });
-      for (const move of journal.moves) {
-        if (move.source === move.target || move.identity === null) continue;
-        const directory = rootPath(move.source);
-        if (profileReservations.has(directory)) refuse("profile-reserved");
-        profileReservations.add(directory);
-        try { await probe.probe(dirname(directory), directory); }
-        catch (error) {
-          const failure = retainAuthoritySourceClosure([error], { admission: lease, restore: operation });
-          lease.retainSourceClosure(failure); throw failure;
-        } finally { profileReservations.delete(directory); }
-        validate();
-        if (!sameDirectory(identityAt(directory) ?? refuse("source-directory-missing"), move.identity)) refuse("source-directory-substituted");
-      }
-      proveUnused(parents);
+      await probeMoves(ctx, journal, createProbe, clock);
       journal = PreparedJournal.parse({ ...journal, phase: browserRootUpgradeTransition(journal.phase, "probe") });
       publish(journalPath, journal);
       validate();
     }
-    for (const move of journal.moves) {
-      if (move.source === move.target || move.identity === null) continue;
-      validate();
-      if (identityAt(rootPath(move.source)) === undefined) continue;
-      proveUnused([rootPath(move.source), rootPath(move.target)]);
-      validate();
-      movePrivateDirectoryExclusive(rootPath(move.source), rootPath(move.target)); fsyncPath(dirname(rootPath(move.source)));
-      validate();
-    }
-    const stagePath = join(machine, `.browser-roots.${journal.operationId}.compact.tmp`), bytes = encode(journal.current);
-    if (awaitsStage(journal)) {
-      let staged = read(stagePath);
-      if (staged === undefined) { writePrivateStage(stagePath, bytes); fsyncPath(machine); staged = required(stagePath); }
-      if (!staged.bytes.equals(bytes)) refuse("stage-changed");
-      journal = ReadyJournal.parse({ ...journal, phase: browserRootUpgradeTransition(journal.phase, "stage"), stage: witness(staged) });
-      publish(journalPath, journal);
-    }
-    validate();
-    const parents = [...new Set(journal.current.roots.map(row => rootPath(row.profileRoot)))];
-    proveUnused(parents);
-    source = required(path);
-    if (hash(source.bytes) === journal.source.digest) {
-      assertFile(stagePath, journal.stage); assertFile(path, journal.source);
-      replacePrivateFile(stagePath, path); fsyncPath(machine);
-    }
-    validate();
-    proveUnused(parents);
-    pending = required(journalPath);
-    removeExactPath(journalPath, pending.identity, false, "browser-root-upgrade-journal-changed"); fsyncPath(control);
+    publishUpgrade(ctx, journal, next => { journal = next; });
     return "upgraded";
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) {

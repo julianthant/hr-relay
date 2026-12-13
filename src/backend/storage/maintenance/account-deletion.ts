@@ -114,25 +114,51 @@ export function publishAccountDeletion(path: string, plan: AccountDeletion): voi
   writePrivateStage(path, bytes); fsyncPath(dirname(path));
 }
 
-export function resumeAccountDeletion(location: Location, journal: string, assertHeld: () => void,
-  registry: Readonly<{ validate(prior: z.infer<typeof ProfileRegistryDocumentSchema>, next: z.infer<typeof ProfileRegistryDocumentSchema>): void; publish(): void }>, stoppedForward = false): void {
-  assertHeld();
-  assertMaintenanceCustodyAvailable("account-deletion");
-  let plan = stoppedForward ? StoppedAccountDeletionSchema.parse(json(journal)) : AccountDeletionSchema.parse(json(journal));
-  const files = paths(location, plan.profileId), profileRoot = `profiles/${plan.profileId}`;
+type DeletionPlan = z.infer<typeof StoppedAccountDeletionSchema>;
+function deletionEntries(location: Location, plan: DeletionPlan, profileRoot: string) {
   const expectedRoots = [profileRoot, ...plan.priorBrowsers.roots.filter(root => root.profileId === plan.profileId && root.owner.kind === "signup").map(root => root.directory)];
-  if (plan.installationId !== location.installationId || plan.priorDocument.installationId !== location.installationId || plan.priorDocument.activeProfileId !== null
-    || plan.head.installationId !== location.installationId || plan.head.profileId !== plan.profileId || plan.head.key.installationId !== location.installationId || plan.head.key.profileId !== plan.profileId || credentialHeadStateOf(plan.head, "unread") !== "active"
-    || !same(plan.document, advanceProfileRegistryDocument(plan.priorDocument, { profiles: plan.priorDocument.profiles.filter(row => row.profileId !== plan.profileId), sessionGeneration: plan.priorDocument.sessionGeneration + 1 }))
-    || !same(plan.verifiers, { ...plan.priorVerifiers, profiles: plan.priorVerifiers.profiles.filter(row => row.profileId !== plan.profileId) })
-    || !same(plan.browsers, { ...plan.priorBrowsers, revision: plan.priorBrowsers.revision + 1, roots: plan.priorBrowsers.roots.filter(row => row.profileId !== plan.profileId) })
-    || plan.priorBrowsers.roots.some(root => root.profileId === plan.profileId && (root.launch.state !== "closed" || root.native !== undefined))
-    || plan.roots[0]?.path !== profileRoot || new Set(plan.roots.map(root => root.path)).size !== plan.roots.length
+  validateDeletionPlan(location, plan);
+  if (plan.roots[0]?.path !== profileRoot || new Set(plan.roots.map(root => root.path)).size !== plan.roots.length
     || plan.roots.some(root => !expectedRoots.includes(root.path) || root.entries.filter(entry => entry.path === "" && entry.kind === "directory").length !== 1
       || new Set(root.entries.map(entry => entry.path)).size !== root.entries.length)) throw new Error("account-deletion-plan-invalid");
   const entries = plan.roots.flatMap(root => root.entries.map(entry => ({ ...entry, path: entry.path === "" ? root.path : `${root.path}/${entry.path}` })))
     .sort((left, right) => right.path.split("/").length - left.path.split("/").length || left.path.localeCompare(right.path));
   if (plan.cursor > entries.length) throw new Error("account-deletion-cursor-invalid");
+  return entries;
+}
+
+function checkRootMembers(location: Location, plan: DeletionPlan, entries: ReturnType<typeof deletionEntries>) {
+  for (const root of plan.roots) {
+    if (lstatSync(join(location.stateRoot, root.path), { throwIfNoEntry: false }) === undefined) {
+      if (entries.findIndex(entry => entry.path === root.path) >= plan.cursor + Number(plan.pending)) throw new Error("account-deletion-membership-changed");
+      continue;
+    }
+    checkRootEntries(location, plan, entries, root.path);
+  }
+}
+
+function checkRootEntries(location: Location, plan: DeletionPlan, entries: ReturnType<typeof deletionEntries>, rootPath: string) {
+  for (const entry of fixedLayoutEntries(join(location.stateRoot, rootPath))) {
+    const path = entry.path === "" ? rootPath : `${rootPath}/${entry.path}`, index = entries.findIndex(prior => prior.path === path), prior = entries[index];
+    if (prior === undefined || index < plan.cursor || prior.kind !== entry.kind || prior.device !== entry.device || prior.inode !== entry.inode || prior.mode !== entry.mode
+      || prior.kind === "file" && entry.kind === "file" && (prior.digest !== entry.digest || prior.size !== entry.size)) throw new Error("account-deletion-membership-changed");
+  }
+}
+
+function checkRemainingMembers(location: Location, plan: DeletionPlan, entries: ReturnType<typeof deletionEntries>) {
+  for (let index = plan.cursor + Number(plan.pending); index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry === undefined || lstatSync(join(location.stateRoot, entry.path), { throwIfNoEntry: false }) === undefined) throw new Error("account-deletion-member-missing");
+  }
+}
+
+export function resumeAccountDeletion(location: Location, journal: string, assertHeld: () => void,
+  ...[registry, stoppedForward = false]: [registry: Readonly<{ validate(prior: z.infer<typeof ProfileRegistryDocumentSchema>, next: z.infer<typeof ProfileRegistryDocumentSchema>): void; publish(): void }>, stoppedForward?: boolean]): void {
+  assertHeld();
+  assertMaintenanceCustodyAvailable("account-deletion");
+  let plan = stoppedForward ? StoppedAccountDeletionSchema.parse(json(journal)) : AccountDeletionSchema.parse(json(journal));
+  const files = paths(location, plan.profileId), profileRoot = `profiles/${plan.profileId}`;
+  const entries = deletionEntries(location, plan, profileRoot);
   const credentials = [[files.duo, plan.duoFile], [files.head, plan.headFile]] as const;
   const current = () => {
     assertHeld();
@@ -142,26 +168,9 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
       const observed = json(path);
       if (!same(observed, prior) && !same(observed, next)) throw new Error("account-deletion-control-changed");
     }
-    for (const [index, [path, expected]] of credentials.entries()) {
-      const present = lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-      if (present ? index < plan.credentialCursor || !same(witness(path), expected)
-        : index >= plan.credentialCursor + Number(plan.cursor === entries.length && plan.pending)) throw new Error("account-deletion-credential-changed");
-    }
-    for (const root of plan.roots) {
-      if (lstatSync(join(location.stateRoot, root.path), { throwIfNoEntry: false }) === undefined) {
-        if (entries.findIndex(entry => entry.path === root.path) >= plan.cursor + Number(plan.pending)) throw new Error("account-deletion-membership-changed");
-        continue;
-      }
-      for (const entry of fixedLayoutEntries(join(location.stateRoot, root.path))) {
-        const path = entry.path === "" ? root.path : `${root.path}/${entry.path}`, index = entries.findIndex(prior => prior.path === path), prior = entries[index];
-        if (prior === undefined || index < plan.cursor || prior.kind !== entry.kind || prior.device !== entry.device || prior.inode !== entry.inode || prior.mode !== entry.mode
-          || prior.kind === "file" && entry.kind === "file" && (prior.digest !== entry.digest || prior.size !== entry.size)) throw new Error("account-deletion-membership-changed");
-      }
-    }
-    for (let index = plan.cursor + Number(plan.pending); index < entries.length; index++) {
-      const entry = entries[index];
-      if (entry === undefined || lstatSync(join(location.stateRoot, entry.path), { throwIfNoEntry: false }) === undefined) throw new Error("account-deletion-member-missing");
-    }
+    checkCredentials(plan, credentials, entries.length);
+    checkRootMembers(location, plan, entries);
+    checkRemainingMembers(location, plan, entries);
   };
   assertAccountDeletionRetainedBackups(dirname(journal), location, plan.profileId);
   current();
@@ -191,4 +200,21 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
   current(); write(files.registry, plan.document);
   current(); registry.publish();
   current(); unlinkSync(journal); fsyncPath(dirname(journal));
+}
+
+function validateDeletionPlan(location: Location, plan: DeletionPlan) {
+  if (plan.installationId !== location.installationId || plan.priorDocument.installationId !== location.installationId || plan.priorDocument.activeProfileId !== null
+    || plan.head.installationId !== location.installationId || plan.head.profileId !== plan.profileId || plan.head.key.installationId !== location.installationId || plan.head.key.profileId !== plan.profileId || credentialHeadStateOf(plan.head, "unread") !== "active"
+    || !same(plan.document, advanceProfileRegistryDocument(plan.priorDocument, { profiles: plan.priorDocument.profiles.filter(row => row.profileId !== plan.profileId), sessionGeneration: plan.priorDocument.sessionGeneration + 1 }))
+    || !same(plan.verifiers, { ...plan.priorVerifiers, profiles: plan.priorVerifiers.profiles.filter(row => row.profileId !== plan.profileId) })
+    || !same(plan.browsers, { ...plan.priorBrowsers, revision: plan.priorBrowsers.revision + 1, roots: plan.priorBrowsers.roots.filter(row => row.profileId !== plan.profileId) })
+    || plan.priorBrowsers.roots.some(root => root.profileId === plan.profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-plan-invalid");
+}
+
+function checkCredentials(plan: DeletionPlan, credentials: readonly (readonly [string, DeletionPlan["duoFile"] | DeletionPlan["headFile"]])[], total: number) {
+  for (const [index, [path, expected]] of credentials.entries()) {
+    const present = lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+    if (present ? index < plan.credentialCursor || !same(witness(path), expected)
+      : index >= plan.credentialCursor + Number(plan.cursor === total && plan.pending)) throw new Error("account-deletion-credential-changed");
+  }
 }

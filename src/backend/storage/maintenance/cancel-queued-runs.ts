@@ -52,7 +52,7 @@ async function capture(workspace: string, operation: OfflineMaintenanceOperation
   return { installation, inventory, captureDigest: createHash("sha256").update(canonicalJsonStringify(body)).digest("hex") };
 }
 
-export async function runOfflineQueuedRunCancellation(browserClosure: ProfileBrowserClosure, workspacePath: string, args: readonly string[], lifetime: RuntimeLifetimeLock, clock: Clock = systemClock) {
+export async function runOfflineQueuedRunCancellation(browserClosure: ProfileBrowserClosure, workspacePath: string, args: readonly string[], ...[lifetime, clock = systemClock]: [lifetime: RuntimeLifetimeLock, clock?: Clock]) {
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("runtime-lifetime-required");
   lifetime.assertHeld();
   const command = parseQueuedRunCancellation(args), workspace = realpathSync(workspacePath);
