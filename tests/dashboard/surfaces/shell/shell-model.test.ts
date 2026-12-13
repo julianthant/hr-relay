@@ -2,11 +2,10 @@ import assert_m0 from "node:assert/strict";
 import { describe as describe_m0,it as it_m0 } from "vitest";
 import {
 buildSessionPanelView as buildSessionPanelView_m0,
-poolFactsForWorkflow as poolFactsForWorkflow_m0,
 sessionMembershipForWorker as sessionMembershipForWorker_m0,
-sessionPoolGroupFor as sessionPoolGroupFor_m0,
 workerBrowserView as workerBrowserView_m0
 } from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
+import { poolFactsForWorkflow as poolFactsForWorkflow_m0, sessionPoolGroupFor as sessionPoolGroupFor_m0 } from "../../../../src/dashboard/surfaces/sessions/session-pool-model.js";
 import { DashboardDayWireSchema as DashboardDayWireSchema_m0,type DashboardDayWire as DashboardDayWire_m0 } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m0,uuidOf as uuidOf_m0 } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 
