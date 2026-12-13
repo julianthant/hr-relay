@@ -161,17 +161,14 @@ export async function assertAuthenticatedApplication(
   const probe = await verify(context, "landing");
   context.assertCurrent();
   if (!probe.authenticated) {
-    throw new BrowserLoginError(system, "verify-landing", `${refusal}: ${probe.reason}`, probe.observedUrl, undefined, undefined, probe.check);
+    throw new BrowserLoginError(system, "verify-landing", `${refusal}: ${probe.reason}`, { observedUrl: probe.observedUrl, check: probe.check });
   }
   if (probe.evidence.system !== system) {
     throw new BrowserLoginError(
       system,
       "verify-landing",
       `authentication evidence was produced for ${probe.evidence.system}, not ${system}`,
-      context.page.url(),
-      undefined,
-      undefined,
-      "evidence-system",
+      { observedUrl: context.page.url(), check: "evidence-system" },
     );
   }
   context.recordEvidence(probe.evidence);

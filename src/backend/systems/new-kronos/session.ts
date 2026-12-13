@@ -84,7 +84,7 @@ export const verifyNewKronosAuthenticatedApplication: AuthenticatedApplicationVe
   const assertCurrent = (): void => {
     context.assertCurrent();
     if (stop.signal.aborted || systemClock.monotonicMs() >= deadline) {
-      throw new BrowserLoginError(SYSTEM, "verify-landing", "WFD landing proof exceeded its 20-second deadline", "");
+      throw new BrowserLoginError(SYSTEM, "verify-landing", "WFD landing proof exceeded its 20-second deadline", { observedUrl: "" });
     }
   };
   const probe = landingProbe(context, phase, assertCurrent, stop);
@@ -132,8 +132,7 @@ export const newKronosLoginRecipe = defineVerifiedLoginRecipe({
         SYSTEM,
         "navigate-login-entry",
         "the UKG Dimensions (WFD) home entry route did not load",
-        page.url(),
-        { cause: error },
+        { observedUrl: page.url(), options: { cause: error } },
       );
     }
 
@@ -150,8 +149,10 @@ export const newKronosLoginRecipe = defineVerifiedLoginRecipe({
       SYSTEM,
       context,
       token,
-      isAuthenticatedNewKronosUrl,
-      config.timeouts.duoApprovalSeconds * 1_000,
+      {
+        landed: isAuthenticatedNewKronosUrl,
+        timeoutMs: config.timeouts.duoApprovalSeconds * 1_000,
+      },
     );
     context.assertCurrent();
   },

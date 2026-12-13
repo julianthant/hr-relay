@@ -81,7 +81,7 @@ function current(context: SystemLoginContext): void {
   context.signal.throwIfAborted();
 }
 function signInFailed(options?: ErrorOptions): BrowserLoginError {
-  return new BrowserLoginError("sharepoint", "verify-landing", "SharePoint authentication could not be proved", "", options);
+  return new BrowserLoginError("sharepoint", "verify-landing", "SharePoint authentication could not be proved", { observedUrl: "", options });
 }
 
 function transferResult(failures: unknown[], cleanupFailures: SharePointDownloadError[], bytes: Buffer | undefined) {
@@ -214,9 +214,9 @@ function workbookLogin(context: SystemLoginContext, target: SharePointWorkbookTa
         current(context);
         assertDuoCeremonyLeaseToken(token, { system: "sharepoint" });
         return context.credentials;
-      }, () => { current(context); assertDuoCeremonyLeaseToken(token, { system: "sharepoint" }); }, config.timeouts.navigationMs, path);
+      }, () => { current(context); assertDuoCeremonyLeaseToken(token, { system: "sharepoint" }); }, { timeout: config.timeouts.navigationMs, path });
       await waitForAuthenticatedLanding("sharepoint", context, token,
-        raw => URL.parse(raw)?.origin === target.origin || URL.parse(raw)?.origin === "https://login.microsoftonline.com", config.timeouts.duoApprovalSeconds * 1000);
+        { landed: raw => URL.parse(raw)?.origin === target.origin || URL.parse(raw)?.origin === "https://login.microsoftonline.com", timeoutMs: config.timeouts.duoApprovalSeconds * 1000 });
       current(context);
       if (URL.parse(page.url())?.origin === "https://login.microsoftonline.com") {
         if (await page.getByText("Stay signed in?", { exact: true }).count() !== 1 || await page.locator('#idBtn_Back').count() !== 1) throw signInFailed();

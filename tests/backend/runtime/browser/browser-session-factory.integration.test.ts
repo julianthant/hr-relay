@@ -464,11 +464,11 @@ describe("required profile custody admission", () => {
   it("separates sign-in identity from viewport, presentation and private values", async () => {
     await withTempRuntime(({ config }) => {
       const source = protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-password" });
-      const fingerprint = browserSignInFingerprint(config, source, "ucpath", "prod");
+      const fingerprint = browserSignInFingerprint(config, source, { system: "ucpath", instance: "prod" });
       assert.equal(browserSignInFingerprint({ ...config, display: { ...config.display, screenWidth: config.display.screenWidth + 1 },
-        browser: { ...config.browser, headless: !config.browser.headless } }, source, "ucpath", "prod"), fingerprint);
-      assert.equal(browserSignInFingerprint(config, protectedSecretSource({ ucpathUserId: "other-fixture-user", ucpathPassword: "other-fixture-password" }), "ucpath", "prod"), fingerprint);
-      assert.notEqual(browserSignInFingerprint(config, protectedSecretSource({}), "ucpath", "prod"), fingerprint);
+        browser: { ...config.browser, headless: !config.browser.headless } }, source, { system: "ucpath", instance: "prod" }), fingerprint);
+      assert.equal(browserSignInFingerprint(config, protectedSecretSource({ ucpathUserId: "other-fixture-user", ucpathPassword: "other-fixture-password" }), { system: "ucpath", instance: "prod" }), fingerprint);
+      assert.notEqual(browserSignInFingerprint(config, protectedSecretSource({}), { system: "ucpath", instance: "prod" }), fingerprint);
     });
   });
   it("refuses unavailable ownership before reading credentials, profile creation or launch", async () => {

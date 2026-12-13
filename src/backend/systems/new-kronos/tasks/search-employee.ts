@@ -6,6 +6,7 @@ import {
 import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.js";
 import { newKronosDriver } from "../driver-declaration.js";
 
+const searchFields = ["query", "totalCount", "candidates", "matched", "selectedCount", "panelContext"] as const;
 
 export const searchEmployeeTask = defineTask(newKronosDriver, NewKronosSearchEmployee, {
   sessions: [{ system: "new-kronos", access: "read", session: "reuse-worker" }],
@@ -52,22 +53,9 @@ export const searchEmployeeTask = defineTask(newKronosDriver, NewKronosSearchEmp
       );
     }
 
-    const output = SearchEmployeeOutputSchema.parse({
-      query: read.query,
-      totalCount: read.totalCount,
-      candidates: read.candidates,
-      matched: read.matched,
-      selectedCount: read.selectedCount,
-      panelContext: read.panelContext,
-    });
-    ctx.recordData([
-      { direction: "read", field: "query", value: output.query },
-      { direction: "read", field: "totalCount", value: output.totalCount },
-      { direction: "read", field: "candidates", value: output.candidates },
-      { direction: "read", field: "matched", value: output.matched },
-      { direction: "read", field: "selectedCount", value: output.selectedCount },
-      { direction: "read", field: "panelContext", value: output.panelContext },
-    ]);
+    const { query, totalCount, candidates, matched, selectedCount, panelContext } = read;
+    const output = SearchEmployeeOutputSchema.parse({ query, totalCount, candidates, matched, selectedCount, panelContext });
+    ctx.recordData(searchFields.map(field => ({ direction: "read" as const, field, value: output[field] })));
     return output;
   },
 });
