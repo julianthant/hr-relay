@@ -1,10 +1,8 @@
 import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../storage/source-closure.js";
-
 import type { z } from "zod";
-import { TimelinePageRequestSchema, TimelineEventRecordSchema, debugEventLevel, type TimelineAppend, type TimelineCheckpointReferenceSchema } from "../../../models/events/timeline.js";
-import { readLocalDebugLog } from "../../storage/events/local-debug-log.js";
+import { TimelinePageRequestSchema, type TimelineCheckpointReferenceSchema } from "../../../models/events/timeline.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 import { READABLE_WORKFLOW_MODULES } from "../registries/workflow-registry.js";
 import { STEP_PROOF_DESCRIPTORS } from "../registries/step-proof-modules.js";
@@ -14,7 +12,6 @@ import { RunIdSchema, TraceIdSchema } from "../../../rules/identity/ids.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { openDashboardLogReader } from "../../storage/sqlite/profile-local-databases.js";
 import { readDashboardLogPage } from "../../storage/events/timeline-reader.js";
-import { parseDiagnosticPageCount } from "../../storage/sqlite/authority-connection.js";
 import { type RuntimeAdmission } from "../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../storage/admission/admission-identity.js";
 import { createTrustRunReader } from "../../runs/trust/canonical-reader.js";
@@ -23,12 +20,11 @@ import { createReceiptService } from "../../runs/trust/receipt-service.js";
 import { isOrdinaryPersonLookupCanary } from "../../../models/config/test-data.js";
 import { TargetNotFoundError } from "../../runs/commands/refusals.js";
 import { validateRerunSourcePlan } from "../../runs/start/rerun-source.js";
-import {
-  buildExplainRunView,
-  debugRecordForOperator,
-  renderExplainRun,
-  type ExplainRunEvidence,
-} from "../../runs/explain/explain-run.js";
+import { buildExplainRunView, renderExplainRun, type ExplainRunEvidence } from "../../runs/explain/explain-run.js";
+
+import { explainDiagnostics } from "./explain-diagnostics.js";
+
+export { parseDiagnosticArgs } from "./explain-diagnostics.js";
 
 export interface ExplainComposeInput {
   readonly admission?: RuntimeAdmission;
@@ -45,69 +41,10 @@ const EXPLAIN_DESCRIPTORS = Object.freeze([
 
 const SUBJECT_HELP = "usage: cli explain run <traceId|runId> [--json] [--bundle <dir>]";
 
-export function parseDiagnosticArgs(args: readonly string[]) {
-  const values: Record<string, unknown> = {};
-  let json = false, boot = false;
-  for (let index = 0; index < args.length; index += 1) {
-    const flag = args[index];
-    if (flag === "--json" || flag === "--boot") {
-      if (flag === "--json") { if (json) throw new Error("diagnostic-arguments-invalid"); json = true; }
-      else { if (boot) throw new Error("diagnostic-arguments-invalid"); boot = true; }
-      continue;
-    }
-    const key = flag === "--run" ? "runId" : flag === "--after" ? "after" : flag === "--through" ? "through"
-      : flag === "--limit" ? "limit" : flag === "--pages" ? "pages" : undefined;
-    const value = args[++index];
-    if (key === undefined || value === undefined || key in values || key !== "runId" && !/^\d+$/u.test(value)) throw new Error("diagnostic-arguments-invalid");
-    values[key] = key === "runId" ? value : Number(value);
-  }
-  if (boot && Object.keys(values).length > 0) throw new Error("diagnostic-boot-does-not-have-timeline-cursors");
-  const { pages = 1, ...page } = values;
-  const request = TimelinePageRequestSchema.parse(page);
-  return { json, boot, request, pages: parseDiagnosticPageCount(pages, request.limit) };
-}
-
-function debugRecordView<T extends Pick<TimelineAppend, "payload">>(record: T) {
-  const safe = debugRecordForOperator(record);
-  return safe.payload.kind === "debug" ? { ...safe,
-    payload: { ...safe.payload, event: { ...safe.payload.event, level: debugEventLevel(safe.payload.event) } } } : safe;
-}
-
-function renderDebugRecords(records: readonly z.infer<typeof TimelineEventRecordSchema>[]) {
-  return records.map(record => `${String(record.cursor)} ${record.occurredAt} ${record.scope.kind} ${JSON.stringify(record.payload)}`).join("\n");
-}
-
 export function composeExplainRuntime(input: ExplainComposeInput): string {
   const admission = requireRuntimeAdmission(input.admission);
   const [subject, identity, ...flags] = input.args;
-  if (subject === "diagnostics") {
-    const options = parseDiagnosticArgs(input.args.slice(1));
-    if (options.boot) {
-      admission.checks.assertExclusive();
-      const stored = readLocalDebugLog(admission.stateRoot);
-      const report = stored.state === "present" ? { ...stored, records: stored.records.map(debugRecordView) } : stored;
-      return options.json ? JSON.stringify(report, null, 2) : report.state === "absent" ? `boot diagnostics: absent (${report.reason})`
-        : report.records.map(record => `${record.occurredAt} ${JSON.stringify(record.payload)}`).join("\n");
-    }
-    const selected = captureSelectedProfileStorage(admission);
-    const person = admission.profiles.admitProfile(selected.profileId);
-    let stored: ReturnType<typeof AuthorityDatabase.stopped.inspectTimelinePageReadOnly>;
-    try {
-      selected.assertCurrent();
-      person.assertProfileRuntime();
-      stored = AuthorityDatabase.stopped.inspectTimelinePageReadOnly(person, selected.authorityPath, options.request, options.pages);
-      selected.assertCurrent();
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) {
-        admission.retainSourceClosure(error); person.retainSourceClosure(error);
-        retainUnprovedSourceOwners(error, { admission: person });
-      } else person.release();
-      throw error;
-    }
-    person.release();
-    const page = { ...stored, records: stored.records.map(debugRecordView) };
-    return options.json ? JSON.stringify(page, null, 2) : `${renderDebugRecords(page.records)}${page.failureCauses.map(entry => `\nfailure ${entry.failureId} causes: ${[...entry.codes, ...entry.classes].join(", ") || "(none)"}`).join("")}\nnextCursor=${String(page.nextCursor)} through=${String(page.through)} highWaterMark=${String(page.highWaterMark)} hasMore=${String(page.hasMore)}`;
-  }
+  if (subject === "diagnostics") return explainDiagnostics(admission, input.args.slice(1));
   if (subject !== "run") {
     throw new Error(
       `explain supports only the "run" subject today (ref operator-trust §2.5 also names "failure <fingerprint>", `
@@ -129,6 +66,10 @@ export function composeExplainRuntime(input: ExplainComposeInput): string {
   }
 
   const clock = input.clock ?? systemClock;
+  return readRun(admission, identity, json, clock);
+}
+
+function readRun(admission: RuntimeAdmission, identity: string, json: boolean, clock: Clock) {
   const selected = captureSelectedProfileStorage(admission);
   const person = admission.profiles.admitProfile(selected.profileId);
   let database: AuthorityDatabase | undefined;
@@ -179,7 +120,7 @@ export function explainReleaseLookupFrom(database: AuthorityDatabase, runId: str
   return database.withAuthorityReadSnapshot(() => explainRunSnapshot(database, runId, undefined, true));
 }
 
-function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug: ReadExplainDebug | undefined, releaseLookup = false): ReturnType<typeof buildExplainRunView> {
+function identifyRun(database: AuthorityDatabase, identity: string, releaseLookup: boolean) {
   const { authority } = database;
   const asRun = RunIdSchema.safeParse(identity);
   const asTrace = TraceIdSchema.safeParse(identity);
@@ -209,19 +150,12 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug
     );
   }
 
-  const failure = run.lifecycle.state === "terminal" && run.lifecycle.failureId !== undefined
-    ? authority.failures.get(run.lifecycle.failureId)
-    : undefined;
-  if (failure !== undefined) assertTrustEvidenceIdentity(run, failure, "Explain failure");
-  const result = authority.runResults.get(run.envelope.runId);
-  if (result !== undefined && result.runId !== run.envelope.runId) throw new Error("TRUST_EVIDENCE_IDENTITY_MISMATCH: Explain result");
-  const settled = run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "interrupted";
-  const receipt = settled
-    ? releaseLookup ? authority.evidenceReceipts.findByRun(runId)
-      : createReceiptService({ database, descriptors: EXPLAIN_DESCRIPTORS, runReader }).ensureReceipt(runId)
-    : undefined;
+  return { run, runId, runReader, descriptor };
+}
 
-  const replayedCheckpoints = authority.timelineEvents.withReadSnapshot(() => {
+function replayedReferences(authority: AuthorityDatabase["authority"], run: ExplainRunEvidence["run"]) {
+  const runId = run.envelope.runId;
+  return authority.timelineEvents.withReadSnapshot(() => {
     const references: z.infer<typeof TimelineCheckpointReferenceSchema>[] = [];
     const through = authority.timelineEvents.highWaterMark();
     let after = 0;
@@ -236,7 +170,30 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug
     }
     return references;
   });
+}
 
+function runEvidence(database: AuthorityDatabase, { run, runId, runReader }: Omit<ReturnType<typeof identifyRun>, "descriptor">, releaseLookup: boolean) {
+  const { authority } = database;
+  const failure = run.lifecycle.state === "terminal" && run.lifecycle.failureId !== undefined
+    ? authority.failures.get(run.lifecycle.failureId)
+    : undefined;
+  if (failure !== undefined) assertTrustEvidenceIdentity(run, failure, "Explain failure");
+  const result = authority.runResults.get(run.envelope.runId);
+  if (result !== undefined && result.runId !== run.envelope.runId) throw new Error("TRUST_EVIDENCE_IDENTITY_MISMATCH: Explain result");
+  const settled = run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "interrupted";
+  const receipt = settled
+    ? releaseLookup ? authority.evidenceReceipts.findByRun(runId)
+      : createReceiptService({ database, descriptors: EXPLAIN_DESCRIPTORS, runReader }).ensureReceipt(runId)
+    : undefined;
+
+  return { failure, result, receipt };
+}
+
+function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug: ReadExplainDebug | undefined, releaseLookup = false): ReturnType<typeof buildExplainRunView> {
+  const { authority } = database;
+  const { run, runId, runReader, descriptor } = identifyRun(database, identity, releaseLookup);
+  const { failure, result, receipt } = runEvidence(database, { run, runId, runReader }, releaseLookup);
+  const replayedCheckpoints = replayedReferences(authority, run);
   const evidence: ExplainRunEvidence = {
     run,
     checkpoints: authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId),
