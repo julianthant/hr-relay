@@ -215,7 +215,8 @@ export function proposalPlugin(ports: AssistantTypedProposalPorts, output: z.Zod
     tool("propose_run_action", "write-local", "Pause, resume, cancel: check=null. answer-save proposes a waiting UCPath save decision using a finished Check in UCPath reference, or null if unavailable." + ask,
       { parameters: runActionParameters, prepare: async (value, context) => {
         const input = runActionParameters.parse(value), run = referencedRun(ports, input.run, context);
-        return prepareRunAction(input, run, context, ports.descriptors.resolve(run.envelope.workflow)?.label ?? run.envelope.workflow, () => plannedRowDisplay(run.envelope.workflow, run.input.parsed), ports.saveDecision);
+        const workflow = ports.descriptors.resolve(run.envelope.workflow)?.label ?? run.envelope.workflow;
+        return prepareRunAction(input, run, context, { workflow, display: () => plannedRowDisplay(run.envelope.workflow, run.input.parsed), read: ports.saveDecision });
       } }),
   ] };
 }

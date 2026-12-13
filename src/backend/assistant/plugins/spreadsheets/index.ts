@@ -9,21 +9,18 @@ const Count = z.number().int().nonnegative();
 const Worksheets = z.array(z.strictObject({ position: z.number().int().positive(), rows: Count, columns: Count, hiddenColumns: Count }));
 const Flags = { formulas: z.boolean(), unsupportedMetadata: z.boolean() };
 type Sheet = Readonly<{ rows: readonly unknown[]; width: number; hidden: readonly number[]; headerRow?: number | undefined }>;
-/** Rows below the header, as the library catalog counts them. */
 export const dataRows = (sheet: Sheet) => sheet.rows.length - (sheet.headerRow ?? 1);
-/** Worksheet structure by position: counts only; names, headers and cells never leave. */
 export const worksheetFacts = (workbook: Readonly<{ sheets: readonly Sheet[] }>) =>
   workbook.sheets.map((sheet, index) => ({ position: index + 1, rows: dataRows(sheet), columns: sheet.width, hiddenColumns: sheet.hidden.length }));
 const flags = (workbook: Readonly<{ hasFormulas: boolean; unsupportedMetadata?: boolean | undefined }>) => ({ formulas: workbook.hasFormulas, unsupportedMetadata: workbook.unsupportedMetadata === true });
 
-/** A library workbook's current entry by `S` reference; removed or missing workbooks are unavailable. */
 export function catalogEntry(deps: Pick<AssistantPluginDeps, "workbooks">, context: AssistantToolContext, sheet: string) {
   const libraryId = context.references.resolve(sheet, ["S"]).target;
   const entry = deps.workbooks().catalog().find(candidate => candidate.libraryId === libraryId);
   if (entry === undefined || entry.state.removed) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
   return entry;
 }
-export function spreadsheetsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
+function libraryTool(deps: AssistantPluginDeps): AssistantPlugin["tools"][number] {
   const readParameters = z.strictObject({ view: z.enum(["list", "open", "types"]), sheet: referenceSchema("S").nullable(), limit: z.number().int().min(1).max(50) });
   const Library = { sheet: referenceSchema("S"), type: referenceSchema("T"), version: z.number().int().positive(), sharePointLinked: z.boolean(), ...Flags };
   const ReadOutput = z.union([
@@ -31,9 +28,7 @@ export function spreadsheetsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
     z.strictObject({ view: z.literal("open"), ...Library, worksheets: Worksheets }),
     z.strictObject({ view: z.literal("types"), types: z.array(z.strictObject({ type: referenceSchema("T"), fields: Count, required: Count, workbooks: Count })), more: z.boolean() }),
   ]);
-  const inspectParameters = z.strictObject({ file: referenceSchema("A") });
-  const InspectOutput = z.strictObject({ file: referenceSchema("A"), worksheets: Worksheets, ...Flags });
-  const tools: AssistantPlugin["tools"][number][] = [{
+  return {
     kind: "read", tier: "read", name: "read_spreadsheets",
     description: "Read the Spreadsheets library. view list: workbooks up to limit (sheet null). view open: one workbook's worksheets by position with row, column and hidden-column counts. "
       + "view types: workbook types with field counts (sheet null). "
@@ -66,7 +61,13 @@ export function spreadsheetsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
       context.assertCurrent();
       return JsonValueSchema.parse({ view, ...library(entry), ...flags(record), worksheets: worksheetFacts(record) });
     },
-  }, {
+  };
+}
+
+export function spreadsheetsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
+  const inspectParameters = z.strictObject({ file: referenceSchema("A") });
+  const InspectOutput = z.strictObject({ file: referenceSchema("A"), worksheets: Worksheets, ...Flags });
+  const tools: AssistantPlugin["tools"][number][] = [libraryTool(deps), {
     kind: "read", tier: "read", name: "inspect_attachment",
     description: "Read the structure of an attached spreadsheet (.xlsx or .csv): worksheets by position with row, column and hidden-column counts, and whether it has formulas or unsupported content. "
       + "Its names, headers and values stay local. Nothing is saved.",

@@ -1,17 +1,16 @@
-import { Calendar as HeroCalendar, DateField, DatePicker as HeroDatePicker, I18nProvider, Label, RangeCalendar as HeroRangeCalendar } from "@heroui/react";
+import { DateField, DatePicker as HeroDatePicker, I18nProvider, Label } from "@heroui/react";
 import { parseDate, type CalendarDate } from "@internationalized/date";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { cn } from "../../lib/utils.js";
-import { Input } from "./primitives-form.js";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { cn } from "../../lib/class-names.js";
+import { Calendar, RangeCalendar } from "./primitives-calendar.js";
+import {
+  dateInputOptions, dateInputView, footerNode, formatDate, pickerTriggerLabel, rangeCommittable, rangeInvalid, useSyncedRange,
+  type DateCalendarOptions, type DateLabel, type DateRangeLabels, type DateText, type DateValueFormat, type PartialYear, type TextDateFormat,
+} from "./primitives-date-model.js";
+import { Input } from "./primitives-text-input.js";
 import { Popover, PopoverAnchor, PopoverContent } from "./primitives-popover.js";
 
 type DateBounds = { min?: string; max?: string };
-type DateLabel = { text: string; hidden?: boolean; inline?: boolean };
-type DateText = { entry?: boolean; dateFormat?: "M/D/YYYY" | "MM/DD/YYYY"; valueFormat?: "iso" | "us"; errorId?: string };
-type DateCalendarOptions = {
-  triggerLabel?: string; footer?: ReactNode | ((choose: (value: string) => void) => ReactNode); onOpenChange?: (open: boolean) => void;
-};
-type DateRangeLabels = { from?: string; to?: string; group?: string; hideEndpoints?: boolean };
 
 function dateValue(value: string | undefined): CalendarDate | null {
   if (value === undefined || value === "") return null;
@@ -34,102 +33,107 @@ function textDateValue(value: string): CalendarDate | null {
   return dateValue(`${year}-${month?.padStart(2, "0")}-${day?.padStart(2, "0")}`);
 }
 
-export function Calendar({ label, value, onChange, minValue, maxValue, autoFocus }: {
-  label: string; value?: CalendarDate | null; onChange?: (date: CalendarDate) => void;
-  minValue?: CalendarDate; maxValue?: CalendarDate; autoFocus?: boolean;
+function useFocusRestore(target: RefObject<HTMLElement | null>): (restore: boolean) => void {
+  const frame = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (frame.current !== undefined) cancelAnimationFrame(frame.current); }, []);
+  return restore => {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    if (restore) frame.current = requestAnimationFrame(() => target.current?.focus({ preventScroll: true }));
+  };
+}
+
+function DateSegments() {
+  return <DateField.Input>{segment => <DateField.Segment segment={segment} />}</DateField.Input>;
+}
+
+function DateSuffixTrigger(props: ComponentProps<typeof HeroDatePicker.Trigger>) {
+  return <DateField.Suffix><HeroDatePicker.Trigger {...props}><HeroDatePicker.TriggerIndicator /></HeroDatePicker.Trigger></DateField.Suffix>;
+}
+
+function DateTextInput({ name, label, value, onChange, textDateFormat, required, disabled, errorId }: {
+  name: string | undefined; label: string; value: string; onChange: (value: string) => void; textDateFormat: TextDateFormat;
+  required: boolean; disabled: boolean; errorId: string | undefined;
 }) {
-  return <HeroCalendar aria-label={label} className="ds-calendar" {...(autoFocus !== undefined ? { autoFocus } : {})}
-    {...(value !== undefined ? { value } : {})} {...(onChange ? { onChange } : {})}
-    {...(minValue ? { minValue } : {})} {...(maxValue ? { maxValue } : {})}>
-    <HeroCalendar.Header>
-      <HeroCalendar.YearPickerTrigger>
-        <HeroCalendar.YearPickerTriggerHeading />
-        <HeroCalendar.YearPickerTriggerIndicator />
-      </HeroCalendar.YearPickerTrigger>
-      <HeroCalendar.NavButton slot="previous" aria-label="Previous month" />
-      <HeroCalendar.NavButton slot="next" aria-label="Next month" />
-    </HeroCalendar.Header>
-    <HeroCalendar.Grid>
-      <HeroCalendar.GridHeader>{day => <HeroCalendar.HeaderCell>{day}</HeroCalendar.HeaderCell>}</HeroCalendar.GridHeader>
-      <HeroCalendar.GridBody>{date => <HeroCalendar.Cell date={date} />}</HeroCalendar.GridBody>
-    </HeroCalendar.Grid>
-    <HeroCalendar.YearPickerGrid>
-      <HeroCalendar.YearPickerGridBody>{({ year }) => <HeroCalendar.YearPickerCell year={year} />}</HeroCalendar.YearPickerGridBody>
-    </HeroCalendar.YearPickerGrid>
-  </HeroCalendar>;
+  const invalid = errorId === undefined ? {} : { "aria-describedby": errorId, "aria-invalid": true };
+  return <Input name={name} autoComplete="off" type="text" inputMode="numeric" placeholder={textDateFormat} aria-label={label} {...invalid}
+    required={required} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} className="ds-date-text-input" />;
+}
+
+type DateEntryOptions = { value: string; onChange: (value: string) => void; formats: { text: TextDateFormat; value: DateValueFormat }; onOpenChange: ((open: boolean) => void) | undefined };
+
+function useDateEntry({ value, onChange, formats, onOpenChange }: DateEntryOptions) {
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [partial, setPartial] = useState<PartialYear | null>(null);
+  const calendarTrigger = useRef<HTMLButtonElement | null>(null);
+  const restoreFocus = useFocusRestore(calendarTrigger);
+  const selected = useMemo(() => formats.value === "us" ? textDateValue(value) : dateValue(value), [value, formats.value]);
+  const pendingYear = partial !== null && (value === partial.base || value === partial.text) ? partial.date : null;
+  const setOpen = (open: boolean) => {
+    restoreFocus(!open);
+    setCalendarOpen(open);
+    onOpenChange?.(open);
+  };
+  const setDate = (date: CalendarDate | null) => {
+    if (date !== null && date.year < 1000) {
+      setPartial({ date, base: pendingYear !== null && partial !== null ? partial.base : value, text: formatDate(date, String(date.year), formats) });
+      return;
+    }
+    setPartial(null);
+    onChange(date === null ? "" : formats.value === "us" ? formatDate(date, String(date.year), formats) : date.toString());
+    if (calendarOpen) setOpen(false);
+  };
+  const leaveIncompleteYear = () => { if (pendingYear !== null && partial !== null && value !== partial.text) onChange(partial.text); };
+  return { calendarOpen, calendarTrigger, selected, pendingYear, setOpen, setDate, leaveIncompleteYear };
 }
 
 export function DateInput({ name, label, value, onChange, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
   name?: string; label: string | DateLabel; value: string; onChange: (value: string) => void;
   range?: DateBounds; text?: DateText; calendar?: DateCalendarOptions; className?: string; disabled?: boolean; required?: boolean;
 }) {
-  const labelOptions: DateLabel = typeof label === "string" ? { text: label } : label;
-  const { text: labelText, hidden: hideLabel = false, inline = false } = labelOptions;
-  const { entry: textEntry = false, dateFormat = "MM/DD/YYYY", valueFormat = textEntry ? "us" : "iso", errorId } = text;
+  const { labelText, hideLabel, inline, textEntry, textDateFormat, valueFormat, errorId } = dateInputOptions(label, text);
   const { triggerLabel, footer, onOpenChange } = calendar;
   const { minimum, maximum } = boundValues(range);
-  const [calendarOpen, setCalendarOpen] = useState(false);
-  const calendarTrigger = useRef<HTMLButtonElement | null>(null);
-  const focusFrame = useRef<number | undefined>(undefined);
   const id = useId();
-  useEffect(() => () => { if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current); }, []);
-  const selected = useMemo(() => valueFormat === "us" ? textDateValue(value) : dateValue(value), [value, valueFormat]);
-  const pickerLabel = triggerLabel ?? `Choose ${labelText.toLowerCase()}${textEntry || /date$/iu.test(labelText) ? "" : " date"}`;
-  const setOpen = (open: boolean) => {
-    if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current);
-    if (!open) focusFrame.current = requestAnimationFrame(() => calendarTrigger.current?.focus({ preventScroll: true }));
-    setCalendarOpen(open); onOpenChange?.(open);
-  };
-  const [partial, setPartial] = useState<{ date: CalendarDate; base: string; text: string } | null>(null);
-  const pendingYear = partial !== null && (value === partial.base || value === partial.text) ? partial.date : null;
-  const month = (date: CalendarDate) => dateFormat === "MM/DD/YYYY" || valueFormat === "iso" ? String(date.month).padStart(2, "0") : String(date.month);
-  const day = (date: CalendarDate) => dateFormat === "MM/DD/YYYY" || valueFormat === "iso" ? String(date.day).padStart(2, "0") : String(date.day);
-  const formatted = (date: CalendarDate, year: string) => valueFormat === "us" ? `${month(date)}/${day(date)}/${year}` : `${year}-${month(date)}-${day(date)}`;
-  const setDate = (date: CalendarDate | null) => {
-    if (date !== null && date.year < 1000) { setPartial({ date, base: pendingYear === null ? value : partial?.base ?? value, text: formatted(date, String(date.year)) }); return; }
-    setPartial(null);
-    onChange(date === null ? "" : valueFormat === "us" ? formatted(date, String(date.year)) : date.toString());
-    if (calendarOpen) setOpen(false);
-  };
-  const leaveIncompleteYear = () => { if (pendingYear !== null && partial !== null && value !== partial.text) onChange(partial.text); };
+  const entry = useDateEntry({ value, onChange, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
+  const { calendarOpen, selected, setOpen, setDate } = entry;
+  const pickerLabel = pickerTriggerLabel(labelText, triggerLabel, textEntry);
+  const view = dateInputView({ textEntry, hideLabel, inline, className, name, controls: calendarOpen ? id : undefined });
   return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker isOpen={calendarOpen} onOpenChange={setOpen}
-    shouldForceLeadingZeros name={textEntry ? undefined : name} value={pendingYear ?? selected} onChange={setDate} onBlur={leaveIncompleteYear} minValue={minimum} maxValue={maximum}
+    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={entry.leaveIncompleteYear} minValue={minimum} maxValue={maximum}
     isInvalid={(value !== "" && selected === null) || undefined} isDisabled={disabled} isRequired={required}
-    className={cn("ds-date-picker min-w-0", inline && "ds-date-picker--inline", textEntry && "ds-date-picker--text", className)}>
-    <Label className={cn("ds-date-label", (textEntry || hideLabel) && "sr-only")}>{labelText}</Label>
-    <DateField.Group fullWidth className={textEntry ? "ds-date-text-group" : undefined}>
-      {textEntry ? <Input name={name} autoComplete="off" type="text" inputMode="numeric" placeholder={dateFormat} aria-label={labelText} {...(errorId === undefined ? {} : { "aria-describedby": errorId, "aria-invalid": true })} required={required} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} className="ds-date-text-input" /> : <DateField.Input>{segment => <DateField.Segment segment={segment} />}</DateField.Input>}
-      <DateField.Suffix><HeroDatePicker.Trigger ref={calendarTrigger} aria-label={pickerLabel} aria-controls={calendarOpen ? id : undefined}><HeroDatePicker.TriggerIndicator /></HeroDatePicker.Trigger></DateField.Suffix>
+    className={view.pickerClass}>
+    <Label className={view.labelClass}>{labelText}</Label>
+    <DateField.Group fullWidth className={view.groupClass}>
+      {textEntry
+        ? <DateTextInput name={name} label={labelText} value={value} onChange={onChange} textDateFormat={textDateFormat} required={required} disabled={disabled} errorId={errorId} />
+        : <DateSegments />}
+      <DateSuffixTrigger ref={entry.calendarTrigger} aria-label={pickerLabel} aria-controls={view.controls} />
     </DateField.Group>
     </HeroDatePicker></PopoverAnchor>
     <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
       <Calendar label={pickerLabel} value={selected} onChange={setDate} minValue={minimum} maxValue={maximum} autoFocus />
-      {typeof footer === "function" ? footer(next => setDate(dateValue(next))) : footer}
+      {footerNode(footer, next => setDate(dateValue(next)))}
     </PopoverContent>
   </Popover></I18nProvider>;
 }
 
-export function RangeCalendar({ label, value, onChange, focusedValue, minValue, maxValue, disabled }: {
-  label: string; value: { start: CalendarDate; end: CalendarDate } | null;
-  onChange: (value: { start: CalendarDate; end: CalendarDate }) => void;
-  focusedValue?: CalendarDate; minValue?: CalendarDate; maxValue?: CalendarDate; disabled?: boolean;
+type EndpointPicker = {
+  isOpen: boolean; onOpenChange: (open: boolean) => void; value: CalendarDate | null; isDisabled: boolean; isInvalid: true | undefined;
+  minValue: CalendarDate | undefined; maxValue: CalendarDate | undefined; onChange: (date: CalendarDate | null) => void;
+};
+
+function RangeEndpoint({ picker, label, toolbar, showPrefix, controls, onTriggerClick }: {
+  picker: EndpointPicker; label: string; toolbar: boolean; showPrefix: boolean; controls: string | undefined;
+  onTriggerClick: NonNullable<ComponentProps<typeof HeroDatePicker.Trigger>["onClick"]>;
 }) {
-  return <HeroRangeCalendar aria-label={label} className="ds-calendar ds-range-calendar"
-    autoFocus
-    visibleDuration={{ months: 2 }} pageBehavior="single" value={value} onChange={onChange}
-    defaultFocusedValue={focusedValue} minValue={minValue} maxValue={maxValue} isDisabled={disabled}>
-    <div className="mx-auto flex w-max gap-8">{[0, 1].map(offset => <div className="w-64" key={offset}>
-      <HeroRangeCalendar.Header>
-        {offset === 0 ? <HeroRangeCalendar.NavButton slot="previous" aria-label="Previous month" /> : <div className="size-6" aria-hidden />}
-        <HeroRangeCalendar.Heading className="flex-none" offset={{ months: offset }} />
-        {offset === 1 ? <HeroRangeCalendar.NavButton slot="next" aria-label="Next month" /> : <div className="size-6" aria-hidden />}
-      </HeroRangeCalendar.Header>
-      <HeroRangeCalendar.Grid offset={{ months: offset }}>
-        <HeroRangeCalendar.GridHeader>{day => <HeroRangeCalendar.HeaderCell>{day}</HeroRangeCalendar.HeaderCell>}</HeroRangeCalendar.GridHeader>
-        <HeroRangeCalendar.GridBody>{date => <HeroRangeCalendar.Cell date={date} />}</HeroRangeCalendar.GridBody>
-      </HeroRangeCalendar.Grid>
-    </div>)}</div>
-  </HeroRangeCalendar>;
+  return <HeroDatePicker className={cn("ds-date-picker min-w-0 flex-1", toolbar && "ds-date-picker--toolbar")} shouldForceLeadingZeros isRequired={toolbar} {...picker}>
+    <Label className={cn("ds-date-label", toolbar && "sr-only")}>{label}</Label>
+    <DateField.Group fullWidth>
+      {showPrefix && <DateField.Prefix><span className="text-ui-muted">{label}</span></DateField.Prefix>}
+      <DateSegments />
+      <DateSuffixTrigger aria-label={`Choose ${label.toLowerCase()} date range`} aria-controls={controls} onClick={onTriggerClick} />
+    </DateField.Group>
+  </HeroDatePicker>;
 }
 
 export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, variant = "field", className, range, disabled = false }: {
@@ -137,50 +141,41 @@ export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, va
   labels?: DateRangeLabels; variant?: "field" | "toolbar"; className?: string; range?: DateBounds; disabled?: boolean;
 }) {
   const [open, setOpen] = useState<"from" | "to" | null>(null);
-  const [draft, setDraft] = useState(value);
-  useEffect(() => { setDraft({ from: value.from, to: value.to }); }, [value.from, value.to]);
+  const [draft, setDraft] = useSyncedRange(value);
   const opener = useRef<HTMLElement | null>(null);
-  const focusFrame = useRef<number | undefined>(undefined);
   const id = useId();
-  useEffect(() => () => { if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current); }, []);
-  const changeOpen = (next: "from" | "to" | null) => {
-    if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current);
-    if (!next) focusFrame.current = requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
-    setOpen(next);
-  };
+  const restoreFocus = useFocusRestore(opener);
   const from = useMemo(() => dateValue(draft.from), [draft.from]);
   const to = useMemo(() => dateValue(draft.to), [draft.to]);
   const { minimum, maximum } = boundValues(range);
-  const invalid = (from !== null && to !== null && from.compare(to) > 0) || [from, to].some(date => date !== null && ((minimum !== undefined && date.compare(minimum) < 0) || (maximum !== undefined && date.compare(maximum) > 0)));
+  const invalid = rangeInvalid(from, to, minimum, maximum);
+  const toolbar = variant === "toolbar";
+  const changeOpen = (next: "from" | "to" | null) => {
+    restoreFocus(!next);
+    setOpen(next);
+  };
   const changeEndpoint = (key: "from" | "to", date: CalendarDate | null) => {
     onEdit?.();
     const next = { ...draft, [key]: date?.toString() ?? "" };
     setDraft(next);
-    const start = dateValue(next.from), end = dateValue(next.to);
-    if (variant === "toolbar" && (!start || !end)) return;
-    if (start && end && start.compare(end) > 0) return;
-    if ([start, end].some(day => day !== null && ((minimum !== undefined && day.compare(minimum) < 0) || (maximum !== undefined && day.compare(maximum) > 0)))) return;
-    onChange(next);
+    if (rangeCommittable({ start: dateValue(next.from), end: dateValue(next.to), toolbar, minimum, maximum })) onChange(next);
   };
+  const pickerFor = (key: "from" | "to", endpoint: CalendarDate | null): EndpointPicker => ({
+    isOpen: open === key, isDisabled: disabled, value: endpoint,
+    isInvalid: invalid || (draft[key] !== "" && endpoint === null) || undefined,
+    minValue: key === "to" ? from ?? minimum : minimum, maxValue: key === "from" ? to ?? maximum : maximum,
+    onChange: date => changeEndpoint(key, date),
+    onOpenChange: next => {
+      if (next && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
+      changeOpen(next ? key : null);
+    },
+  });
+  const onTriggerClick = (event: { currentTarget: unknown }) => { if (event.currentTarget instanceof HTMLButtonElement) opener.current = event.currentTarget; };
+  const trigger = { controls: open !== null ? id : undefined, showPrefix: toolbar && !labels.hideEndpoints, toolbar, onTriggerClick };
   const selected = from && to && from.compare(to) <= 0 ? { start: from, end: to } : null;
   return <I18nProvider locale="en-US"><Popover open={open !== null} onOpenChange={next => { if (!next) changeOpen(null); }}><PopoverAnchor asChild><div role="group" aria-label={labels.group ?? label} className={cn("ds-date-range flex min-w-0 items-end gap-2", className)}>
-      {([ ["from", labels.from ?? "Start", from], ["to", labels.to ?? "End", to] ] as const).map(([key, endpointLabel, endpoint]) => {
-        return <HeroDatePicker key={key} className={cn("ds-date-picker min-w-0 flex-1", variant === "toolbar" && "ds-date-picker--toolbar")} isOpen={open === key} onOpenChange={next => {
-          if (next && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
-          changeOpen(next ? key : null);
-        }}
-          shouldForceLeadingZeros value={endpoint} isDisabled={disabled} isRequired={variant === "toolbar"} isInvalid={invalid || (draft[key] !== "" && endpoint === null) || undefined}
-          minValue={key === "to" ? from ?? minimum : minimum} maxValue={key === "from" ? to ?? maximum : maximum}
-          onChange={date => changeEndpoint(key, date)}>
-          <Label className={cn("ds-date-label", variant === "toolbar" && "sr-only")}>{endpointLabel}</Label>
-          <DateField.Group fullWidth>
-            {variant === "toolbar" && !labels.hideEndpoints && <DateField.Prefix><span className="text-ui-muted">{endpointLabel}</span></DateField.Prefix>}
-            <DateField.Input>{segment => <DateField.Segment segment={segment} />}</DateField.Input>
-            <DateField.Suffix><HeroDatePicker.Trigger aria-label={`Choose ${endpointLabel.toLowerCase()} date range`} aria-controls={open !== null ? id : undefined}
-              onClick={event => { if (event.currentTarget instanceof HTMLButtonElement) opener.current = event.currentTarget; }}><HeroDatePicker.TriggerIndicator /></HeroDatePicker.Trigger></DateField.Suffix>
-          </DateField.Group>
-        </HeroDatePicker>;
-      })}
+      <RangeEndpoint key="from" picker={pickerFor("from", from)} label={labels.from ?? "Start"} {...trigger} />
+      <RangeEndpoint key="to" picker={pickerFor("to", to)} label={labels.to ?? "End"} {...trigger} />
     </div></PopoverAnchor>
     <PopoverContent id={id} title={label} hideTitle hideClose align="center" className={cn("date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)] !p-0")}>
       <RangeCalendar label={label} value={selected} focusedValue={from ?? to ?? undefined} minValue={minimum} maxValue={maximum} disabled={disabled}

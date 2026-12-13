@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUpRight, GitBranch } from "lucide-react";
 import { IconButton, Popover, PopoverContent, PopoverTrigger, dsFocus } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";
 import type { LinkedRunEntry } from "./linked-runs-model.js";
 

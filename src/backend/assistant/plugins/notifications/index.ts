@@ -3,7 +3,7 @@ import { NotificationTriggerSchema } from "../../../../models/notifications/noti
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { NotificationCommandRequestSchema } from "../../../../rules/commands/commands.js";
 import { observeEdit, operatorEditSource, requireEditRead, requireOperatorEdit, requireOperatorSource } from "../../applied-edits.js";
-import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantPlugin } from "../plugin.js";
+import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantChangeContext } from "../plugin.js";
 import type { AssistantPluginDeps } from "../registry.js";
 import { NotificationSeveritySchema, NotificationWireStateSchema } from "../../../../models/notifications/notification-vocabulary.js";
 import { NotificationReadStateSchema } from "../../../../models/notifications/notification-vocabulary.js";
@@ -11,12 +11,27 @@ import { NotificationReadStateSchema } from "../../../../models/notifications/no
 const MAX_ITEMS = 50;
 const Change = z.strictObject({ note: referenceSchema("N"), state: NotificationReadStateSchema, source: z.string().min(1).max(6).nullable() });
 
-export function notificationsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
+function notificationTargets(deps: AssistantPluginDeps, context: AssistantChangeContext, notificationId: string) {
+  const rows = deps.notifications(context.actorId);
+  const listed = rows.find(row => row.notificationId === notificationId);
+  const targets: string[] = [];
+  if (listed !== undefined) {
+    if (rows.length === 1 && context.editReads.get("notification:only") === notificationId) targets.push("the notification", "the only notification");
+    if (context.editReads.get("notification:newest") === notificationId
+      && rows.every(row => row === listed || Date.parse(row.occurredAt) < Date.parse(listed.occurredAt))) {
+      targets.push("the newest notification", "the latest notification");
+    }
+    if (rows.every(row => row === listed || row.title !== listed.title)) targets.push(`notification ${JSON.stringify(listed.title)}`);
+  }
+  return targets;
+}
+
+function readTool(deps: AssistantPluginDeps): AssistantPlugin["tools"][number] {
   const parameters = z.strictObject({ unreadOnly: z.boolean() });
   const Output = z.strictObject({ items: z.array(z.strictObject({ note: referenceSchema("N"), trigger: z.union([NotificationTriggerSchema, z.literal("backfill-gap")]),
     severity: NotificationSeveritySchema, state: z.enum([...NotificationWireStateSchema.options, "pinned"]), at: z.iso.datetime() })).max(MAX_ITEMS),
   counts: z.strictObject({ total: z.number().int().nonnegative(), unread: z.number().int().nonnegative() }) });
-  const tools: AssistantPlugin["tools"][number][] = [{
+  return {
     kind: "read", tier: "read", name: "list_notifications",
     description: "List the operator's notifications, newest first: what triggered each one, its severity and whether it is unread, read, snoozed or pinned. Notification text stays local.",
     parameters, output: Output, privacy: [],
@@ -38,7 +53,11 @@ export function notificationsPlugin(deps: AssistantPluginDeps): AssistantPlugin 
         trigger: row.kind === "notification" ? row.trigger : row.kind, severity: row.severity, state: row.state, at: row.occurredAt })),
       counts: { total: rows.length, unread: rows.filter(row => row.state === "unread").length } });
     },
-  }];
+  };
+}
+
+export function notificationsPlugin(deps: AssistantPluginDeps): AssistantPlugin {
+  const tools = [readTool(deps)];
   const { edits } = deps;
   if (edits !== undefined) tools.push({
     kind: "change", tier: "write-local", name: "change_notifications",
@@ -50,17 +69,7 @@ export function notificationsPlugin(deps: AssistantPluginDeps): AssistantPlugin 
       if (stated.toLowerCase() !== state) throw new AssistantToolRefusal("ASSISTANT_VALUE_NEEDS_SOURCE");
       const notificationId = context.references.resolve(note, ["N"]).target;
       return () => edits.apply(context, owner => {
-        const rows = deps.notifications(context.actorId);
-        const listed = rows.find(row => row.notificationId === notificationId);
-        const targets: string[] = [];
-        if (listed !== undefined) {
-          if (rows.length === 1 && context.editReads.get("notification:only") === notificationId) targets.push("the notification", "the only notification");
-          if (context.editReads.get("notification:newest") === notificationId
-            && rows.every(row => row === listed || Date.parse(row.occurredAt) < Date.parse(listed.occurredAt))) {
-            targets.push("the newest notification", "the latest notification");
-          }
-          if (rows.every(row => row === listed || row.title !== listed.title)) targets.push(`notification ${JSON.stringify(listed.title)}`);
-        }
+        const targets = notificationTargets(deps, context, notificationId);
         requireOperatorEdit(context, targets.flatMap(target => [`mark ${target} as ${stated}`, `mark ${target} ${stated}`, `set ${target} to ${stated}`]));
         const previous = edits.notification(notificationId);
         if (previous === undefined || previous.actorId !== context.actorId || previous.clearedAt !== undefined

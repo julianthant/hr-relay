@@ -60,7 +60,8 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
     output: z.strictObject({ person: referenceSchema("P") }), privacy: [{ path: "person", origin: "repository-authored" }],
     async invoke(_input, context) {
       tools++; if (refuseTool) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-      const token = context.references.issue("P", row.envelope.runId, personLabel, EXECUTOR_EID, row.version); tokens.add(token); return { person: token };
+      const token = context.references.issue("P", row.envelope.runId, personLabel, { expand: EXECUTOR_EID, version: row.version });
+      tokens.add(token); return { person: token };
     } };
   const options: AssistantM1ServiceOptions = { account: account.service, proposals: { open: id => typed.owner.open(id), supersede: id => typed.owner.supersede(id), issue: (...args) => { if (failIssue) throw new Error("PRIVATE_ISSUE_CANARY"); return typed.owner.issue(...args); }, answer: (...args) => typed.owner.answer(...args), needsYou: () => typed.owner.needsYou() }, history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
     owner: () => ({ profileId, epoch: storage.epoch() }), assertComposition() { if (profileId !== storage.profileId()) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE"); },
@@ -114,12 +115,9 @@ function routingFacts() {
 const sessionCall = (workflow: string) => call("start_session", { workflow, entries: ["[[E1.g1]]"] });
 
 it.each([
-  [`Run Check in UCPath for ${EXECUTOR_EID}`, "ucpath-check", "Check in UCPath"],
-  [`Check UCPath for ${EXECUTOR_EID}`, "ucpath-check", "ucpath-check"],
-  [`Can you check in UCPath for ${EXECUTOR_EID}?`, "ucpath-check", "ucpath-check"],
-  [`Use ucpath-check for ${EXECUTOR_EID}`, "ucpath-check", "ucpath-check"],
-  [`Look up ${EXECUTOR_EID}`, "person-lookup", "person-lookup"],
-  [`Run Person Lookup for ${EXECUTOR_EID}`, "person-lookup", "Person Lookup"],
+  [`Run Check in UCPath for ${EXECUTOR_EID}`, "ucpath-check", "Check in UCPath"], [`Check UCPath for ${EXECUTOR_EID}`, "ucpath-check", "ucpath-check"],
+  [`Can you check in UCPath for ${EXECUTOR_EID}?`, "ucpath-check", "ucpath-check"], [`Use ucpath-check for ${EXECUTOR_EID}`, "ucpath-check", "ucpath-check"],
+  [`Look up ${EXECUTOR_EID}`, "person-lookup", "person-lookup"], [`Run Person Lookup for ${EXECUTOR_EID}`, "person-lookup", "Person Lookup"],
 ])("routes %s through the selected workflow", async (request, expected, toolWorkflow) => {
   const w = await world(routingFacts()); try {
     const starts: Parameters<AssistantM1Sessions["start"]>[1][] = [];
@@ -137,8 +135,7 @@ it.each([
 it.each([
   [`Check the employment status of ${EXECUTOR_EID}`, "start_session"],
   [`Run Check in UCPath or Person Lookup for ${EXECUTOR_EID}`, "propose_workflow_start"],
-  [`Look up ${EXECUTOR_EID} or check UCPath`, "start_session"],
-  [`Check UCPath and look up ${EXECUTOR_EID}`, "start_session"],
+  [`Look up ${EXECUTOR_EID} or check UCPath`, "start_session"], [`Check UCPath and look up ${EXECUTOR_EID}`, "start_session"],
 ])("asks which workflow to use for %s before taking action", async (request, tool) => {
   const w = await world(routingFacts()); try {
     let starts = 0;
@@ -378,7 +375,8 @@ for (const invalidation of ["model", "account", "signal"] as const) it(`refuses 
   } finally { await retirement; await w.close(); }
 });
 it("refuses a complete reply above 80k before committing parts that fit the storage budget", async () => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     const input = w.request(); w.personLabel("x");
     w.script.push(call(), body => {
       const output = body.input.at(-1); assert.ok(output && "type" in output && output.type === "function_call_output");
@@ -389,7 +387,7 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
       const view = await w.service().conversation(input.conversationId), recording = view?.messages[0]?.payload.recording;
       assert.equal(recording?.kind, "accepted-turn"); if (recording?.kind !== "accepted-turn") assert.fail();
       const table = createAssistantReferenceTable(recording.acceptedTurn.ordinal);
-      const reference = table.issue("P", w.run().envelope.runId, "x", EXECUTOR_EID, w.run().version);
+      const reference = table.issue("P", w.run().envelope.runId, "x", { expand: EXECUTOR_EID, version: w.run().version });
       const parts = resolveAssistantReply(reference.repeat(276), table, [assistantPersonBinding(table, reference, w.run())]);
       const stored = { parts, recording: { kind: "reply", acceptedMessageId: input.messageId } };
       const complete = { parts, acceptedTurn: recording.acceptedTurn, usage: { state: "measured", callCount: 2, inputTokens: 8, outputTokens: 4, totalTokens: 12 } };
@@ -410,13 +408,14 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
 it.each([
   ["synchronous", false], ["synchronous", true], ["asynchronous", false], ["asynchronous", true],
 ] as const)("preserves a stored answer after %s logger failure (closure=%s)", async (mode, closure) => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     const input = w.request(), cause = new Error("PRIVATE_LOG_CANARY");
     const error = closure ? new ChatGptResourceClosureUnprovedError(cause) : cause;
     w.logFailure(() => {
       if (mode === "synchronous") throw error;
       const commit = Promise.reject(error);
-      void commit.catch(() => {}); // The queued writer returns a handled promise.
+      void commit.catch(() => {});
       return commit;
     });
     w.script.push(message("Answer"));
@@ -476,13 +475,14 @@ it.each([
 });
 
 it("starts a session under the accepted turn in ask mode and appends its server-authored session part", async () => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     const input = w.request(undefined, "Start Person Lookup"), starts: Parameters<AssistantM1Sessions["start"]>[] = [];
     w.offerSessions({ async start(...args) { starts.push(args); return [w.run()]; } });
     w.script.push(call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), call("start_session", { workflow: "Person Lookup", entries: [String(EXECUTOR_EID)] }), message("Started"));
     const answer = result(await w.send(input)); assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.equal(starts.length, 1);
-    const [accepted, request, mode] = starts[0] ?? assert.fail();
+    const [accepted, request, { approvalMode: mode }] = starts[0] ?? assert.fail();
     assert.equal(accepted.messageId, input.messageId); assert.deepEqual(request, { workflowId: "person-lookup", entries: [String(EXECUTOR_EID)] }); assert.equal(mode, "ask");
     const session = answer.reply.parts.at(-1); assert.ok(session?.kind === "session");
     assert.equal(session.runId, w.run().envelope.runId); assert.equal(session.meta, "queued");
@@ -674,7 +674,6 @@ it.each([false, true])("requires live authority before draining a queued typed y
     const yes = yesIn(w, chat), posts = w.counts().posts;
     const enqueue = { operation: "enqueue" as const, request: yes, expectedQueueRevision: 0 };
     if (restarted) {
-      // Persist the admission at the point immediately before the service takes it from the queue.
       w.storage.history.changeQueue(enqueue, w.account.clock.now().toISOString(), { slug: "gpt-6.1-sol", effort: "medium" }, true);
       w.restartOwner();
     }
