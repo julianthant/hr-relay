@@ -780,7 +780,7 @@ cannot replace the stored result.
 `group(step, { manual })` declares a typed form and `produces` map beside that step's entries.
 `validateOmissions` in `workflow-entry-graph.ts` permits producers only for task entries. It
 refuses an outside entry that depends on an omitted member the form cannot rebuild.
-`src/models/workflow/step-omission.ts` owns `planStepOmissions`.
+`src/models/workflow/step-omission.ts` exports `planStepOmissions` from `omission-plan.ts`.
 
 An omitted step executes no entry, including gates and transactions. Mandatory verification
 belongs outside an omittable step. Rebuilt task outputs are complete schema-valid operator

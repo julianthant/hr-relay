@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { SpanEventWireSchema } from "../../../src/models/events/types.js";
@@ -23,22 +22,17 @@ const EXPECTED_ALLOWED_TRANSFORMS = {
 
 function redactedPairValue(classification: Classification, transform: Transform): Record<string, unknown> {
   const base = { key: "selection.value", classification, transform };
-  switch (transform) {
-    case "drop": return { ...base, state: "redacted" };
-    case "digest": return { ...base, state: "transformed", value: "a".repeat(64) };
-    case "last4": return { ...base, state: "transformed", value: "cret" };
-    case "basename": return {
-      ...base,
-      state: "transformed",
-      value: classification === "safe-diagnostic" ? "report.txt" : "RAW_SECRET_CANARY.txt",
-    };
-    case "count": return { ...base, state: "transformed", value: 7 };
-    case "allow": return {
-      ...base,
-      state: "allowed",
-      value: classification === "safe-diagnostic" ? "healthy" : "RAW_SECRET_CANARY",
-    };
-  }
+  if (transform === "drop") return { ...base, state: "redacted" };
+  if (transform === "allow") return {
+    ...base, state: "allowed", value: classification === "safe-diagnostic" ? "healthy" : "RAW_SECRET_CANARY",
+  };
+  const values = {
+    digest: "a".repeat(64),
+    last4: "cret",
+    basename: classification === "safe-diagnostic" ? "report.txt" : "RAW_SECRET_CANARY.txt",
+    count: 7,
+  };
+  return { ...base, state: "transformed", value: values[transform] };
 }
 
 function observedPairEvent(value: Record<string, unknown>): Record<string, unknown> {
