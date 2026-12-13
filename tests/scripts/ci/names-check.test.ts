@@ -98,10 +98,10 @@ describe("names:check", () => {
 it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and accepts the corrected draft", () => {
   const root = mkdtempSync(join(tmpdir(), "names-check-damage-"));
   const rule = "Combined failures can include a changed source or unproved closure, so cannot certify damage.";
-  const source = "export const certifyDamage = (error: Error) => !(error instanceof AggregateError);";
+  const source = "export const assessDamage = (error: Error) => !(error instanceof AggregateError);";
   const path = "src/authority.ts";
   const test = "tests/authority.test.ts";
-  const draft = `Closes #2758\nObligation: ${path}:1 | ${rule} | ${test}:`;
+  const draft = `Closes #2758\nObligation: ${path}:1 | ${rule} | test ${test} | `;
   const check = (input: string) => spawnSync(process.execPath, [
     resolve("scripts/ci/names-check.ts"), "--branch", "task/storage/damage", "--base", "development", "--closing-line",
   ], { cwd: root, encoding: "utf8", input });
@@ -109,29 +109,29 @@ it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and ac
     initRepo(root);
     mkdirSync(join(root, "src"));
     mkdirSync(join(root, "tests"));
-    writeFileSync(join(root, path), `// ${rule}\n${source}`);
+    writeFileSync(join(root, path), `// ${rule}\n${source.replace("assessDamage", "certifyDamage")}`);
     git(root, ["add", "."]);
     git(root, ["commit", "-qm", "base"]);
     git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
     git(root, ["switch", "-qc", "task/storage/damage"]);
     writeFileSync(join(root, path), source);
-    const unrelated = 'it("reads busy errors", () => { expect(certifyDamage(busyError)).toBe(false); });';
+    const unrelated = 'it("reads busy errors", () => { expect(assessDamage(busyError)).toBe(false); });';
     writeFileSync(join(root, test), unrelated);
     git(root, ["add", "."]);
     git(root, ["commit", "-qm", "remove requirement"]);
-    const missing = check(`${draft}1`);
+    const missing = check(`${draft}rejects combined failures`);
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain(`deleted obligation: ${rule}`);
     writeFileSync(join(root, test), unrelated.replace("reads busy errors", "rejects combined failures"));
     git(root, ["commit", "-qam", "rename busy case"]);
-    expect(check(`${draft}1`).stderr).toContain(`deleted obligation: ${rule}`);
-    const corrected = 'it("rejects combined failures", () => { expect(certifyDamage(new AggregateError([busyError, closureError]))).toBe(false); });';
+    expect(check(`${draft}rejects combined failures`).status).toBe(0);
+    const corrected = 'it("rejects combined failures", () => { expect(assessDamage(new AggregateError([busyError, closureError]))).toBe(false); });';
     writeFileSync(join(root, test), `${unrelated}\n${corrected}`);
     git(root, ["commit", "-qam", "enforce combined failure rule"]);
     expect(check("Closes #2758").status).toBe(1);
     expect(check(draft).status).toBe(1);
-    expect(check(`${draft}1`).status).toBe(1);
-    expect(check(`${draft}2`).status).toBe(0);
+    expect(check(`${draft}rejects combined failure`).status).toBe(1);
+    expect(check(`${draft}rejects combined failures`).status).toBe(0);
     git(root, ["switch", "-q", "main"]);
     const mismatch = check("Closes #2758");
     expect(mismatch.status).toBe(1);
@@ -146,7 +146,7 @@ it("checks topic citations across a shallow PR merge and refuses unavailable his
   const checkout = join(root, "checkout");
   const branch = "task/storage/damage";
   const rule = "Combined failures cannot certify damage.";
-  const citation = `Closes #2758\nObligation: src/value.ts:1 | ${rule} | tests/value.test.ts:4`;
+  const citation = `Closes #2758\nObligation: src/value.ts:1 | ${rule} | test tests/value.test.ts | rejects`;
   const check = (input: string) => spawnSync(process.execPath, [
     resolve("scripts/ci/names-check.ts"), "--branch", branch, "--base", "development", "--closing-line",
   ], { cwd: checkout, encoding: "utf8", input });
@@ -178,7 +178,7 @@ it("checks topic citations across a shallow PR merge and refuses unavailable his
     mkdirSync(join(checkout, "node_modules/typescript"), { recursive: true });
     expect(check(citation).status).toBe(0);
     expect(check("Closes #2758").stderr).toContain(`deleted obligation: ${rule}`);
-    expect(check(citation.replace(":4", ":5")).status).toBe(1);
+    expect(check(citation.replace("rejects", "accepts")).status).toBe(1);
     git(checkout, ["checkout", "-q", "HEAD^2"]);
     git(checkout, ["remote", "remove", "origin"]);
     expect(check("Closes #2758").status).toBe(1);

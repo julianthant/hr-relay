@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { draftProblems } from "../../../scripts/ci/names-check-obligations.js";
 import { describe, expect, it } from "vitest";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
@@ -144,8 +146,8 @@ describe("deleted obligations", () => {
 it.each([
   ["tests/each.test.ts", 'it.each(rows)("checks binding", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
   ["tests/run.test.ts", 'test.runIf(true)("checks binding", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
-  ["src/profile.ts", 'type ProfileBinding = { moduleInitialization: true };'],
-  ["scripts/lint/profile.ts", 'context.report({ message: "Check profile binding at module initialization" });'],
+  ["src/profile.ts", 'type Profile = "staging" | "development";'],
+  [".oxlintrc.json", '{"rules":{"no-console":"error"}}'],
   ["tests/profile.test.ts", 'it("checks module initialization", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
 ])("requires changed profile enforcement in %s even for a deleted source file", (path, proof) => {
   const before = "// Profile binding occurs at module initialization.";
@@ -163,11 +165,6 @@ it.each([
 });
 
 it.each([
-  'it("checks module initialization", () => { expect(profileBinding).toBeDefined(); });',
-  'it("binds", () => { expect(profileBinding.phase).not.toBe("module initialization"); });',
-  'it("binds", () => { expect(profileBinding.phase).toBe("after module initialization"); });',
-  'it("binds", () => { const check = () => expect(profileBinding.phase).toBe("module initialization"); });',
-  'it("binds", () => { function check() { expect(profileBinding.phase).toBe("module initialization"); } });',
   'describe["skip"]("suite", () => { it("binds", () => { expect(profileBinding.phase).toBe("module initialization"); }); });',
   ...["skipIf(true)", "runIf(false)", "skip", "todo", "fails"].flatMap(modifier => {
     const assertion = 'expect(profileBinding.phase).toBe("module initialization");';
@@ -178,7 +175,7 @@ it.each([
       `suite.${modifier}("suite", () => { test("binds", () => { ${assertion} }); });`,
     ];
   }),
-])("rejects ineffective ordering evidence in %s", proof => {
+])("rejects disabled registrations in %s", proof => {
   const before = "// Profile binding occurs at module initialization.";
   const read = (args: string[]) => {
     if (args[0] === "diff") return Buffer.from("D\0src/old.ts\0A\0tests/profile.test.ts\0");
@@ -191,20 +188,61 @@ it.each([
   ]);
 });
 
-it.each([
-  'expect(certifyDamage(busyError), "combined failures cannot certify damage").toBe(false)',
-  'expect(certifyDamage(new AggregateError([busyError]))).toBe(false)',
-  'expect(certifyDamage(new AggregateError([]))).toBe(false)',
-  'expect(certifyDamage(new AggregateError([a, b]))).toBe(true)',
-  'expect(certifyDamage(new AggregateError([a, b]))).not.toBe(false)',
-  'expect(certifyDamage(busyError)).toBe(false, "combined failures cannot certify damage")',
-])("rejects unrelated combined failure proof in %s", assertion => {
-  const rule = "Combined failures cannot certify damage.";
-  const read = (args: string[]) => {
-    if (args[0] === "diff") return Buffer.from("D\0src/damage.ts\0A\0tests/damage.test.ts\0");
-    if (args[1] === "base:src/damage.ts") return Buffer.from(`// ${rule}`);
-    if (args[1] === "HEAD:tests/damage.test.ts") return Buffer.from(`it("rejects", () => { ${assertion}; });`);
+const damageRule = "Combined failures cannot certify damage.";
+const citation = `Obligation: src/damage.ts:1 | ${damageRule} | `;
+
+function draftGit(path: string, before: string, after: string, comment = `// ${damageRule}`) {
+  return (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from(`D\0src/damage.ts\0M\0${path}\0`);
+    if (args[1] === "base:src/damage.ts") return Buffer.from(comment);
+    if (args[1] === `base:${path}`) return Buffer.from(before);
+    if (args[1] === `HEAD:${path}`) return Buffer.from(after);
     throw new Error(args.join(" "));
   };
-  expect(auditChanges(read, "base", [])).toEqual([`src/damage.ts:1: deleted obligation: ${rule}`]);
+}
+
+it("requires a separate reference for each deleted requirement even with a shared test", () => {
+  const other = "Never retry the write.";
+  const path = "tests/damage.test.ts";
+  const before = 'it("rejects", () => { expect(assessDamage(a)).toBe(false); });';
+  const after = before.replace("assessDamage(a)", "assessDamage(new AggregateError([a, b]))");
+  const read = draftGit(path, before, after, `// ${damageRule}\nwrite();\n// ${other}`);
+  const reference = `test ${path} | rejects`;
+  const first = citation + reference;
+  expect(draftProblems(read, "base", first, "HEAD")).toEqual([
+    `src/damage.ts:3: deleted obligation: ${other} (missing enforcement reference)`,
+  ]);
+  expect(draftProblems(read, "base", `${first}\nObligation: src/damage.ts:3 | ${other} | ${reference}`, "HEAD")).toEqual([]);
+});
+
+it("traces the profile-copy.ts:172 requirement to the staging subprocess case", () => {
+  const path = "tests/scripts/profiles/profile-copy.integration.test.ts";
+  const after = readFileSync(path, "utf8");
+  const before = after.replace("expect(result.status, result.stderr).toBe(0);", "");
+  const sentence = "Runtime isolation and key custody bind the profile at module initialization.";
+  const title = "imports into a signed-in staging copy whose key exists only under the staging account";
+  const read = (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from(`M\0scripts/profiles/profile-copy.ts\0M\0${path}\0`);
+    if (args[1] === "base:scripts/profiles/profile-copy.ts") return Buffer.from(`${"\n".repeat(171)}// ${sentence}`);
+    if (args[1] === "HEAD:scripts/profiles/profile-copy.ts") return Buffer.from("");
+    return draftGit(path, before, after)(args);
+  };
+  expect(draftProblems(read, "base", `Obligation: scripts/profiles/profile-copy.ts:172 | ${sentence} | test ${path} | ${title}`, "HEAD")).toEqual([]);
+});
+
+it.each([
+  ["test", "tests/damage.test.ts", "rejects", 'it("rejects", () => verify());', 'it("other", () => verify());'],
+  ["type", "src/damage.tsx", "Result", "type Result = 'unknown';", "interface Other { valid: boolean }"],
+  ["type", "src/profile.ts", "Profile", "interface Profile { id: string }", "type Other = number;"],
+  ["lint", ".oxlintrc.shape.json", "max-depth", '"max-depth": ["error", 3]', '"complexity": "error"'],
+])("checks the exact changed %s reference in %s", (kind, path, name, target, other) => {
+  const content = (parts: string[]) => kind === "lint" ? `{"rules":{${parts.join(",")}}}` : parts.join("\n");
+  const draft = `${citation}${kind} ${path} | ${name}`;
+  const check = (prior: string[], current: string[], body = draft) =>
+    draftProblems(draftGit(path, content(prior), content(current)), "base", body, "HEAD");
+  expect(check([], [target])).toEqual([]);
+  expect(check([target], [other, target])).toEqual([expect.stringContaining("unresolved or unchanged enforcement reference")]);
+  expect(check([target], [other])).toEqual([expect.stringContaining("unresolved or unchanged enforcement reference")]);
+  expect(check([], [target], "")).toEqual([expect.stringContaining("missing enforcement reference")]);
+  expect(check([], [target], `${draft}\n${draft}`)).toEqual([expect.stringContaining("multiple enforcement references")]);
 });
