@@ -6,7 +6,7 @@ import { cn } from "../../lib/class-names.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { IDLE_REFRESH_MS, type IdleSessionCountdown } from "./session-idle-model.js";
 import { SESSION_STATE_LABELS, sessionStateColor, type SessionControl, type SessionWorker } from "./sessions-view-model.js";
-import type { SessionPreviewOperation } from "./session-preview-command-model.js";
+import type { SessionPreviewOperation } from "./session-preview-contract.js";
 import { workerElapsedSeconds } from "./session-panel-model.js";
 import { formatDuration } from "../../lib/date-format.js";
 import { useServedView } from "../../state/served-clock.js";

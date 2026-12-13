@@ -16,6 +16,24 @@ export type MockBundleProof =
   | { readonly proof: "working-tree" }
   | { readonly proof: "unverified"; readonly reason: string };
 
+function runBuildScript(repoRoot: string): void {
+  const result = spawnSync("npm", ["run", "web:build"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    shell: false,
+  });
+  if (result.error !== undefined) {
+    throw new Error(`${DASHBOARD_BUILD_COMMAND} could not be started: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    throw new Error([
+      `${DASHBOARD_BUILD_COMMAND} failed with exit code ${String(result.status)}`,
+      result.stdout,
+      result.stderr,
+    ].join("\n"));
+  }
+}
+
 export function createBundleSetup({ MOCK_REPO_ROOT, MOCK_DIST_DIR }: {
   MOCK_REPO_ROOT: string;
   MOCK_DIST_DIR: string;
@@ -47,24 +65,6 @@ export function createBundleSetup({ MOCK_REPO_ROOT, MOCK_DIST_DIR }: {
       distDir: input.distDir ?? MOCK_DIST_DIR,
       repoRoot: input.repoRoot ?? MOCK_REPO_ROOT,
     });
-  }
-
-  function runBuildScript(repoRoot: string): void {
-    const result = spawnSync("npm", ["run", "web:build"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      shell: false,
-    });
-    if (result.error !== undefined) {
-      throw new Error(`${DASHBOARD_BUILD_COMMAND} could not be started: ${result.error.message}`);
-    }
-    if (result.status !== 0) {
-      throw new Error([
-        `${DASHBOARD_BUILD_COMMAND} failed with exit code ${String(result.status)}`,
-        result.stdout,
-        result.stderr,
-      ].join("\n"));
-    }
   }
 
   function ensureMockBundle(input: MockBundleInput = {}): MockBundleStamp {

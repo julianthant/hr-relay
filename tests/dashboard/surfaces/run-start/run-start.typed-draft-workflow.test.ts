@@ -1,5 +1,5 @@
-import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 // @vitest-environment jsdom
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
@@ -32,7 +32,7 @@ describe("typed draft belongs to its workflow", () => {
     await act(async () => root?.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client: h.stubClient({}),
       children: createElement(ViewNavigationContext.Provider, { value: { view: { launchServed: "onboarding" }, start: true, setStart() {}, update() {} },
         children: createElement(RunStartDialog, { open: true, onOpenChange() {}, catalog: buildWorkflowCatalog([personLookup, onboarding], servedFixtureSources([personLookup, onboarding])),
-          panelWorkflowId: personLookup.workflowId, actorId: h.ACTOR_ID, onApplied() {}, onOpenIntake() {} }) }) }) })));
+          panelWorkflowId: personLookup.workflowId, actorId: h.ACTOR_ID, onApplied() {} }) }) }) })));
     const dialog = document.body.querySelector('[role="dialog"]'); assert.ok(dialog);
     assert.ok(dialog.textContent?.includes("Hire mode"));
     assert.equal(document.body.querySelector<HTMLInputElement>('input[type="radio"][value="new-hire"]')?.checked, true);

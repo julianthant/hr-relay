@@ -5,13 +5,14 @@ import { deriveDiagnosticContentDigest } from "../../../../../src/models/trust/d
 import { DiagnosticBundleSchema, type DiagnosticBundle } from "../../../../../src/models/trust/diagnostic.js";
 import type * as FixtureIdentityTypes from "../../../fixtures/dashboard/fixture-identity.js";
 
+type Setup = {
+  at: typeof FixtureIdentityTypes.at;
+  CONFIG_FINGERPRINT: typeof FixtureIdentityTypes.CONFIG_FINGERPRINT;
+  CONTRACT_FINGERPRINT: typeof FixtureIdentityTypes.CONTRACT_FINGERPRINT;
+  uuidOf: typeof FixtureIdentityTypes.uuidOf;
+};
 
-export function createFixtureDiagnosticSetup({ at, CONFIG_FINGERPRINT, CONTRACT_FINGERPRINT, uuidOf }: {
-at: typeof FixtureIdentityTypes.at;
-CONFIG_FINGERPRINT: typeof FixtureIdentityTypes.CONFIG_FINGERPRINT;
-CONTRACT_FINGERPRINT: typeof FixtureIdentityTypes.CONTRACT_FINGERPRINT;
-uuidOf: typeof FixtureIdentityTypes.uuidOf;
-}) {
+function diagnosticEvidence({ uuidOf }: Setup) {
   const FIXTURE_DIAGNOSTIC_REDACTION = {
     fields: [
       { key: "employeeName", state: "transformed", classification: "sensitive-hr", transform: "digest", value: "a".repeat(64), rawValue: "Synthetic Employee" },
@@ -46,7 +47,12 @@ uuidOf: typeof FixtureIdentityTypes.uuidOf;
       sensitivity: "redacted",
     },
   ] as const;
+  return { FIXTURE_DIAGNOSTIC_REDACTION, FIXTURE_DIAGNOSTIC_SCREENSHOT_BYTES, FIXTURE_DIAGNOSTIC_ATTACHMENTS };
+}
 
+export function createFixtureDiagnosticSetup(setup: Setup) {
+  const { at, CONFIG_FINGERPRINT, CONTRACT_FINGERPRINT, uuidOf } = setup;
+  const { FIXTURE_DIAGNOSTIC_REDACTION, FIXTURE_DIAGNOSTIC_SCREENSHOT_BYTES, FIXTURE_DIAGNOSTIC_ATTACHMENTS } = diagnosticEvidence(setup);
   const FIXTURE_DIAGNOSTIC_IDENTITY = {
     runId: uuidOf(4),
     origin: { kind: "operator-request", requestedBy: "local-operator" },
