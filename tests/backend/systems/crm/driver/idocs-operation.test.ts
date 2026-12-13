@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import type { Frame } from "playwright";
 import { it } from "vitest";
 import { findCrmDocumentRecordOnPage, readCrmIdocsOnPage } from "../../../../../src/backend/systems/crm/driver/idocs-operation.js";
 import { createCrmIdocsFixturePage } from "../../../../support/helpers/browser/crm-idocs-page.js";
@@ -73,4 +74,18 @@ it.each([{ body: "<html>Sign in</html>" }, { body: "not a PDF" }, { status: 403 
 it("refuses a partly out-of-range explicit selection before downloading its first member", async () => {
   const f = await createCrmIdocsFixturePage();
   await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, { ...subject, docIndices: [0, 9] })); assert.equal(f.requests.length, 0);
+});
+
+it("refuses the batch and disposes the response when the viewer navigates during the final response", async () => {
+  const f = await createCrmIdocsFixturePage();
+  let viewerUrl = "https://crickportal-ext.bfs.ucsd.edu/iDocsForSalesforce/Content/pdfjs/web/PDFjsViewer.aspx?h=fixture-token&c=9";
+  const frame = { url: () => viewerUrl } as unknown as Frame;
+  const { request } = f.page.context();
+  Object.assign(f.page, { frames: () => [frame], context: () => ({ request: { async get(url: string, config: { timeout: number; maxRedirects: number }) {
+    const response = await request.get(url, config);
+    if (f.requests.length < 2) return response;
+    return { ...response, async body() { viewerUrl = viewerUrl.replace("fixture-token", "other-token"); return response.body(); } };
+  } } }) });
+  await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), /CRM iDocs viewer changed/u);
+  assert.equal(f.requests.length, 2); assert.ok(f.requests.every(request => request.disposed));
 });
