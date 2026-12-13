@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { RowRejectSchema } from "../../../models/intake/manifest.js";
 import type { IntakeRowCorrectionSchema } from "../../../models/intake/session.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
+import { plural } from "../shared/status/format.js";
 
 type IntakeRowCorrection = z.infer<typeof IntakeRowCorrectionSchema>;
 type RowReject = z.infer<typeof RowRejectSchema>;
@@ -127,7 +128,7 @@ export function intakeReadinessBlockers(session: IntakeSessionWire): string[] {
   if (session.headerRowIndex === null) blockers.push("no header row is settled");
   if (session.validation.state === "none") blockers.push("mapping has not been validated");
   else {
-    if (session.validation.unresolvedRows.length > 0) blockers.push(`${String(session.validation.unresolvedRows.length)} unresolved source rows`);
+    if (session.validation.unresolvedRows.length > 0) blockers.push(plural(session.validation.unresolvedRows.length, "unresolved source row"));
     if (session.validation.validRows === 0) blockers.push("no valid rows");
   }
   return blockers;

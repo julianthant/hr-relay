@@ -1,17 +1,10 @@
 import { z } from "zod";
 import type { RunContinuation } from "../models/run/continuation.js";
 import {
-  RunResultRecordSchema,
-  TerminalDependencyEvidenceSchema,
-  deriveCheckpointOutputDigest,
-  deriveCheckpointProvenanceDigest,
-  readRunPreviewResult,
-  resolveDelegationEvidenceOutput,
-  terminalDelegationDependencyRecord,
-  terminalGateDependencyRecord,
-  type RunResultRecord,
-  type TerminalDependencyEvidence,
-  type TerminalDependencyRecord,
+  RunResultRecordSchema, TerminalDependencyEvidenceSchema, deriveCheckpointOutputDigest,
+  deriveCheckpointProvenanceDigest, readRunPreviewResult, resolveDelegationEvidenceOutput,
+  terminalDelegationDependencyRecord, terminalGateDependencyRecord,
+  type RunResultRecord, type TerminalDependencyEvidence, type TerminalDependencyRecord,
 } from "../models/run/result.js";
 import type { EvidenceSchemaReader } from "../models/storage/evidence-schema-admission.js";
 import { deriveSchemaHash } from "../models/validation/schema-bound-value.js";
@@ -24,7 +17,6 @@ import type { Fingerprint, NodeId } from "../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../rules/validation/canonical-json.js";
 import { nodeByIdOrThrow, terminalEvidenceOf } from "./workflow-projections.js";
 
-/** Factory-authenticated terminal-result data: the broad executor reads dependency metadata here, while exact typed derivation and its authorization seal stay inside the descriptor factory. */
 export interface WorkflowTerminalResultExecution<Input = never, Outputs = never, Result = unknown> {
   readonly schema: z.ZodType;
   readonly schemaHash: Fingerprint;
@@ -32,30 +24,20 @@ export interface WorkflowTerminalResultExecution<Input = never, Outputs = never,
   readonly dependencies: readonly Readonly<{
     nodeId: NodeId;
     notRunReason?: "condition-false" | "branch-not-selected";
-    /** The node may be absent as `step-omitted` (its step is omittable and no producer rebuilds it). */
     omittable?: true;
-    /** The node may arrive `asserted` (its step is omittable and a producer rebuilds it). */
     assertable?: true;
   }>[];
   readonly parseResult: (candidate: unknown) => unknown;
   readonly derive: (scope: Readonly<{ input: Input; outputs: Outputs }>) => Result;
   readonly build: (
-    currentRun: WorkflowTerminalRun,
-    evidence: unknown,
-    clock: TerminalResultClock,
-    schemaReader?: EvidenceSchemaReader,
+    currentRun: WorkflowTerminalRun, evidence: unknown, clock: TerminalResultClock, schemaReader?: EvidenceSchemaReader,
   ) => Readonly<{ record: RunResultRecord; authorization: object }>;
-  // A preview shares the seal and identity checks but not the derive.
-  readonly buildPreview: (
-    currentRun: WorkflowTerminalRun,
-    preview: unknown,
-    evidence: unknown,
-    clock: TerminalResultClock,
-    schemaReader?: EvidenceSchemaReader,
-  ) => Readonly<{ record: RunResultRecord; authorization: object }>;
+  readonly buildPreview: (...args: [
+    currentRun: WorkflowTerminalRun, preview: unknown, evidence: unknown,
+    clock: TerminalResultClock, schemaReader?: EvidenceSchemaReader | undefined,
+  ]) => Readonly<{ record: RunResultRecord; authorization: object }>;
 }
 
-/** Structural executor view; core owns strict RunRecord parsing before this boundary. */
 export interface WorkflowTerminalRun {
   readonly envelope: Readonly<{
     runId: string;
@@ -66,9 +48,7 @@ export interface WorkflowTerminalRun {
     contractFingerprint: string;
     configFingerprint: string;
     configSnapshotId: string;
-    /** The one durable record of what the operator asked for. */
     dryRun: boolean;
-    /** The steps this run omitted; an asserted dependency must name one of them. */
     stepOmissions?: readonly Readonly<{ step: string; workflow?: string | undefined }>[];
     continuation?: RunContinuation;
   }>;
@@ -121,7 +101,6 @@ function indexTerminalEvidence({ evidenceInput, expectedDependencies, purpose }:
   return { expectedIds, additional, byNode };
 }
 
-// Preview and terminal results use identical dependency checks.
 export function resolveTerminalDependencies(
   { descriptor, nodes, dependencySchemaHashes, dependencySpecFor, omissionOfNode, stepOmissions }: TerminalDependencyContext,
   request: TerminalDependencyRequest,
@@ -190,14 +169,22 @@ function resolveDelegationDependency(entry: Extract<TerminalDependencyEvidence, 
     || entry.invocationCommandId !== delegationInvocationCommandId({ runId: sourceParent.runId, attempt: sourceParent.attempt, nodeId: node.id, revision: entry.manifest.revision })
     || entry.manifest.cardinality !== node.cardinality || entry.manifest.join !== node.join
     || canonicalJsonStringify(entry.manifest.policy) !== canonicalJsonStringify(node.policy)
-    || (schemaReader?.({ kind: "delegation-input", id: entry.manifest.manifestId }, entry.manifest, entry.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? entry.manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
-    || (schemaReader?.({ kind: "delegation-result", id: entry.manifest.manifestId }, entry.manifest, entry.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? entry.manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")
+    || !delegationSchemasMatch(entry, node, schemaReader)
     || entry.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun !== currentRun.envelope.dryRun)) throw new Error("terminal-delegation-dependency-identity-mismatch");
   const resolution = resolveDelegationEvidenceOutput(entry, node.target.result, schemaReader);
   if (resolution.kind === "preview") {
     if (!allowChildPreviews || !currentRun.envelope.dryRun) throw new Error("terminal-preview-is-not-workflow-output");
   } else if (expectedIds.includes(entry.nodeId)) outputs[entry.nodeId] = resolution.output;
   return terminalDelegationDependencyRecord(entry);
+}
+
+function delegationSchemasMatch(
+  entry: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>,
+  node: Extract<RuntimeFlowNode, { kind: "child-run" }>,
+  schemaReader: EvidenceSchemaReader | undefined,
+): boolean {
+  return (schemaReader?.({ kind: "delegation-input", id: entry.manifest.manifestId }, entry.manifest, entry.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? entry.manifest.inputSchemaHash) === deriveSchemaHash(node.target.input, "input")
+    && (schemaReader?.({ kind: "delegation-result", id: entry.manifest.manifestId }, entry.manifest, entry.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? entry.manifest.resultSchemaHash) === deriveSchemaHash(node.target.result, "output");
 }
 
 function resolveChildDependency(entry: Extract<TerminalDependencyEvidence, { state: "child-resolved" }>,
@@ -208,12 +195,15 @@ function resolveChildDependency(entry: Extract<TerminalDependencyEvidence, { sta
   const child = entry.childRun;
   const result = RunResultRecordSchema.parse(entry.result);
   if (readRunPreviewResult(result) !== undefined) throw new Error("terminal-child-preview-requires-group");
-  if (sourceParent === undefined || entry.edgeId !== node.edgeId
-    || child.workflowId !== node.target.id || result.runId !== child.runId || result.workflowId !== child.workflowId
-    || result.attempt !== child.attempt || result.descriptorVersion !== child.descriptorVersion
-    || result.contractFingerprint !== child.contractFingerprint || (schemaReader?.({ kind: "run-result", id: result.runId }, result, result.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? result.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")) throw new Error("terminal-child-dependency-identity-mismatch");
+  if (sourceParent === undefined || entry.edgeId !== node.edgeId) throw new Error("terminal-child-dependency-identity-mismatch");
+  assertChildIdentity(child, node, result, schemaReader);
   const output = node.target.result.parse(result.result.value);
   outputs[entry.nodeId] = { state: "done", runId: child.runId, itemId: child.itemId, output };
+  return childRecord(entry, result);
+}
+
+function childRecord(entry: Extract<TerminalDependencyEvidence, { state: "child-resolved" }>, result: RunResultRecord): TerminalDependencyRecord {
+  const child = entry.childRun;
   return { state: "child-resolved", nodeId: entry.nodeId, parentRunId: entry.parentRunId, edgeId: entry.edgeId,
     child: { runId: child.runId, itemId: child.itemId, workflowId: child.workflowId, attempt: child.attempt,
       descriptorVersion: child.descriptorVersion, contractFingerprint: child.contractFingerprint,
@@ -294,8 +284,10 @@ function resolveNotRunDependency(entry: Extract<TerminalDependencyEvidence, { st
   return { state: "not-run", nodeId: entry.nodeId, reason: entry.reason };
 }
 
-function resolveResolvedDependency(entry: Extract<TerminalDependencyEvidence, { state: "resolved" }>,
-  { outputs, descriptor, id, nodes, dependencySchemaHashes, currentRun, purpose, schemaReader }: TerminalDependencyScope): TerminalDependencyRecord {
+function assertCheckpointIdentity(
+  entry: Extract<TerminalDependencyEvidence, { state: "resolved" }>,
+  descriptor: TerminalDependencyContext["descriptor"], currentRun: WorkflowTerminalRun, purpose: string,
+): void {
   const checkpoint = entry.checkpoint;
   if (checkpoint.nodeId !== entry.nodeId) {
     throw new Error(`${purpose} dependency ${entry.nodeId} carries checkpoint ${checkpoint.nodeId}`);
@@ -320,6 +312,12 @@ function resolveResolvedDependency(entry: Extract<TerminalDependencyEvidence, { 
       `${purpose} dependency ${entry.nodeId} checkpoint descriptor binding does not match ${descriptor.id}`,
     );
   }
+}
+
+function resolveResolvedDependency(entry: Extract<TerminalDependencyEvidence, { state: "resolved" }>,
+  { outputs, descriptor, id, nodes, dependencySchemaHashes, currentRun, purpose, schemaReader }: TerminalDependencyScope): TerminalDependencyRecord {
+  assertCheckpointIdentity(entry, descriptor, currentRun, purpose);
+  const checkpoint = entry.checkpoint;
   const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
   const binding = terminalEvidenceOf(node);
   if (binding === undefined) {
@@ -338,11 +336,9 @@ function resolveResolvedDependency(entry: Extract<TerminalDependencyEvidence, { 
     { checkpoint, schemaReader },
   );
   return {
-    state: "resolved",
-    nodeId: entry.nodeId,
+    state: "resolved", nodeId: entry.nodeId,
     checkpoint: {
-      workflowId: checkpoint.workflowId,
-      itemId: checkpoint.itemId,
+      workflowId: checkpoint.workflowId, itemId: checkpoint.itemId,
       attempt: checkpoint.attempt,
       claimGeneration: checkpoint.claimGeneration,
       runId: checkpoint.runId,
@@ -357,14 +353,9 @@ function resolveResolvedDependency(entry: Extract<TerminalDependencyEvidence, { 
   };
 }
 
-// The descriptor retains its issuer. Other instances cannot mint tokens it accepts.
 export function createTerminalResultAuthority() {
-  const RUN_RESULT_AUTHORIZATIONS = new WeakMap<
-    object,
-    Readonly<{ result: string; currentRun: string }>
-  >();
+  const RUN_RESULT_AUTHORIZATIONS = new WeakMap<object, Readonly<{ result: string; currentRun: string }>>();
 
-  // WeakMap membership binds authority to exact result bytes and the settling run.
   const sealTerminalRecord = (
     currentRun: WorkflowTerminalRun,
     result: RunResultRecord,
@@ -377,15 +368,12 @@ export function createTerminalResultAuthority() {
     return Object.freeze({ record: result, authorization });
   };
 
-  // WeakMap membership authenticates the result; copied tokens carry no authority.
   function assertWorkflowRunResultAuthorization(
     authorization: object | undefined,
     result: RunResultRecord,
     currentRun: object,
   ): void {
-    const sealed = authorization === undefined
-      ? undefined
-      : RUN_RESULT_AUTHORIZATIONS.get(authorization);
+    const sealed = authorization === undefined ? undefined : RUN_RESULT_AUTHORIZATIONS.get(authorization);
     if (sealed === undefined
       || sealed.result !== canonicalJsonStringify(result)
       || sealed.currentRun !== canonicalJsonStringify(currentRun)) {
@@ -396,4 +384,13 @@ export function createTerminalResultAuthority() {
   }
 
   return { sealTerminalRecord, assertWorkflowRunResultAuthorization };
+}
+
+function assertChildIdentity(
+  child: Extract<TerminalDependencyEvidence, { state: "child-resolved" }>["childRun"],
+  node: Extract<RuntimeFlowNode, { kind: "child-run" }>, result: RunResultRecord, schemaReader: EvidenceSchemaReader | undefined,
+): void {
+  if (child.workflowId !== node.target.id || result.runId !== child.runId || result.workflowId !== child.workflowId
+    || result.attempt !== child.attempt || result.descriptorVersion !== child.descriptorVersion
+    || result.contractFingerprint !== child.contractFingerprint || (schemaReader?.({ kind: "run-result", id: result.runId }, result, result.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? result.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")) throw new Error("terminal-child-dependency-identity-mismatch");
 }

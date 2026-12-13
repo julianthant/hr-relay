@@ -23,7 +23,7 @@ function fakeEditor(draft: Draft = {}, failedNames: string[] = []): never {
     protectedEditor: { locked: false, savingNames: [], failedNames, save: { state: "idle" }, draft, errors: {}, setExplicitSave: () => {}, reset: (name: string) => { calls.push(`reset ${name}`); }, submit: () => { calls.push("submit"); }, update: () => {}, clear: () => {} },
   } as never;
 }
-async function mount(name: "ucpathUserId" | "ucpathPassword", label: string, thing: string, draft: Draft = {}, failedNames: string[] = []): Promise<void> {
+async function mount(name: "ucpathUserId" | "ucpathPassword", label: string, thing: string, { draft = {}, failedNames = [] }: { draft?: Draft; failedNames?: string[] } = {}): Promise<void> {
   calls.length = 0;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ToastProvider, { children: createElement(ProtectedPencilRow, { editor: fakeEditor(draft, failedNames), name, label, thing, description: "d" }) })));
@@ -41,10 +41,10 @@ describe("Settings > Account UCPath rows", () => {
   });
 
   it("shows the typed username while a save waits, and the served one after it fails", async () => {
-    await mount("ucpathUserId", "Username", "UCPath username", { ucpathUserId: { kind: "set", raw: "typed-user" } });
+    await mount("ucpathUserId", "Username", "UCPath username", { draft: { ucpathUserId: { kind: "set", raw: "typed-user" } } });
     assert.match(host?.textContent ?? "", /Usernametyped-user/u);
     act(() => root?.unmount()); host?.remove();
-    await mount("ucpathUserId", "Username", "UCPath username", { ucpathUserId: { kind: "set", raw: "typed-user" } }, ["ucpathUserId"]);
+    await mount("ucpathUserId", "Username", "UCPath username", { draft: { ucpathUserId: { kind: "set", raw: "typed-user" } }, failedNames: ["ucpathUserId"] });
     assert.match(host?.textContent ?? "", /Usernameucp-user/u);
   });
 
@@ -70,7 +70,7 @@ describe("Settings > Account UCPath rows", () => {
     ["the typed value is blank", "ucpathPassword", "Password", "UCPath password", { ucpathPassword: { kind: "set", raw: "   " } }],
     ["the typed username is the saved one", "ucpathUserId", "Username", "UCPath username", { ucpathUserId: { kind: "set", raw: " ucp-user " } }],
   ] as const) it(`keeps Save off and sends nothing while ${why}`, async () => {
-    await mount(name, label, thing, draft);
+    await mount(name, label, thing, { draft });
     await act(async () => pencil(`Edit ${thing}`)?.click());
     assert.equal(save()?.disabled, true);
     await press("Save");
@@ -79,13 +79,13 @@ describe("Settings > Account UCPath rows", () => {
   });
 
   it("turns Save on for a changed username", async () => {
-    await mount("ucpathUserId", "Username", "UCPath username", { ucpathUserId: { kind: "set", raw: "ucp-other" } });
+    await mount("ucpathUserId", "Username", "UCPath username", { draft: { ucpathUserId: { kind: "set", raw: "ucp-other" } } });
     await act(async () => pencil("Edit UCPath username")?.click());
     assert.equal(save()?.disabled, false);
   });
 
   it("Save submits the draft and closes; Cancel resets it and returns focus to the pencil", async () => {
-    await mount("ucpathPassword", "Password", "UCPath password", { ucpathPassword: { kind: "set", raw: "new-secret" } });
+    await mount("ucpathPassword", "Password", "UCPath password", { draft: { ucpathPassword: { kind: "set", raw: "new-secret" } } });
     await act(async () => pencil("Edit UCPath password")?.click());
     await press("Save");
     assert.deepEqual(calls, ["submit"]);

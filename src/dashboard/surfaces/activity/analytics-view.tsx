@@ -49,7 +49,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
 function Figure({ label, status, value, note, onOpen }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void }) {
   const number = <span className={`${dsText.display} tabular-nums text-ui-primary`}>{value}</span>;
   return <div className="min-w-0">
-    <dt className="flex items-center gap-2 truncate text-body text-ui-secondary">{status && <StatusDot status={status} />}{label}</dt>
+    <dt className="flex items-center gap-2 truncate text-body text-ui-secondary">{status && <span aria-hidden className="pointer-events-none flex"><StatusDot status={status} /></span>}{label}</dt>
     <dd className="m-0 flex items-baseline gap-2">
       {onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} className="cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)]" onClick={onOpen}>{number}</button> : number}
       {note && <span className="truncate text-body tabular-nums text-ui-muted">{note}</span>}

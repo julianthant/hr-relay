@@ -34,6 +34,7 @@ function ActivityReportBody({ range, onRange, client, today = "", useReport = us
   }, [navigation, setSelection, wire.exportReady]);
   const onExport = (format: "csv" | "xlsx") => {
     if (format !== "csv") { setNotice({ scope, text: ERROR_CATALOG.DASHBOARD_READ_FAILED.text }); return; }
+    setNotice(undefined);
     return wire.exportCsv().then(download => {
       const url = URL.createObjectURL(new Blob([download.bytes], { type: download.mediaType }));
       const link = document.createElement("a"); link.href = url; link.download = download.filename;

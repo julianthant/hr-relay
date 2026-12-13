@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { it, vi } from "vitest";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { useEditableSettings } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
+import { ProtectedPencilRow } from "../../../../src/dashboard/surfaces/settings/providers/protected-pencil-row.js";
+import { SettingsRefreshMark } from "../../../../src/dashboard/surfaces/settings/settings.js";
+import { DOCUMENT, authorities, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton } from "./settings.editor-harness.js";
+
+it("publishes a failed refresh while retaining the verified document and unsaved draft", async () => {
+  let fail = false;
+  let controller: ReturnType<typeof useEditableSettings> | undefined;
+  const client = { editableSettings: () => fail ? Promise.reject(new Error("synthetic read failure")) : Promise.resolve(DOCUMENT),
+  } as unknown as DashboardClient;
+  function Surface() { controller = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) }); return null; }
+  await mountSurface(client, Surface);
+  assert.ok(controller);
+  const current = () => { if (controller === undefined) throw new Error("missing editor"); return controller; };
+  const leaf = current().leaves.find(candidate => candidate.input === "text");
+  assert.ok(leaf);
+  await act(async () => current().update(leaf.path, "synthetic retained draft"));
+  const retained = structuredClone(current().draft);
+  fail = true;
+  await act(async () => current().reload());
+  assert.equal(current().editor.state, "loaded");
+  assert.match(current().readProblem ?? "", /Settings could not refresh\. Your drafts are kept\./u);
+  assert.deepEqual(current().draft, retained);
+  assert.equal(current().dirtyCount, 1);
+});
+
+it("keeps the real Settings fields enabled over a held re-read and keeps an edit when a distinct response lands", async () => {
+  const authority = await syntheticSettingsAuthority(); authorities.push(authority);
+  const first = authority.read();
+  authority.apply({ "actor.label": { set: "Distinct served label" } });
+  const distinct = authority.read();
+  let calls = 0;
+  let land: (() => void) | undefined;
+  const client = { editableSettings: () => ++calls === 1 ? Promise.resolve(first) : new Promise(resolve => { land = () => resolve(distinct); }),
+  } as unknown as DashboardClient;
+  const render = mountReopenable(client);
+  await render(true); await render(false); await render(true);
+  await vi.waitFor(() => { assert.equal(calls, 2); });
+  assert.ok(host);
+  const rows = [...host.querySelectorAll("[data-settings-path]")];
+  assert.ok(rows.length > 0);
+  const disabled = rows.flatMap(row => [...row.querySelectorAll<HTMLElement>("input, button, select, [role='switch'], [role='spinbutton']")].filter(control => control.matches(":disabled, [aria-disabled='true']"))).length;
+  assert.equal(disabled, 0, "no served field is disabled while the re-read is held");
+  const date = host.querySelector<HTMLElement>('[data-settings-path$=".jobEndDate"] [role="spinbutton"]');
+  assert.ok(date);
+  const toggle = host.querySelector<HTMLInputElement>('[data-settings-path="preferences.preventSleepWhileRunning"] input');
+  assert.ok(toggle);
+  const before = toggle.checked;
+  await act(async () => toggle.click());
+  assert.notEqual(toggle.checked, before, "the edit shows at once");
+  await act(async () => { land?.(); });
+  assert.notEqual(host.querySelector<HTMLInputElement>('[data-settings-path="preferences.preventSleepWhileRunning"] input')?.checked, before, "the edit stays visible after the distinct response lands");
+});
+
+it("keeps an explicit username Save visible and unsent until the held re-read lands", async () => {
+  const authority = await syntheticSettingsAuthority(); authorities.push(authority);
+  const doc = authority.read();
+  let calls = 0;
+  const writes: unknown[] = [];
+  const client = { editableSettings: () => ++calls === 1 ? Promise.resolve(doc) : new Promise(() => undefined),
+    executeCommand: (request: unknown) => { writes.push(request); return Promise.reject(new Error("held")); } } as unknown as DashboardClient;
+  function PencilProbe() {
+    const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
+    return createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "Username", thing: "UCPath username", description: "Login name." });
+  }
+  const render = mountReopenable(client, () => createElement(PencilProbe));
+  await render(true); await render(false); await render(true);
+  await vi.waitFor(() => { assert.equal(calls, 2); });
+  assert.ok(host);
+  await act(async () => (host?.querySelector('button[aria-label="Edit UCPath username"]') as HTMLButtonElement | null)?.click());
+  const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
+  assert.ok(input);
+  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (setter === undefined) throw new Error("input setter unavailable");
+    Reflect.apply(setter, input, ["held-username"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => overlayButton("Save").click());
+  assert.equal(writes.length, 0, "nothing is sent over a held read");
+  assert.match(host.querySelector('[data-settings-path="protected.ucpathUserId"]')?.textContent ?? "", /held-username/u);
+});
+
+it("keeps a refused username off the closed row and unsent when the Password editor is opened and canceled", async () => {
+  const authority = await syntheticSettingsAuthority(); authorities.push(authority);
+  const served = authority.read();
+  const stored = served.protectedSettings.state === "available" ? served.protectedSettings.entries.ucpathUserId?.value : undefined;
+  assert.equal(typeof stored, "string");
+  const writes: unknown[] = [];
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:43210", fetchImpl: async (url, init) => {
+    if (url.endsWith("/settings/editable")) return new Response(JSON.stringify(served), { status: 200 });
+    if (url.endsWith("/commands") && typeof init?.body === "string") {
+      const request = JSON.parse(init.body) as { commandId: string };
+      writes.push(request);
+      return new Response(JSON.stringify({ state: "rejected", commandId: request.commandId, code: "not-editable", message: "This setting cannot be changed." }), { status: 422 });
+    }
+    throw new Error("unexpected-settings-editor-request");
+  } });
+  function TwoRows() {
+    const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
+    return createElement("div", null,
+      createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "Username", thing: "UCPath username", description: "Login name." }),
+      createElement(ProtectedPencilRow, { editor, name: "ucpathPassword", label: "Password", thing: "UCPath password", description: "Secret." }));
+  }
+  const render = mountReopenable(client, () => createElement(TwoRows));
+  await render(true);
+  const row = () => host?.querySelector('[data-settings-path="protected.ucpathUserId"]')?.textContent ?? "";
+  const pencil = (label: string) => host?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  await vi.waitFor(() => { assert.ok(pencil("Edit UCPath username")); });
+  await act(async () => pencil("Edit UCPath username")?.click());
+  const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
+  assert.ok(input);
+  await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (setter === undefined) throw new Error("input setter unavailable");
+    Reflect.apply(setter, input, ["refused-username"]); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => overlayButton("Save").click());
+  await vi.waitFor(() => { assert.equal(writes.length, 1); });
+  await vi.waitFor(() => { assert.match(row(), new RegExp(String(stored))); });
+  await act(async () => pencil("Edit UCPath password")?.click());
+  await act(async () => overlayButton("Cancel").click());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 2000)); });
+  assert.equal(writes.length, 1, "canceling Password sends no command");
+  assert.doesNotMatch(row(), /refused-username/u);
+  assert.match(row(), new RegExp(String(stored)));
+});
+
+for (const section of ["general", "performance"]) for (const mode of ["failed", "hung"]) {
+  it(`renders the one failed-read notice with Retry in the ${section} part after a ${mode} initial read`, async () => {
+    vi.useFakeTimers();
+    const client = { editableSettings: () => mode === "hung" ? new Promise(() => {}) : Promise.reject(new Error("private fixture error")),
+    } as unknown as DashboardClient;
+    const dom = await mountSettingsPage(client, section);
+    if (mode === "hung") await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    const failure = [...dom.querySelectorAll('[role="alert"]')].find(alert => alert.textContent?.includes("Couldn't load settings."));
+    assert.ok(failure);
+    assert.ok([...failure.querySelectorAll("button")].some(button => button.textContent === "Retry"));
+    assert.doesNotMatch(failure.textContent ?? "", /private fixture error/);
+  });
+}
+
+it("marks a reload of the kept document with a named spinner after the wait, and drops it when the read lands", async () => {
+  let reads = 0;
+  let land!: () => void;
+  const second = new Promise<void>(resolve => { land = resolve; });
+  const client = { editableSettings: async () => { reads += 1; if (reads > 1) await second; return DOCUMENT; } } as unknown as DashboardClient;
+  let controller: ReturnType<typeof useEditableSettings> | undefined;
+  function Surface() {
+    controller = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
+    return controller.refreshing && controller.editor.state === "loaded" ? createElement(SettingsRefreshMark) : null;
+  }
+  const host = await mountSurface(client, Surface);
+  const spinner = () => host?.querySelector('[data-settings-stale] [role="status"][aria-label="Refreshing"]')?.parentElement ?? undefined;
+  assert.ok(spinner() === undefined);
+  await act(async () => { controller?.reload(); });
+  assert.ok(spinner()?.classList.contains("invisible"), "a fast reload shows a named spinner, still hidden");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+  assert.equal(spinner()?.classList.contains("invisible"), false, "a slow reload shows the spinner");
+  assert.doesNotMatch(host.textContent ?? "", /Updating/u);
+  await act(async () => { land(); await second; });
+  assert.ok(spinner() === undefined);
+});

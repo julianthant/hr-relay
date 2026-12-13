@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { BACKEND_BUNDLE } from "../../src/backend/app/host/backend-entry.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { createLedger, requestCapture, saveProfile, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
 import { createHeapProbe, HeapBreakdownSchema } from "./dashboard-checkpoint-heap.js";
 import { bindSeededWorkspace, isSeededStoreWorkspace } from "./seeded-store-binding.js";
 
@@ -21,6 +22,7 @@ export const CHECKPOINT_FINISHER_PROFILE_FILE = "finisher.cpuprofile";
 export const CHECKPOINT_SERVE_ENTRY = "dashboard-checkpoint-serve";
 export const CHECKPOINT_FINISHER_ENTRY = "dashboard-checkpoint-finish";
 const CHECKPOINT_LOCK_PORT_FILE = "lock-port";
+const LaunchSchema = z.strictObject({ port: z.int().min(1).max(65535), runId: z.uuid() });
 const sampleMs = 10;
 const rssEverySamples = 50;
 const FINISHER_WAIT_MS = 660_000;
@@ -36,7 +38,8 @@ export const CheckpointProbeSchema = z.strictObject({
   rssQuitBytes: z.int().positive(),
   stalls: z.array(z.strictObject({ atEpochMs: z.number().positive(), ms: z.number().positive() })),
   heapReady: HeapBreakdownSchema,
-  heapPeak: HeapBreakdownSchema,
+  heapPeak: HeapBreakdownSchema.nullable(),
+  heapGrowth: HeapBreakdownSchema.optional(),
   profileStartEpochMs: z.number().positive().optional(),
 });
 export type CheckpointProbe = z.infer<typeof CheckpointProbeSchema>;
@@ -70,18 +73,20 @@ export function laneProfileFile(title: string, workerId: string): string | undef
   return lane === undefined || !/^\d+$/u.test(workerId) ? undefined : `lane-${lane}-${workerId}.cpuprofile`;
 }
 
-function startLaneProfiles(session: Session, directory: string): () => void {
-  const lanes = new Map<string, string>(), stops = new Map<number, string>();
+function startLaneProfiles(session: Session, directory: string, captures: Ledger): () => void {
+  const lanes = new Map<string, Capture>(), stops = new Map<number, Capture>();
+  let started = false;
   let messageId = 0;
-  const send = (sessionId: string, method: string) => {
+  const send = (sessionId: string, method: string, stop?: Capture) => {
     const id = ++messageId;
+    if (stop !== undefined) stops.set(id, stop);
     session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id, method }) });
-    return id;
   };
   session.on("NodeWorker.attachedToWorker", ({ params }) => {
     const file = laneProfileFile(params.workerInfo.title, params.workerInfo.workerId);
     if (file !== undefined) {
-      lanes.set(params.sessionId, file);
+      started = true;
+      lanes.set(params.sessionId, requestCapture(captures, file));
       send(params.sessionId, "Profiler.enable");
       send(params.sessionId, "Profiler.start");
     }
@@ -90,26 +95,35 @@ function startLaneProfiles(session: Session, directory: string): () => void {
   session.on("NodeWorker.detachedFromWorker", ({ params }) => { lanes.delete(params.sessionId); });
   session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
     const reply = LaneReplySchema.parse(JSON.parse(params.message));
-    const file = stops.get(reply.id);
-    if (file === undefined) return;
-    if (reply.result === undefined) throw new Error("checkpoint-lane-profile-stop-failed");
-    writeFileSync(join(directory, file), JSON.stringify(reply.result.profile), { mode: 0o600 });
+    const entry = stops.get(reply.id);
+    if (entry === undefined) return;
+    stops.delete(reply.id);
+    saveProfile(directory, entry, reply.result?.profile);
   });
   session.post("NodeWorker.enable", { waitForDebuggerOnStart: true });
   return () => {
-    for (const [sessionId, file] of lanes) stops.set(send(sessionId, "Profiler.stop"), file);
+    if (!started) requestCapture(captures, "read lanes", "read lanes").state = "lane never started";
+    for (const [sessionId, entry] of lanes) send(sessionId, "Profiler.stop", entry);
     lanes.clear();
   };
 }
 
-export function writeCheckpointLockPort(directory: string, port: number): void {
+export function writeCheckpointLockPort(directory: string, port: number, runId = createLedger().runId): void {
   checkpointProbeMode(directory);
-  writeFileSync(join(directory, CHECKPOINT_LOCK_PORT_FILE), String(z.int().min(1).max(65535).parse(port)), { mode: 0o600, flag: "wx" });
+  writeFileSync(join(directory, CHECKPOINT_LOCK_PORT_FILE), JSON.stringify(LaunchSchema.parse({ port, runId })), { mode: 0o600, flag: "wx" });
+}
+
+function readLaunch(directory: string) {
+  checkpointProbeMode(directory);
+  return LaunchSchema.parse(JSON.parse(readFileSync(join(directory, CHECKPOINT_LOCK_PORT_FILE), "utf8")));
 }
 
 export function checkpointLockPort(directory: string): number {
-  checkpointProbeMode(directory);
-  return z.coerce.number().int().min(1).max(65535).parse(readFileSync(join(directory, CHECKPOINT_LOCK_PORT_FILE), "utf8"));
+  return readLaunch(directory).port;
+}
+
+export function launchLedger(directory: string): Ledger {
+  return createLedger(readLaunch(directory).runId);
 }
 
 export function checkpointFinisherLaunch(directory: string, environment: NodeJS.ProcessEnv, serve: { path: string; bundled: boolean }) {
@@ -142,17 +156,18 @@ export async function awaitCheckpointFinisher(directory: string, pendingBackup: 
   return finisher;
 }
 
-function startBackendProfile(directory: string) {
+export function startBackendProfile(directory: string, captures: Ledger) {
+  const entry = requestCapture(captures, CHECKPOINT_PROFILE_FILE);
   const session = new Session();
   session.connect();
   session.post("Profiler.enable");
   session.post("Profiler.start");
   return {
     startEpochMs: systemClock.nowMs(),
-    stopLanes: startLaneProfiles(session, directory),
+    stopLanes: startLaneProfiles(session, directory, captures),
     write() {
       session.post("Profiler.stop", (error, result) => {
-        if (error === null) writeFileSync(join(directory, CHECKPOINT_PROFILE_FILE), JSON.stringify(result.profile), { mode: 0o600 });
+        saveProfile(directory, entry, error === null ? result.profile : undefined);
       });
     },
   };
@@ -164,8 +179,9 @@ function isReadyMessage(message: unknown): boolean {
 
 function startCheckpointProbe(directory: string): void {
   const profiled = checkpointProbeMode(directory) === "profiled";
-  const profile = profiled ? startBackendProfile(directory) : undefined;
-  const heap = createHeapProbe({ directory, profiled });
+  const captures = launchLedger(directory);
+  const profile = profiled ? startBackendProfile(directory, captures) : undefined;
+  const heap = createHeapProbe({ directory, profiled, captures });
   const send = process.send?.bind(process);
   if (send === undefined) throw new Error("checkpoint-probe-channel-required");
   const sampler = createStallSampler(sampleMs, CHECKPOINT_STALL_MS);
@@ -173,15 +189,16 @@ function startCheckpointProbe(directory: string): void {
   let peak = 0, samples = 0, quit: { at: number; epochMs: number; rss: number } | undefined, timer: NodeJS.Timeout | undefined;
   const markReady = () => {
     if (ready !== undefined) return;
-    ready = { epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
+    const memory = process.memoryUsage();
+    ready = { epochMs: systemClock.nowMs(), rss: memory.rss };
     peak = ready.rss;
-    void heap.ready(ready.rss);
+    void heap.ready(memory);
     timer = setInterval(() => {
       sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
       if (++samples % rssEverySamples !== 0) return;
-      const rss = process.memoryUsage.rss();
-      peak = Math.max(peak, rss);
-      void heap.rss(rss);
+      const sample = process.memoryUsage();
+      peak = Math.max(peak, sample.rss);
+      void heap.rss(sample);
     }, sampleMs).unref();
   };
   Object.defineProperty(process, "send", { configurable: true, value(...args: unknown[]): unknown {
@@ -194,18 +211,19 @@ function startCheckpointProbe(directory: string): void {
       clearInterval(timer);
       sampler.sample(systemClock.monotonicMs(), systemClock.nowMs());
       quit = { at: systemClock.monotonicMs(), epochMs: systemClock.nowMs(), rss: process.memoryUsage.rss() };
-      heap.quit();
+      heap.quit(quit.rss);
     }
     if (process.listenerCount("SIGTERM") === 1) process.exit(1);
   });
   process.on("exit", () => {
     profile?.write();
     if (ready === undefined || quit === undefined) return;
-    writeFileSync(join(directory, CHECKPOINT_PROBE_FILE), JSON.stringify(CheckpointProbeSchema.parse({
+    const probe = {
       pid: process.pid, readyEpochMs: ready.epochMs, quitEpochMs: quit.epochMs, quitMs: systemClock.monotonicMs() - quit.at,
-      rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: sampler.stalls, ...heap.result(),
+      rssReadyBytes: ready.rss, rssPeakBytes: Math.max(peak, quit.rss), rssQuitBytes: quit.rss, stalls: sampler.stalls,
       ...(profile === undefined ? {} : { profileStartEpochMs: profile.startEpochMs }),
-    })), { mode: 0o600 });
+    };
+    writeFileSync(join(directory, CHECKPOINT_PROBE_FILE), JSON.stringify({ captures: captures.entries, probe }), { mode: 0o600 });
   });
 }
 

@@ -2,7 +2,7 @@ import { Play } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Button, CountBadge, dsIcon, dsText, MetaLine, Switch } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
-import { shortHash } from "../shared/status/format.js";
+import { plural, shortHash } from "../shared/status/format.js";
 import { layoutFingerprint, layoutMetaItems } from "./intake-model.js";
 import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
 import { IdentifierPopover } from "./manifest.js";
@@ -19,7 +19,7 @@ function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session:
         <span className="flex items-center gap-[var(--ds-space-snug)]">
           <CountBadge value={validation.validRows} tone={validation.validRows > 0 ? "success" : "warning"} />
           <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>
-            {`of ${String(session.rowCount)} rows would run`}
+            {`of ${plural(session.rowCount, "row")} would run`}
           </span>
           <MetaLine
             items={[
@@ -31,12 +31,10 @@ function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session:
         </span>
       ) : (
         <span className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
-          {blockers.length > 0
-            ? `Not ready — ${blockers.join(" and ")}.`
-            : "This mapping has not been validated, so nothing is known about its rows yet."}
+          {`Not ready — ${blockers.join(" and ")}.`}
         </span>
       )}
-      {blockers.length > 0 && (
+      {validation.state === "validated" && blockers.length > 0 && (
         <span className={cn(dsText.meta, "text-[color:var(--ds-status-waiting-fg)]")}>
           {`Run is blocked: ${blockers.join("; ")}.`}
         </span>

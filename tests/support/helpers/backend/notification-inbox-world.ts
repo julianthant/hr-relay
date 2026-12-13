@@ -15,6 +15,48 @@ import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
+const ACTOR = "local-operator";
+
+function record(overrides: Record<string, unknown> = {}) {
+  return NotificationRecordSchema.parse({
+    notificationId: UUID_7,
+    actorId: ACTOR,
+    dedupeFingerprint: HASH_A,
+    trigger: "failed",
+    channel: "ping",
+    status: "unread",
+    snooze: { state: "not-snoozed" },
+    title: "Run failed",
+    summary: "person-lookup run failed at cross-verify",
+    links: [{ kind: "run", runId: UUID_2 }],
+    count: 1,
+    lastSeenAt: NOW,
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  });
+}
+
+function inboxCommands() {
+  let sequence = 0;
+  function command(type: string, expectedVersion: number, extra: Record<string, unknown> = {}) {
+    sequence += 1;
+    const tail = String(sequence).padStart(4, "0");
+    return {
+      commandId: `eeeeeeee-${tail}-4000-8000-${tail}00000000`,
+      requestedAt: LATER,
+      requestedBy: ACTOR,
+      source: "notification-bell",
+      family: "notification",
+      type,
+      target: { notificationId: UUID_7, actorId: ACTOR, expectedVersion },
+      ...extra,
+    };
+  }
+  return { command };
+}
+
 export function createNotificationInboxTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
   const disposers: (() => void | Promise<void>)[] = [];
   const _afterEachFixture0 = async () => {
@@ -22,29 +64,6 @@ export function createNotificationInboxTestWorld(profileFixture: () => Promise<B
     for (const dispose of disposers.splice(0)) { try { await dispose(); } catch (error) { failures.push(error); } }
     if (failures.length > 0) throw new AggregateError(failures, "notification fixture cleanup failed");
   };
-
-  const ACTOR = "local-operator";
-
-  function record(overrides: Record<string, unknown> = {}) {
-    return NotificationRecordSchema.parse({
-      notificationId: UUID_7,
-      actorId: ACTOR,
-      dedupeFingerprint: HASH_A,
-      trigger: "failed",
-      channel: "ping",
-      status: "unread",
-      snooze: { state: "not-snoozed" },
-      title: "Run failed",
-      summary: "person-lookup run failed at cross-verify",
-      links: [{ kind: "run", runId: UUID_2 }],
-      count: 1,
-      lastSeenAt: NOW,
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      ...overrides,
-    });
-  }
 
   async function harness(mapRepositories: (repositories: AuthorityRepositories) => AuthorityRepositories = repositories => repositories): Promise<{ database: AuthorityDatabase; kernel: CommandKernel; reopen: () => AuthorityDatabase }> {
     const clock = manualClock(new Date(LATER));
@@ -56,7 +75,7 @@ export function createNotificationInboxTestWorld(profileFixture: () => Promise<B
       undefined, undefined, undefined, boundProfileCredentials(profile.admission));
     const database = open();
     opened.database = database;
-    /** Closes the store and opens it again, as a restart does. */
+
     const reopen = () => { opened.database?.close(); opened.database = open(); return opened.database; };
     seedSyntheticRuntimeConfig(database);
     const active = database.authority.runtimeConfig.get(); assert.ok(active);
@@ -83,21 +102,5 @@ export function createNotificationInboxTestWorld(profileFixture: () => Promise<B
     return { database, kernel, reopen };
   }
 
-  let sequence = 0;
-  function command(type: string, expectedVersion: number, extra: Record<string, unknown> = {}) {
-    sequence += 1;
-    const tail = String(sequence).padStart(4, "0");
-    return {
-      commandId: `eeeeeeee-${tail}-4000-8000-${tail}00000000`,
-      requestedAt: LATER,
-      requestedBy: ACTOR,
-      source: "notification-bell",
-      family: "notification",
-      type,
-      target: { notificationId: UUID_7, actorId: ACTOR, expectedVersion },
-      ...extra,
-    };
-  }
-
-  return { disposers, _afterEachFixture0, ACTOR, record, harness, command };
+  return { disposers, _afterEachFixture0, ACTOR, record, harness, ...inboxCommands() };
 }

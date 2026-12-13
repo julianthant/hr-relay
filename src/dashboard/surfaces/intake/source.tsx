@@ -49,7 +49,7 @@ function SourceFileLine({ session }: Readonly<{ session: IntakeSessionWire }>) {
           items={[
             `sha ${shortHash(session.artifact.sha256)}`,
             `${plural(session.rowCount, "row")} read`,
-            `${String(session.columns.length)} columns`,
+            plural(session.columns.length, "column"),
             `uploaded ${formatTime(session.createdAt)}`,
           ]}
         />

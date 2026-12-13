@@ -12,11 +12,11 @@ type Exclusion = Readonly<{ sourceRow: number; reason: string }>;
 type Opener = (key: string) => (node: HTMLButtonElement | null) => void;
 const HIT_AREA = "relative after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:-translate-y-1/2 after:content-['']";
 
-function RejectSource({ reject }: Readonly<{ reject: RowReject }>) {
+function RejectSource({ reject, labelOf }: Readonly<{ reject: RowReject; labelOf: (targetFieldId: string) => string }>) {
   const raw = rejectRawText(reject);
   return (
     <span className="flex flex-col">
-      <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>{"field" in reject ? reject.field : "—"}</span>
+      <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>{"field" in reject ? labelOf(reject.field) : "—"}</span>
       {"column" in reject && <span className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>“{reject.column.header}”</span>}
       {raw !== undefined && <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{raw}</span>}
     </span>
@@ -36,7 +36,7 @@ function RejectRow({ reject, locked, labelOf, opener, onFix, onExclude }: Readon
           {REJECT_KIND_LABEL[reject.kind]}
         </Badge>
       </TD>
-      <TD><RejectSource reject={reject} /></TD>
+      <TD><RejectSource reject={reject} labelOf={labelOf} /></TD>
       <TD className="max-w-[420px]">
         <span className="block">{reject.reason}</span>
         <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`code ${reject.code}`}</span>
