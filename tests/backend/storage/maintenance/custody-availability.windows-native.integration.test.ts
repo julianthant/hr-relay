@@ -1,3 +1,4 @@
+import { Session } from "node:inspector/promises";
 import assert from "node:assert/strict";
 import nativeFs, { constants, copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -176,15 +177,37 @@ async function openProfile(held?: RuntimeLifetimeLock) {
   };
 }
 
+async function measureSetup<T>(phase: string, run: () => Promise<T>) {
+  const profiler = new Session();
+  profiler.connect();
+  try {
+    await profiler.post("Profiler.enable");
+    await profiler.post("Profiler.setSamplingInterval", { interval: 5000 });
+    await profiler.post("Profiler.start");
+    const start = performance.now();
+    const result = await run();
+    const elapsed = Math.round(performance.now() - start);
+    const { profile } = await profiler.post("Profiler.stop");
+    const hits = new Map<string, number>();
+    for (const node of profile.nodes) {
+      const name = node.callFrame.functionName;
+      hits.set(name, (hits.get(name) ?? 0) + (node.hitCount ?? 0));
+    }
+    const top = [...hits].sort((a, b) => b[1] - a[1]).slice(0, 10);
+    process.stderr.write(`[custody HookTimeoutError diagnosis] ${phase} ${elapsed}ms samples=${JSON.stringify(top)}\n`);
+    return result;
+  } finally { profiler.disconnect(); }
+}
+
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusal", () => {
   beforeAll(async () => {
-    seed = await createBoundProfileFixture({ pending: "onboarding" });
+    seed = await measureSetup("profile-signup", () => createBoundProfileFixture({ pending: "onboarding" }));
   });
 
   beforeAll(async () => {
-    const active = await withOperationProof(() => seed.finish());
+    const active = await measureSetup("credentials-and-stores", () => withOperationProof(() => seed.finish()));
     seedProfileId = active.profileId;
-    await seed.closeController();
+    await measureSetup("close", () => seed.closeController());
     const destination = `${seed.workspace}.ready`;
     renameSync(seed.workspace, destination);
     template = destination;
