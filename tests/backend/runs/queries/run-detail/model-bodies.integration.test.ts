@@ -80,7 +80,10 @@ async function pin(database: AuthorityDatabase, id: string, runView: RunView, sc
     if (key === "changes") return changes;
     const value: unknown = Reflect.get(target, key, target);
     if (typeof value !== "function") return value;
-    return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
+    return (...args: unknown[]): unknown => {
+      const result: unknown = Reflect.apply(value, target, args);
+      return result;
+    };
   } });
   const host = createReadModel(request => replica.request(request));
   const through = runView.highWaterMark();

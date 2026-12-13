@@ -30,7 +30,10 @@ function world(archive = false) {
   const native = archive ? Object.assign({}, database, { authority: { ...database.authority,
     runs: { ...database.authority.runs, get: (id: string) => id === root.envelope.runId ? undefined : database.authority.runs.get(id) } } }) : database;
   const history = archive ? Object.assign({}, database, { authority: { ...database.authority,
-    runs: { ...database.authority.runs, get: (id: string) => { historyReads++; return database.authority.runs.get(id); } } } }) : database;
+    runs: { ...database.authority.runs, get: (id: string) => {
+      historyReads++;
+      return database.authority.runs.get(id);
+    } } } }) : database;
   const host = createReadModel(message => replica.request(message));
   const replica = createModelReplica({ database: native, history, emit: host.publish, runView: {
     highWaterMark: () => through,
@@ -148,11 +151,17 @@ it("observes identity-gate checkpoint reads and replaces both sessions' dependen
     return saved ? checkpoint : undefined;
   }
   const deps = {
-    runReader: { read: () => { native.readTable("runs"); return { state: "present", run }; } },
+    runReader: { read: () => {
+      native.readTable("runs");
+      return { state: "present", run };
+    } },
     descriptors: { resolve: () => ({ gateNodes: [{ nodeId: "identity-approval", label: "Identity Approval", dependsOn: ["comparison"],
       resultSchemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output") }] }) },
     canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
-      runCheckpoints: { latest: lookup, listByAttempt: () => { const row = lookup(); return row ? [row] : []; } },
+      runCheckpoints: { latest: lookup, listByAttempt: () => {
+        const row = lookup();
+        return row ? [row] : [];
+      } },
       timelineEvents: { get() {
         history.readTable("run_evidence");
         return { payload: { kind: "checkpoint-recorded", checkpoint: timelineCheckpointReference(checkpoint),
@@ -160,7 +169,10 @@ it("observes identity-gate checkpoint reads and replaces both sessions' dependen
       } },
     } } },
     timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7,
-      page() { native.readTable("run_evidence"); return []; } },
+      page() {
+        native.readTable("run_evidence");
+        return [];
+      } },
     projection: { queueSurface: () => undefined },
   } as unknown as RunDetailQueryDeps;
   const host = createReadModel(request => replica.request(request));
@@ -195,7 +207,10 @@ it.each(PANEL_SECTIONS.filter(section => section !== "captures"))("observes abse
   const { database, entries, readTable } = runViewSource([]);
   const { runId } = runRecordOf({ seed: 56 }).envelope;
   const deps = {
-    runReader: { read() { readTable("deleted_runs"); return { state: "absent" }; } },
+    runReader: { read() {
+      readTable("deleted_runs");
+      return { state: "absent" };
+    } },
     canonical: { database },
   } as unknown as RunDetailQueryDeps;
   const host = createReadModel(request => replica.request(request));

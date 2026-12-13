@@ -55,9 +55,16 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
   return new Promise((resolve, reject) => {
     let mine = Infinity;
     const finish = () => { host.pending.delete(settle); signal.removeEventListener("abort", abort); };
-    const abort = () => { finish(); reject(new DashboardReadModelError(signal.reason)); };
+    const abort = () => {
+      finish();
+      reject(new DashboardReadModelError(signal.reason));
+    };
     const settle = () => {
-      if (host.position.state === "degraded") { finish(); reject(new DashboardReadModelError()); return; }
+      if (host.position.state === "degraded") {
+        finish();
+        reject(new DashboardReadModelError());
+        return;
+      }
       const value = read(mine);
       if (value !== undefined) { finish(); resolve(value); }
     };
@@ -66,7 +73,10 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
     host.pending.add(settle);
     signal.addEventListener("abort", abort, { once: true });
     try { mine = issue(host, request); settle(); }
-    catch (error) { finish(); reject(new DashboardReadModelError(error)); }
+    catch (error) {
+      finish();
+      reject(new DashboardReadModelError(error));
+    }
   });
 }
 
