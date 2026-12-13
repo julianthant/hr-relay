@@ -26,6 +26,12 @@ it.each([
   expect(speedRow(metric, [sample]).verdict).toBe(verdict);
 });
 
+it.each([{ values: undefined }, { values: [] }])("fails absent idle measurements without reporting a mean for %j", ({ values }) => {
+  const row = speedRow("idle-cpu", values);
+  expect(row).toMatchObject({ samples: 0, verdict: "FAIL" });
+  expect(row.observed).toBeUndefined();
+});
+
 it("uses nearest rank p95, preserves missing evidence and prints load, commit and samples", () => {
   const samples = [...Array<number>(19).fill(100), 500];
   const row = speedRow("click", samples);
