@@ -36,7 +36,7 @@ export function embedWorkbookPayloads(database: DatabaseSync): void {
   database.exec("DROP TABLE workbook_payloads");
 }
 
-export function moveWorkbookPayloads(database: DatabaseSync): void {
+function moveWorkbookPayloads(database: DatabaseSync): void {
   for (const statement of WORKBOOK_PAYLOAD_TABLE.statements) database.exec(statement);
   withoutRetainedGuards(database, () => migrateWorkbookPayloads(database));
 }
@@ -98,7 +98,7 @@ export function restoreSchema56LogTables(database: DatabaseSync): void {
   database.exec("UPDATE database_states SET schema_version=56; PRAGMA user_version=56");
 }
 
-export function restoreSchema54WatchLinks(database: DatabaseSync): void {
+function restoreSchema54WatchLinks(database: DatabaseSync): void {
   if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema56LogTables(database);
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 56);
   for (const table of ["assistant_messages", "assistant_run_watches"] as const) {
@@ -201,7 +201,7 @@ export function restoreSchema45RunSearch(database: DatabaseSync): void {
   database.exec("UPDATE database_states SET schema_version=45; PRAGMA user_version=45");
 }
 
-export function restoreSchema43AssistantPayloads(database: DatabaseSync): void {
+function restoreSchema43AssistantPayloads(database: DatabaseSync): void {
   const current = database.prepare("PRAGMA user_version").get()?.user_version;
   if (typeof current === "number" && current >= 46) restoreSchema45RunSearch(database);
   const version = database.prepare("PRAGMA user_version").get()?.user_version;
