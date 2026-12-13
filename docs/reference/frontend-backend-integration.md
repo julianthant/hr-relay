@@ -35,7 +35,8 @@ The 20-second startup deadline aborts the bootstrap read and closes any unclaime
 A subscription that already claimed the stream keeps it.
 Feature code uses this facade rather than a second fetch,
 stream, API, or schema layer. Responses are parsed through canonical `src/models/dashboard/**`
-schemas. `src/rules/commands/commands.ts` owns command envelopes and results.
+schemas. `src/rules/commands/commands.ts` defines command envelopes and exports the result schema
+from `src/rules/commands/command-results.ts`.
 
 `app/` owns composition, URL/history, and dispatch. `surfaces/<feature>/` owns components, models,
 styles, and its producer. `state/` owns resource lifecycles, bootstrap/day hooks, and served time.
@@ -61,7 +62,8 @@ default. The authenticated selected-profile composition owns the view.
 
 Run proposals that require approval are confirmed by a typed answer to the current proposal. General controls whether the composer may use Full access to start supported dry runs.
 
-The composer recognizes the canonical setup command constants from `models/dashboard/assistant.ts`.
+The composer reads the model command from `src/models/dashboard/assistant.ts`, which exports
+`ASSISTANT_MODEL_COMMAND` from `src/models/dashboard/assistant/preferences.ts`.
 A model read uses that served view. A model set goes through the existing `CommandExecutor` and
 `executeCommand` protocol, with `requestedBy` bound to `LOCAL_OPERATOR_ACTOR_ID`,
 `source: dashboard-assistant-model-preference` and the view's exact profile, epoch and expected
@@ -80,7 +82,7 @@ the current served account binding once, without a polling or activation loop.
 owns durable preference and private account authority. Neither a mounted control nor source wiring
 establishes live model or operator acceptance.
 
-The served assistant uses structured conversation and reply contracts in `src/models/dashboard/assistant.ts`. `src/backend/assistant/replies.ts` resolves literal reply text and current tool bindings to server-authored parts. Run, Queue and workbook destinations carry stable identities. The dashboard validates destinations through the corresponding owner before opening them.
+`src/models/dashboard/assistant.ts` exports the conversation and reply contracts. `src/models/dashboard/assistant/conversation-history.ts` validates history and `src/models/dashboard/assistant/reply-parts.ts` defines reply parts. `src/backend/assistant/replies.ts` resolves literal reply text and current tool bindings to server-authored parts. Run, Queue and workbook destinations carry stable identities. The dashboard validates destinations through the corresponding owner before opening them.
 
 `src/backend/app/composition/dashboard/assistant.ts` installs the selected-profile service with native conversation history, proposal and session claims, applied edits, ordered chains and run watches. Acceptance records the operator message and can bind a typed answer to the latest rendered proposal. Settlement records structured reply parts and actual call usage. Duplicate messages authenticate their original content and return recorded delivery. Unknown delivery grants no automatic resubmission.
 
