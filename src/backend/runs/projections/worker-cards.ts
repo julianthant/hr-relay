@@ -24,7 +24,6 @@ function workerCardState(view: WorkerMemberView): WorkerCardWire["state"] {
   }
 }
 
-/** Stop is the run's durable cancellation (row Cancel, or the Reset's own Cancel), so the run alone says which interrupt is pending. */
 export function stepInterruptOf(run: RunRecord, writeInFlight: boolean): StepInterruptWire | undefined {
   const pending = pendingInterruptOf(run);
   const action = pending === "stop-requested" ? "stop" : pending === "pause-requested" ? "pause" : undefined;
@@ -33,7 +32,6 @@ export function stepInterruptOf(run: RunRecord, writeInFlight: boolean): StepInt
 
 type WorkerLastRun = NonNullable<WorkerCardWire["lastRun"]>;
 
-/** The run this worker last claimed, with its last step on that attempt. An open step wins. */
 export function lastRunOf(input: Readonly<{
   claim: Readonly<{ runId: string; attempt: number }> | undefined;
   run: RunRecord | undefined;
@@ -50,14 +48,17 @@ export function lastRunOf(input: Readonly<{
   return WorkerLastRunWireSchema.parse({
     state: "present", runId: run.envelope.runId, traceId: run.envelope.traceId,
     ...(run.lifecycle.state === "terminal" ? { outcome: run.lifecycle.outcome, endedAt: run.lifecycle.endedAt } : {}),
-    ...(span?.startedAt === undefined || nodeId === undefined ? {} : { step: { nodeId, ...(taskId === undefined ? {} : { taskId }),
-      state: span.outcome === undefined ? "open" : span.outcome === "done" || span.outcome === "skipped" ? "done" : "failed", startedAt: span.startedAt } }),
+    ...lastStep(span, nodeId, taskId),
   });
+}
+
+function lastStep(span: StepPresentation | undefined, nodeId: string | undefined, taskId: string | undefined) {
+  return (span?.startedAt === undefined || nodeId === undefined ? {} : { step: { nodeId, ...(taskId === undefined ? {} : { taskId }),
+    state: span.outcome === undefined ? "open" : span.outcome === "done" || span.outcome === "skipped" ? "done" : "failed", startedAt: span.startedAt } });
 }
 
 function signInOf(view: WorkerMemberView, observed: WorkerChildBrowserObservation, duoSystems: readonly string[]): NonNullable<WorkerCardWire["browsers"][number]["signIn"]> {
   if (observed.health === "authenticated") return "signed-in";
-  // Closed and failed rows keep no authentication history, so signed-out is not provable.
   if (observed.health === "closed" || observed.health === "failed") return "unknown";
   if (duoSystems.includes(observed.system)) return "needs-duo";
   if (observed.health === "starting" || view.activity?.state === "waiting" && view.activity.waiting !== "closing") return "signing-in";
@@ -70,32 +71,33 @@ function stopReasonOf(exit: WorkerExitFact | undefined): NonNullable<WorkerCardW
   return exit.reason === "shutdown" || exit.reason === "logout" ? "shutdown" : "operator";
 }
 
-/** A card is the pool's in-memory member joined with its durable slot; the fence it serves is the member's lifetime and version. */
-export function workerCardOf(input: Readonly<{
+type CardInput = Readonly<{
   slot: WorkerSlotRecord;
-  /** Absent when the slot has no process this boot (its start was refused or never attempted); the card then offers Retry. */
   view: WorkerMemberView | undefined;
-  /** A capacity step for this workflow has not settled, so a member with no live process is still starting, not failed. */
   startupPending?: boolean;
-  /** A copy's sample card, served beside the pool's members. */
   sample?: boolean;
-  /** Confirmed run facts reflected by the card. */
   foldRevision: number;
   resolveRun: (runId: string) => RunRecord | undefined;
-  /** Systems whose live Duo lease this worker holds. */
   duoSystems?: readonly string[];
   lastRun?: WorkerLastRun;
   timeline?: WorkerCardWire["timeline"];
   writeInFlight?: (runId: string) => boolean;
-}>): WorkerCardWire {
+}>;
+
+function cardIdentity(input: CardInput) {
   const { slot, view } = input;
   if (slot.retiredAt !== null || (view !== undefined && (view.member.workerId !== slot.workerId || view.member.workflowId !== slot.workflow))) {
     throw new Error("worker-member-authority-unavailable");
   }
-  const base = { member: workerPoolMember(slot), workerId: slot.workerId, ...(input.sample === true ? { sample: true } : {}), workflowId: slot.workflow,
+  return { member: workerPoolMember(slot), workerId: slot.workerId, ...(input.sample === true ? { sample: true } : {}), workflowId: slot.workflow,
     directive: view?.state === "stopping" ? "stop" : slot.paused ? "pause" : "run",
     ...(input.lastRun === undefined ? {} : { lastRun: input.lastRun }), ...(input.timeline === undefined ? {} : { timeline: input.timeline }),
     availability: { state: "available" } } as const;
+}
+
+export function workerCardOf(input: CardInput): WorkerCardWire {
+  const { slot, view } = input;
+  const base = cardIdentity(input);
   if (input.startupPending === true && (view === undefined || view.state === "exited")) {
     return WorkerCardWireSchema.parse({ ...base, state: "starting", startedAt: view?.startedAt ?? slot.createdAt,
       controls: { basis: { state: "present", value: { lifetimeId: view?.lifetimeId ?? null, version: view?.version ?? 0 } } },
@@ -106,6 +108,11 @@ export function workerCardOf(input: Readonly<{
       controls: { basis: { state: "present", value: { lifetimeId: null, version: 0 } } },
       currentRun: { state: "absent", reason: "no current claimed run" }, browsers: [], revision: input.foldRevision + 1 });
   }
+  return memberCard(input, view, base);
+}
+
+function memberCard(input: CardInput, view: WorkerMemberView, base: ReturnType<typeof cardIdentity>): WorkerCardWire {
+  const { slot } = input;
   const runId = view.activity?.runId, run = runId === undefined ? undefined : input.resolveRun(runId);
   const exit = view.state === "exited" ? view.exit : undefined;
   const browserWire = (browser: WorkerChildBrowserObservation) => WorkerBrowserWireSchema.parse({
@@ -122,24 +129,34 @@ export function workerCardOf(input: Readonly<{
     state,
     controls: { basis: { state: "present", value: { lifetimeId: view.lifetimeId, version: view.version } } },
     startedAt: view.startedAt,
-    ...(view.state === "exited"
-      ? { endedAt: exit?.at ?? view.startedAt, stopReason: stopReasonOf(exit),
-        ...(exit !== undefined && exit.outcome !== "stopped" && exit.failureCode !== undefined ? { failureCode: exit.failureCode } : {}),
-        // An exited member holds no live browser; its last reported sessions stay readable.
-        lastBrowsers: view.browsers.map(browserWire) }
-      : {}),
+    ...exitDetails(view, exit, browserWire),
     currentRun: current === undefined ? { state: "absent", reason: "no current claimed run" }
       : { state: "present", runId: current.envelope.runId, traceId: current.envelope.traceId },
     ...(view.browserSystems === undefined ? {} : { browserRequirements: { state: "present", systems: view.browserSystems,
       missing: view.browserSystems.filter(system => !browsers.some(browser => browser.system === system && browser.signIn === "signed-in")) } }),
     browsers,
+    ...activityDetails(view, state),
+    ...(interrupt === undefined ? {} : { interrupt }),
+    revision: input.foldRevision + view.version + 1,
+  });
+}
+
+function exitDetails(view: WorkerMemberView, exit: WorkerExitFact | undefined,
+  browserWire: (browser: WorkerChildBrowserObservation) => z.infer<typeof WorkerBrowserWireSchema>) {
+  return (view.state === "exited"
+    ? { endedAt: exit?.at ?? view.startedAt, stopReason: stopReasonOf(exit),
+      ...(exit !== undefined && exit.outcome !== "stopped" && exit.failureCode !== undefined ? { failureCode: exit.failureCode } : {}),
+      lastBrowsers: view.browsers.map(browserWire) }
+    : {});
+}
+
+function activityDetails(view: WorkerMemberView, state: WorkerCardWire["state"]) {
+  return {
     ...(state === "waiting" && view.activity?.waiting !== undefined ? { waitingActivity: view.activity.waiting } : {}),
     ...(state === "idle" && view.activity?.refusal !== undefined ? { refusal: {
       code: view.activity.refusal.code,
       summary: view.activity.refusal.summary ?? operatorFailureSentence(view.activity.refusal.code),
       retryAt: view.activity.refusal.retryAt,
     } } : {}),
-    ...(interrupt === undefined ? {} : { interrupt }),
-    revision: input.foldRevision + view.version + 1,
-  });
+  };
 }

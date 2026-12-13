@@ -7,7 +7,7 @@ import { EidSchema } from "../../../../rules/identity/ids.js";
 import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import { displayScalar } from "../../queries/data.js";
-import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-run-read.js";
+import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-notification.js";
 import { allowsSubjectIdentity, verifiedResultDisplayValue } from "../run-subject-title.js";
 import { runCanaryValueTest } from "../served-run-projection.js";
 

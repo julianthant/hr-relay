@@ -4,7 +4,7 @@ import {
   ToastIcon as BaseToastIcon, Toast as BaseToast, ToastContent as BaseToastContent,
   ToastTitle as BaseToastTitle, ToastDescription as BaseToastDescription, ToastViewport as BaseToastViewport,
 } from "./base-toast.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { useAnyOverlayOpen } from "./overlay-model.js";
 import { ToastContext, type DsToast, type ToastContextValue } from "./toast-model.js";
 

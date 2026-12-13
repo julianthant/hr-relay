@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
+import { useMemo, type MouseEvent, type ReactNode } from "react";
 import { dsLayer } from "../ds/theme/tokens.js";
 import { SessionRailControls } from "../surfaces/sessions/session-rail-controls.js";
 import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
@@ -30,18 +30,28 @@ export function WorkspaceSkipLinks({ workspace: { takeover, route, rows, dayView
 
 export function WorkspaceNavigationRail({ workspace, accountPage }: { workspace: Workspace; accountPage: AccountPage | undefined }) {
   const { catalog, rows, workflow, launch, navigation: { openSettings }, searchActions, sessionsOpen, setSessionsOpen, setLogoutOpen } = workspace;
-  const { select } = workflow;
-  const onSelect = useCallback((id: string) => { select(id); }, [select]);
-  const account = useMemo(() => accountPage === undefined ? undefined
-    : { name: accountPage.values.name, initials: accountPage.values.initials, email: accountPage.values.ucpathUsername }, [accountPage]);
-  const onSettings = useCallback(() => openSettings(), [openSettings]);
-  const onLogout = useCallback(() => setLogoutOpen(true), [setLogoutOpen]);
-  const sessionControls = useMemo(() => <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />, [sessionsOpen, setSessionsOpen]);
-  return <WorkspaceRail workflows={catalog.workflowCatalog} counts={workflow.servedCounts} active={rows.activeWorkflowId}
-    onSelect={onSelect} settingsOpen={workspace.pageCovered} inbox={workspace.inbox} onOpenNotification={workspace.openNotification}
-    searchData={workspace.search} onSearch={searchActions.onSearch} onSearchAction={searchActions.onSearchAction}
-    account={account} onSettings={onSettings} onLogout={onLogout} sessionControls={sessionControls}
-    onStartRun={launch.openStartFor} canStartRun={catalog.canStartRun} />;
+  const { select, servedCounts } = workflow;
+  const { workflowCatalog, canStartRun } = catalog;
+  const { activeWorkflowId } = rows;
+  const { openStartFor } = launch;
+  const profile = useMemo(() => ({
+    account: accountPage === undefined ? undefined
+      : { name: accountPage.values.name, initials: accountPage.values.initials, email: accountPage.values.ucpathUsername },
+    onSettings: () => openSettings(),
+    onLogout: () => setLogoutOpen(true),
+    sessionControls: <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />,
+  }), [accountPage, openSettings, sessionsOpen, setSessionsOpen, setLogoutOpen]);
+  const rail = useMemo(() => ({
+    workflows: workflowCatalog,
+    counts: servedCounts,
+    active: activeWorkflowId,
+    onSelect: (id: string) => { select(id); },
+    onStart: openStartFor,
+    canStart: canStartRun,
+  }), [workflowCatalog, servedCounts, activeWorkflowId, select, openStartFor, canStartRun]);
+  return <WorkspaceRail rail={rail} profile={profile} settingsOpen={workspace.pageCovered}
+    inbox={workspace.inbox} onOpenNotification={workspace.openNotification}
+    searchData={workspace.search} onSearch={searchActions.onSearch} onSearchAction={searchActions.onSearchAction} />;
 }
 
 export function WorkspaceAssistant({ workspace, onProfileLogout }: { workspace: Workspace; onProfileLogout: (() => Promise<void>) | undefined }) {

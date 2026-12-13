@@ -1,3 +1,4 @@
+import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -18,19 +19,15 @@ import { testProcessImport } from "../../../support/compiled-process.js";
 import { createStorageRestoreTestWorld } from "../../../support/helpers/backend/storage-restore-world.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { AuthorityDatabase as FixtureAuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
-
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileSession } from "../../../../src/backend/profiles/profile-session.js";
-
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { acquireRecoveryRuntimeRestore,RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-
 import { CanonicalCredentialHeadSchema,createCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { credentialKeyCustody } from "../../../../src/backend/storage/configuration/credential-key-custody.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
-
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService,OfflineRestoreFailure,resumeAutomaticAuthorityRestore } from "../../../../src/backend/storage/sqlite/offline-restore.js";
@@ -41,16 +38,12 @@ import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.j
 import { runClaim } from "../../../../src/models/run/record.js";
 import { manualClock,systemClock,type Clock } from "../../../../src/rules/time/clock.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
-
 import { ATOMIC_WRITE_COMMIT,CONFIG_SNAPSHOT,WRITE_ATTEMPT,WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createBoundProfileFixture,signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
-
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
-
 import { seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { scaledMs } from "../../../support/time-scale.js";
-
 async function world(clock: Clock = systemClock) {
   const fixture = await createBoundProfileFixture();
   const profileId = fixture.admission.profileBinding.profileId;
@@ -178,11 +171,19 @@ describe("profile restore continuity", () => {
       const protectedBytes = readFileSync(join(paths.stateRoot, "credentials", "protected.json"));
       const machineRoot = join(paths.repoRoot, rebuildRuntimeIsolation.stateRoot, "machine");
       const independent = () => Object.fromEntries(Object.entries(storageTree(machineRoot)).filter(([path]) => path !== "profiles.json"));
+      const store = storeOwner(paths.admission, paths.admission.profileBinding.profileId);
+      const before = requireStoreWitness(store), name = `stopped-store-${before.profileId}.json`;
       const independentBefore = independent();
+      assert.ok(independentBefore[name]);
       const restored = await drill.repairAutomatically(paths);
       assert.equal(restored.exitCode, 0, restored.output);
       assert.notDeepEqual(readFileSync(paths.authorityPath), corrupted);
-      assert.deepEqual(independent(), independentBefore);
+      const after = requireStoreWitness(store, paths.authorityPath), files = independent();
+      assert.notEqual(after.epoch, before.epoch);
+      assert.equal(after.fences, before.fences);
+      assert.ok(files[name]);
+      assert.notEqual(files[name], independentBefore[name]);
+      assert.deepEqual(files, { ...independentBefore, [name]: files[name] });
       assert.deepEqual(readFileSync(join(paths.stateRoot, "credentials", "protected.json")), protectedBytes);
       paths.renewAfterRestore();
       const current = drill.open(paths);
@@ -638,7 +639,6 @@ describe("profile restore continuity", () => {
   });
 
 });
-
 
 it("releases consumed restore ownership if stopped-facade derivation fails before payload effects", async () => {
   const f = await world();

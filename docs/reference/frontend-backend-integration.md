@@ -25,8 +25,10 @@ production dispatch; its absence remains explicit in the lifecycle query.
 
 `src/dashboard/client/index.ts` assembles `DashboardClient` from `queries.ts`, `commands.ts`,
 `profile-client.ts`, `duo-setup-client.ts`, `resource-client.ts` and `subscriptions/subscription.ts`. `profile-session.ts`
-owns the profile authority and its stored credentials. `transport.ts` owns JSON/binary requests and event streams;
-`errors.ts` owns `DashboardClientError`. `subscriptions/day-stream-prestart.ts` opens the day stream for the
+owns the profile authority and its stored credentials. `transport.ts` builds the transport: `transport-requests.ts` owns JSON/binary
+requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
+`DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
+`subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
 window's predicted day alongside the first bootstrap read and hands it to the first matching day subscription,
 so the Queue does not wait for bootstrap. The client discards unclaimed frames when the stream ends,
 another stream opens, a new bootstrap starts, or the bootstrap request or schema validation fails.
@@ -198,7 +200,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
 | Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
-| Day events | `subscriptions/subscription.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
+| Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
 storage, and readiness. `DashboardDayWire` carries the selected day's queue,

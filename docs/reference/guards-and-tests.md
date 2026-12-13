@@ -247,8 +247,14 @@ The suite is every unit, integration and architecture file outside `NATIVE_FILES
 
 Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-api.ts) to match
 each path to a single project and run exact specifications. Confirmation rejects duplicate or
-missing results and files with no completed cases. A skipped or pending case prevents a green
-receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
+missing results and files with no collected cases. A skipped or unstarted case counts as a platform
+skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
+and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
+named by file and title, and so is a listed case that is not collected or that runs on another host.
+Add each new platform-gated case to the list with the one platform it runs on. The skip summary and
+every error print even when a file fails. Errors only in red files keep the red receipt; any other
+error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
+Failed files retain the first diagnostic, including nested suite and hook failures.
 The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
 report parsing there, including summary counts and the JSON success flag. The existing duration
 artifact reader retains its current fields.
@@ -269,6 +275,13 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 `error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
 
 ### CI scheduling
+
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares Windows
+inputs with `development`. Changes to the launcher, storage, native picker, Windows fixtures or runner
+inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+`NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
+registration or a registered proof is missing from Vitest. The gate requires success for matching
+changes and a skipped job otherwise.
 
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are

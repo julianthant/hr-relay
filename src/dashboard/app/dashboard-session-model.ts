@@ -8,7 +8,9 @@ import type { AccountPage } from "../surfaces/settings/account/account-settings.
 import { sameSessionAccount } from "../surfaces/settings/account/account-session.js";
 import { createServedChatGptAccountPort } from "../surfaces/settings/general/chatgpt-account-model.js";
 import { createServedPreflightOcrPort } from "../surfaces/settings/preflight/preflight-ocr-model.js";
-import { useDuoReenrol, usePublicProfileSession, type OnboardingStep } from "../surfaces/shell/onboarding-model.js";
+import type { OnboardingStep } from "../surfaces/shell/onboarding-model.js";
+import { useDuoReenrol } from "../surfaces/shell/onboarding-reenrol-model.js";
+import { usePublicProfileSession } from "../surfaces/shell/onboarding-session-model.js";
 import { useRoute, type PopstateRouteHandler } from "./navigation/route-history-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
 import type { RouteSetter } from "./navigation/view-route-model.js";

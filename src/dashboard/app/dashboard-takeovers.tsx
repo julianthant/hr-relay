@@ -1,6 +1,7 @@
 import "../surfaces/shared/codex-text.css";
 import { Suspense, useEffect, type ReactNode } from "react";
-import { CodeLoading, preloadable } from "../lib/preloadable.js";
+import { CodeLoading } from "../lib/code-loading.js";
+import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
 import { SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";

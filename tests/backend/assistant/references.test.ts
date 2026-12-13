@@ -10,7 +10,7 @@ it("issues one idempotent token per record and substitutes only this generation'
   assert.equal(person, "[[P1.g4]]");
   assert.equal(table.issue("P", "Avery Synthetic", "Avery Synthetic"), person);
   assert.equal(table.issue("P", "Blake Synthetic", "Blake Synthetic"), "[[P2.g4]]");
-  assert.equal(table.issue("R", "run-a", "Person Lookup run, 2026-11-06", "run-a"), "[[R1.g4]]");
+  assert.equal(table.issue("R", "run-a", "Person Lookup run, 2026-11-06", { expand: "run-a" }), "[[R1.g4]]");
   assert.equal(table.display("[[P1.g4]] and [[P2.g4]] ran [[R1.g4]]; [[P1.g3]] [[P9.g4]] [[X1.g4]]"),
     "Avery Synthetic and Blake Synthetic ran Person Lookup run, 2026-11-06; [[P1.g3]] [[P9.g4]] [[X1.g4]]");
   assert.equal(table.expandArgument("[[R1.g4]]", ["R"]), "run-a");
@@ -31,7 +31,6 @@ it("refuses unknown, expired and wrong-kind references and bounds the table", ()
 it("never resolves an old token to a record issued after a restart or owner change", () => {
   const before = createAssistantReferences().table("chat", owner, 3);
   const old = before.issue("P", "Person A", "Person A");
-  // A new process (or owner) starts a strictly later generation for the same conversation.
   const restarted = createAssistantReferences(), after = restarted.table("chat", owner, 7);
   assert.equal(after.issue("P", "Person B", "Person B"), "[[P1.g7]]");
   assert.throws(() => after.resolve(old, ["P"]), (error: unknown) => error instanceof AssistantReferenceError && error.reason === "reference-expired");
@@ -82,11 +81,11 @@ it("expands tool arguments strictly: every token-shaped part must be a current i
 it("pins a version on a reference separately from the unpinned reference to the same record", () => {
   const table = createAssistantReferenceTable(7);
   const label = "Person Lookup · EID 10000001 · 2026-11-08T12:00:00Z · attempt 1";
-  const unpinned = table.issue("R", "run-a", "run", "run-a"), pinned = table.issue("R", "run-a", label, "run-a", 3);
+  const unpinned = table.issue("R", "run-a", "run", { expand: "run-a" }), pinned = table.issue("R", "run-a", label, { expand: "run-a", version: 3 });
   assert.notEqual(unpinned, pinned);
   assert.equal(table.resolve(unpinned, ["R"]).version, undefined);
   assert.equal(table.resolve(pinned, ["R"]).version, 3);
-  assert.equal(table.issue("R", "run-a", "the selected run", "run-a", 3), pinned);
+  assert.equal(table.issue("R", "run-a", "the selected run", { expand: "run-a", version: 3 }), pinned);
   assert.equal(table.display(pinned), label, "the useful first label is retained without mutable relabeling");
 });
 
@@ -96,4 +95,17 @@ it("splits strict current reference segments without treating model wording as m
   assert.deepEqual(table.segments(`**literal** ${token} and ${token}`), [{ kind: "text", text: "**literal** " },
     { kind: "reference", token, entry: table.resolve(token, ["T"]) }, { kind: "text", text: " and " }, { kind: "reference", token, entry: table.resolve(token, ["T"]) }]);
   for (const text of ["[[T1.g7]]", "[[T8.g8]]", "[[X1.g8]]"]) assert.throws(() => table.segments(text), AssistantReferenceError);
+});
+
+it("withdraws references and restores numbering when assembly is rejected or throws", () => {
+  const table = createAssistantReferenceTable(2);
+  const original = table.issue("R", "first", "First");
+  const rejected = table.assemble(() => table.issue("R", "second", "Second"), () => false);
+  assert.throws(() => table.resolve(rejected, ["R"]), AssistantReferenceError);
+  assert.throws(() => table.assemble(() => {
+    table.issue("R", "third", "Third");
+    throw new Error("assembly failed");
+  }), /assembly failed/u);
+  assert.equal(table.resolve(original, ["R"]).target, "first");
+  assert.equal(table.issue("R", "fourth", "Fourth"), "[[R2.g2]]");
 });
