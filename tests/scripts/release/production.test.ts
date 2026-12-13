@@ -21,7 +21,7 @@ it.each(["missing", "non-repository", "wrong origin"])("refuses a %s production 
     vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
     vi.mocked(homedir).mockReturnValue(home);
     await expect(productionRelease(vi.fn()).stopIdleDashboard()).rejects.toMatchObject({
-      name: "ProductionCheckoutError", message: expect.stringContaining(checkout),
+      name: "ProductionCheckoutError", message: `Missing or invalid HR Relay production worktree at ${checkout}.`,
     });
   } finally {
     vi.unstubAllGlobals();
