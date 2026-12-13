@@ -551,8 +551,9 @@ Review still checks changes to assertion helpers, computed titles and expected v
 Record an operator-approved exception in
 [`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
 using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
-`ruling`. Each entry applies to one violation in the current comparison. Remove an entry once its
-violation leaves the comparison, because unused entries fail the check.
+`ruling`. Each entry applies to one violation in the current comparison. An unused entry fails
+the check only when its test file appears in the diff against the base. Follow the
+[cleanup rule](../../tests/architecture/AGENTS.md#baselines) for consumed entries.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema
@@ -599,8 +600,10 @@ including references to deleted files and both names of a renamed file. Each ref
 one path. The check searches for paths under the section or row owner in both revisions before
 falling back to the repository root. A shortened path can identify a file or
 directory when its suffix is unique. Moving or removing the directory flags its reference.
-Editing a file inside the directory keeps the directory reference valid. Update each
-reported passage.
+Editing a file inside the directory keeps the directory reference valid.
+The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
+`scripts/ci/names-check.ts`. A change to any other file named in the same passage still
+flags it. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for

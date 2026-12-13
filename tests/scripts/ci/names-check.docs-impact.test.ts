@@ -28,6 +28,32 @@ describe("names:check draft documentation impact", () => {
     return runNamesCheck(["--base", "development", "--draft", "pr-body.md"], root);
   }
 
+  it.each([
+    MAP_PAGE,
+    "tests/architecture/tooling/helpers/module-interfaces.json",
+    "tests/architecture/tooling/helpers/source-size-ceilings.json",
+    "tests/architecture/tooling/helpers/shape-baseline.json",
+    "docs/guard-inventory.json",
+  ])("ignores only the registry trigger for %s in a retained passage", (registry) => {
+    const root = mkdtempSync(join(tmpdir(), "docs-registry-"));
+    try {
+      prepare(root, "Map\n", `See ${registry} and ${upgrade}.\n`);
+      mkdirSync(join(root, dirname(registry)), { recursive: true });
+      writeFileSync(join(root, registry), `Updated registry\nSee ${upgrade}.\n`);
+      git(root, ["add", registry]);
+      git(root, ["commit", "-qm", "update registry"]);
+      expect(checkDraft(root, "").status).toBe(0);
+      writeFileSync(join(root, upgrade), "store(61)\n");
+      git(root, ["commit", "-qam", "change source"]);
+      const result = checkDraft(root, "");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${linked}:1: ${upgrade} changed`);
+      expect(result.stderr).not.toContain(`${MAP_PAGE}:2:`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["edit", "rename", "delete"])("resolves a dashboard row member on %s", (change) => {
     const root = mkdtempSync(join(tmpdir(), "docs-row-"));
     try {
