@@ -60,8 +60,8 @@ function copyTarget(branch: CheckoutProfile["branch"]): CopyTarget {
   return { branch, ports: branch.binding, workspace: branch.workspace };
 }
 
-export function headlessChildEnvironment(parent: NodeJS.ProcessEnv, branch: CheckoutProfile["branch"], nonce: string): NodeJS.ProcessEnv {
-  const selected = workerBootstrapEnvironment({ ...parent, [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(branch) });
+export function headlessChildEnvironment(parent: NodeJS.ProcessEnv | undefined, branch: CheckoutProfile["branch"], nonce: string): NodeJS.ProcessEnv {
+  const selected = workerBootstrapEnvironment(parent, { [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(branch) });
   return { ...selected, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
 }
 
@@ -127,7 +127,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   const stop = new AbortController();
   const signal = options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
-  const env = headlessChildEnvironment(process.env, branch, nonce);
+  const env = headlessChildEnvironment(undefined, branch, nonce);
   const children: { process: ReturnType<typeof spawn>; closed: Promise<boolean> }[] = [];
   let stopping = false;
   const halt = () => {

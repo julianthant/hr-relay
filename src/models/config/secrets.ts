@@ -218,7 +218,6 @@ export function developmentDebugMirrorEnabled(env: NodeJS.ProcessEnv = process.e
 }
 
 export const RUNTIME_PROFILE_ENV = "RELAY_RUNTIME_PROFILE";
-
 export const BRANCH_BINDING_ENV = "RELAY_BRANCH_BINDING";
 export function readBranchLaunch(env: NodeJS.ProcessEnv = process.env) {
   const profile = env[RUNTIME_PROFILE_ENV], raw = env[BRANCH_BINDING_ENV];
@@ -240,16 +239,17 @@ export function readDisposableProfileWorkspace(env: NodeJS.ProcessEnv = process.
 export const PARENT_BUILD_ID_ENV = "RELAY_PARENT_BUILD_ID";
 export function parentBuildId(env: NodeJS.ProcessEnv = process.env): string | undefined { return env[PARENT_BUILD_ID_ENV]; }
 
-export function workerBootstrapEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function workerBootstrapEnvironment(env: NodeJS.ProcessEnv = process.env,
+  launch?: { [RUNTIME_PROFILE_ENV]: string; [BRANCH_BINDING_ENV]: string | undefined }): NodeJS.ProcessEnv {
   assertNoMigratedEnvironmentKeys(env);
   const result: NodeJS.ProcessEnv = { ...hostPrimaryDisplayEnvironment(env) };
   for (const key of WORKER_PROCESS_MECHANIC_KEYS) {
     const value = env[key];
     if (value !== undefined) result[key] = value;
   }
-  const profile = readRuntimeProfile(env);
-  if (profile !== "production") result[RUNTIME_PROFILE_ENV] = env[RUNTIME_PROFILE_ENV];
-  const binding = env[BRANCH_BINDING_ENV];
+  const selected = launch ?? env;
+  if (readRuntimeProfile(selected) !== "production") result[RUNTIME_PROFILE_ENV] = selected[RUNTIME_PROFILE_ENV];
+  const binding = selected[BRANCH_BINDING_ENV];
   if (binding !== undefined) result[BRANCH_BINDING_ENV] = binding;
   const disposable = readDisposableProfileWorkspace(env);
   if (disposable !== undefined) result[DISPOSABLE_PROFILE_WORKSPACE_ENV] = disposable;
