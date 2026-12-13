@@ -98,13 +98,13 @@ heap profiles hold page data, so keep the directory private and post only the ta
 | --- | --- | --- |
 | Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
 | Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
-| First day stream, request to response | From the window's first `/events/v1` request to its response headers | None |
+| First day stream, request to response | From the window's first `/events/v1` request to its own response headers, if received by first Queue paint | None |
 | First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
 | Backend stalls, ready to quit | A 10 ms timer on the backend main thread from ready until SIGTERM; a wake-up over 50 ms late is a stall | None over 50 ms |
 | Browser long tasks | The window's `longtask` entries over 50 ms, including the first load | None over 50 ms |
 | Backend RSS | At ready, and the peak added between ready and SIGTERM, sampled every 500 ms | Bundle: p95 at most 700 MiB at ready and at most 600 MiB added |
-| Backend RSS split | At ready and at the highest RSS reading, re-read after each 16 MiB of growth: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
+| Backend RSS split | At ready and after each 16 MiB of RSS growth, with a peak split only when sampled at that RSS: the main thread's committed V8 heap, the sum of the worker threads' committed heaps, and the rest of RSS outside the V8 heaps | None |
 | Quit time | From SIGTERM to backend exit. As in the installed app, the backend hands its quit-time backup to a detached finisher | p95 at most 10,000 ms |
 | Quit to verified backup | From SIGTERM until the detached finisher exits with the backup verified and its pending record removed | None |
 
@@ -115,13 +115,35 @@ backend ready outside the table. The profiled launch is left out of the table. I
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
 its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
 also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
-day stream and until the Queue is visible. A lane waits for the profiler before it starts, so read lane timings come from
+day stream and until the Queue is visible. If the first request has no response by then, both stream windows remain
+unmeasured and the Queue read keeps its timing. A retry cannot supply the missing response.
+If any timed launch lacks that response, the stream aggregate is unmeasured and the command exits 1. Queue paint timings remain available.
+The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
+ending at the V8 `(root)` frame. The header accepts only the start time and an optional source. CPU frames
+must supply a function name, URL, line and column. Names and URLs may be empty strings.
+Backend and read-lane CPU profiles require an end time. Browser traces can
+omit the end marker. When present, it closes the profile once. Sample intervals are nonnegative whole microseconds
+and their sum cannot exceed the recorded duration. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main
-thread and on every worker thread from its start, and writes one `heap-<ready|peak|quit>-<thread>.heapprofile` per
-thread: at ready, after each 64 MiB of RSS growth (the last one is kept as peak) and, for the main thread, at SIGTERM.
+thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
+of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+Successive growth requests have distinct files. The command validates every allocation profile before publication.
+The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
+
+Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
+from the ready request. Each read takes RSS and main-thread counters together before requesting allocation profiles.
+When peak RSS falls between heap reads or first occurs at quit, the report marks
+the peak split unmeasured and shows the last growth breakdown at its own RSS if one exists. A timed
+aggregate needs a peak breakdown from every launch. The finisher CPU profile must contain valid samples.
+Before writing either report it lists any failed or unfinished captures and stops. A worker that exits before
+sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
+Both comparison checkouts must support the same run ledger, including their first launches.
+Choose an empty output directory. Attribution reads only this run’s completed entries.
+If a browser trace fails to finish within 60 seconds of the end request or the session
+is cancelled while waiting, the command names the unfinished trace and stops before writing either report.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
-measure has no sample.
+required measure has no sample.
 
 The finisher runs the production `storage finish-shutdown-backup` command with keychain writes refused. It checks the
 serving backend's build id before opening the clone, so its quit-time receipt can be reused by that build. Every

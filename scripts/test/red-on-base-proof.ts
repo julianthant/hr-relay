@@ -124,6 +124,14 @@ function firstLine(message: string): string {
   return message.split("\n")[0].trim();
 }
 
+function entriesFor<T>(map: Map<ProofCase, T[]>, test: ProofCase): T[] {
+  const entries = map.get(test);
+  if (entries) return entries;
+  const created: T[] = [];
+  map.set(test, created);
+  return created;
+}
+
 function recordResults(
   result: TestRunResult, stateOf: (test: TestCase) => string,
   selectedCases: ReturnType<typeof selectedSpecs>["selectedCases"], { results: states, missing }: ProofOutcome,
@@ -135,13 +143,11 @@ function recordResults(
     }
   }
   for (const [key, { id, declaration }] of selectedCases) {
-    const statuses = states.get(declaration) ?? [];
     if (!observed.has(key)) {
       process.stderr.write(`Missing base result for ${id} (${declaration.title})\n`);
-      missing.set(declaration, [...(missing.get(declaration) ?? []), id]);
+      entriesFor(missing, declaration).push(id);
     }
-    statuses.push(observed.get(key) ?? "pending");
-    states.set(declaration, statuses);
+    entriesFor(states, declaration).push(observed.get(key) ?? "pending");
   }
   requireNoUnhandledErrors(result);
 }
@@ -178,7 +184,7 @@ async function runCases(baseRoot: string, plan: ProofPlan, proof: ProofOutcome):
       const file = files.get(module.moduleId);
       if (!file || error === undefined) continue;
       const outcome = `collect-failed: ${firstLine(error)}`;
-      for (const test of file.cases) proof.results.set(test, [...(proof.results.get(test) ?? []), outcome]);
+      for (const test of file.cases) entriesFor(proof.results, test).push(outcome);
     }
     if (specs.length > 0) recordResults(await runner.runTestSpecifications(specs), stateOf, selectedCases, proof);
   } finally {
@@ -202,12 +208,12 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, 
   const lines = [`## Red-on-base proof\n\nBase: ${plan.before}\n\n~~~text`];
   for (const { file, cases } of plan.run.filter(({ file }) => !uncollected.includes(file))) {
     for (const test of cases) {
-      const statuses = results.get(test) ?? [];
+      const statuses = entriesFor(results, test);
       const exception = exceptions.get(test);
       const label = `${JSON.stringify(file)} · ${JSON.stringify(test.title)}`;
       const outcome = statuses.join(", ") || "not run";
       lines.push(`${label}: ${outcome}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
-      for (const id of missing.get(test) ?? []) {
+      for (const id of entriesFor(missing, test)) {
         annotations.push(annotation(file, test.title, `Missing base result for ${id}`));
       }
       if (!exception && requiresFailure(statuses)) {
