@@ -22,7 +22,6 @@ export const AssistantWorkflowFactSchema = z.strictObject({
 });
 export type AssistantWorkflowFact = z.infer<typeof AssistantWorkflowFactSchema>;
 
-/** Why the facts did not load, and the served workflow they came from when one is known; never a value. */
 export class AssistantWorkflowFactsError extends Error {
   constructor(readonly code: "ASSISTANT_WORKFLOW_FACTS_STALE" | "ASSISTANT_WORKFLOW_FACTS_INVALID" | "ASSISTANT_WORKFLOW_FACTS_DUPLICATE" | "ASSISTANT_WORKFLOW_FACTS_TOO_LARGE",
     readonly workflowId?: string, options?: ErrorOptions) {
@@ -44,14 +43,19 @@ function freshStart(descriptor: AnyWorkflowDescriptor, mode: ReturnType<typeof a
   return descriptor.workbookReference !== undefined || needsDate ? "dashboard-input" : mode;
 }
 
-function fact(descriptor: AnyWorkflowDescriptor): AssistantWorkflowFact {
-  const inputRun = descriptor.surfaces.inputRun, mode = assistantWorkflowRunMode(descriptor);
+function inputFacts(descriptor: AnyWorkflowDescriptor) {
+  const inputRun = descriptor.surfaces.inputRun;
   const split = inputRun?.parser.split, typed = inputRun?.typedInput;
   const fields = [...new Set(inputRun?.parser.rules.flatMap(entryRuleFields))];
   const requiredDates = typed?.submitsMode === false ? typed.controls.filter(control => "kind" in control && control.kind === "date"
     && control.required && control.requires.length === 0 && control.modes.includes(typed.modes[0].value)) : [];
   const needsDate = requiredDates.some(control => !fields.includes(control.field));
-  // Chat reruns send retained ISO dates, which the typed-date ingress cannot accept.
+  return { split, fields, requiredDates, needsDate };
+}
+
+function fact(descriptor: AnyWorkflowDescriptor): AssistantWorkflowFact {
+  const inputRun = descriptor.surfaces.inputRun, mode = assistantWorkflowRunMode(descriptor);
+  const { split, fields, requiredDates, needsDate } = inputFacts(descriptor);
   const rerunUnavailable = mode === "unavailable" || descriptor.workbookReference !== undefined || requiredDates.length > 0 || inputRun?.assistantOnly === true;
   return AssistantWorkflowFactSchema.parse({
     id: descriptor.id, label: descriptor.label, summary: descriptor.summary ?? null, category: descriptor.category,
@@ -68,7 +72,6 @@ function fact(descriptor: AnyWorkflowDescriptor): AssistantWorkflowFact {
   });
 }
 
-/** Facts for the served workflows, generated from their registered definitions (the same source as Explorer). */
 export function assistantWorkflowFacts(served: readonly AnyWorkflowDescriptor[]) {
   const facts = served.map(descriptor => {
     try { return fact(descriptor); } catch (error) { throw new AssistantWorkflowFactsError("ASSISTANT_WORKFLOW_FACTS_INVALID", descriptor.id, { cause: error }); }
@@ -81,7 +84,6 @@ export function assistantWorkflowFacts(served: readonly AnyWorkflowDescriptor[])
 }
 export type AssistantWorkflowFacts = ReturnType<typeof assistantWorkflowFacts>;
 
-/** Boot pin: the generated file must equal the facts rebuilt from the running definitions. */
 export function loadAssistantWorkflowFacts(repoRoot: string, served: readonly AnyWorkflowDescriptor[]): AssistantWorkflowFacts {
   const expected = assistantWorkflowFacts(served);
   const descriptor = openSync(join(repoRoot, ASSISTANT_WORKFLOW_FACTS_PATH), constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -94,7 +96,6 @@ export function loadAssistantWorkflowFacts(repoRoot: string, served: readonly An
   return expected;
 }
 
-/** The first served workflow whose stored facts differ from its definition's; a row only the file has is never named, since its id is untrusted. */
 function staleWorkflow(stored: string, expected: readonly AssistantWorkflowFact[]): string | undefined {
   let parsed: unknown;
   try { parsed = JSON.parse(stored); } catch (error) { throw new AssistantWorkflowFactsError("ASSISTANT_WORKFLOW_FACTS_STALE", undefined, { cause: error }); }

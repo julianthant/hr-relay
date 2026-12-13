@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { ShadcnTabs, ShadcnTabsContent, ShadcnTabsList, ShadcnTabsTrigger } from "./shadcn-tabs.js";
 import { useTabIndicator } from "./tab-indicator-model.js";
 import { dsFocus, dsMotion, dsText } from "../theme/tokens.js";

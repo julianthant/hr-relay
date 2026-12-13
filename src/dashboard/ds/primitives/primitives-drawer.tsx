@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsElev, dsIcon, dsLayer, dsText } from "../theme/tokens.js";
 import { IconButton } from "./primitives-core.js";
 import { Scrim } from "./primitives-overlay.js";

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
 import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 
 const ToggleGroupContext = React.createContext({ segmented: false });
 
