@@ -287,9 +287,8 @@ describe("full-suite run command", () => {
     await expect(runPc(["--sha", f.sha, "--files", green], { ...f.host, run })).resolves.toBe(2);
     expect(stdout.mock.calls.join("")).toContain(`1 skipped (platform)\n${green}: gate > gated case\n`);
     expect(stderr.mock.calls.join("")).toContain("Vitest reported 2 run error(s)");
-    for (const title of ["gate > parked case", "gate > parked suite > child"]) {
-      expect(stderr.mock.calls.join("")).toContain(`${green}: ${title}: skipped`);
-    }
+    expect(stderr.mock.calls.join("")).toContain(`${green}: gate > parked case: skipped`);
+    expect(stderr.mock.calls.join("")).toContain(`${green}: gate > parked suite > child: pending`);
     expect(existsSync(f.resultFile)).toBe(false);
   });
 
