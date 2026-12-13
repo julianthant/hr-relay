@@ -219,6 +219,15 @@ describe("span wire strictness", () => {
     assert.throws(() => SpanEventWireSchema.parse({ ...QUEUED, resolvedInstance: { intranet: "prod" } }));
   });
 
+  it("retains restart and omission details and accepts a preview with no observed subject", () => {
+    const queued = { ...QUEUED, parentRunId: ITEM_ID, omittedSteps: ["lookup"], retryOf: SNAPSHOT_ID,
+      recovery: "restart-from-start", subtitle: "Review" };
+    assert.deepEqual(SpanEventWireSchema.parse(queued), queued);
+    const preview = { t: "transaction.previewed", ...BASE, ...RUN_IDENTITY, node: "lookup", subject: "not-observed", externalCommit: "none" };
+    assert.deepEqual(SpanEventWireSchema.parse(preview), preview);
+    assert.throws(() => SpanEventWireSchema.parse({ ...preview, externalCommit: "submitted" }));
+  });
+
   it("refuses a worker span wearing a run id and a run span wearing none", () => {
     assert.throws(() => SpanEventWireSchema.parse({
       t: "span.started", kind: "worker", ...BASE, workerId: "w-1", runId: RUN_ID, spanPath: "worker/x/w-1", name: "x",
