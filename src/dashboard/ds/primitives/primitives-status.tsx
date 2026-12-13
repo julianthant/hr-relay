@@ -1,5 +1,5 @@
 import { Pause } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { ShadcnBadge } from "./shadcn-badge.js";
 import { dsClip, dsIcon, dsRadius, dsText } from "../theme/tokens.js";
 import { DS_STATUS, dsStatusAccessibleName, type DsStatus, type DsStatusSpec } from "./status-model.js";

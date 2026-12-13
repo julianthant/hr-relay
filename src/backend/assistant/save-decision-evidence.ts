@@ -22,18 +22,31 @@ export type BoundSaveDecision = Readonly<{ target: Saved["target"]; occurrenceKe
   input: UcpathExactTransactionInput; retainedBinding: string; parkedAt: string }>;
 const checkInputHash = deriveSchemaHash(UcpathCheckInput, "output");
 
-export function readSaveDecisionBinding(repositories: Pick<AuthorityRepositories,
-  "writeIntents" | "writeAttempts" | "commands" | "commandAudits" | "runCheckpoints" | "gateResults" | "runs">,
-  run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): BoundSaveDecision | "ineligible" | "unbound" | "conflict" {
+type SaveRepositories = Pick<AuthorityRepositories,
+  "writeIntents" | "writeAttempts" | "commands" | "commandAudits" | "runCheckpoints" | "gateResults" | "runs">;
+
+function eligibleRun(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
   const { envelope, lifecycle } = run;
   if (lifecycle.state !== "parked-write" || envelope.dryRun || descriptor === undefined || descriptor.id !== envelope.workflow
-    || hasProtectedSubject(run.input.parsed.protectedBindings)) return "ineligible";
+    || hasProtectedSubject(run.input.parsed.protectedBindings)) return undefined;
+  return { descriptor, envelope, lifecycle };
+}
+
+function parkedWrite(repositories: SaveRepositories,
+  run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
+  const eligible = eligibleRun(run, descriptor);
+  if (eligible === undefined) return undefined;
+  const { envelope, lifecycle } = eligible;
   const intent = repositories.writeIntents.get(lifecycle.writeIntentId);
   if (intent?.status !== "parked" || intent.recheck !== undefined || intent.taskId !== "ucpath/create-termination" || intent.system !== "ucpath"
     || intent.runId !== envelope.runId || intent.generation !== lifecycle.intentGeneration || intent.workflowId !== envelope.workflow
-    || intent.itemId !== envelope.itemId || intent.runAttempt !== envelope.attempt) return "ineligible";
-  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-  if (attempt?.outcome.state !== "parked" || isFailedReadBack(attempt.outcome.authorityReason.code)) return "ineligible";
+    || intent.itemId !== envelope.itemId || intent.runAttempt !== envelope.attempt) return undefined;
+  return { intent, ...eligible };
+}
+
+function priorSelections(repositories: SaveRepositories, run: RunRecord, parked: NonNullable<ReturnType<typeof parkedWrite>>,
+  attempt: NonNullable<ReturnType<SaveRepositories["writeAttempts"]["get"]>>) {
+  const { intent, lifecycle } = parked;
   const retained = repositories.commandAudits.parkedWriteSelections(intent.runId, intent.currentAttemptId);
   const selections = new Set<string>();
   for (const audit of retained) {
@@ -46,15 +59,44 @@ export function readSaveDecisionBinding(repositories: Pick<AuthorityRepositories
       || Date.parse(audit.completedAt) > Date.parse(lifecycle.parkedAt)) throw new Error("ASSISTANT_SAVE_SELECTION_PARK_MISMATCH");
     selections.add(command.payload.transactionId);
   }
+  return { retained, selections };
+}
+
+export function readSaveDecisionBinding(repositories: SaveRepositories,
+  run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): BoundSaveDecision | "ineligible" | "unbound" | "conflict" {
+  const parked = parkedWrite(repositories, run, descriptor);
+  if (parked === undefined) return "ineligible";
+  const { intent, lifecycle, envelope } = parked;
+  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
+  if (attempt?.outcome.state !== "parked" || isFailedReadBack(attempt.outcome.authorityReason.code)) return "ineligible";
+  const { retained, selections } = priorSelections(repositories, run, parked, attempt);
   const [transactionNumber] = selections;
   if (transactionNumber === undefined) return "unbound";
   if (selections.size !== 1) return "conflict";
-  const { node } = requireWriteResolutionBinding({ arm: "recheck", descriptor, run, intent, repositories });
-  const input = UcpathTerminationTargetSchema.parse(rebuildCommitInput(repositories, descriptor, node, run, intent, "recheck"));
+  const { node } = requireWriteResolutionBinding({ arm: "recheck", descriptor: parked.descriptor, run, intent, repositories });
+  const input = UcpathTerminationTargetSchema.parse(rebuildCommitInput(repositories, parked.descriptor, node, run, intent, "recheck"));
   return { target: { runId: envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
     writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest }, occurrenceKeyDigest: intent.idempotencyKeyDigest,
     input: UcpathExactTransactionInput.parse({ emplId: input.emplId, transactionNumber }), parkedAt: lifecycle.parkedAt,
     retainedBinding: sha256Hex(canonicalJsonStringify({ intent, audits: retained.map(audit => audit.auditId) })) };
+}
+
+function saveState(state: Exclude<NonNullable<ReturnType<typeof readUcpathCheckResult>>["state"], "saved">): SaveDecisionReview {
+  switch (state) {
+    case "denied":
+    case "withdrawn":
+    case "not-saved":
+      return { state: "conflict" };
+    case "transaction-not-found":
+    case "found":
+    case "not-found":
+    case "multiple-matches":
+    case "contacts-on-file":
+    case "no-contacts":
+      return { state: "no-proof" };
+    default:
+      throw new Error(`UCPath save decision received an unhandled check state: ${String(state satisfies never)}`);
+  }
 }
 
 export function compareSaveDecision(binding: BoundSaveDecision, check: RunRecord,
@@ -70,24 +112,7 @@ export function compareSaveDecision(binding: BoundSaveDecision, check: RunRecord
   if (result === null || completion?.kind !== "done") return { state: "no-proof" };
   if (checkInput.data.emplId !== binding.input.emplId || checkInput.data.transactionNumber !== binding.input.transactionNumber)
     return { state: "conflict" };
-  const { state } = result;
-  switch (state) {
-    case "denied":
-    case "withdrawn":
-    case "not-saved":
-      return { state: "conflict" };
-    case "transaction-not-found":
-    case "found":
-    case "not-found":
-    case "multiple-matches":
-    case "contacts-on-file":
-    case "no-contacts":
-      return { state: "no-proof" };
-    case "saved":
-      break;
-    default:
-      throw new Error(`UCPath save decision received an unhandled check state: ${String(state satisfies never)}`);
-  }
+  if (result.state !== "saved") return saveState(result.state);
   const evidence: Saved["evidence"] = { runId: envelope.runId, version: check.version,
     day: LocalDateSchema.parse(searchPartitionDay(new Date(envelope.enqueuedAt))), resultDigest: completion.resultDigest };
   return { state: "saved", reviewed: FingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ binding, evidence }))),

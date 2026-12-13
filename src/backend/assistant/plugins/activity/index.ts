@@ -35,7 +35,7 @@ export function activityPlugin(read: ReturnType<typeof createAssistantActivityQu
       return AssistantActivityToolOutputSchema.parse({ day, total: rows.length, counts: offset === 0 ? [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value) : null,
         nextOffset: end < rows.length && offset < LAST_OFFSET ? end : null, rows: page.map(({ label, at, target }) => {
         const workbookName = target?.kind === "workbook" ? workbookNames.get(target.libraryId) : undefined;
-        return { label, at, run: target?.kind === "run" ? context.references.issue("R", target.runId, `Run on ${target.day}`, target.runId) : null,
+        return { label, at, run: target?.kind === "run" ? context.references.issue("R", target.runId, `Run on ${target.day}`, { expand: target.runId }) : null,
           ...(target?.kind === "workbook" && workbookName !== undefined ? { sheet: context.references.issue("S", target.libraryId, workbookName) } : {}) };
       }) });
     },
