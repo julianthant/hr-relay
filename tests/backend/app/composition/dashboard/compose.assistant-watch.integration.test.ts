@@ -1,3 +1,4 @@
+import { createDashboardCommandService } from "../../../../../src/backend/runs/commands/command-service.js";
 import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant } from "../../../../support/helpers/backend/served-assistant.js";
 import { runWatchScenario } from "../../../assistant/scenarios/run-watch.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
@@ -90,6 +91,29 @@ it(runWatchScenario.name, async () => {
     assert.deepEqual((await client.assistantHistory?.())?.watchEvents, [event]);
   }, { spawn: request => new ScriptedWorkerChild(7002, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
 }, 45_000);
+
+it("delivers applied Cancel before the awakened chain waiter settles its reply", async () => {
+  const runId = randomUUID(), commandId = randomUUID();
+  const changed = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const unexpected = (): never => { throw new Error("Unexpected command route"); };
+  const commands = createDashboardCommandService({
+    kernel: {
+      execute: () => CommandResultSchema.parse({ state: "applied", commandId, affectedTargets: [{ family: "run", runId }] }),
+      executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected,
+      assistantAvailability: unexpected, assistantManifest: unexpected,
+    },
+    projection: { ingestAuthority: unexpected, refreshRun(id) { assert.equal(id, runId); changed.resolve(); } },
+  });
+  const waiter = changed.promise.then(() => { events.push("observed cancellation"); });
+  const reply = waiter.then(() => { events.push("settled reply"); });
+  const result = await commands.submit({ commandId, requestedAt: "2026-11-08T12:00:00.000Z", requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+    source: "dashboard", family: "run", type: "cancel", target: { runId, expectedVersion: 1 } });
+  assert.equal(result.state, "applied");
+  events.push("stop chain");
+  await reply;
+  assert.deepEqual(events, ["observed cancellation", "stop chain", "settled reply"]);
+});
 
 it('serves chain progress and stops the whole chain through the chip’s guarded Cancel', async () => {
   await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {

@@ -289,7 +289,7 @@ function tabLease<TabType extends Tab>(gen: Generation<TabType>, slot: TabSlot<T
       }
     },
     async recover() {
-      if (gen.closed === true) return;
+      if (freed || gen.closed === true) return;
       gen.state = "retired";
       slot.retiring = true;
       if (liveSibling(gen, slot)) throw new BrowserSessionClosureUnprovedError([], "Finish or stop the other workers using this browser, then retry");

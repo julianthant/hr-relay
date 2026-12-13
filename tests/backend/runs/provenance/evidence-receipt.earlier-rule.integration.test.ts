@@ -337,7 +337,7 @@ it("reads a removed transaction through the receipt service using its SQLite con
     }, checkpoint);
     const running = authority.runs.get(runId);
     assert.ok(running?.lifecycle.state === "running");
-    const built = buildRunResult(finalization, running, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), clock);
+    const built = buildRunResult(finalization, running, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), { clock });
     database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: {
       kind: "done", runId, workflowId, attempt, descriptorVersion: run.envelope.descriptorVersion,
       contractFingerprint: run.envelope.contractFingerprint, expectedVersion: running.version, authorizedAt: confirmedAt,
@@ -398,7 +398,7 @@ it("reads an observed-present proof with its issuing rule and distinguishes a mi
       provenance: transactionCheckpointProvenance(outcome, row.writtenAt) }) : row);
   const { record: result } = buildRunResult(finalization, { ...runFields, version: completion.expectedVersion, lifecycle: {
     state: "running", workerId: completion.claim.workerId, claimedAt: source.createdAt, heartbeatAt: checkpoint.writtenAt,
-  } }, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), manualClock(new Date(checkpoint.writtenAt)));
+  } }, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), { clock: manualClock(new Date(checkpoint.writtenAt)) });
   const run = RunRecordSchema.parse({ ...source, completion: { ...completion, resultDigest: result.resultDigest } });
   const intent = WriteIntentRecordSchema.parse({ status: "observed-present", writeIntentId: ledger.writeIntentId,
     workflowId: ledger.workflowId, itemId: ledger.itemId, taskId: "kuali/save-separation-finalization", system: ledger.system,

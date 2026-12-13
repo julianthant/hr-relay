@@ -1,3 +1,5 @@
+import { nameSearchPlan, lastNameFromDisplayedName, toLastFirstName } from "./person-org-names.js";
+import { deriveAssignmentDetailsFromCells, comparePreferredAssignment, isAcceptedHdhDepartment, type PersonOrgAssignmentDetails } from "./person-org-assignments.js";
 import { selectPreferredUcpathCandidate } from "../../../../rules/matching/ucpath-person.js";
 import { matchesExactPersonName } from "../../../../rules/matching/name-match.js";
 
@@ -5,7 +7,7 @@ import type { PersonOrgDetail } from "./person-org-detail.js";
 import { createPlaywrightPersonOrgPage, type PersonOrgResultGridRow } from "./person-org-page.js";
 import type { Page } from "playwright";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
-import { z } from "zod";
+import type { z } from "zod";
 import {
   SearchPersonOrgInputSchema,
   SearchPersonOrgOutputSchema,
@@ -40,21 +42,17 @@ export type { PersonOrgResultGridRow, PersonOrgViewTogglePort } from "./person-o
 const NO_RESULTS_TEXT = "No matching values were found";
 const SAN_DIEGO_BUSINESS_UNIT = "SDCMP";
 
-const AssignmentDetailsSchema = z.strictObject({
-  emplRecord: z.string(),
-  effectiveDate: z.string(),
-  hrStatus: z.string().min(1),
-  businessUnit: z.string().regex(/^[A-Z]{4,5}\d?$/),
-  positionNumber: z.string(),
-  deptId: z.string(),
-  department: z.string().min(1),
-  jobCode: z.string(),
-  jobCodeDescription: z.string().min(1),
-  expectedJobEndDate: z.string(),
-  fte: z.string(),
-  emplClass: z.string(),
-});
-export type PersonOrgAssignmentDetails = z.infer<typeof AssignmentDetailsSchema>;
+export { buildLastFirstSearchNames, buildPersonOrgNameSearchAttempts } from "./person-org-names.js";
+export { deriveAssignmentDetailsFromCells };
+export type { PersonOrgAssignmentDetails } from "./person-org-assignments.js";
+
+export function selectPreferredAssignmentDetails<Assignment extends PersonOrgAssignmentDetails>(
+  assignments: readonly Assignment[],
+): Assignment {
+  const selected = [...assignments].sort(comparePreferredAssignment)[0];
+  if (selected === undefined) throw new Error("Person Org detail has no parsed assignment rows");
+  return selected;
+}
 
 export type PersonOrgSearchPageOutcome =
   | Readonly<{ kind: "not-found"; marker: string }>
@@ -69,208 +67,11 @@ export interface PersonOrgPagePort {
   readonly returnToResults: () => Promise<readonly PersonOrgResultGridRow[]>;
 }
 
-interface PersonOrgNameSearchAttempt {
-  readonly lastName: string;
-  readonly name: string;
-}
-
-function titleCasePersonToken(token: string): string {
-  return token
-    .split(/([-' ])/)
-    .map((part) => {
-      if (part === "-" || part === "'" || part === " ") return part;
-      if (part.length === 0) return part;
-      return `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`;
-    })
-    .join("");
-}
-
-function displayPersonName(raw: string): string {
-  const trimmed = raw.trim().replace(/\s+/g, " ");
-  const commaIndex = trimmed.indexOf(",");
-  const titleCaseTokens = (value: string): string => value
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(titleCasePersonToken)
-    .join(" ");
-  if (commaIndex === -1) return titleCaseTokens(trimmed).replace(/\.\s*$/, "").trim();
-  const last = trimmed.slice(0, commaIndex).trim();
-  const rest = trimmed.slice(commaIndex + 1).trim();
-  if (last.length === 0 || rest.length === 0) return trimmed.replace(/\.\s*$/, "").trim();
-  return `${titleCaseTokens(last)}, ${titleCaseTokens(rest)}`.replace(/\.\s*$/, "").trim();
-}
-
-function canonicalPersonNameKey(raw: string): string {
-  return raw.toLowerCase().replaceAll(",", " ").replace(/\s+/g, " ").trim();
-}
-
-function toLastFirstSearchName(raw: string): string {
-  const display = displayPersonName(raw);
-  if (display.includes(",")) {
-    const [last, ...rest] = display.split(",").map((part) => part.trim()).filter(Boolean);
-    if (last === undefined || rest.length === 0) return display;
-    return displayPersonName(`${last}, ${rest.join(" ")}`);
-  }
-  const parts = display.split(/\s+/).filter(Boolean);
-  if (parts.length < 2) return display;
-  if (parts.length === 2) return displayPersonName(`${parts[1]}, ${parts[0]}`);
-  if (/^[A-Z]\.?$/i.test(parts[1] ?? "")) {
-    return displayPersonName(`${parts.slice(2).join(" ")}, ${parts[0]} ${parts[1]}`);
-  }
-  if (parts.length >= 4) {
-    return displayPersonName(`${parts.slice(-2).join(" ")}, ${parts.slice(0, -2).join(" ")}`);
-  }
-  return displayPersonName(`${parts.at(-1) ?? ""}, ${parts.slice(0, -1).join(" ")}`);
-}
-
-export function buildLastFirstSearchNames(raw: string): readonly string[] {
-  const display = displayPersonName(raw);
-  if (display.length === 0) return [];
-  const values: string[] = [];
-  const seen = new Set<string>();
-  const add = (value: string): void => {
-    const normalized = displayPersonName(value);
-    if (normalized.length === 0) return;
-    const key = canonicalPersonNameKey(normalized);
-    if (seen.has(key)) return;
-    seen.add(key);
-    values.push(normalized);
-  };
-  add(toLastFirstSearchName(display));
-  if (display.includes(",")) return values;
-  const parts = display.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) add(`${parts[0]}, ${parts.slice(1).join(" ")}`);
-  if (parts.length >= 3) add(`${parts.slice(0, 2).join(" ")}, ${parts.slice(2).join(" ")}`);
-  return values;
-}
-
-function parseLastFirstName(input: string): Readonly<{
-  lastName: string;
-  first: string;
-  middle: string | null;
-}> {
-  const display = displayPersonName(input);
-  const commaIndex = display.indexOf(",");
-  if (commaIndex === -1) {
-    throw new Error(`Person Org name ${JSON.stringify(input)} is not in Last, First form`);
-  }
-  const lastName = display.slice(0, commaIndex).trim();
-  const rest = display.slice(commaIndex + 1).trim().split(/\s+/).filter(Boolean);
-  const first = rest[0];
-  if (lastName.length === 0 || first === undefined) {
-    throw new Error(`Person Org name ${JSON.stringify(input)} is missing a last or given name`);
-  }
-  return { lastName, first, middle: rest.length > 1 ? rest.slice(1).join(" ") : null };
-}
-
-export function buildPersonOrgNameSearchAttempts(input: Readonly<{
-  lastName: string;
-  first: string;
-  middle: string | null;
-}>): readonly PersonOrgNameSearchAttempt[] {
-  const attempts: PersonOrgNameSearchAttempt[] = [];
-  const seen = new Set<string>();
-  const add = (lastName: string, name: string): void => {
-    const normalizedLast = lastName.trim();
-    const normalizedName = name.trim();
-    if (normalizedLast.length === 0) return;
-    const key = `${normalizedLast.toLowerCase()}\u0000${normalizedName.toLowerCase()}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    attempts.push({ lastName: normalizedLast, name: normalizedName });
-  };
-  add(input.lastName, input.middle === null ? input.first : `${input.first} ${input.middle}`);
-  if (input.middle !== null) {
-    add(input.lastName, input.first);
-    add(input.lastName, input.middle);
-  }
-  for (const token of input.lastName.split(/\s+/).filter(Boolean)) {
-    if (input.lastName.includes(" ")) add(token, input.first);
-  }
-  return attempts;
-}
-
-function isAcceptedHdhDepartment(department: string): boolean {
-  const normalized = department.toLowerCase();
-  return ["housing", "dining", "hospitality"].some((keyword) => normalized.includes(keyword));
-}
-
-function isInactiveHrStatus(status: string): boolean {
-  return /inactive|terminated|separated/i.test(status);
-}
-
-export function deriveAssignmentDetailsFromCells(cells: readonly string[]): PersonOrgAssignmentDetails {
-  if (cells.length < 12) {
-    throw new Error(`Person Org assignment row has ${String(cells.length)} cells; expected at least 12`);
-  }
-  const values = cells.map((cell) => cell.trim());
-  if (values[6] === "Department Description") {
-    throw new Error("Person Org assignment extraction reached a header row instead of data");
-  }
-  return AssignmentDetailsSchema.parse({
-    emplRecord: values[0],
-    effectiveDate: values[1],
-    hrStatus: values[2],
-    businessUnit: values[3],
-    positionNumber: values[4],
-    deptId: values[5],
-    department: values[6],
-    jobCode: values[7],
-    jobCodeDescription: values[8],
-    expectedJobEndDate: values[9],
-    fte: values[10],
-    emplClass: values[11],
-  });
-}
-
-function comparePreferredAssignment(
-  left: PersonOrgAssignmentDetails,
-  right: PersonOrgAssignmentDetails,
-): number {
-  const leftActive = !isInactiveHrStatus(left.hrStatus);
-  const rightActive = !isInactiveHrStatus(right.hrStatus);
-  if (leftActive !== rightActive) return leftActive ? -1 : 1;
-  const leftHdh = isAcceptedHdhDepartment(left.department);
-  const rightHdh = isAcceptedHdhDepartment(right.department);
-  if (leftHdh !== rightHdh) return leftHdh ? -1 : 1;
-  const leftRecord = Number.parseInt(left.emplRecord, 10);
-  const rightRecord = Number.parseInt(right.emplRecord, 10);
-  if (Number.isFinite(leftRecord) && Number.isFinite(rightRecord) && leftRecord !== rightRecord) {
-    return rightRecord - leftRecord;
-  }
-  return 0;
-}
-
-export function selectPreferredAssignmentDetails<Assignment extends PersonOrgAssignmentDetails>(
-  assignments: readonly Assignment[],
-): Assignment {
-  const selected = [...assignments].sort(comparePreferredAssignment)[0];
-  if (selected === undefined) throw new Error("Person Org detail has no parsed assignment rows");
-  return selected;
-}
-
 function employeeStatus(hrStatus: string): UcpathCandidate["employeeStatus"] {
   if (/terminated|separated/i.test(hrStatus)) return "terminated";
   if (/inactive/i.test(hrStatus)) return "inactive";
   if (/active/i.test(hrStatus)) return "active";
   return "unknown";
-}
-
-function toLastFirstName(fullName: string, lastName: string): string {
-  const normalizedFull = fullName.trim().replace(/\s+/g, " ");
-  if (normalizedFull.includes(",")) return displayPersonName(normalizedFull);
-  const normalizedLast = lastName.trim().replace(/\s+/g, " ");
-  if (normalizedLast.length === 0) throw new Error(`Person Org cannot normalize displayed name ${fullName}`);
-  const escapedLast = normalizedLast.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const trailingLast = new RegExp(`\\s+${escapedLast}$`, "i");
-  if (!trailingLast.test(normalizedFull)) {
-    throw new Error(
-      `Person Org displayed name ${JSON.stringify(fullName)} does not end with expected last name ${JSON.stringify(lastName)}`,
-    );
-  }
-  const givenNames = normalizedFull.replace(trailingLast, "").trim();
-  if (givenNames.length === 0) throw new Error(`Person Org displayed name ${fullName} has no given name`);
-  return displayPersonName(`${normalizedLast}, ${givenNames}`);
 }
 
 function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string, retainAssignments?: true): readonly UcpathCandidate[] {
@@ -290,19 +91,6 @@ function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string,
     hrStatus: assignment.hrStatus, effectiveDate: assignment.effectiveDate,
     ...dates,
   }));
-}
-
-function lastNameFromDisplayedName(displayedName: string): string {
-  const normalized = displayedName.trim().replace(/\s+/g, " ");
-  if (normalized.includes(",")) {
-    const last = normalized.split(",", 1)[0]?.trim();
-    if (last !== undefined && last.length > 0) return last;
-  }
-  const last = normalized.split(" ").at(-1);
-  if (last === undefined || last.length === 0) {
-    throw new Error(`Person Org displayed name ${JSON.stringify(displayedName)} has no last-name token`);
-  }
-  return last;
 }
 
 function outputFor(
@@ -344,12 +132,16 @@ function matchingGridRows(
     : matchesExactPersonName(row.name, input.name)));
 }
 
+interface SearchContext {
+  assertCurrent: () => void;
+  pagePort: PersonOrgPagePort;
+  input: z.output<typeof SearchPersonOrgInputSchema>;
+  retainAssignments?: true | undefined;
+}
+
 async function candidatesFromGrid(
-  assertCurrent: () => void,
-  pagePort: PersonOrgPagePort,
+  { assertCurrent, pagePort, input, retainAssignments }: SearchContext,
   rows: readonly PersonOrgResultGridRow[],
-  input: z.output<typeof SearchPersonOrgInputSchema>,
-  retainAssignments?: true,
 ): Promise<readonly (readonly UcpathCandidate[])[]> {
   const matchedRows = matchingGridRows(rows, input);
   const candidates: (readonly UcpathCandidate[])[] = [];
@@ -380,13 +172,10 @@ async function candidatesFromGrid(
 }
 
 async function verifySelectedGridDetail(
-  assertCurrent: () => void,
-  pagePort: PersonOrgPagePort,
+  { assertCurrent, pagePort, input, retainAssignments }: SearchContext,
   rows: readonly PersonOrgResultGridRow[],
   candidates: readonly (readonly UcpathCandidate[])[],
   selected: UcpathCandidate | null,
-  input: z.output<typeof SearchPersonOrgInputSchema>,
-  retainAssignments?: true,
 ): Promise<void> {
   assertCurrent();
   if (selected === null) return;
@@ -402,19 +191,51 @@ async function verifySelectedGridDetail(
 }
 
 async function candidatesFromOutcome(
-  assertCurrent: () => void,
-  pagePort: PersonOrgPagePort,
+  context: SearchContext,
   outcome: PersonOrgSearchPageOutcome,
   expectedLastName: string,
-  input: z.output<typeof SearchPersonOrgInputSchema>,
 ): Promise<readonly (readonly UcpathCandidate[])[]> {
+  const { assertCurrent, input } = context;
   assertCurrent();
   if (outcome.kind === "not-found") return [];
   if (outcome.kind === "detail") {
     if (input.kind === "by-name" && !matchesExactPersonName(outcome.detail.displayedName, input.name)) return [];
     return [candidatesFromDetail(outcome.detail, expectedLastName)];
   }
-  return candidatesFromGrid(assertCurrent, pagePort, outcome.rows, input);
+  return candidatesFromGrid(context, outcome.rows);
+}
+
+async function searchByEid(context: SearchContext & { input: Extract<SearchContext["input"], { kind: "by-eid" }> }) {
+  const { assertCurrent, pagePort, input, retainAssignments } = context;
+  assertCurrent();
+  const outcome = await pagePort.search({ kind: "by-eid", eid: input.emplId });
+  let candidateGroups: readonly (readonly UcpathCandidate[])[] = [];
+  if (outcome.kind === "grid") {
+    if (outcome.rows.length === 0) {
+      throw new Error(`Person Org EID ${directIdentifierDisplay(input.emplId)} returned an unexpected results grid`);
+    }
+    assertCurrent();
+    candidateGroups = await candidatesFromGrid(context, outcome.rows);
+  } else if (outcome.kind === "detail") {
+    assertCurrent();
+    const { detail } = outcome;
+    if (detail.observedEid !== input.emplId) {
+      throw new Error(`Person Org EID search expected ${directIdentifierDisplay(input.emplId)} but observed ${directIdentifierDisplay(detail.observedEid)}`);
+    }
+    candidateGroups = [candidatesFromDetail(detail, lastNameFromDisplayedName(detail.displayedName), retainAssignments)];
+  }
+  const candidates = candidateGroups.flat();
+  if (candidates.length > 0) {
+    assertCurrent();
+    recordBrowserAction("read", "ucpath.person-org.employment-instances", JSON.stringify(candidates));
+  }
+  const output = outputFor(assertCurrent, input, candidates);
+  if (outcome.kind === "grid") {
+    assertCurrent();
+    await verifySelectedGridDetail(context, outcome.rows, candidateGroups, output.selection.selected);
+  }
+  assertCurrent();
+  return output;
 }
 
 export async function searchPersonOrgWithPagePort(
@@ -424,42 +245,9 @@ export async function searchPersonOrgWithPagePort(
   retainAssignments?: true,
 ): Promise<SearchPersonOrgOutput> {
   const input = SearchPersonOrgInputSchema.parse(inputValue);
-  if (input.kind === "by-eid") {
-    assertCurrent();
-    const outcome = await pagePort.search({ kind: "by-eid", eid: input.emplId });
-    let candidateGroups: readonly (readonly UcpathCandidate[])[] = [];
-    if (outcome.kind === "grid") {
-      if (outcome.rows.length === 0) {
-        throw new Error(`Person Org EID ${directIdentifierDisplay(input.emplId)} returned an unexpected results grid`);
-      }
-      assertCurrent();
-      candidateGroups = await candidatesFromGrid(assertCurrent, pagePort, outcome.rows, input, retainAssignments);
-    } else if (outcome.kind === "detail") {
-      assertCurrent();
-      const { detail } = outcome;
-      if (detail.observedEid !== input.emplId) {
-        throw new Error(`Person Org EID search expected ${directIdentifierDisplay(input.emplId)} but observed ${directIdentifierDisplay(detail.observedEid)}`);
-      }
-      candidateGroups = [candidatesFromDetail(detail, lastNameFromDisplayedName(detail.displayedName), retainAssignments)];
-    }
-    const candidates = candidateGroups.flat();
-    if (candidates.length > 0) {
-      assertCurrent();
-      recordBrowserAction("read", "ucpath.person-org.employment-instances", JSON.stringify(candidates));
-    }
-    const output = outputFor(assertCurrent, input, candidates);
-    if (outcome.kind === "grid") {
-      assertCurrent();
-      await verifySelectedGridDetail(assertCurrent, pagePort, outcome.rows, candidateGroups, output.selection.selected, input, retainAssignments);
-    }
-    assertCurrent();
-    return output;
-  }
-
-  const searchNames = buildLastFirstSearchNames(input.name);
-  const requestedLastName = parseLastFirstName(toLastFirstSearchName(input.name)).lastName;
-  const attempts = searchNames.flatMap((searchName) => buildPersonOrgNameSearchAttempts(parseLastFirstName(searchName))).slice(0, 3);
-  if (attempts.length === 0) throw new Error("Person Org by-name search received an empty normalized name");
+  if (input.kind === "by-eid") return searchByEid({ assertCurrent, pagePort, input, retainAssignments });
+  const context = { assertCurrent, pagePort, input };
+  const { requestedLastName, attempts } = nameSearchPlan(input.name);
   let results: readonly UcpathCandidate[] = [];
   let finalGrid: Readonly<{ rows: readonly PersonOrgResultGridRow[]; candidates: readonly (readonly UcpathCandidate[])[] }> | undefined;
   for (const [index, attempt] of attempts.entries()) {
@@ -472,7 +260,7 @@ export async function searchPersonOrgWithPagePort(
     assertCurrent();
     recordBrowserAction("read", "ucpath.person-org.search-results", JSON.stringify({ total, sdcmp }));
     assertCurrent();
-    const candidateGroups = await candidatesFromOutcome(assertCurrent, pagePort, outcome, requestedLastName, input);
+    const candidateGroups = await candidatesFromOutcome(context, outcome, requestedLastName);
     const observed = candidateGroups.flat();
     finalGrid = outcome.kind === "grid" ? { rows: outcome.rows, candidates: candidateGroups } : undefined;
     const removed = input.keepNonHdh ? [] : observed.filter(({ hdh }) => !hdh);
@@ -485,7 +273,7 @@ export async function searchPersonOrgWithPagePort(
   const output = outputFor(assertCurrent, input, results);
   if (finalGrid !== undefined) {
     assertCurrent();
-    await verifySelectedGridDetail(assertCurrent, pagePort, finalGrid.rows, finalGrid.candidates, output.selection.selected, input);
+    await verifySelectedGridDetail(context, finalGrid.rows, finalGrid.candidates, output.selection.selected);
   }
   assertCurrent();
   return output;

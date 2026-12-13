@@ -11,7 +11,7 @@ export const CONTACT_PREVIEW_MANUAL: StepManualDeclaration = {
   off: "manual", form: { fields: [] }, produces: {}, skips: ["contact-preview"], skipsGatesAndTransactions: true,
 };
 
-export const CONTACT_PREVIEW_STEP = Object.freeze({ ...defineWorkflowStep({ key: "contact-preview", label: "Preview primary contact changes" }), system: "ucpath" as const,
+export const CONTACT_PREVIEW_STEP = Object.freeze({ ...defineWorkflowStep({ key: "contact-preview", label: "Save primary contact changes in UCPath" }), system: "ucpath" as const,
   manual: CONTACT_PREVIEW_MANUAL,
   review: {
     pages: [
@@ -121,7 +121,7 @@ export const CONTACT_PREVIEW_STEP = Object.freeze({ ...defineWorkflowStep({ key:
     ],
   } as const,
 });
-const entry = defineStepEntries(CONTACT_PREVIEW_STEP).transaction("contact-preview", { label: "Prepare ordered primary contact changes",
+const entry = defineStepEntries(CONTACT_PREVIEW_STEP).transaction("contact-preview", { label: CONTACT_PREVIEW_STEP.label,
   prepare: UcpathStageEmergencyContact, commit: UcpathSaveEmergencyContact, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 45_000 });
 export function buildContactPreview(author: WorkflowAuthor<typeof EmergencyContactMemberInputSchema>, upstream: ReturnType<typeof buildContactPlan>,
   contactPlanSwitch = false) {

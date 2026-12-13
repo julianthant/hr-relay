@@ -130,7 +130,14 @@ async function copyBenchProfile(profile: BenchSource, target: string): Promise<v
   } finally { await lock.close(); }
 }
 
-export async function withBenchProfileClone<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
+type PreparedProfile = Awaited<ReturnType<typeof prepareBenchProfile>>;
+
+export function withBenchProfileClone<T>(profile: BenchSource,
+  run: (workspace: string, retainClone: () => void, prepared: PreparedProfile) => Promise<T>, observe?: UpgradeObserver): Promise<T> {
+  return withBenchCopy(profile, async (workspace, retain) => run(workspace, retain, await prepareBenchProfile(workspace, observe)));
+}
+
+async function withBenchCopy<T>(profile: BenchSource, run: (workspace: string, retainClone: () => void) => Promise<T>): Promise<T> {
   const workspace = makeBenchCopy(RunCopyPrefix);
   let retain = false;
   const retainClone = () => {
@@ -186,7 +193,7 @@ export async function runReadBenchOnClone(
     return;
   }
   const { spawn } = await import("node:child_process");
-  await withBenchProfileClone(profile, async (workspace, retainClone) => {
+  await withBenchCopy(profile, async (workspace, retainClone) => {
     const child = spawn(process.execPath, ["--import", "tsx", entry, ...process.argv.slice(2)], {
       env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
       stdio: ["inherit", "inherit", "inherit", "ipc"],
@@ -201,7 +208,10 @@ export async function runReadBenchOnClone(
     process.on("SIGTERM", stop);
     try {
       const result = await new Promise<ChildExit>((resolve, reject) => {
-        child.once("error", reject);
+        child.once("error", error => {
+          if (child.pid !== undefined) retainClone();
+          reject(error);
+        });
         child.once("close", (code, signal) => resolve({ code, signal }));
       });
       process.exitCode = readBenchChildExit(result, receipt, retainClone);
@@ -219,7 +229,9 @@ export async function refuseBenchKeychainWrites(): Promise<void> {
   Entry.prototype.deletePassword = refuse;
 }
 
-export async function prepareBenchProfile(workspace: string) {
+export type UpgradeObserver = (workspace: string, lock: Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>) => Promise<() => void>;
+
+async function prepareBenchProfile(workspace: string, observe?: UpgradeObserver) {
   const [{ upgradeRegisteredPersonStores }, { hostConfigFacts }, { probePrimaryDisplay },
     { hostAwareResolutionEnvironment }, { acquireEntrypointAdmission }] = await Promise.all([
     import("../../src/backend/app/composition/startup-person-stores.js"), import("../../src/models/config/host-display.js"),
@@ -229,7 +241,9 @@ export async function prepareBenchProfile(workspace: string) {
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
+    const upgraded = await observe?.(workspace, lock);
     await upgradeRegisteredPersonStores(workspace, lock, host);
+    upgraded?.();
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try { return await inspectBenchProfile(machine, workspace, host); }
     finally { machine.release(); }
@@ -248,8 +262,8 @@ async function inspectBenchProfile(machine: RuntimeAdmission, workspace: string,
   try {
     const database = openReadOnlyDatabase(join(person.stateRoot, "state.db"), 250);
     try { assertBenchRunsParked(database); } finally { database.close(); }
-    rebaseCloneSettings({ person, workspace, host, owner: "bench-clone" });
-    return { stateRoot: person.stateRoot, activeProfileId, installationId };
+    const outside = rebaseCloneSettings({ person, workspace, host, owner: "bench-clone" });
+    return { stateRoot: person.stateRoot, activeProfileId, installationId, outside };
   } finally { person.release(); }
 }
 

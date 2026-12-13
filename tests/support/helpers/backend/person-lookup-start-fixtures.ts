@@ -5,14 +5,14 @@ import { personLookupDescriptor } from "../registered-workflows.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 
 export function createPersonLookupStartFixtures(
-  roots: string[],
-  databases: AuthorityDatabase[],
-  profiles: { close(): Promise<void> }[],
+  { databases, profiles }: {
+    databases: AuthorityDatabase[];
+    profiles: { close(): Promise<void> }[];
+  },
   clock: NonNullable<Parameters<typeof AuthorityDatabase.open>[1]>,
   planTtlMs: number,
   profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture,
 ) {
-  void roots;
   async function openDatabase(): Promise<AuthorityDatabase> {
     const profile = await profileFixture();
     const database = AuthorityDatabase.open(

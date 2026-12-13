@@ -129,7 +129,6 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
 
 it("keeps a waiting switch available with its last counts through every later wait until it commits", async () => {
   vi.useFakeTimers();
-  // each later reply: [commit reply, read reply before the next retry]
   const waits = [...PROFILE_PENDING_WAITS["duo-switch"]].map((code, index) => [{ state: "refused", code },
     index === 0 ? Response.json(ready) : Response.json({ state: "refused", code }, { status: 409 })] as const);
   const commits: unknown[] = [busy, ...waits.map(([reply]) => reply)];
@@ -233,7 +232,6 @@ it("ends a cancellation that waited on a switch in another tab once the retry fi
   const f = await fixture({
     "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
     "/api/v1/profile/duo/reenrol/read": () => gone ? Response.json(stale, { status: 409 }) : Response.json(ready),
-    // The other tab's switch holds the draft, then commits it.
     "/api/v1/profile/duo/reenrol/cancel": () => { cancels++; if (cancels === 1) return Response.json(busy, { status: 409 }); gone = true; return Response.json(stale, { status: 409 }); },
   });
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
@@ -261,15 +259,18 @@ it("shows the terminal refusal of a retried cancellation after its busy wait and
     "/api/v1/profile/duo/reenrol/cancel": () => { asked++; return Response.json(cancels.shift() ?? active, { status: cancels.length === 0 && asked > 2 ? 200 : 409 }); },
   });
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  function assertCancellationRefused() {
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|1 run/u);
+  }
   try {
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code: busy.code }); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
     assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel setup.*1 run, 2 artifacts/u);
     await tick();
-    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|1 run/u);
+    assertCancellationRefused();
     await tick(); await tick();
     assert.equal(asked, 2);
     assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);

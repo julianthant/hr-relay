@@ -229,104 +229,115 @@ async function visible(assertCurrent: () => void, locator: Locator): Promise<boo
   return result;
 }
 
+async function navigateToSearch(assertCurrent: () => void, page: Page) {
+  assertCurrent();
+  await page.goto(PERSON_ORG_SUMMARY_URL, {
+    waitUntil: "domcontentloaded",
+    timeout: OUTCOME_TIMEOUT_MS,
+  });
+  assertCurrent();
+  recordBrowserAction("opened", "ucpath.person-org.summary");
+  const navigation = resolveUcpathElement(page, UCPATH_PERSON_ORG_NAVIGATION_LINK);
+  assertCurrent();
+  await navigation.waitFor({ state: "visible", timeout: OUTCOME_TIMEOUT_MS });
+  assertCurrent();
+  await waitForUcpathContentFrameDocument(assertCurrent, page, OUTCOME_TIMEOUT_MS);
+  assertCurrent();
+  await navigation.click();
+  assertCurrent();
+  recordBrowserAction("clicked", UCPATH_PERSON_ORG_NAVIGATION_LINK);
+  assertCurrent();
+  await waitForUcpathState(assertCurrent, page, UCPATH_PERSON_ORG_SEARCH_READY);
+  assertCurrent();
+}
+
+async function submitSearch(assertCurrent: () => void, page: Page, query: Parameters<PersonOrgPagePort["search"]>[0]) {
+  const eidInput = resolveUcpathElement(page, UCPATH_PERSON_ORG_EID_INPUT);
+  const lastNameInput = resolveUcpathElement(page, UCPATH_PERSON_ORG_LAST_NAME_INPUT);
+  const givenNameInput = resolveUcpathElement(page, UCPATH_PERSON_ORG_GIVEN_NAME_INPUT);
+  assertCurrent();
+  await eidInput.fill("");
+  assertCurrent();
+  recordBrowserAction("cleared", UCPATH_PERSON_ORG_EID_INPUT);
+  assertCurrent();
+  await lastNameInput.fill("");
+  assertCurrent();
+  recordBrowserAction("cleared", UCPATH_PERSON_ORG_LAST_NAME_INPUT);
+  assertCurrent();
+  await givenNameInput.fill("");
+  assertCurrent();
+  recordBrowserAction("cleared", UCPATH_PERSON_ORG_GIVEN_NAME_INPUT);
+  if (query.kind === "by-eid") {
+    assertCurrent();
+    await eidInput.fill(query.eid);
+    assertCurrent();
+    recordBrowserAction("typed", UCPATH_PERSON_ORG_EID_INPUT, query.eid);
+  }
+  else {
+    assertCurrent();
+    await lastNameInput.fill(query.lastName);
+    assertCurrent();
+    recordBrowserAction("typed", UCPATH_PERSON_ORG_LAST_NAME_INPUT, query.lastName);
+    assertCurrent();
+    await givenNameInput.fill(query.givenName);
+    assertCurrent();
+    recordBrowserAction("typed", UCPATH_PERSON_ORG_GIVEN_NAME_INPUT, query.givenName);
+  }
+  assertCurrent();
+  await resolveUcpathElement(page, UCPATH_PERSON_ORG_SEARCH_BUTTON).click();
+  assertCurrent();
+  recordBrowserAction("clicked", UCPATH_PERSON_ORG_SEARCH_BUTTON);
+}
+
+async function searchOutcome(assertCurrent: () => void, page: Page,
+  classifyPersonOrgSearchOutcome: typeof ClassifySearchOutcome) {
+  const criteriaBanner = resolveUcpathElement(page, UCPATH_PERSON_ORG_NO_RESULTS_STATUS);
+  const displayedEid = resolveUcpathElement(page, UCPATH_PERSON_ORG_EID_DISPLAY);
+  const resultsGrid = resolveUcpathElement(page, UCPATH_PERSON_ORG_RESULTS_GRID);
+  assertCurrent();
+  await criteriaBanner.or(displayedEid).or(resultsGrid).first().waitFor({
+    state: "visible",
+    timeout: OUTCOME_TIMEOUT_MS,
+  });
+  assertCurrent();
+  const [bannerVisible, detailVisible, gridVisible] = await Promise.all([
+    visible(assertCurrent, criteriaBanner),
+    visible(assertCurrent, displayedEid),
+    visible(assertCurrent, resultsGrid),
+  ]);
+  assertCurrent();
+  const outcome = classifyPersonOrgSearchOutcome({
+    bannerVisible,
+    detailVisible,
+    gridVisible,
+    bannerText: bannerVisible ? await readRequiredText(assertCurrent, criteriaBanner, "search criteria banner") : undefined,
+  });
+  if (outcome.kind === "not-found") {
+    assertCurrent();
+    return { kind: "not-found", marker: outcome.marker } as const;
+  }
+  if (outcome.kind === "detail") {
+    assertCurrent();
+    const detail = await extractDetail(assertCurrent, page);
+    assertCurrent();
+    return { kind: "detail", detail } as const;
+  }
+  return { kind: "grid", resultsGrid } as const;
+}
+
 export function createPlaywrightPersonOrgPage(
   assertCurrent: () => void,
   page: Page,
   classifyPersonOrgSearchOutcome: typeof ClassifySearchOutcome,
 ): PersonOrgPagePort {
-  const navigateToSearch = async (): Promise<void> => {
-    assertCurrent();
-    await page.goto(PERSON_ORG_SUMMARY_URL, {
-      waitUntil: "domcontentloaded",
-      timeout: OUTCOME_TIMEOUT_MS,
-    });
-    assertCurrent();
-    recordBrowserAction("opened", "ucpath.person-org.summary");
-    const navigation = resolveUcpathElement(page, UCPATH_PERSON_ORG_NAVIGATION_LINK);
-    assertCurrent();
-    await navigation.waitFor({ state: "visible", timeout: OUTCOME_TIMEOUT_MS });
-    assertCurrent();
-    await waitForUcpathContentFrameDocument(assertCurrent, page, OUTCOME_TIMEOUT_MS);
-    assertCurrent();
-    await navigation.click();
-    assertCurrent();
-    recordBrowserAction("clicked", UCPATH_PERSON_ORG_NAVIGATION_LINK);
-    assertCurrent();
-    await waitForUcpathState(assertCurrent, page, UCPATH_PERSON_ORG_SEARCH_READY);
-    assertCurrent();
-  };
-
   return {
     async search(query) {
       assertCurrent();
-      await navigateToSearch();
-      const eidInput = resolveUcpathElement(page, UCPATH_PERSON_ORG_EID_INPUT);
-      const lastNameInput = resolveUcpathElement(page, UCPATH_PERSON_ORG_LAST_NAME_INPUT);
-      const givenNameInput = resolveUcpathElement(page, UCPATH_PERSON_ORG_GIVEN_NAME_INPUT);
-      assertCurrent();
-      await eidInput.fill("");
-      assertCurrent();
-      recordBrowserAction("cleared", UCPATH_PERSON_ORG_EID_INPUT);
-      assertCurrent();
-      await lastNameInput.fill("");
-      assertCurrent();
-      recordBrowserAction("cleared", UCPATH_PERSON_ORG_LAST_NAME_INPUT);
-      assertCurrent();
-      await givenNameInput.fill("");
-      assertCurrent();
-      recordBrowserAction("cleared", UCPATH_PERSON_ORG_GIVEN_NAME_INPUT);
-      if (query.kind === "by-eid") {
-        assertCurrent();
-        await eidInput.fill(query.eid);
-        assertCurrent();
-        recordBrowserAction("typed", UCPATH_PERSON_ORG_EID_INPUT, query.eid);
-      }
-      else {
-        assertCurrent();
-        await lastNameInput.fill(query.lastName);
-        assertCurrent();
-        recordBrowserAction("typed", UCPATH_PERSON_ORG_LAST_NAME_INPUT, query.lastName);
-        assertCurrent();
-        await givenNameInput.fill(query.givenName);
-        assertCurrent();
-        recordBrowserAction("typed", UCPATH_PERSON_ORG_GIVEN_NAME_INPUT, query.givenName);
-      }
-      assertCurrent();
-      await resolveUcpathElement(page, UCPATH_PERSON_ORG_SEARCH_BUTTON).click();
-      assertCurrent();
-      recordBrowserAction("clicked", UCPATH_PERSON_ORG_SEARCH_BUTTON);
-
-      const criteriaBanner = resolveUcpathElement(page, UCPATH_PERSON_ORG_NO_RESULTS_STATUS);
-      const displayedEid = resolveUcpathElement(page, UCPATH_PERSON_ORG_EID_DISPLAY);
-      const resultsGrid = resolveUcpathElement(page, UCPATH_PERSON_ORG_RESULTS_GRID);
-      assertCurrent();
-      await criteriaBanner.or(displayedEid).or(resultsGrid).first().waitFor({
-        state: "visible",
-        timeout: OUTCOME_TIMEOUT_MS,
-      });
-      assertCurrent();
-      const [bannerVisible, detailVisible, gridVisible] = await Promise.all([
-        visible(assertCurrent, criteriaBanner),
-        visible(assertCurrent, displayedEid),
-        visible(assertCurrent, resultsGrid),
-      ]);
-      assertCurrent();
-      const outcome = classifyPersonOrgSearchOutcome({
-        bannerVisible,
-        detailVisible,
-        gridVisible,
-        bannerText: bannerVisible ? await readRequiredText(assertCurrent, criteriaBanner, "search criteria banner") : undefined,
-      });
-      if (outcome.kind === "not-found") {
-        assertCurrent();
-        return { kind: "not-found", marker: outcome.marker };
-      }
-      if (outcome.kind === "detail") {
-        assertCurrent();
-        const detail = await extractDetail(assertCurrent, page);
-        assertCurrent();
-        return { kind: "detail", detail };
-      }
+      await navigateToSearch(assertCurrent, page);
+      await submitSearch(assertCurrent, page, query);
+      const outcome = await searchOutcome(assertCurrent, page, classifyPersonOrgSearchOutcome);
+      if (outcome.kind !== "grid") return outcome;
+      const { resultsGrid } = outcome;
       const rows = await readExpandedResults(assertCurrent, page, resultsGrid);
       assertCurrent();
       return { kind: "grid", rows };

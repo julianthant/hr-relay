@@ -7,6 +7,7 @@ import { closeSync, constants, openSync, readdirSync, type BigIntStats, type Sta
 import { join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { AuthorityRestoreJournalSchema,RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES } from "../admission/installation.js";
+import { isStartupReceiptFile } from "./startup-file-proof.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { AuthorityDatabase } from "./authority-database.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
@@ -36,13 +37,13 @@ export function inspectStorageRecovery(admission: Readonly<Pick<RuntimeAdmission
   const identities:string[]=[sourceIdentity];
   try {
     requireDatabaseSourcePath(join(stateRoot,"state.db"));
-    if(sourceIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource()))throw new Error("recovery-source-identity-mismatch");
+    const expected = admission.upgrade.authorityBackupExpectedSource();
+    if(sourceIdentity !== AuthorityDatabase.stopped.sourceDatabaseIdentity(expected))throw new Error("recovery-source-identity-mismatch");
     const context = admission.readInstallationContext?.(), journalPath = context === undefined ? undefined : join(context.workspace, ".tracker", "control", "journal.json");
     const journalFile = journalPath === undefined ? undefined : readPrivateFile(journalPath, { label: "lock", maxBytes: 16 * 1024 * 1024 });
     const pending = journalFile === undefined ? undefined : AuthorityRestoreJournalSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(journalFile.bytes)));
     const owned = new Set<string>();
     if (pending !== undefined) {
-      const expected = admission.upgrade.authorityBackupExpectedSource();
       if (expected.kind !== "profile" || context === undefined || pending.installationId !== expected.binding.installationId
         || canonicalJsonStringify(pending.source) !== canonicalJsonStringify(context.locator)
         || canonicalJsonStringify(pending.restore.profile.binding) !== canonicalJsonStringify(expected.binding)
@@ -58,8 +59,9 @@ export function inspectStorageRecovery(admission: Readonly<Pick<RuntimeAdmission
     const entries=readdirSync(stateRoot).sort();
     for(const name of entries.filter(name=>(name.startsWith(".") && !RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES.includes(name))
       || (/\.(?:sqlite|db)(?:-(?:wal|shm))?$/u.test(name) && !["state.db","state.db-wal","state.db-shm", ...PROFILE_LOG_FILES].includes(name)))) {
+      const startupReceipt = expected.kind === "profile" && isStartupReceiptFile(name);
       const marker=owned.has(name) ? "authority-restore" as const : "unowned-recovery-entry" as const;
-      if(marker === "unowned-recovery-entry") {
+      if(!startupReceipt && marker === "unowned-recovery-entry") {
         findings.push({marker,state:"unavailable"});identities.push(`${name}:unowned`);continue;
       }
       const path=join(stateRoot,name);
@@ -67,14 +69,16 @@ export function inspectStorageRecovery(admission: Readonly<Pick<RuntimeAdmission
       try {
         const before=fileStatus(path);
         if(!before.isFile() || before.isSymbolicLink() || privateFileNumber(before.nlink) !== 1
-          || privatePathRejects(path, before, "group-write"))throw new Error("recovery-evidence-unavailable");
+          || privatePathRejects(path, before, startupReceipt ? "file-0600" : "group-write"))throw new Error("recovery-evidence-unavailable");
         descriptor=openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW);
         if(fileIdentity(descriptorStatus(descriptor)) !== fileIdentity(before)
           || fileIdentity(fileStatus(path)) !== fileIdentity(before))throw new Error("recovery-evidence-changed");
-        identities.push(`${name}:${fileIdentity(before)}`);findings.push({marker,state:"interrupted"});
+        identities.push(`${name}:${fileIdentity(before)}`);
       } catch {
         identities.push(`${name}:unavailable`);findings.push({marker,state:"unavailable"});
+        continue;
       } finally {if(descriptor !== undefined)closeSync(descriptor);}
+      if(!startupReceipt) findings.push({marker,state:"interrupted"});
     }
     const afterJournal = journalPath === undefined ? undefined : readPrivateFile(journalPath, { label: "lock", maxBytes: 16 * 1024 * 1024 });
     if ((journalFile === undefined) !== (afterJournal === undefined) || journalFile !== undefined && afterJournal !== undefined

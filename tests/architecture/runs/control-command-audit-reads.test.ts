@@ -4,7 +4,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
-import { DELEGATION_AUDIT_READS, type DelegationAuditRead } from "./fixtures/command-audit-read-proofs.js";
+import { DELEGATION_AUDIT_READS, refusalPredicates, type DelegationAuditRead } from "./fixtures/command-audit-read-proofs.js";
 import { RECEIPT_QUERIES, withoutCommandAuditReads } from "./helpers/command-audit-read-rules.js";
 import { readCommandScopeSources } from "./helpers/control-command-single-path-scope.js";
 import { compactSource, isProofExpression, nearestSourceNode, sourceNodes } from "./helpers/control-command-source-nodes.js";
@@ -35,7 +35,7 @@ function proofInitializer(nodes: readonly ts.Node[], name: string): ts.Expressio
 
 function resumeProofMutants(proofNodes: readonly ts.Node[], spec: DelegationAuditRead, mutate: MutateSource): string[] {
   const mutants: string[] = [];
-  for (const guard of spec.guards) {
+  for (const guard of refusalPredicates(spec)) {
     const condition = proofNodes.find(node => compactSource(node) === guard); assert.ok(condition);
     const parts = sourceNodes(condition).filter(isProofExpression);
     for (const part of parts) mutants.push(mutate(part, "true"));
@@ -125,6 +125,47 @@ function custodyMutants(path: string, source: string): string[] {
   return mutants;
 }
 
+function refusalTerms(expression: ts.Expression): ts.Expression[] {
+  return ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.BarBarToken
+    ? [...refusalTerms(expression.left), ...refusalTerms(expression.right)] : [expression];
+}
+
+function replaceGroups(source: string, groups: readonly ts.Expression[], changed: string[][]): string {
+  return groups.reduce((mutant, condition, index) =>
+    mutant.replace(condition.getText(), () => changed[index].join(" || ")), source);
+}
+
+it("rejects every dropped or displaced workbook batch predicate", () => {
+  const path = "src/backend/runs/workbook-audit.ts";
+  const source = readFileSync(join(REPO_ROOT, path), "utf8");
+  const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const scope = readCommandScopeSources();
+  assert.ok(!withoutCommandAuditReads(source, path, scope).includes("commandAudits"));
+  const specs = DELEGATION_AUDIT_READS[path].filter(spec => spec.ordered !== undefined);
+  assert.equal(specs.length, 2);
+  for (const spec of specs) {
+    const conditions = sourceNodes(proofOwner(parsed, spec.owner).body).filter(ts.isIfStatement).map(node => node.expression);
+    const groups = (spec.ordered ?? []).map(guard => {
+      const condition = conditions.find(node => compactSource(node) === guard);
+      assert.ok(condition);
+      return condition;
+    });
+    const terms = groups.map(group => refusalTerms(group).map(term => term.getText(parsed)));
+    assert.equal(terms.flat().length, spec.owner === "batchReferenceSelections" ? 34 : 20);
+    for (const [index, group] of terms.entries()) {
+      for (const [position, predicate] of group.entries()) {
+        const changed = terms.map(values => [...values]);
+        changed[index].splice(position, 1);
+        const dropped = replaceGroups(source, groups, changed);
+        assert.ok(withoutCommandAuditReads(dropped, path, scope).includes("commandAudits"), predicate);
+        changed[(index + 1) % groups.length].push(predicate);
+        const displaced = replaceGroups(source, groups, changed);
+        assert.ok(withoutCommandAuditReads(displaced, path, scope).includes("commandAudits"), predicate);
+      }
+    }
+  }
+});
+
 describe("finite native delegation audit read ownership", () => {
   it.each(Object.entries(DELEGATION_AUDIT_READS))("retains exact proof-bound reads and refuses altered authority in %s", (path, specs) => {
     const source = readFileSync(join(REPO_ROOT, path), "utf8");
@@ -144,7 +185,7 @@ describe("finite native delegation audit read ownership", () => {
       mutants.push(mutate(call, "repositories.commandAudits.findByCommand"));
     }
     for (const spec of specs) {
-      for (const guard of spec.guards) {
+      for (const guard of refusalPredicates(spec)) {
         const proof = expressions.find(expression => isGuardOf(expression, spec.owner, guard));
         assert.ok(proof, `missing refusal guard ${guard}`);
         mutants.push(mutate(proof, "true"));
@@ -156,7 +197,7 @@ describe("finite native delegation audit read ownership", () => {
     for (const spec of specs.filter(value => value.owner === "readOcrReviewAuthority")) {
       mutants.push(...ocrProofMutants(sourceNodes(proofOwner(parsed, spec.owner).body), spec, mutate));
     }
-    if (path === "src/backend/runs/workbooks.ts") mutants.push(...workbookProofMutants(parsed, specs, mutate));
+    if (path === "src/backend/runs/workbook-audit.ts") mutants.push(...workbookProofMutants(parsed, specs, mutate));
     for (const [index, mutant] of mutants.entries()) {
       assert.notEqual(mutant, source);
       if (mutant.includes("commandAudits")) assert.ok(withoutCommandAuditReads(mutant, path, commandSources).includes("commandAudits"), `proof mutant ${index}`);
