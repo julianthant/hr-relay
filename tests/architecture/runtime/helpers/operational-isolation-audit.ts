@@ -94,7 +94,8 @@ function configArgument(statement: ts.Statement, source: ts.SourceFile, config: 
     || !declaration.initializer || !ts.isCallExpression(declaration.initializer)
     || !ts.isIdentifier(declaration.initializer.expression)
     || declaration.initializer.expression.text !== config.factory
-    || declaration.initializer.arguments.length !== 2
+    || declaration.initializer.arguments.length !== 3
+    || declaration.initializer.arguments[2]?.getText(source) !== "runtimeBranch"
     || declaration.initializer.arguments[1]?.getText(source) !== "runtimeProfile") return undefined;
   const argument = declaration.initializer.arguments[0];
   return argument && ts.isObjectLiteralExpression(argument) ? argument : undefined;
@@ -204,6 +205,8 @@ function executableRuntimeBinding(
     config.factoryExport,
     config.factory,
   );
+  const importsBinding = hasExactNamedImport(source, resolve(repoRoot, "src/backend/app/config/launch-workspace.ts"), "runtimeBranch", "runtimeBranch")
+    && !hasTopLevelValueDeclaration(source, "runtimeBranch");
   const profileAccessor = "readRuntimeProfile";
   const selectsProfile = hasExactNamedImport(source, resolve(repoRoot, "src/models/config/secrets.ts"), profileAccessor, profileAccessor)
     && !hasTopLevelValueDeclaration(source, profileAccessor)
@@ -215,7 +218,7 @@ function executableRuntimeBinding(
         && ts.isIdentifier(declaration.initializer.expression) && declaration.initializer.expression.text === profileAccessor
         && declaration.initializer.arguments.length === 0));
   const factoryIsShadowed = hasTopLevelValueDeclaration(source, config.factory);
-  if (!selectsProfile || !importsFactory || factoryIsShadowed || !matchesResources(source, config, side)) {
+  if (!importsBinding || !selectsProfile || !importsFactory || factoryIsShadowed || !matchesResources(source, config, side)) {
     addViolation(output, repoRoot, configFile, `runtime config must import ${config.factory} and export one direct const call with the exact isolated values`);
   }
 

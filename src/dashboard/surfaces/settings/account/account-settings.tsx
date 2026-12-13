@@ -1,7 +1,9 @@
 import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
-import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton, dsIcon, useToasts } from "../../../ds/ui.js";
+import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { dsIcon } from "../../../ds/theme/tokens.js";
+import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import type { ProfileDetailsChangeRequestSchema, ProfileDetailsChangeResultSchema } from "../../../../models/profiles/public-profile.js";
 import { formatDayTime, formatInstantDate } from "../../../lib/date-format.js";

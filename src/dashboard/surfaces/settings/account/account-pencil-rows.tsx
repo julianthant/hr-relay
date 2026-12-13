@@ -1,7 +1,9 @@
 import { Pencil } from "lucide-react";
 import { useRef, useState, type ComponentType, type FormEvent } from "react";
 import type { z } from "zod";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, ResultRow, SecretField, dsIcon, useToasts } from "../../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, ResultRow, SecretField } from "../../../ds/ui.js";
+import { dsIcon } from "../../../ds/theme/tokens.js";
+import { useToasts } from "../../../ds/primitives/toast-model.js";
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import { isRelayUsername, RELAY_SIGN_IN_FIELD_MAX, type ProfileLoginChangeResultSchema } from "../../../../models/profiles/public-profile.js";
 import { readBack } from "../../../app/commands/command-readback.js";

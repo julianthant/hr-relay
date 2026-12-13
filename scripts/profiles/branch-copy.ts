@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, type ApplicationDataHostFacts } from "../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { BranchNameSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
-import { allocateBranch, BranchProfileRefusedError, readRegistry, writeRegistry, type BranchRow } from "./branch-registry.js";
+import { BranchProfileRefusedError, readRegistry, type BranchRow } from "../../src/backend/app/config/branch-registry.js";
+import { allocateBranch, writeRegistry } from "./branch-registry.js";
 
 interface BranchCopyOptions {
   readonly branch: string;
