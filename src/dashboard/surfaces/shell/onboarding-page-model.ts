@@ -23,7 +23,11 @@ export function useSignInMessages(problem: string | undefined, signInProblem: st
   const [loginError, setLoginError] = useState("");
   const [dismissed, setDismissed] = useState<string>();
   const formError = loginError || (signInProblem !== dismissed ? signInProblem : undefined);
-  return { setLoginError, setDismissed, clearError: () => { setLoginError(""); setDismissed(signInProblem); }, formError, error: loginError || problem || formError };
+  return { setLoginError, setDismissed, formError, error: loginError || problem || formError,
+    clearError: () => {
+      setLoginError("");
+      setDismissed(signInProblem);
+    } };
 }
 
 export function useSubmission(operationId: string | undefined, { clearError }: SignInMessages) {
@@ -31,26 +35,43 @@ export function useSubmission(operationId: string | undefined, { clearError }: S
   const busy = useRef(false);
   const submitted = useRef(0);
   const [completionUnknown, setCompletionUnknown] = useState(false);
-  const setBusy = (value: boolean) => { busy.current = value; setSubmitting(value); };
-  useEffect(() => { const lifetime = submitted; submitted.current++; setBusy(false); setCompletionUnknown(false); return () => { lifetime.current++; }; }, [operationId]);
+  const setBusy = (value: boolean) => {
+    busy.current = value;
+    setSubmitting(value);
+  };
+  useEffect(() => {
+    const lifetime = submitted;
+    submitted.current++;
+    setBusy(false);
+    setCompletionUnknown(false);
+    return () => {
+      lifetime.current++;
+    };
+  }, [operationId]);
   return { submitting, busy, completionUnknown, setCompletionUnknown,
-    reset: () => { submitted.current++; setBusy(false); },
+    reset: () => {
+      submitted.current++;
+      setBusy(false);
+    },
     run: async (work: (current: () => boolean) => Promise<void>, failed: (error: unknown) => void) => {
       const request = ++submitted.current, current = () => request === submitted.current;
-      setBusy(true); clearError();
+      setBusy(true);
+      clearError();
       try { await work(current); } catch (error) { if (current()) failed(error); } finally { if (current()) setBusy(false); }
     } };
 }
 
 export function useCancellation(port: ServedOnboardingPort) {
   const draft = port.onboarding;
-  const currentDraft = useRef(draft?.operationId); currentDraft.current = draft?.operationId;
+  const currentDraft = useRef(draft?.operationId);
+  currentDraft.current = draft?.operationId;
   const inFlight = useRef(false);
   const trigger = useRef<HTMLElement | null>(null);
   const unknown = useRef<UnknownCancellation | undefined>(undefined);
   const [target, setTarget] = useState<{ next: FormStep; operationId: string | undefined; authority: object }>();
   const authority = port.authorityScope ?? port;
-  const currentAuthority = useRef(authority); currentAuthority.current = authority;
+  const currentAuthority = useRef(authority);
+  currentAuthority.current = authority;
   const open = target !== undefined && target.operationId === draft?.operationId && target.authority === authority;
   if (!open && target !== undefined) setTarget(undefined);
   return { inFlight, unknown, trigger, open, target,
@@ -69,7 +90,10 @@ export function useResume(resumable: boolean, port: ServedOnboardingPort, onStep
     if (!resumable || resumeStarted.current) return;
     resumeStarted.current = true;
     void port.resume().then(result => { if (result.state !== "active") onStep("login"); },
-      () => { setLoginError(authoritySentence()); onStep("login"); }).finally(() => setResuming(false));
+      () => {
+        setLoginError(authoritySentence());
+        onStep("login");
+      }).finally(() => setResuming(false));
   }, [resumable, port, onStep, setLoginError]);
   return resuming;
 }
@@ -81,7 +105,8 @@ export function useOnboardingFocus(step: OnboardingStep, submitting: boolean) {
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [step]);
   useEffect(() => {
     if (submitting || !focusPassword.current) return;
-    focusPassword.current = false; form.current?.querySelector<HTMLInputElement>('[name="password"]')?.focus();
+    focusPassword.current = false;
+    form.current?.querySelector<HTMLInputElement>('[name="password"]')?.focus();
   }, [submitting]);
   return { heading, form, focusPassword };
 }
@@ -95,9 +120,12 @@ export function useCredentialForm(step: OnboardingStep, signInProblem: string | 
     const previous = previousStep.current;
     if (previous === step) return;
     previousStep.current = step;
-    submission.reset(); setUcpath(false);
+    submission.reset();
+    setUcpath(false);
     if (previous === "login" || previous === "signup") setForms(current => clearedPasswords(current, previous));
-    setErrors({}); setLoginError(""); setDismissed(signInProblem);
+    setErrors({});
+    setLoginError("");
+    setDismissed(signInProblem);
   }, [step, signInProblem, submission, setLoginError, setDismissed]);
   const formStep: FormStep = step === "login" ? "login" : "signup";
   return { formStep, details: forms[formStep], errors, ucpath, setForms, setErrors, setUcpath };

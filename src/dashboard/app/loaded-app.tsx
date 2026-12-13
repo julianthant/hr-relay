@@ -788,13 +788,13 @@ export function LoadedApp({
     return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources)));
   }, [shownDay, dataSources]);
   const setLaunchOpen = launch.setOpen;
-  const onRailSelect = useCallback((id: string) => { selectWorkflow(id); }, [selectWorkflow]);
-  const railAccount = useMemo(() => accountPage === undefined ? undefined : { name: accountPage.values.name, initials: accountPage.values.initials, email: accountPage.values.ucpathUsername }, [accountPage]);
-  const onRailSettings = useCallback(() => openSettings(), [openSettings]);
-  const onRailLogout = useCallback(() => setLogoutOpen(true), []);
-  const railSessionControls = useMemo(() => <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />, [sessionsOpen, setSessionsOpen]);
-  const railProfile = useMemo(() => ({ account: railAccount, onSettings: onRailSettings, onLogout: onRailLogout, sessionControls: railSessionControls }), [railAccount, onRailSettings, onRailLogout, railSessionControls]);
-  const railWorkflows = useMemo(() => ({ workflows: authority.catalog, counts: servedWorkflowCounts, active: activeWorkflowId, onSelect: onRailSelect, onStart: openStartFor, canStart: canStartRun }), [authority.catalog, servedWorkflowCounts, activeWorkflowId, onRailSelect, openStartFor, canStartRun]);
+  const railProfile = useMemo(() => ({
+    account: accountPage === undefined ? undefined : { name: accountPage.values.name, initials: accountPage.values.initials, email: accountPage.values.ucpathUsername },
+    onSettings: () => openSettings(), onLogout: () => setLogoutOpen(true), sessionControls: <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />,
+  }), [accountPage, openSettings, sessionsOpen, setSessionsOpen]);
+  const railWorkflows = useMemo(() => ({
+    workflows: authority.catalog, counts: servedWorkflowCounts, active: activeWorkflowId, onSelect: (id: string) => { selectWorkflow(id); }, onStart: openStartFor, canStart: canStartRun,
+  }), [authority.catalog, servedWorkflowCounts, activeWorkflowId, selectWorkflow, openStartFor, canStartRun]);
   const harness = workflowComposition.harness;
   const LogPreview = harness?.LogPreview;
   const harnessSearch = (harness?.useSearch ?? noHarnessSearch)({ today, day, unavailable: dateError, rows: queueRows, workflowLabel: workflowLabelOf });

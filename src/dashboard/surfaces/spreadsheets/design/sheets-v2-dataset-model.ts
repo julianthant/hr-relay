@@ -34,12 +34,16 @@ export function datasetOf(sheet: EditableSheet): Dataset {
 }
 export const mappingOf = (sheet: EditableSheet, fields: readonly Field[]): Mapping => {
   const headers = headersOf(sheet, spreadsheetHeaderRow(sheet));
-  return Object.fromEntries(fields.map(field => { const column = sheet.columnBindings?.findIndex(binding => binding.fieldId === field.key) ?? -1; return [field.key, column < 0 ? null : headers[column]]; }));
+  return Object.fromEntries(fields.map(field => {
+    const column = sheet.columnBindings?.findIndex(binding => binding.fieldId === field.key) ?? -1;
+    return [field.key, column < 0 ? null : headers[column]];
+  }));
 };
 export function withMapping(sheet: EditableSheet, patch: Readonly<Record<string, string | null>>): EditableSheet {
   const headers = headersOf(sheet, spreadsheetHeaderRow(sheet));
   return Object.entries(patch).reduce((current, [fieldId, header]) => {
-    const cleared = current.columnBindings?.flatMap((binding, column) => binding.fieldId === fieldId ? [column] : []).reduce((next, column) => setSpreadsheetColumnField(next, column, null), current) ?? current;
+    const cleared = current.columnBindings?.flatMap((binding, column) => binding.fieldId === fieldId ? [column] : [])
+      .reduce((next, column) => setSpreadsheetColumnField(next, column, null), current) ?? current;
     return header === null ? cleared : setSpreadsheetColumnField(cleared, headers.indexOf(header), fieldId);
   }, sheet);
 }
@@ -65,17 +69,32 @@ export function previewWindow(length: number, offset: number, viewport: number, 
 }
 
 type Range = { r0: number; c0: number; r1: number; c1: number };
-export type CellPick = Readonly<{ inside: (row: number, column: number) => boolean; edge: (row: number, column: number) => string | undefined; down: (row: number, column: number, extend: boolean) => void; enter: (row: number, column: number) => void }>;
+export type CellPick = Readonly<{
+  inside: (row: number, column: number) => boolean; edge: (row: number, column: number) => string | undefined;
+  down: (row: number, column: number, extend: boolean) => void; enter: (row: number, column: number) => void;
+}>;
+
+function edgeShadow(box: Range, row: number, column: number): string | undefined {
+  const parts = [row === box.r0 && 'inset 0 1px 0 0', row === box.r1 && 'inset 0 -1px 0 0', column === box.c0 && 'inset 1px 0 0 0', column === box.c1 && 'inset -1px 0 0 0'];
+  return parts.filter(Boolean).map(part => `${part} var(--ui-muted)`).join(', ') || undefined;
+}
 
 export function useCellSelection() {
   const [selection, setSelection] = useState<Range>();
   const [dragging, setDragging] = useState(false);
-  useEffect(() => { const up = () => setDragging(false); window.addEventListener('mouseup', up); return () => window.removeEventListener('mouseup', up); }, []);
+  useEffect(() => {
+    const up = () => setDragging(false);
+    window.addEventListener('mouseup', up);
+    return () => window.removeEventListener('mouseup', up);
+  }, []);
   const box = selection && { r0: Math.min(selection.r0, selection.r1), r1: Math.max(selection.r0, selection.r1), c0: Math.min(selection.c0, selection.c1), c1: Math.max(selection.c0, selection.c1) };
   const inside = (row: number, column: number) => !!box && row >= box.r0 && row <= box.r1 && column >= box.c0 && column <= box.c1;
-  const edge = (row: number, column: number) => !box || !inside(row, column) ? undefined : [row === box.r0 && 'inset 0 1px 0 0', row === box.r1 && 'inset 0 -1px 0 0', column === box.c0 && 'inset 1px 0 0 0', column === box.c1 && 'inset -1px 0 0 0'].filter(Boolean).map(part => `${part} var(--ui-muted)`).join(', ') || undefined;
+  const edge = (row: number, column: number) => !box || !inside(row, column) ? undefined : edgeShadow(box, row, column);
   const pick: CellPick = { inside, edge,
-    down: (r, c, extend) => { setDragging(true); setSelection(extend && selection ? { ...selection, r1: r, c1: c } : { r0: r, c0: c, r1: r, c1: c }); },
+    down: (r, c, extend) => {
+      setDragging(true);
+      setSelection(extend && selection ? { ...selection, r1: r, c1: c } : { r0: r, c0: c, r1: r, c1: c });
+    },
     enter: (r, c) => { if (dragging) setSelection(current => current && { ...current, r1: r, c1: c }); } };
   return { box, pick, clear: () => setSelection(undefined) };
 }
@@ -108,5 +127,8 @@ export function useGridScroll(windowed: boolean, marked: number, columnWidth: nu
     rows: windowed ? previewWindow(rowCount, scroll.top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 },
     columns: previewWindow(columnCount, windowed ? scroll.left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth),
     onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => setScroll({ top: currentTarget.scrollTop, left: currentTarget.scrollLeft }),
-    toTop: () => { if (wrap.current) wrap.current.scrollTop = 0; setScroll(current => ({ ...current, top: 0 })); } };
+    toTop: () => {
+      if (wrap.current) wrap.current.scrollTop = 0;
+      setScroll(current => ({ ...current, top: 0 }));
+    } };
 }

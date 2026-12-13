@@ -31,7 +31,8 @@ async function stageBaseRegistration(adapter: Adapter, request: SpreadsheetRegis
   if (request.status === 'Attached') {
     if (!spreadsheetSaveMatches(request.workbook, { state: 'confirmed', version: draft.opened.version, readback: draft.opened.workbook })) return stopped('refused', 'The attachment does not match that saved workbook version.');
     const file = { ...base, name: draft.opened.workbook.name, status: request.status };
-    adapter.markRegistered(base.libraryId, file.version, file.status); held.confirmed = file;
+    adapter.markRegistered(base.libraryId, file.version, file.status);
+    held.confirmed = file;
     return confirmed(file);
   }
   held.key = base.libraryId;

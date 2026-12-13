@@ -103,7 +103,10 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
       {!statusReadFailed && status !== undefined && browserNotice === undefined && <Notice failed={false}>{status}</Notice>}
     </main>
     <footer className="setup-footer">{feedback !== undefined && <Notice failed={!reenrolSwitch?.waiting}>{feedback}</Notice>}
-      {reenrol ? <div className="action-row"><BusyButton variant="secondary" disabled={closingSetup} busy={closing === "cancel"} onClick={() => void closeReenrol("cancel")}>{closing === "cancel" ? "Cancelling…" : "Cancel setup"}</BusyButton><BusyButton variant={added ? "primary" : "secondary"} disabled={!added || closingSetup || reenrolSwitch?.waiting} busy={switching} onClick={() => void closeReenrol("complete")}>{switching ? "Switching…" : "Use new key"}</BusyButton></div>
+      {reenrol ? <div className="action-row">
+        <BusyButton variant="secondary" disabled={closingSetup} busy={closing === "cancel"} onClick={() => void closeReenrol("cancel")}>{closing === "cancel" ? "Cancelling…" : "Cancel setup"}</BusyButton>
+        <BusyButton variant={added ? "primary" : "secondary"} disabled={!added || closingSetup || reenrolSwitch?.waiting} busy={switching} onClick={() => void closeReenrol("complete")}>{switching ? "Switching…" : "Use new key"}</BusyButton>
+      </div>
         : <div className="action-row"><Button variant="secondary" size="lg" onClick={() => window.close()}>Close</Button><Button variant={added ? "primary" : "secondary"} size="lg" onClick={() => setup.returnToParent()}>Back to Relay</Button></div>}
     </footer>
     <span className="sr-only" role="status">{summary}</span>

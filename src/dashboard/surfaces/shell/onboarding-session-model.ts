@@ -11,7 +11,8 @@ const staleRead = (value: PublicProfileState): boolean => value.state === "refus
 
 export type SessionCore = Readonly<{
   client: DashboardClient; enabled: boolean; live: RefObject<boolean>; busy: RefObject<boolean>; generation: RefObject<number>;
-  watch: (request: number) => () => boolean; settle: (value: PublicProfileState) => void; settleRead: (value: PublicProfileState, expected: ProfileOnboardingState) => void; fail: () => void; restart: (failure: boolean) => void;
+  watch: (request: number) => () => boolean; settle: (value: PublicProfileState) => void;
+  settleRead: (value: PublicProfileState, expected: ProfileOnboardingState) => void; fail: () => void; restart: (failure: boolean) => void;
 }>;
 
 function readSession(core: SessionCore, current: () => boolean, settle = core.settle): Promise<void> {
@@ -28,8 +29,10 @@ function useSessionCore(client: DashboardClient, enabled: boolean, setSettlement
       setSettlement(current => nextSettlement(current, value, client, gate));
     },
     settleRead(value, expected) {
-      if (sameDraft(value, expected)) { this.settle(value); setReadRevision(revision => revision + 1); }
-      else if (value.state === "signed-out" || staleRead(value)) this.settle({ state: "signed-out" });
+      if (sameDraft(value, expected)) {
+        this.settle(value);
+        setReadRevision(revision => revision + 1);
+      } else if (value.state === "signed-out" || staleRead(value)) this.settle({ state: "signed-out" });
       else if (failedState(value)) this.settle(value);
       else this.fail();
     },
@@ -37,13 +40,17 @@ function useSessionCore(client: DashboardClient, enabled: boolean, setSettlement
     restart: failure => setSettlement({ client, failure }),
   }), [client, enabled, setSettlement, setReadRevision]);
   useEffect(() => {
-    live.current = enabled; busy.current = false;
+    live.current = enabled;
+    busy.current = false;
     if (!enabled) return;
     initialRead.current = true;
     const lifetime = generation;
     const current = core.watch(++generation.current);
     void readSession(core, current);
-    return () => { live.current = false; lifetime.current++; };
+    return () => {
+      live.current = false;
+      lifetime.current++;
+    };
   }, [core, enabled]);
   return core;
 }
@@ -61,7 +68,10 @@ function useStaleSessionReads(core: SessionCore, profileId: RefObject<string | u
       core.restart(false);
       void readSession(core, () => subscribed && current()).finally(() => { if (reading === request) reading = undefined; });
     });
-    return () => { subscribed = false; unsubscribe(); };
+    return () => {
+      subscribed = false;
+      unsubscribe();
+    };
   }, [core, profileId]);
 }
 
@@ -110,15 +120,20 @@ function useAwaitingSessionPoll(core: SessionCore, { awaitingSession, loggingOut
 function useSessionPort(core: SessionCore, { state, onboarding, failure }: ReturnType<typeof sessionView>, readRevision: number) {
   const { client } = core;
   const unavailable = failure || closureUncertain(state);
-  const scope = useMemo(() => ({ client, unavailable, operationId: onboarding?.operationId, profileId: onboarding?.profileId, failure }), [client, onboarding?.operationId, onboarding?.profileId, failure, unavailable]);
-  const currentScope = useRef(scope); currentScope.current = scope;
+  const scope = useMemo(
+    () => ({ client, unavailable, operationId: onboarding?.operationId, profileId: onboarding?.profileId, failure }),
+    [client, onboarding?.operationId, onboarding?.profileId, failure, unavailable],
+  );
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
   return useMemo<ServedOnboardingPort>(() => {
     const recoveredDraft = async (inScope: () => boolean) => {
       if (!failure || !onboarding) return onboarding;
       const value = await client.readProfileSession();
       if (!inScope()) throw scopeReplaced();
       if (sameDraft(value, onboarding)) return value;
-      core.settleRead(value, onboarding); throw scopeReplaced();
+      core.settleRead(value, onboarding);
+      throw scopeReplaced();
     };
     const run = async (action: (port: ServedOnboardingPort) => Promise<PublicProfileState>, recover?: "view" | "browser") => {
       if (!core.live.current || currentScope.current !== scope || unavailable && recover === undefined) throw scopeReplaced();
@@ -149,7 +164,8 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
   const view = sessionView(settlement, client, enabled);
   const { state, failure, active, refusal, signInRefusal } = view;
   const account = useProfileAccountActions(core, active);
-  const profileId = useRef(active?.profileId); profileId.current = active?.profileId;
+  const profileId = useRef(active?.profileId);
+  profileId.current = active?.profileId;
   useStaleSessionReads(core, profileId);
   useOnboardingPoll(core, view.onboarding);
   useAwaitingSessionPoll(core, waitFlags(state, failure));

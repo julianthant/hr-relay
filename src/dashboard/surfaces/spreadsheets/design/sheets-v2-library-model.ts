@@ -28,7 +28,8 @@ type SetOpenId = Dispatch<SetStateAction<string | null>>;
 
 export function useSheetCatalog({ adapter, catalog, compatibility }: Wiring) {
   const shownTags = useShownTags(adapter);
-  const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed).map(sheetOf).map(sheet => ({ ...sheet, tags: shownTags.get(sheet.id) ?? sheet.tags })), [catalog, shownTags]);
+  const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed)
+    .map(sheetOf).map(sheet => ({ ...sheet, tags: shownTags.get(sheet.id) ?? sheet.tags })), [catalog, shownTags]);
   const fields = useMemo(() => compatibility ? fieldsOf(compatibility) : [], [compatibility]);
   return { sheets, fields };
 }
@@ -38,7 +39,8 @@ export function useSheetFilter(sheets: readonly Sheet[], catalogSettled: boolean
   const [query, setQuery] = useState('');
   const activeFilter = useMemo(() => filter.filter(tag => sheets.some(sheet => tagsOf(sheet).includes(tag))), [filter, sheets]);
   if (catalogSettled && activeFilter.length !== filter.length) setFilter(activeFilter);
-  const visible = useMemo(() => newestFirst(sheets).filter(sheet => (!activeFilter.length || activeFilter.some(tag => tagsOf(sheet).includes(tag))) && sheet.name.toLowerCase().includes(query.trim().toLowerCase())), [sheets, activeFilter, query]);
+  const visible = useMemo(() => newestFirst(sheets).filter(sheet => (!activeFilter.length || activeFilter.some(tag => tagsOf(sheet).includes(tag)))
+    && sheet.name.toLowerCase().includes(query.trim().toLowerCase())), [sheets, activeFilter, query]);
   const tables = (['Pinned', 'Spreadsheets'] as const).map(title => ({ title, items: visible.filter(sheet => tableOf(sheet) === title) })).filter(table => table.items.length);
   return { tables,
     search: searchProps(query, setQuery),
@@ -60,17 +62,30 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
     const current = () => backAttempt.current === attempt;
     void closeDraft(adapter, id, attempt.warning !== undefined, current).then(closed => {
       if (!current()) return;
-      if (closed) { resetBack(); setOpenId(selected => selected === id ? null : selected); return; }
-      attempt.warning = failed("Column changes aren't saved", 'Edit a column to retry, or choose Back again to discard.');
+      if (!closed) attempt.warning = failed("Column changes aren't saved", 'Edit a column to retry, or choose Back again to discard.');
+      else {
+        resetBack();
+        setOpenId(selected => selected === id ? null : selected);
+      }
     });
   };
   return { back, resetBack };
 }
 
-export function useSheetImport(adapter: Adapter, { added, failed }: SheetToasts) {
+const notAdded = ({ failed }: SheetToasts, reason: string) => failed("Couldn't add the spreadsheet", reason);
+
+async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }) {
+  const result = await adapter.importSharePoint({ source: 'sharepoint', url, name });
+  const confirmed = result.state === 'confirmed';
+  if (confirmed) toasts.added(`Added ${name}`);
+  else notAdded(toasts, result.message);
+  return confirmed;
+}
+
+export function useSheetImport(adapter: Adapter, toasts: SheetToasts) {
+  const { added, failed } = toasts;
   const { draft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
   const [sharePoint, setSharePoint] = useState(false);
-  const notAdded = (reason: string) => failed("Couldn't add the spreadsheet", reason);
   const add = async (importId: string, document: EditableWorkbook, tags: readonly string[]) => {
     const outcome = await importWorkbook(adapter, importId, document, tags);
     if (outcome.state === 'added') {
@@ -78,7 +93,7 @@ export function useSheetImport(adapter: Adapter, { added, failed }: SheetToasts)
       return true;
     }
     if (outcome.state === 'pending') failed(`Still confirming ${pendingImportName(adapter)}`, 'Choose Add to library again to check.');
-    else notAdded(outcome.reason);
+    else notAdded(toasts, outcome.reason);
     return false;
   };
   const onFile = async (file: File) => {
@@ -93,7 +108,10 @@ export function useSheetImport(adapter: Adapter, { added, failed }: SheetToasts)
       failed("Couldn't read that file", 'Choose an .xlsx or .csv file.');
     }
   };
-  const onDiscard = () => { setImportDraft(undefined); dropImport(adapter); };
+  const onDiscard = () => {
+    setImportDraft(undefined);
+    dropImport(adapter);
+  };
   const onAdd = () => {
     const draft = readImportDraft();
     if (!draft?.document || draft.adding) return;
@@ -105,15 +123,10 @@ export function useSheetImport(adapter: Adapter, { added, failed }: SheetToasts)
       });
     });
   };
-  const addSharePoint = async ({ url, name }: { url: string; name: string }) => {
-    const result = await adapter.importSharePoint({ source: 'sharepoint', url, name });
-    if (result.state === 'confirmed') { added(`Added ${name}`); return true; }
-    notAdded(result.message); return false;
-  };
   return {
     importDraft: draft && { draft, adding: draft.adding === true, onChange: setImportDraft, onDiscard, onAdd },
     importMenu: { onFile: (file: File) => void onFile(file), onSharePoint: () => setSharePoint(true) },
-    sharePoint: sharePoint && { onClose: () => setSharePoint(false), onAdd: addSharePoint },
+    sharePoint: sharePoint && { onClose: () => setSharePoint(false), onAdd: (source: { url: string; name: string }) => addSharePoint(adapter, toasts, source) },
   };
 }
 
@@ -121,7 +134,10 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], se
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   const settled = async (work: Promise<LibraryChangeResult>, done?: string, failure = "Couldn't save the change") => {
     const result = await work;
-    if (result.state === 'confirmed') { if (done) added(done); return true; }
+    if (result.state === 'confirmed') {
+      if (done) added(done);
+      return true;
+    }
     if (result.state === 'refused') failed(failure, result.message, failure);
     else if (result.state === 'uncertain') failed('Not confirmed yet', result.message, 'sheets-pending');
     else added('Change recorded', result.message, 'sheets-recorded');
@@ -144,8 +160,9 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], se
     rename: (name: string) => void change(target.id, { kind: 'rename', name }),
     clone: async (name: string) => {
       const result = await adapter.cloneLibrary(target.id, { name });
-      if (result.state === 'confirmed') { added(`Cloned ${target.name}`); return undefined; }
-      return result.message;
+      if (result.state !== 'confirmed') return result.message;
+      added(`Cloned ${target.name}`);
+      return undefined;
     },
     link: (url: string) => void change(target.id, { kind: 'link', url }, `Linked ${target.name}`),
     remove: () => void change(target.id, { kind: 'remove' }).then(removed => { if (removed) setOpenId(current => current === target.id ? null : current); }),

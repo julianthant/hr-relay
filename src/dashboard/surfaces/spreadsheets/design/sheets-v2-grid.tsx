@@ -96,7 +96,8 @@ function GridRow({ grid: { windowed, columns, marked, dataset, pick, query }, r,
       const c = columns.start + offset, on = pick.inside(r, c);
       return <td key={c} onMouseDown={event => pick.down(r, c, event.shiftKey)} onMouseEnter={() => pick.enter(r, c)}
         {...windowed && { 'aria-colindex': c + 2, title: cell.text }}
-        style={on ? { boxShadow: pick.edge(r, c) } : cell.fill ? { '--sv2-fill': cell.fill } as CSSProperties : undefined} data-selected={on || undefined} data-marked={c === marked || undefined} data-fill={cell.fill && !on ? '' : undefined}
+        style={on ? { boxShadow: pick.edge(r, c) } : cell.fill ? { '--sv2-fill': cell.fill } as CSSProperties : undefined}
+        data-selected={on || undefined} data-marked={c === marked || undefined} data-fill={cell.fill && !on ? '' : undefined}
         className={`whitespace-nowrap px-2.5 ${windowed ? `truncate ${line}` : 'py-1'} ${cell.align === 'right' ? 'text-right tabular-nums' : ''}`}><Highlight text={cell.text} query={query} /></td>;
     })}
     {columns.after > 0 && gap}
@@ -177,7 +178,10 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy 
         className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? `[overflow-anchor:none] ${dsFocus}` : ''}`}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, pick, query: q }} />
       </div>
-      <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={patch => { clear(); onMap(patch); }} field={field} onField={setField} worksheets={worksheets} copy={copy} />
+      <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={patch => {
+        clear();
+        onMap(patch);
+      }} field={field} onField={setField} worksheets={worksheets} copy={copy} />
     </div>
   </section>;
 }

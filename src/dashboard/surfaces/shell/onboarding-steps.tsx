@@ -20,7 +20,11 @@ function FormError({ children }: { children: ReactNode }) {
 }
 
 export function InaccessibleOnboarding({ onStart }: { onStart: () => void }) {
-  return <div className="hub-onboarding">{BRAND}<main><div className="stack"><h1>Start with your details</h1><p>Complete the previous setup steps to continue.</p><Button variant="primary" size="lg" className="self-start" onClick={onStart}>Start with your details</Button></div></main></div>;
+  return <div className="hub-onboarding">{BRAND}<main><div className="stack">
+    <h1>Start with your details</h1>
+    <p>Complete the previous setup steps to continue.</p>
+    <Button variant="primary" size="lg" className="self-start" onClick={onStart}>Start with your details</Button>
+  </div></main></div>;
 }
 
 export function OnboardingFrame({ children }: { children: ReactNode }) {
@@ -63,18 +67,35 @@ function submitLabel(signup: boolean, ucpath: boolean, submitting: boolean): str
   return ucpath ? "Create profile" : "Continue";
 }
 
-export function CredentialsStep({ page, problem, formRef, onSwitch, ...shared }: Omit<CredentialProps, "submitting"> & { page: PageScope; problem: string | undefined; formRef: RefObject<HTMLFormElement | null>; onSwitch: (next: FormStep) => Promise<void> }) {
+type CredentialsStepProps = Omit<CredentialProps, "submitting"> & {
+  page: PageScope; problem: string | undefined; formRef: RefObject<HTMLFormElement | null>; onSwitch: (next: FormStep) => Promise<void>;
+};
+
+export function CredentialsStep({ page, problem, formRef, onSwitch, ...shared }: CredentialsStepProps) {
   const { form, actions } = shared;
   const { submitting } = page.submission;
   const field = (name: keyof OnboardingDetails) => <CredentialField name={name} {...shared} submitting={submitting} />;
   const signup = form.formStep === "signup", ucpathStep = signup && form.ucpath;
   const other = signup ? "login" : "signup";
-  const submit = <BusyButton className={ucpathStep ? undefined : "self-start"} type="submit" busy={submitting} disabled={submitting || page.port.unavailable}>{submitLabel(signup, form.ucpath, submitting)}</BusyButton>;
+  const submit = <BusyButton className={ucpathStep ? undefined : "self-start"} type="submit" busy={submitting} disabled={submitting || page.port.unavailable}>
+    {submitLabel(signup, form.ucpath, submitting)}
+  </BusyButton>;
   return <><form ref={formRef} className="auth-form" noValidate onSubmit={event => void actions.submit(event)}>
     {ucpathStep && <>{field("ucpathUsername")}{field("ucpathPassword")}</>}
     {!ucpathStep && <>{signup && <div className="name-row">{field("firstName")}{field("lastName")}</div>}{field("email")}{field("password")}</>}
-    {problem && <FormError>{problem}</FormError>}<FormError>{page.messages.formError}</FormError>{ucpathStep ? <footer className="actions"><Button variant="ghost" size="lg" type="button" disabled={submitting} onClick={actions.back}>Back</Button>{submit}</footer> : submit}
-  </form><div className="switch-row"><span>{signup ? "Already have a profile?" : "New to Relay?"}</span><a tabIndex={0} className="text-link" aria-disabled={submitting || undefined} href={`?onboarding=${other}`} onClick={event => { event.preventDefault(); void onSwitch(other); }}>{signup ? "Log in" : "Sign up"}</a></div></>;
+    {problem && <FormError>{problem}</FormError>}
+    <FormError>{page.messages.formError}</FormError>
+    {ucpathStep ? <footer className="actions">
+      <Button variant="ghost" size="lg" type="button" disabled={submitting} onClick={actions.back}>Back</Button>
+      {submit}
+    </footer> : submit}
+  </form><div className="switch-row">
+    <span>{signup ? "Already have a profile?" : "New to Relay?"}</span>
+    <a tabIndex={0} className="text-link" aria-disabled={submitting || undefined} href={`?onboarding=${other}`} onClick={event => {
+      event.preventDefault();
+      void onSwitch(other);
+    }}>{signup ? "Log in" : "Sign up"}</a>
+  </div></>;
 }
 
 function openWindowTitle({ waiting, stillWaiting }: DuoWindow): string {
@@ -127,19 +148,46 @@ export function DuoStep(props: DuoStepProps) {
   const cancelling = cancellation.inFlight.current;
   return <>
     <ul className="method-list" aria-label="Duo methods"><li><span className="method-name"><KeyRound className="icon" aria-hidden />Security key</span><DuoMethodPill state={draft?.methods.key.state ?? "idle"} /></li></ul>
-    <p className="sr-only" role="status">{duoSummary({ key: keyAdded }, draft)}</p>{error && setupWindow?.state !== "failed" && !port.unavailable && <FormError>{error}</FormError>}{setupWindow && <DuoWindowState duo={duo} setup={setupWindow} keyAdded={keyAdded} />}
-    <footer className="actions"><BusyButton variant="ghost" busy={cancelling} disabled={submission.submitting || submission.completionUnknown || !draft || port.unavailable} onClick={event => cancellation.request("login", event.currentTarget)}>{cancelling ? "Cancelling…" : "Cancel sign-up"}</BusyButton><DuoPrimaryButton {...props} /></footer>
+    <p className="sr-only" role="status">{duoSummary({ key: keyAdded }, draft)}</p>
+    {error && setupWindow?.state !== "failed" && !port.unavailable && <FormError>{error}</FormError>}
+    {setupWindow && <DuoWindowState duo={duo} setup={setupWindow} keyAdded={keyAdded} />}
+    <footer className="actions">
+      <BusyButton variant="ghost" busy={cancelling} disabled={submission.submitting || submission.completionUnknown || !draft || port.unavailable}
+        onClick={event => cancellation.request("login", event.currentTarget)}>{cancelling ? "Cancelling…" : "Cancel sign-up"}</BusyButton>
+      <DuoPrimaryButton {...props} />
+    </footer>
   </>;
 }
 
 export function ReadyStep({ page: { port, messages: { error }, submission: { submitting, completionUnknown } }, cancellation, onFinish }: DuoStepProps) {
   const finishing = submitting && !cancellation.inFlight.current;
-  return <>{error && <FormError>{error}</FormError>}<ul className="ready-list">{["Your details saved", "Security key confirmed"].map(text => <li key={text}><Check className="icon" />{text}</li>)}</ul><BusyButton className="self-start" busy={finishing} disabled={submitting || completionUnknown || port.unavailable} onClick={onFinish}>{finishing ? "Opening dashboard…" : "Go to dashboard"}</BusyButton></>;
+  return <>
+    {error && <FormError>{error}</FormError>}
+    <ul className="ready-list">{["Your details saved", "Security key confirmed"].map(text => <li key={text}><Check className="icon" />{text}</li>)}</ul>
+    <BusyButton className="self-start" busy={finishing} disabled={submitting || completionUnknown || port.unavailable} onClick={onFinish}>
+      {finishing ? "Opening dashboard…" : "Go to dashboard"}
+    </BusyButton>
+  </>;
 }
 
-export function CancelSignupDialog({ cancellation: { open, trigger, target, dismiss }, heading, onConfirm }: { cancellation: Cancellation; heading: RefObject<HTMLElement | null>; onConfirm: (next: FormStep) => void }) {
-  return <Dialog open={open} onOpenChange={next => { if (!next) dismiss(); }}><DialogContent size="sm" title="Cancel sign-up?" description="Your unfinished profile and entered credentials are removed from this computer. Devices already added stay in Duo." onCloseAutoFocus={event => {
-    event.preventDefault();
-    (trigger.current?.isConnected && !trigger.current.hasAttribute("disabled") ? trigger.current : heading.current)?.focus();
-  }}><DialogFooter><Button variant="secondary" autoFocus onClick={dismiss}>Keep setting up</Button><Button variant="danger" onClick={() => { if (open && target) { dismiss(); onConfirm(target.next); } }}>Cancel sign-up</Button></DialogFooter></DialogContent></Dialog>;
+type CancelSignupProps = Readonly<{ cancellation: Cancellation; heading: RefObject<HTMLElement | null>; onConfirm: (next: FormStep) => void }>;
+
+export function CancelSignupDialog({ cancellation: { open, trigger, target, dismiss }, heading, onConfirm }: CancelSignupProps) {
+  const confirm = () => {
+    if (!open || !target) return;
+    dismiss();
+    onConfirm(target.next);
+  };
+  return <Dialog open={open} onOpenChange={next => { if (!next) dismiss(); }}>
+    <DialogContent size="sm" title="Cancel sign-up?"
+      description="Your unfinished profile and entered credentials are removed from this computer. Devices already added stay in Duo." onCloseAutoFocus={event => {
+        event.preventDefault();
+        (trigger.current?.isConnected && !trigger.current.hasAttribute("disabled") ? trigger.current : heading.current)?.focus();
+      }}>
+      <DialogFooter>
+        <Button variant="secondary" autoFocus onClick={dismiss}>Keep setting up</Button>
+        <Button variant="danger" onClick={confirm}>Cancel sign-up</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
 }
