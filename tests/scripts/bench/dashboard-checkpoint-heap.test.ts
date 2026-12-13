@@ -165,7 +165,7 @@ it("records a new RSS peak between growth samples without moving the growth inte
 
 const WorkerMessageSchema = z.object({ sessionId: z.string(), message: z.string() });
 const WorkerRequestSchema = z.object({ id: z.int(), method: z.string() });
-function answeringInspector(reply: (call: number) => unknown) {
+function answeringInspector(reply: (call: number) => unknown, detachAtMainRead?: number) {
   const calls = { main: 0, worker: 0 };
   let inMainReply = false;
   let session: Session | undefined;
@@ -174,6 +174,9 @@ function answeringInspector(reply: (call: number) => unknown) {
       if (inMainReply) throw new Error("nested Inspector request");
       inMainReply = true;
       calls.main += 1;
+      if (calls.main === detachAtMainRead) queueMicrotask(() => {
+        session?.emit("NodeWorker.detachedFromWorker", { method: "NodeWorker.detachedFromWorker", params: { sessionId: "live" } });
+      });
       params(null, { profile: reply(calls.main) });
       inMainReply = false;
     }
@@ -182,6 +185,7 @@ function answeringInspector(reply: (call: number) => unknown) {
     const request = WorkerRequestSchema.parse(JSON.parse(message));
     if (request.method !== "HeapProfiler.getSamplingProfile") return;
     calls.worker += 1;
+    if (calls.main === detachAtMainRead) return;
     session?.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker",
       params: { sessionId, message: JSON.stringify({ id: request.id, result: { profile: reply(calls.worker) } }) } });
   };
@@ -198,6 +202,21 @@ function answeringInspector(reply: (call: number) => unknown) {
   };
   return { calls, attach };
 }
+
+it.each([["ready", 1], ["peak", 2]] as const)("captures an attached worker that exits during the %s main heap read", async (moment, call) => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(() => sampledHeapProfile, call);
+  const probe = byteProbe({ directory, profiled: true, read: context => Promise.resolve(breakdown(context.rssBytes)) });
+  inspector.attach();
+  await probe.ready(MiB);
+  await probe.rss(65 * MiB);
+  probe.quit();
+  expect(probe.result().heapPeak).toEqual(breakdown(65 * MiB));
+  expect(inspector.calls).toEqual({ main: 3, worker: call });
+  const file = join(directory, `heap-${moment}-worker-7-live.heapprofile`);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(sampledHeapProfile);
+});
 
 it("asks V8 again when an allocation profile names a sample outside its node tree, so the peak heap figures are recorded", async () => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
