@@ -73,15 +73,18 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["projectNoteForOperator", []],
   ["listGateResults", [storedRunReader, timelineCompatibility, "src/backend/runs/queries/run-detail.ts", ...gatePortWiring]],
   ["gateResults", gatePortWiring],
+
   ["timelineEvents", ["src/backend/app/composition/dashboard/dashboard-wiring.ts", "src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/runtime-resources.ts", "src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/runs/queries/ocr-record-members.ts", "src/backend/runs/queries/run-detail/gate-park.ts", "src/backend/runs/queries/run-detail/ucpath-findings.ts"]],
   ["parkedWriteChecks", [storedRunReader]],
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
+
   ["timeline()", [runDetailLaneReader, runDetailComposition, activityComposition, writeSafetyComposition]],
 ]);
 const composition = /^src\/backend\/app\/composition\/dashboard\//u;
+
 const compositionReaders = new Map<string, readonly string[]>([
   ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/app/composition/dashboard/dashboard-wiring.ts"]],
@@ -95,9 +98,15 @@ function typePosition(node: ts.Node): boolean {
   return false;
 }
 
+function namesPort(node: ts.Identifier | ts.StringLiteralLike): boolean {
+  const access = node.parent;
+  return (ts.isPropertyAccessExpression(access) && access.name === node)
+    || (ts.isElementAccessExpression(access) && access.argumentExpression === node);
+}
+
 function portExpression(node: ts.Identifier | ts.StringLiteralLike): ts.Node {
   const access = node.parent;
-  const named = (ts.isPropertyAccessExpression(access) && access.name === node) || (ts.isElementAccessExpression(access) && access.argumentExpression === node);
+  const named = namesPort(node);
   if (!named) return node;
   return ts.isCallExpression(access.parent) && access.parent.expression === access && portName(node) === "timeline()" ? access.parent : access;
 }
@@ -122,13 +131,17 @@ function wiringPosition(node: ts.Identifier | ts.StringLiteralLike): boolean {
 function portName(node: ts.Identifier | ts.StringLiteralLike): string {
   if (node.text !== "timeline") return node.text;
   const access = node.parent;
-  const named = ts.isPropertyAccessExpression(access) && access.name === node || ts.isElementAccessExpression(access) && access.argumentExpression === node;
+  const named = namesPort(node);
   const holder = access.parent;
   const called = named && ts.isCallExpression(holder) && holder.expression === access;
-  const aliased = named && (ts.isVariableDeclaration(holder) && holder.initializer === access
-    || ts.isBinaryExpression(holder) && holder.operatorToken.kind === ts.SyntaxKind.EqualsToken && holder.right === access);
+  const aliased = named && aliasesPort(holder, access);
   const destructured = ts.isBindingElement(access) && (access.propertyName ?? access.name) === node && ts.isVariableDeclaration(access.parent.parent);
   return called || aliased || destructured ? "timeline()" : node.text;
+}
+
+function aliasesPort(holder: ts.Node, access: ts.Node): boolean {
+  return ts.isVariableDeclaration(holder) && holder.initializer === access
+    || ts.isBinaryExpression(holder) && holder.operatorToken.kind === ts.SyntaxKind.EqualsToken && holder.right === access;
 }
 
 function initializes(node: ts.Node, name: string): boolean {

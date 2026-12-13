@@ -13,7 +13,6 @@ import { NotificationChannelSchema, NotificationReadStateSchema } from "./notifi
 import { NotificationSnoozeSchema } from "./notification-state.js";
 export { NotificationStateRequestSchema } from "./notification-state.js";
 
-
 export const NotificationTriggerSchema = z.enum([
   "failed",
   "gate-waiting",
@@ -45,10 +44,8 @@ export const NotificationRecordSchema = z.strictObject({
   title: z.string().min(1).max(160),
   summary: z.string().min(1).max(1_000),
   links: z.array(NotificationLinkSchema),
-    /* A repeated identical trigger folds into the ONE row its `(actorId, dedupeFingerprint)` already owns; `count` and `lastSeenAt` are not derivable from an insert-only history. */
   count: PositiveIntSchema,
   lastSeenAt: IsoInstantSchema,
-  /** The person cleared it from the bell; a repeat folds it back in as news. */
   clearedAt: IsoInstantSchema.optional(),
   version: PositiveIntSchema,
   createdAt: IsoInstantSchema,
@@ -88,6 +85,7 @@ export const NotificationRecordSchema = z.strictObject({
       message: "a pinned backfill gap cannot be snoozed",
     });
   }
+}).superRefine((notification, context) => {
   if (Date.parse(notification.updatedAt) < Date.parse(notification.createdAt)) {
     context.addIssue({ code: "custom", path: ["updatedAt"], message: "notification updatedAt cannot precede createdAt" });
   }
@@ -102,7 +100,6 @@ export const NotificationRecordSchema = z.strictObject({
   }
 });
 
-/** The two mutations required of a durable notification, each CAS-ed on the row's exact current version; neither may touch identity. */
 export const NotificationFoldRequestSchema = z.strictObject({
   actorId: ActorIdSchema,
   dedupeFingerprint: FingerprintSchema,
@@ -119,7 +116,6 @@ export const NotificationRecordOutcomeSchema = z.discriminatedUnion("state", [
 export type NotificationRecord = z.infer<typeof NotificationRecordSchema>;
 export type NotificationRecordOutcome = z.infer<typeof NotificationRecordOutcomeSchema>;
 
-/** Permanent safety facts admit no update, including a same-state version bump. */
 export function requireMutableNotification(input: unknown): NotificationRecord {
   const record = NotificationRecordSchema.parse(input);
   if (record.trigger === "backfill-gap") {
@@ -146,23 +142,17 @@ export const NotificationCollectionTargetSchema = z.strictObject({
   }
 });
 export type NotificationCollectionTarget = z.infer<typeof NotificationCollectionTargetSchema>;
-/** Members are exactly the rows to clear, at the versions the operator saw. */
 export const NotificationClearTargetSchema = NotificationCollectionTargetSchema.refine(
   target => target.members.length > 0 && target.matchingCount === target.members.length, "notification-clear-members-invalid");
 
-/** The gate or parked write a run holds or a notice names. */
 export type NotificationPark = Readonly<{ trigger: "gate-waiting" | "write-parked"; id: string }>;
-/** What a row's standing reads: the gate or write the linked run holds and the one its latest publication names, and for storage the concern that publication names and whether that concern is still active. */
 export type NotificationStandingSources = Readonly<{
   runPark(runId: string): NotificationPark | undefined;
   noticePark(notificationId: string): NotificationPark | undefined;
   storageConcern(notificationId: string): string | undefined;
   concernActive(concern: string): boolean | undefined;
-  /** Whether the command has its result; undefined when the command is not stored. */
   commandSettled(commandId: string): boolean | undefined;
 }>;
-/** Still waiting on the operator: the named gate or parked write the run still holds, a recovery command still unsettled, or a storage problem still active.
- * A row whose publication cannot be read stands while its run holds any park of its kind, and a storage row stands when its concern or health cannot be read, since nothing proves it handled. */
 export function notificationStanding(row: NotificationRecord, sources: NotificationStandingSources): boolean {
   const link = row.links[0];
   if (row.trigger === "gate-waiting" || row.trigger === "write-parked") {
@@ -181,7 +171,6 @@ export function notificationMatchesCollection(row: NotificationRecord, operation
   return operation === "read" ? row.status === "unread" : operation === "unread" ? row.status === "read"
     : operation === "unsnooze" ? row.snooze.state === "snoozed" : true;
 }
-/** Every listed row is a member, so any change to the inbox refuses a stale collection; a cleared row is no longer listed. */
 export function notificationCollectionTarget(records: readonly NotificationRecord[], actorId: string, operation: NotificationCollectionOperation): NotificationCollectionTarget {
   const rows = records.map(row => NotificationRecordSchema.parse(row)).filter(row => row.clearedAt === undefined);
   if (rows.some(row => row.actorId !== actorId)) throw new Error("notification-collection-actor-mismatch");

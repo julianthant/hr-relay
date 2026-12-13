@@ -1,14 +1,8 @@
-import type { z } from "zod";
-import { runSpanPath, taskSpanPath } from "../../src/backend/logs/span-emitter.js";
-import { runQueuedSpanEvent } from "../../src/backend/runs/commands/run-queued-span.js";
 import { notificationTitle } from "../../src/models/dashboard/notification-wire.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
-import { SpanEventWireSchema } from "../../src/models/events/types.js";
 import { NotificationRecordSchema, NotificationTriggerSchema } from "../../src/models/notifications/notifications.js";
-import { RunRecordSchema, type RunLifecycle, type RunRecord } from "../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { RunSessionRecordSchema } from "../../src/models/run/session.js";
-import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../src/rules/write-safety/write-safety.js";
-import { FailureRecordSchema } from "../../src/models/trust/failure.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { canonicalInputSamples } from "../../src/models/workflow/canonical-input.js";
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
@@ -16,22 +10,17 @@ import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
-import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identifiers.js";
-import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID, NodeIdSchema } from "../../src/rules/identity/ids.js";
-import { capturedInstantClock } from "../../src/rules/time/clock.js";
+import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
+import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { projectRunTimeline } from "../../src/workflow-kit/workflow-definition.js";
-import { descriptorRuntimeNodes, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
+import { workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, type CopySampleSession } from "../../src/backend/app/composition/dashboard/copy-samples.js";
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
+import { liveStates, seedDigest, seedNamespace, seedRun, seedStates, type SeedSlot } from "./seed-run.js";
 
-const seedStates = ["succeeded", "failed", "waiting", "paused", "cancelled", "needs-review"] as const;
 type SeedState = typeof seedStates[number];
-const liveStates = ["queued", "running", "cancelling", "needs-duo", ...seedStates] as const;
 type LiveState = typeof liveStates[number];
-type SeedSlot = Readonly<{ workflow: AnyWorkflowDescriptor; state: SeedState; day: string }>
-  | Readonly<{ workflow: AnyWorkflowDescriptor; state: LiveState; day: string; live: Readonly<{ order: number; workerId?: string; sessionId?: string }> }>;
 const dayMs = 86_400_000;
 const workflowSources = WorkflowSourcePolicySchema.parse(configuredWorkflowSources);
 
@@ -58,7 +47,7 @@ function representedState({ lifecycle, pause }: Pick<RunRecord, "lifecycle" | "p
   return undefined;
 }
 
-function planSeedRuns(now: Date, existing: readonly RunRecord[], descriptors: readonly AnyWorkflowDescriptor[]): readonly SeedSlot[] {
+function seedCoverage(now: Date, existing: readonly RunRecord[], descriptors: readonly AnyWorkflowDescriptor[]) {
   const today = Date.parse(`${searchPartitionDay(now)}T00:00:00Z`);
   const days = Array.from({ length: 90 }, (_, daysAgo) => dateAtOffset(today, daysAgo));
   const weekByDay = new Map(days.map((day, offset) => [day, Math.floor(offset / 7)]));
@@ -78,7 +67,11 @@ function planSeedRuns(now: Date, existing: readonly RunRecord[], descriptors: re
     const state = representedState(run);
     if (week === 0 && state !== undefined) recentStates.get(run.envelope.workflow)?.add(state);
   }
+  return { days, presentDays, presentWeeks, recentStates };
+}
 
+function planSeedRuns(now: Date, existing: readonly RunRecord[], descriptors: readonly AnyWorkflowDescriptor[]): readonly SeedSlot[] {
+  const { days, presentDays, presentWeeks, recentStates } = seedCoverage(now, existing, descriptors);
   const slots: SeedSlot[] = [];
   const add = (workflow: SeedSlot["workflow"], state: SeedState, day: string) => {
     slots.push({ workflow, state, day });
@@ -148,9 +141,6 @@ function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveR
   return CopySampleSessionSchema.parse({ ...session, ...(runId === undefined ? {} : { runId }), browsers });
 }
 
-const seedNamespace = "relay-copy-seed";
-const seedDigest = sha256Hex(seedNamespace);
-
 const seedInputs = new Map<string, unknown>([
   ["person-lookup", { name: "Example, Person" }],
   ["separations", { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" }],
@@ -177,123 +167,6 @@ function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflo
       value: workflow.canonicalInput.parse(workflow.input.parse(raw)) },
     ingressSchemaHash: deriveSchemaHash(workflow.input, "input"),
   });
-}
-
-const parkedTaskId = "ucpath/create-termination";
-
-function seedParkedWrite({ run, nodeId, parked, id, at }: Readonly<{ run: RunRecord; nodeId: string; at: string;
-  parked: Readonly<{ writeIntentId: string; code: "unknown"; message: string }>; id: (kind: string) => string }>) {
-  const { runId, itemId, workflow, traceId } = run.envelope;
-  const subject = { kind: "person", identifierKind: "eid", bindingDigest: seedDigest, displaySuffix: "SYNTHETIC" } as const;
-  const bindingProof = { kind: "subject-match", version: 1, proofId: id("proof"), runId, attempt: 1, leaseId: id("lease"), taskId: parkedTaskId,
-    observationId: "ucpath.termination.subject", pageStateId: "ucpath.termination-ready", expected: subject, observed: subject, match: "match",
-    observedAt: at, afterPrepareSpanPath: `${traceId}/${nodeId}/prepare` } as const;
-  const bound = { writeIntentId: parked.writeIntentId, generation: 1, runId, runAttempt: 1, bindingProof,
-    bindingProofDigest: deriveWriteBindingProofDigest(bindingProof), fencedAt: at };
-  const authorityReason = { version: 1, code: "inline-recovery-unknown", evidence: { kind: "probe", digest: seedDigest } } as const;
-  const idempotencyKey = `${seedNamespace}|SYNTHETIC|${runId}`;
-  const intent = WriteIntentRecordSchema.parse({ ...bound, workflowId: workflow, itemId, taskId: parkedTaskId, system: "ucpath", idempotencyKey,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", idempotencyKey), currentAttemptId: id("write-attempt"), version: 1,
-    createdAt: at, updatedAt: at, status: "parked", parkedCode: parked.code, message: parked.message, authorityReason });
-  const attempt = WriteAttemptRecordSchema.parse({ ...bound, writeAttemptId: id("write-attempt"), leaseId: bindingProof.leaseId,
-    outcome: { state: "parked", code: parked.code, message: parked.message, authorityReason }, recordedAt: at });
-  return { intent, attempt, nodeId: NodeIdSchema.parse(nodeId) };
-}
-
-function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string, input: RunRecord["input"], todayStart: number) {
-  const { workflow, day, state } = slot;
-  const live = "live" in slot ? slot.live : undefined;
-  const key = `${profileId}/${workflow.id}/${day}/${live === undefined ? "" : live.sessionId === undefined ? "live/" : "batch/"}${state}`;
-  const id = (kind: string) => deriveStableUuid(seedNamespace, `${kind}/${key}`);
-  const hash = sha256Hex(key);
-  const durationMs = 35_000 + Number.parseInt(hash.slice(0, 4), 16) * 5;
-  const minuteOffsetMs = Number.parseInt(hash.slice(8, 12), 16) % 3_600_000;
-  const timeMs = live === undefined ? Math.min(now.getTime(), Date.parse(`${day}T19:00:00.000Z`) + minuteOffsetMs)
-    : Math.max(todayStart, now.getTime() - (live.order + 2) * 240_000);
-  const enqueuedAt = new Date(timeMs).toISOString();
-  const settledAt = new Date(Math.min(now.getTime(), timeMs + durationMs)).toISOString();
-  const runId = id("run");
-  const traceId = deriveTraceId(workflow.code, runId, capturedInstantClock(enqueuedAt));
-  const title = `Synthetic ${workflow.label} ${live === undefined ? day : "today"} ${state}`;
-  const runtimeNodes = descriptorRuntimeNodes(workflow);
-  const gate = runtimeNodes.find(node => node.kind === "gate" && node.resolvedBy === "operator");
-  const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
-  const timelineNodes = projectRunTimeline(workflow.timeline).flatMap(category => category.nodes);
-  const steps = timelineNodes.filter(node => !spanless.has(node.id));
-  const writeNode = live === undefined || state !== "needs-review" ? undefined
-    : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);
-  const writeStep = steps.findIndex(node => node.id === writeNode?.id);
-  if (writeNode !== undefined && writeStep < 0) throw new Error(`seed-copy-write-step-missing: ${workflow.id}`);
-  const current = writeNode !== undefined ? writeStep : state === "needs-duo" ? 0 : Math.max(Math.min(1, steps.length - 1),
-    live?.workerId !== undefined ? Math.floor(steps.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % steps.length);
-  const step = steps[current];
-  const stepsBeforeGate = timelineNodes.slice(0, Math.max(0, timelineNodes.findIndex(node => node.id === gate?.id))).filter(node => !spanless.has(node.id)).length;
-  const claim = { workerId: seedNamespace, claimGeneration: 1 };
-  const completionFields = { schemaVersion: 1, expectedVersion: 2, claim, authorizedAt: settledAt } as const;
-  const failure = state !== "failed" ? undefined : FailureRecordSchema.parse({
-    failureId: id("failure"), fingerprint: sha256Hex(`${seedNamespace}/${workflow.id}/${step?.id ?? "run"}`),
-    runId, traceId, attempt: 1, workflowId: workflow.id, nodeId: step?.id,
-    code: "RUN_INTERRUPTED_BY_CRASH", summary: "Synthetic example failure", transient: false, writeState: "not-attempted",
-    causeChain: [{ code: "RUN_INTERRUPTED_BY_CRASH", summary: "Synthetic example failure", role: "primary", transient: false }],
-    remediation: [{ kind: "no-safe-action", message: "This run is synthetic history." }], occurredAt: settledAt,
-  });
-  const outcome = { succeeded: "done", failed: "failed", cancelled: "cancelled", "needs-review": "interrupted" } as const;
-  const claimed = live?.workerId === undefined ? undefined : { workerId: live.workerId, claimedAt: new Date(Math.min(now.getTime(), timeMs + 1000)).toISOString(), heartbeatAt: now.toISOString() };
-  const parked = { writeIntentId: id("write-intent"), code: "unknown", message: "Synthetic example: the save could not be confirmed." } as const;
-  const lifecycle: z.input<typeof RunRecordSchema>["lifecycle"] = writeNode !== undefined
-    ? { state: "parked-write", writeIntentId: parked.writeIntentId, intentGeneration: 1, parkedAt: settledAt, code: parked.code, message: parked.message }
-    : claimed !== undefined
-    ? { state: "running", ...claimed, ...(step === undefined ? {} : { currentNodeId: step.id }) }
-    : state === "queued" ? { state: "queued" }
-    : state === "waiting"
-    ? { state: "parked-gate", gateId: gate?.id ?? "synthetic-review", resumeAt: step?.id ?? "synthetic-review", parkedAt: settledAt }
-    : state === "paused" ? { state: "queued" }
-    : state === "running" || state === "cancelling" || state === "needs-duo" ? (() => { throw new Error(`seed-copy-worker-missing: ${state}`); })()
-    : { state: "terminal", outcome: outcome[state] satisfies Extract<RunLifecycle, { state: "terminal" }>["outcome"], endedAt: settledAt,
-      ...(failure === undefined ? {} : { failureId: failure.failureId, errorSummary: failure.summary }) };
-  const run = RunRecordSchema.parse({
-    envelope: { runId, workflow: workflow.id, itemId: id("item"), traceId, descriptorVersion: workflow.version,
-      contractFingerprint: workflow.contractFingerprint, buildId, configFingerprint: seedDigest,
-      configSnapshotId: id("config"), resolvedInstance: {}, shape: "single", priority: "interactive", dryRun: writeNode === undefined, attempt: 1, enqueuedAt },
-    input,
-    lifecycle, claimGeneration: state === "queued" ? 0 : 1, displayName: title,
-    ...(live?.sessionId === undefined ? {} : { sessionId: live.sessionId }),
-    ...(state === "cancelling" ? { cancelRequested: true } : {}),
-    ...(state === "paused" ? { pause: { state: "paused", origin: "operator", commandId: id("pause"), requestedAt: settledAt, pausedAt: settledAt } } : {}),
-    ...(state === "succeeded" ? { completion: { ...completionFields, kind: "done", resultDigest: seedDigest } } : {}),
-    ...(failure === undefined ? {} : { completion: { ...completionFields, kind: "failed", failureId: failure.failureId } }),
-    version: 3, createdAt: enqueuedAt, updatedAt: settledAt,
-  });
-  const spanPath = runSpanPath(run.envelope.traceId);
-  const common = { workflow: workflow.id, runId, traceId, attempt: run.envelope.attempt, pid: 1 };
-  const events: Record<string, unknown>[] = [{ ...runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title }), pid: 1 }];
-  if (run.claimGeneration > 0 && step !== undefined) {
-    const startedMs = Date.parse(claimed?.claimedAt ?? enqueuedAt);
-    events.push({ ...common, t: "run.claimed", workerId: claimed?.workerId ?? claim.workerId, claimGeneration: 1, ts: new Date(startedMs).toISOString(), spanPath });
-    const reached = state === "succeeded" ? steps.length : state === "waiting" && gate !== undefined ? stepsBeforeGate : state === "paused" || state === "waiting" ? Math.max(1, current) : current + 1;
-    const stepMs = (Date.parse(claimed === undefined ? settledAt : now.toISOString()) - startedMs) / reached;
-    const outcome = run.lifecycle.state === "terminal" ? run.lifecycle.outcome : undefined;
-    for (const [position, node] of steps.slice(0, reached).entries()) {
-      let at = startedMs + position * stepMs;
-      const task = { ...common, kind: "task", parentSpanPath: spanPath, spanPath: taskSpanPath(traceId, NodeIdSchema.parse(node.id), 1, 1) };
-      const ts = new Date(at).toISOString();
-      events.push({ ...task, t: "span.started", ts, name: node.label });
-      const open = (claimed !== undefined || writeNode !== undefined) && position === reached - 1;
-      at += stepMs;
-      const last = position === reached - 1 && outcome !== undefined && outcome !== "done";
-      if (!open) events.push({ ...task, ...(last && failure !== undefined ? { failureId: failure.failureId } : {}), t: "span.ended",
-        ts: new Date(at).toISOString(), outcome: last ? outcome : "done" });
-    }
-  }
-  if (state === "waiting" && gate !== undefined && run.claimGeneration > 0) {
-    events.push({ ...common, t: "gate.opened", ts: settledAt, spanPath, gate: gate.id });
-  }
-  if (run.lifecycle.state === "terminal") {
-    const failureRef = failure === undefined ? {} : { failureId: failure.failureId };
-    events.push({ ...common, ...failureRef, t: "span.ended", kind: "run", ts: settledAt, spanPath, outcome: run.lifecycle.outcome });
-  }
-  const write = writeNode === undefined ? undefined : seedParkedWrite({ run, nodeId: writeNode.id, parked, id, at: settledAt });
-  return { ...slot, run, failure, write, events: events.map(event => SpanEventWireSchema.parse(event)) };
 }
 
 function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileId: string, now: Date) {
@@ -341,7 +214,7 @@ export function planCopySeed(input: Readonly<{ now: Date; existing: readonly Run
       canonical = seedInput(slot.workflow);
       seedInputsByWorkflow.set(slot.workflow, canonical);
     }
-    return seedRun(slot, profileId, now, input.buildId, canonical, todayStart);
+    return seedRun(slot, { profileId, now, buildId: input.buildId, input: canonical, todayStart });
   });
   const notifications = seedNotifications(runs, profileId, now);
   const batches = live.batches.map(({ sessionId, workflow }) => {

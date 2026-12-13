@@ -263,11 +263,13 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const first = h.preflight.execute(command("30"), signal);
     await started;
     const replay = h.preflight.execute(command("30"), signal);
-    const competing = h.app.request("/api/v1/preflight/rerun", {
+    const retryable = command("31");
+    const request = () => h.app.request("/api/v1/preflight/rerun", {
       method: "POST",
       headers: { "content-type": "application/json", ...SAME_ORIGIN },
-      body: JSON.stringify(command("31")),
+      body: JSON.stringify(retryable),
     });
+    const competing = request();
     try {
       const second = await Promise.race([competing, new Promise<"pending">(resolve => setImmediate(() => resolve("pending")))]);
       assert.ok(second !== "pending", "a new command is refused while the detector is busy");
@@ -278,6 +280,11 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       await competing;
       assert.deepEqual(await replay, await first);
     }
+    const retry = await request();
+    assert.equal(retry.status, 200);
+    const result = PreflightRerunCommandResultSchema.parse(await retry.json());
+    assert.equal(result.commandId, retryable.commandId);
+    assert.equal(result.state, "completed");
   });
 
   it("keeps rerun admission held after deadlines until all detector callbacks actually settle", async () => {
@@ -318,6 +325,11 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.equal(timedOut.status, 409, "late healthy returns cannot publish a report");
     assert.equal((await json(timedOut)).code, "PREFLIGHT_TIMEOUT");
     assert.equal(deadlines.size, 0);
+    const retry = await request("41");
+    assert.equal(retry.status, 200);
+    const result = PreflightRerunCommandResultSchema.parse(await retry.json());
+    assert.equal(result.commandId, "00000000-0000-4000-8000-000000000041");
+    assert.equal(result.state, "completed");
     assert.equal((await request("42")).status, 200, "actual settlement releases admission");
   });
 

@@ -218,22 +218,20 @@ it("serves a writer-lock commit refusal as the typed busy wait without a fault, 
       [new Error("synthetic-fence-failure"), "fault"],
     ] as const) {
       const before = faults();
-      const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
+      using _transaction = vi.spyOn(database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
         if (insideFence) throw failure;
         return transaction(...args);
       });
-      try {
-        assert.equal(database.withAuthorityTransaction(() => "competing"), "competing");
-        const response = await post("/api/v1/profile/duo/reenrol/commit", { operationId: begun.operationId }, credential);
-        const body = PublicProfileStateSchema.parse(await response.json());
-        if (expected === "busy") {
-          assert.deepEqual([response.status, body], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }]);
-          assert.equal(faults(), before);
-        } else {
-          assert.equal(body.state, "error");
-          assert.ok(faults() > before);
-        }
-      } finally { spy.mockRestore(); }
+      assert.equal(database.withAuthorityTransaction(() => "competing"), "competing");
+      const response = await post("/api/v1/profile/duo/reenrol/commit", { operationId: begun.operationId }, credential);
+      const body = PublicProfileStateSchema.parse(await response.json());
+      if (expected === "busy") {
+        assert.deepEqual([response.status, body], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }]);
+        assert.equal(faults(), before);
+      } else {
+        assert.equal(body.state, "error");
+        assert.ok(faults() > before);
+      }
     }
   } finally { await started.stop(); }
 });
