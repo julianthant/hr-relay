@@ -8,7 +8,9 @@ import { afterEach, it, vi } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { CommandExecutor, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { IDLE_REFRESH_MS } from "../../../../src/dashboard/surfaces/sessions/session-idle-model.js";
-import { createSessionPreviewPort, useSessionPreviewCommands, type SessionCommandBinding, type SessionPreviewCommandPort, type SessionPreviewRequest } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import { createSessionPreviewPort } from "../../../../src/dashboard/surfaces/sessions/session-preview-port.js";
+import { useSessionPreviewCommands } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import type { SessionCommandBinding, SessionPreviewCommandPort, SessionPreviewRequest } from "../../../../src/dashboard/surfaces/sessions/session-preview-contract.js";
 import { sessionWorkerAuthorityKey } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { DashboardDayWireSchema, type DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
@@ -70,7 +72,6 @@ it("sends no idle refresh and shows no countdown for worker cards held from anot
 function servedWorld(count: number, gateReads = 0) {
   const base = FIXTURE_DAY_WIRE;
   assert(base.workerAuthority.state === "present");
-  // Commands on one workflow lock each other, so overlapping attempts need distinct workflows.
   const workflows = ["person-lookup", "person-lookup-b"].slice(0, count);
   const ids = workflows.map(workflow => `${workflow}-worker-1`);
   const basis = { basis: { state: "present", value: { lifetimeId: uuidOf(7001), version: 0 } } } as const;
@@ -82,7 +83,6 @@ function servedWorld(count: number, gateReads = 0) {
   const inner = createDashboardClient({ baseUrl: "http://sessions.test", fetchImpl: async (_url, init) => {
     if (init?.method !== "POST") {
       const snapshot = day;
-      // Readbacks wait until `gateReads` of them are pending, then land together.
       if (gateReads > 0) await new Promise<void>(release => { held.push(release); if (held.length === gateReads) for (const next of held.splice(0)) next(); });
       return Response.json(snapshot);
     }

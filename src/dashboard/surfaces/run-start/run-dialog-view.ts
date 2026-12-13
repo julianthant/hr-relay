@@ -1,4 +1,3 @@
-import type { ComponentProps } from "react";
 import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
@@ -8,9 +7,9 @@ import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { continueRefusal, startRefusal } from "./run-dialog-refusals.js";
 import { shownRepeatWarning } from "./run-dialog-state.js";
 import { planRefusalNotice, type BrowserMode, type StartPriority } from "./run-start-model.js";
-import type { RunStartInput } from "./run-start-input.js";
-import type { runStartGates } from "./run-start-request-model.js";
-import type { RunStartSteps } from "./run-start-steps.js";
+import type { RunStartInputView } from "./run-start-input.js";
+import type { runStartGates } from "./run-start-gates.js";
+import type { RunStartStepsView } from "./run-start-steps.js";
 import type { RunStartWorkflow } from "./run-start.js";
 
 export type RunDialogPrimaryInput = Readonly<{
@@ -35,8 +34,8 @@ export function runDialogControls(view: RunDialogState, gates: LaunchGates, fing
 }
 
 type RunDialogViewInput = Readonly<{
-  input: Omit<ComponentProps<typeof RunStartInput>, "referencesOnly" | "update">;
-  stepsView: Omit<ComponentProps<typeof RunStartSteps>, "workflow" | "isRerun" | "sending" | "stepLabel" | "update">;
+  input: RunStartInputView;
+  stepsView: RunStartStepsView;
   isRerun: boolean;
   workflows: readonly RunStartWorkflow[];
   steps: RunStartWorkflow["steps"];

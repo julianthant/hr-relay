@@ -5,7 +5,9 @@ import { freshLaunchDraft, selectedStepKeys, typedDeclarationOf, typedDraftOf, w
 import { rowInputDriven, toggleManual, toggleRow } from "./run-launch-draft-rows.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { defaultRerunSteps, initialRerunValueDrafts, partialRerunTypedInput, plainRerunInputText, rerunsInOneClick } from "./run-start-rerun-model.js";
-import { foldStepOmissionFacts, initialStepOmissionDraft, restoreTypedInput, stoppedStepOmissions, typedInputText } from "./run-start-model.js";
+import { foldStepOmissionFacts } from "./run-start-omission-fold.js";
+import { initialStepOmissionDraft, stoppedStepOmissions } from "./run-start-omission-model.js";
+import { restoreTypedInput, typedInputText } from "./run-start-typed-draft.js";
 import { includedRowCount, preselectionBadge, rowFieldsOpen, rowIncluded, startRowsOf } from "./run-steps-model.js";
 
 const refusal = (code: Parameters<typeof createErrorCatalogFailure>[0]): Error =>

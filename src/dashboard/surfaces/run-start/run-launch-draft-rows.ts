@@ -3,7 +3,8 @@ import type { StepOmissionForm } from "../../../models/workflow/step-omission.js
 import type { TypedInputDraft } from "../../../models/workflow/ingress.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { selectedStepKeys, typedDeclarationOf, withSteps, type LaunchDraft } from "./run-launch-draft-model.js";
-import { initialStepOmissionDraft, toggleStepSelection, typedControlAvailable, type StepOmissionFactDraft } from "./run-start-model.js";
+import { initialStepOmissionDraft, toggleStepSelection, type StepOmissionFactDraft } from "./run-start-omission-model.js";
+import { typedControlAvailable } from "./run-start-typed-draft.js";
 import { childStepViews, factDraft, retainedRowSteps, sourceTypedFacts, startRowsOf, type StepRow } from "./run-steps-model.js";
 
 type RowSource = Readonly<{ workflow: RunStartWorkflow; snapshot: RerunValuesSnapshot | null }>;
