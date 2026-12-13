@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   createHeapProbe, heapProfileFile, heapThreadSlug, readHeapBreakdown, type HeapBreakdown,
 } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
 import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { orphanSampleHeapProfile, sampledHeapProfile } from "../../support/fixtures/bench/sampled-heap-profile.js";
 
 const MiB = 1024 * 1024;
 const memory = (rss: number) => ({ rss, heapUsed: MiB, heapTotal: 2 * MiB, external: 0, arrayBuffers: 0 });
@@ -156,4 +158,66 @@ it("records a new RSS peak between growth samples without moving the growth inte
   await probe.peak(memory(110 * MiB));
   expect(probe.result().heapPeak).toEqual(breakdown(110 * MiB));
   expect(probe.rss(memory(116 * MiB))).toBeInstanceOf(Promise);
+});
+
+const WorkerMessageSchema = z.object({ sessionId: z.string(), message: z.string() });
+const WorkerRequestSchema = z.object({ id: z.int(), method: z.string() });
+function answeringInspector(reply: (call: number) => object) {
+  const calls = { main: 0, worker: 0 };
+  let session: Session | undefined;
+  const post = (method: string, params?: Record<string, unknown> | ((error: null, result: { profile: object }) => void)) => {
+    if (method === "HeapProfiler.getSamplingProfile" && typeof params === "function") {
+      calls.main += 1;
+      params(null, { profile: reply(calls.main) });
+    }
+    if (method !== "NodeWorker.sendMessageToWorker") return;
+    const { sessionId, message } = WorkerMessageSchema.parse(params);
+    const request = WorkerRequestSchema.parse(JSON.parse(message));
+    if (request.method !== "HeapProfiler.getSamplingProfile") return;
+    calls.worker += 1;
+    session?.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker",
+      params: { sessionId, message: JSON.stringify({ id: request.id, result: { profile: reply(calls.worker) } }) } });
+  };
+  const connect = vi.spyOn(Session.prototype, "connect").mockImplementationOnce(function (this: Session) {
+    Object.defineProperty(this, "post", { value: post });
+  });
+  const attach = () => {
+    const [context] = connect.mock.contexts;
+    connect.mockRestore();
+    if (!(context instanceof Session)) throw new Error("missing inspector session");
+    session = context;
+    session.emit("NodeWorker.attachedToWorker", { method: "NodeWorker.attachedToWorker",
+      params: { sessionId: "live", workerInfo: { workerId: "7", type: "worker", title: "live", url: "" }, waitingForDebugger: true } });
+  };
+  return { calls, attach };
+}
+
+it("asks V8 again when an allocation profile names a sample outside its node tree, so the peak heap figures are recorded", async () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(call => call % 2 === 1 ? orphanSampleHeapProfile : sampledHeapProfile);
+  const withWorker = (rssBytes: number): HeapBreakdown => ({ ...breakdown(rssBytes),
+    workers: [{ name: "live", heapUsedBytes: MiB, heapTotalBytes: 3 * MiB, externalBytes: 0 }] });
+  const probe = byteProbe({ directory, profiled: true, read: context => Promise.resolve(withWorker(context.rssBytes)) });
+  inspector.attach();
+  await probe.ready(MiB);
+  await probe.rss(65 * MiB);
+  expect(inspector.calls).toEqual({ main: 4, worker: 4 });
+  expect(probe.result()).toEqual({ heapReady: withWorker(MiB), heapPeak: withWorker(65 * MiB) });
+  const files = readdirSync(directory).sort();
+  expect(files).toEqual(["heap-peak-main.heapprofile", "heap-peak-worker-7-live.heapprofile", "heap-ready-main.heapprofile", "heap-ready-worker-7-live.heapprofile"]);
+  for (const file of files) expect(heapSites(JSON.parse(readFileSync(join(directory, file), "utf8")), "/checkout").totalBytes).toBe(2 * MiB);
+});
+
+it("keeps the third inconsistent allocation profile, so the checkpoint report still refuses it", async () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(() => orphanSampleHeapProfile);
+  const probe = byteProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
+  inspector.attach();
+  await probe.ready(MiB);
+  expect(inspector.calls).toEqual({ main: 3, worker: 3 });
+  for (const file of readdirSync(directory)) {
+    expect(() => heapSites(JSON.parse(readFileSync(join(directory, file), "utf8")), "/checkout")).toThrow("invalid heap sample 621");
+  }
 });
