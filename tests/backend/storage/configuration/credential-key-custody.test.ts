@@ -83,11 +83,13 @@ it("passes only the fake keychain into a child with a stripped environment", () 
 
 it("keeps bound copy sign-in keys in the fixture workspace without opening the OS keychain", async () => {
   const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-fixture-keychain-test-"));
-  const account = randomUUID(), entry = vi.fn();
+  const account = randomUUID();
+  const get = vi.spyOn(FakeKeyringEntry.prototype, "getPassword");
+  const set = vi.spyOn(FakeKeyringEntry.prototype, "setPassword");
+  const remove = vi.spyOn(FakeKeyringEntry.prototype, "deletePassword");
   try {
     vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
     vi.resetModules();
-    vi.doMock("@napi-rs/keyring", () => ({ Entry: entry }));
     const { useCopySigninFixtureWorkspace } = await import("../../../../src/backend/app/config/runtime-isolation.js");
     useCopySigninFixtureWorkspace(workspace);
     const { selectedCredentialSecretStore } = await import("../../../../src/backend/storage/configuration/credential-key-custody.js");
@@ -98,9 +100,9 @@ it("keeps bound copy sign-in keys in the fixture workspace without opening the O
     assert.equal(store.get(account), "synthetic-key");
     store.delete(account);
     assert.equal(store.get(account), null);
-    assert.equal(entry.mock.calls.length, 0);
+    assert.deepEqual([get.mock.calls, set.mock.calls, remove.mock.calls], [[], [], []]);
   } finally {
-    vi.doUnmock("@napi-rs/keyring");
+    get.mockRestore(); set.mockRestore(); remove.mockRestore();
     vi.unstubAllEnvs();
     vi.resetModules();
     rmSync(workspace, { recursive: true, force: true });
