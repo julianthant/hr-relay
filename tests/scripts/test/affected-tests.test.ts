@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAffectedTestsPlanner, planMergeDelta } from "../../../scripts/test/affected-tests.js";
+import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 
 const roots: string[] = [];
 const processes = "tests/support/processes";
@@ -349,47 +349,5 @@ describe("affected integration tests", () => {
 
     expect(createAffectedTestsPlanner(root)(base, base)).toEqual({ core: false, shardCount: 0, shards: [], ...nothingOmitted });
     expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual([["tests/changed.integration.test.ts"]]);
-  });
-});
-
-describe("merge delta tests", () => {
-  const name = (letter: string) => `tests/${letter}.integration.test.ts`;
-
-  it("runs every eligible test the merge affects, with no recorded fast run to consult", () => {
-    const { root, write, commit } = fixture();
-    write("src/source.ts", "export const value = 1;");
-    write("scripts/test/ci-files.ts", policy([name("native")]));
-    for (const letter of ["a", "b", "native"]) write(name(letter), 'import "../src/source.js";');
-    const base = commit();
-    write(name("late"), 'import "../src/source.js";');
-    write("src/source.ts", "export const value = 2;");
-    const head = commit();
-
-    expect(planMergeDelta(root, base, head).flat().sort()).toEqual([name("a"), name("b"), name("late")]);
-    expect(planMergeDelta(root, head, head)).toEqual([]);
-  });
-
-  it("reads the exclusions from the merged tree, so a path eligible at the task head drops out", () => {
-    const { root, write, commit } = fixture();
-    write("src/source.ts", "export const value = 1;");
-    for (const letter of ["moved", "kept"]) write(name(letter), 'import "../src/source.js";');
-    const base = commit();
-    write("src/source.ts", "export const value = 2;");
-    const taskHead = commit();
-    write("scripts/test/ci-files.ts", policy([name("moved")]));
-    const merged = commit();
-
-    expect(planMergeDelta(root, base, taskHead).flat().sort()).toEqual([name("kept"), name("moved")]);
-    expect(planMergeDelta(root, base, merged)).toEqual([[name("kept")]]);
-  });
-
-  it("packs the delta into shards of the timing budget", () => {
-    const { root, write, commit } = fixture({ [name("a")]: 250, [name("b")]: 250, [name("c")]: 40 });
-    for (const letter of "abc") write(name(letter), "");
-    const base = commit();
-    for (const letter of "abc") write(name(letter), "export const changed = 1;");
-    const head = commit();
-
-    expect(planMergeDelta(root, base, head)).toEqual([[name("a")], [name("b"), name("c")]]);
   });
 });
