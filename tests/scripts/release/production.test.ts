@@ -1,11 +1,12 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { ChildProcess, execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
-import { startRelay } from "../../../scripts/dev/relay.js";
+import { backendBundle, startRelayFromCheckout } from "../../../scripts/dev/relay-start.js";
+import { runRelayCommand } from "../../../scripts/dev/relay.js";
 import { githubRelease, remote, repository } from "../../../scripts/release/github.js";
 import { productionRelease } from "../../../scripts/release/production.js";
 import { ProductionSmokeError } from "../../../scripts/release/production-smoke.js";
@@ -14,7 +15,7 @@ import { runRelease } from "../../../scripts/release/release.js";
 vi.mock("playwright", () => ({ chromium: { launch: vi.fn() } }));
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(),
-  execFileSync: vi.fn(), spawn: vi.fn(), spawnSync: vi.fn(),
+  execFileSync: vi.fn(), fork: vi.fn(), spawn: vi.fn(), spawnSync: vi.fn(),
 }));
 vi.mock("node:os", async importOriginal => ({
   ...await importOriginal<typeof import("node:os")>(), homedir: vi.fn(),
@@ -125,7 +126,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   vi.mocked(execFileSync).mockImplementation((program, args = []) => {
     const command = args.join(" ");
     if (program === "lsof") return `n${checkout}`;
-    if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : listener?.command ?? `node ${join(checkout, "dist", "backend", "a".repeat(64), "relay-backend.js")}`;
+    if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : listener?.command ?? `node ${backendBundle(checkout).entry("a".repeat(64))}`;
     operations.push(`${program} ${command}`.replace(` -C ${checkout}`, ""));
     if (program === "npm") {
       if (command === "run web:build") {
@@ -179,17 +180,45 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
 describe("failed production release", () => {
   it("recognizes the bundled launcher's backend command before stopping the dashboard", async () => {
     const home = temporaryHome();
-    const outdir = join(home, "Projects", "hr-relay-production", "dist", "backend", "a".repeat(64));
-    const intercepted = new Error("intercept backend spawn");
+    const build = new ChildProcess();
+    vi.mocked(fork).mockReturnValueOnce(build);
+    vi.spyOn(build, "send").mockImplementation(() => {
+      queueMicrotask(() => {
+        build.emit("message", { type: "relay-built", generation: "b".repeat(64) });
+        build.emit("exit", 0);
+      });
+      return true;
+    });
     let command = "";
     vi.mocked(spawn).mockImplementationOnce((program, args) => {
       command = [program, ...(args ?? [])].join(" ");
-      throw intercepted;
+      throw new Error("intercept backend spawn");
     });
-    await expect(startRelay({ directory: join(home, "launcher"), lockPort: 0, outdir })).rejects.toBe(intercepted);
-    const { release, operations } = failedRelease(true, { listener: { home, command } });
+    const code = await startRelayFromCheckout(["serve"], {
+      directory: join(home, "launcher"), lockPort: 0, write: vi.fn(), writeError: vi.fn(),
+      load: async () => ({
+        runRelayCommand: (args, options) => {
+          const address = options.bind?.address();
+          if (!address || typeof address === "string") throw new Error("Missing launcher bind");
+          return runRelayCommand(args, { ...options, lockPort: address.port });
+        },
+      }),
+    });
+    expect(code).toBe(1);
+    expect(command).toContain("b".repeat(64));
+    const checkout = join(home, "Projects", "hr-relay-production");
+    const listener = { home, command: command.replace(resolve(import.meta.dirname, "../../.."), checkout) };
+    const { release, operations } = failedRelease(true, { listener });
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route.");
     expect(operations).toContain("stop dashboard");
+  });
+
+  it("refuses a different backend entry in the production checkout", async () => {
+    const home = temporaryHome();
+    const command = `node ${join(home, "Projects", "hr-relay-production", "dist", "backend", "a".repeat(64), "other.js")}`;
+    const { release } = failedRelease(true, { listener: { home, command } });
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at signed-out startup.");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("rebuilds the previous verified tag under the original lifetime lock when the new build fails", async () => {
