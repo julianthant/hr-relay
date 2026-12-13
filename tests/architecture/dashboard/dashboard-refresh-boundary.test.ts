@@ -1,4 +1,3 @@
-// Fast Refresh rejects mixed component/value exports and remounts the importing app.
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { readFileSync } from "node:fs";
@@ -34,7 +33,6 @@ function isFunctionInitializer(node: ts.Expression | undefined): boolean {
   return current !== undefined && (ts.isArrowFunction(current) || ts.isFunctionExpression(current));
 }
 
-/** Every exported binding of `text` that would stop Fast Refresh at this module, and every hook it declares. */
 export function refreshBoundaryViolations(fileName: string, text: string): string[] {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: string[] = [];
@@ -42,12 +40,12 @@ export function refreshBoundaryViolations(fileName: string, text: string): strin
     ts.canHaveModifiers(s)
     && (ts.getModifiers(s) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
   const topLevel = new Map<string, ts.Statement>();
-  for (const s of sf.statements) {
+  function indexDeclaration(s: ts.Statement): void {
     if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name) topLevel.set(s.name.text, s);
-    if (ts.isVariableStatement(s)) {
-      for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) topLevel.set(d.name.text, s);
-    }
+    if (!ts.isVariableStatement(s)) return;
+    for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) topLevel.set(d.name.text, s);
   }
+  sf.statements.forEach(indexDeclaration);
   const judgeValue = (name: string, s: ts.Statement | undefined, via: string): void => {
     if (!isComponentName(name)) {
       out.push(`${via}: \`${name}\` is an exported non-component value (lowercase name)`);
@@ -60,32 +58,33 @@ export function refreshBoundaryViolations(fileName: string, text: string): strin
       }
     }
   };
+  function checkExport(s: ts.ExportDeclaration): void {
+    if (s.isTypeOnly) return;
+    if (s.exportClause === undefined || !ts.isNamedExports(s.exportClause)) {
+      out.push("`export *` cannot be verified as components-only");
+      return;
+    }
+    for (const el of s.exportClause.elements) {
+      if (el.isTypeOnly) continue;
+      const local = (el.propertyName ?? el.name).text;
+      judgeValue(el.name.text, topLevel.get(local), "named export");
+    }
+  }
+  function checkDeclaration(s: ts.Statement): void {
+    if (!exported(s)) return;
+    if (ts.isEnumDeclaration(s)) { out.push(`\`${s.name.text}\`: an exported enum is a runtime object`); return; }
+    if (ts.isFunctionDeclaration(s) && s.name) { judgeValue(s.name.text, s, "function"); return; }
+    if (ts.isClassDeclaration(s) && s.name) { judgeValue(s.name.text, s, "class"); return; }
+    if (!ts.isVariableStatement(s)) return;
+    for (const d of s.declarationList.declarations) {
+      if (ts.isIdentifier(d.name)) judgeValue(d.name.text, s, "const");
+      else out.push("destructured export cannot be verified as components-only");
+    }
+  }
   for (const s of sf.statements) {
     if (ts.isExportAssignment(s)) { out.push("default export"); continue; }
-    if (ts.isExportDeclaration(s)) {
-      if (s.isTypeOnly) continue;
-      if (s.exportClause === undefined || !ts.isNamedExports(s.exportClause)) {
-        out.push("`export *` cannot be verified as components-only");
-        continue;
-      }
-      for (const el of s.exportClause.elements) {
-        if (el.isTypeOnly) continue;
-        const local = (el.propertyName ?? el.name).text;
-        judgeValue(el.name.text, topLevel.get(local), "named export");
-      }
-      continue;
-    }
-    if (!exported(s)) continue;
-    if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) continue;
-    if (ts.isEnumDeclaration(s)) { out.push(`\`${s.name.text}\`: an exported enum is a runtime object`); continue; }
-    if (ts.isFunctionDeclaration(s) && s.name) { judgeValue(s.name.text, s, "function"); continue; }
-    if (ts.isClassDeclaration(s) && s.name) { judgeValue(s.name.text, s, "class"); continue; }
-    if (ts.isVariableStatement(s)) {
-      for (const d of s.declarationList.declarations) {
-        if (ts.isIdentifier(d.name)) judgeValue(d.name.text, s, "const");
-        else out.push("destructured export cannot be verified as components-only");
-      }
-    }
+    if (ts.isExportDeclaration(s)) { checkExport(s); continue; }
+    checkDeclaration(s);
   }
   const visit = (node: ts.Node): void => {
     const name = ts.isFunctionDeclaration(node) ? node.name?.text
