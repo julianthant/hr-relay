@@ -162,7 +162,6 @@
     "src/workflows/separations/steps/kronos-timecard/step.ts": 475,
     "src/workflows/separations/steps/kuali-extraction/step.ts": 392,
     "src/workflows/separations/steps/kuali-finalization/step.ts": 731,
-    "src/workflows/separations/steps/ucpath-transaction/step.ts": 749,
     "tests/architecture/dashboard/wire-connectivity.test.ts": 630,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 450,
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 648,
@@ -298,8 +297,7 @@
     "src/models/dashboard/activity.ts#<anonymous>[8]": 227,
     "src/models/intake/validate.ts#validateIntakeRows": 218,
     "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208,
-    "src/workflows/separations/steps/kuali-finalization/step.ts#build": 308,
-    "src/workflows/separations/steps/ucpath-transaction/step.ts#build": 247
+    "src/workflows/separations/steps/kuali-finalization/step.ts#build": 308
   },
   "classes": {
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 36,

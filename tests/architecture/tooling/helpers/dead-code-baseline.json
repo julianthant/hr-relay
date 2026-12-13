@@ -301,7 +301,7 @@
     "src/workflows/separations/steps/kronos-timecard/step.ts": 4,
     "src/workflows/separations/steps/kuali-extraction/step.ts": 5,
     "src/workflows/separations/steps/kuali-finalization/step.ts": 5,
-    "src/workflows/separations/steps/ucpath-transaction/step.ts": 5,
+    "src/workflows/separations/steps/ucpath-transaction/step.ts": 2,
     "src/workflows/work-study/steps/transaction/step.ts": 2,
     "tests/architecture/dashboard/fixtures/design-rules-clean.tsx": 1,
     "tests/architecture/dashboard/fixtures/design-rules-violation.tsx": 1,

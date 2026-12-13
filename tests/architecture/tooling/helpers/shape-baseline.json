@@ -892,7 +892,6 @@
     "src/workflows/separations/steps/kronos-timecard/step.ts": 2,
     "src/workflows/separations/steps/kuali-extraction/step.ts": 1,
     "src/workflows/separations/steps/kuali-finalization/step.ts": 3,
-    "src/workflows/separations/steps/ucpath-transaction/step.ts": 2,
     "tests/architecture/dashboard/helpers/dashboard-route-source.ts": 3,
     "tests/architecture/dashboard/helpers/ui-boundary-audit.ts": 3,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 4,
@@ -1129,7 +1128,6 @@
     "src/workflows/onboarding/steps/hire-review/step.ts": 1,
     "src/workflows/separations/steps/identity-check/step.ts": 1,
     "src/workflows/separations/steps/kuali-finalization/step.ts": 1,
-    "src/workflows/separations/steps/ucpath-transaction/step.ts": 1,
     "tests/architecture/dashboard/dashboard-design-rules.test.ts": 1,
     "tests/architecture/logs/helpers/log-scan-bindings.ts": 2,
     "tests/architecture/logs/helpers/log-secret-scanner.ts": 2,
@@ -1229,8 +1227,7 @@
     "src/workflows/ocr/steps/source-pages/step.ts": 1,
     "src/workflows/onboarding/steps/hire-review/step.ts": 1,
     "src/workflows/separations/steps/identity-check/step.ts": 1,
-    "src/workflows/separations/steps/kuali-finalization/step.ts": 1,
-    "src/workflows/separations/steps/ucpath-transaction/step.ts": 1
+    "src/workflows/separations/steps/kuali-finalization/step.ts": 1
   },
   "react/jsx-max-depth": {
     "src/dashboard/app/dashboard-app.tsx": 3,
