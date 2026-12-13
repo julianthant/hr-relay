@@ -243,8 +243,8 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(readFileSync(p.authorityPath), before);
     assert.equal(existsSync(join_m0(p.repoRoot, ".tracker", "control", "journal.json")), false);
     const retained: string[] = [];
-    AuthorityDatabase.stopped.inspectTimelineReadOnly(admissions.get(p.repoRoot)!, p.authorityPath,
-      record => retained.push(record.payload.kind === "span" ? record.payload.event.t : record.payload.kind), 500, true);
+    AuthorityDatabase.stopped.inspectTimelineReadOnly({ admission: admissions.get(p.repoRoot)!, path: p.authorityPath,
+      visit: record => retained.push(record.payload.kind === "span" ? record.payload.event.t : record.payload.kind), busyTimeoutMs: 500, includeRecoveryEvidence: true });
     assert.deepEqual(retained, ["run.queued", "transaction.fenced"]);
     const current = openAuthority({ path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "fenced-source-retained" }, CLOCK);
     try { assert.ok(current.authority.runs.get(e.runId)); } finally { current.close(); }
@@ -380,7 +380,7 @@ afterEach(_afterEachFixture0);
     assert.equal(applied.exitCode, 0, applied.output);
     assert.deepEqual(JSON.parse(applied.output), { ...JSON.parse(plan.output), state: "initialized" });
     const admission = admissions.get(p.repoRoot); assert.ok(admission);
-    withStoppedProfileMaintenanceSync(admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped, p.authorityPath, join_m0(p.repoRoot, rebuildRuntimeIsolation.processLockRoot), CLOCK));
+    withStoppedProfileMaintenanceSync(admission, stopped => AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: stopped, path: p.authorityPath, processLockRoot: join_m0(p.repoRoot, rebuildRuntimeIsolation.processLockRoot), clock: CLOCK }));
     const database = new DatabaseSync(p.authorityPath, { readOnly: true });
     try { assert.deepEqual(database.prepare("SELECT * FROM settings").all(), []); }
     finally { database.close(); }

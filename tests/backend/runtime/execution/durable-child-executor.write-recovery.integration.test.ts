@@ -258,7 +258,7 @@ it("runs nested read-only delegated children with dryRun true and consumes their
     if (run.envelope.runId === nested.envelope.runId) assert.equal(reads.length, 2);
     for (const read of reads) {
       const address = read.checkpoint;
-      const checkpoint = f.database.authority.runCheckpoints.get(address.workflowId, address.itemId, read.nodeId, address.attempt, address.claimGeneration);
+      const checkpoint = f.database.authority.runCheckpoints.get({ workflowId: address.workflowId, itemId: address.itemId, nodeId: read.nodeId, attempt: address.attempt, claimGeneration: address.claimGeneration });
       assert.ok(checkpoint);
       assert.equal(checkpoint.runId, run.envelope.runId);
       assert.equal(deriveCheckpointOutputDigest(checkpoint.output), read.outputDigest);

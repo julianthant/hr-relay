@@ -50,7 +50,6 @@ afterEach(async () => {
 const SIGNAL = new AbortController().signal;
 const WORKFLOW_ID = "retry-attempt-fixture";
 
-/* ── the 6c shape: a read → an always-rerun node → a node that fails once ─── */
 
 const RetryInput = z.strictObject({ emplId: EidSchema });
 const RetryCanonicalInput = defineCanonicalInput(
@@ -65,7 +64,6 @@ const retryFlow = flow(RetryInput)
     replay: "checkpoint",
     bind: ({ input }) => ({ kind: "by-eid" as const, emplId: input.emplId }),
   })
-  // Native Retry re-executes browser-state nodes under its new item attempt.
   .step("live-probe", SearchPersonOrg, {
     dependsOn: ["searching"],
     replay: "always-rerun",
@@ -83,7 +81,6 @@ const retryFlow = flow(RetryInput)
   })
   .build({
     schema: z.strictObject({ probed: z.boolean(), crmState: z.string() }),
-    // Retain the probe as a terminal dependency so evidence resolves the execution consumed by this run.
     dependsOn: ["live-probe", "cross-verify"],
     derive: ({ outputs }) => ({
       probed: outputs["live-probe"].selection.selected !== null,
@@ -112,7 +109,6 @@ const retryDescriptor = defineWorkflowDescriptor({
   flow: retryFlow,
 });
 
-/* ── harness ─────────────────────────────────────────────────────────────── */
 
 function unreachable(arm: string): () => never {
   return () => {
@@ -170,8 +166,6 @@ async function harness(): Promise<Readonly<{
     descriptors: {
       resolve: (workflowId) => (workflowId === WORKFLOW_ID ? retryDescriptor : undefined),
     },
-    // Neither seam is reachable from a retry; both refuse loudly rather than
-    // standing in as a no-op that a mis-routed command could pass through.
     writeResolution: {
       recheck: unreachable("recheck-write"),
       resolveAbsent: unreachable("resolve-write-absent"),
@@ -245,7 +239,6 @@ async function failFirst(h: Awaited<ReturnType<typeof harness>>): Promise<RunRec
   return first;
 }
 
-/** Run the whole failing first run, then take the real Retry command. */
 async function failThenRetry(h: Awaited<ReturnType<typeof harness>>): Promise<Readonly<{
   first: RunRecord;
   retried: RunRecord;
@@ -276,7 +269,7 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
 
 
     const itemId = first.envelope.itemId;
-    const beforeRetry = h.database.authority.runCheckpoints.get(WORKFLOW_ID, itemId, "live-probe", 1, 1);
+    const beforeRetry = h.database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 });
     assert.ok(beforeRetry !== undefined, "the failed run stored its always-rerun execution");
     const beforeBytes = canonicalJsonStringify(beforeRetry);
 
@@ -286,7 +279,6 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     const outcome = await executeClaimedRun(h.deps, { ...second, signal: SIGNAL });
     assert.deepEqual(outcome, { state: "done", runId: retried.envelope.runId });
 
-    /* ── both executions are durable, and they are DIFFERENT rows ─────────── */
     const executions = h.database.authority.runCheckpoints
       .listByItem(WORKFLOW_ID, itemId)
       .filter((record) => record.nodeId === "live-probe");
@@ -297,12 +289,11 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     );
 
     assert.equal(
-      canonicalJsonStringify(h.database.authority.runCheckpoints.get(WORKFLOW_ID, itemId, "live-probe", 1, 1)),
+      canonicalJsonStringify(h.database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 })),
       beforeBytes,
       "the failed run's execution is untouched by the retry",
     );
 
-    /* ── cross-run replay still works, and is what makes a retry cheap ────── */
     const searching = h.database.authority.runCheckpoints
       .listByItem(WORKFLOW_ID, itemId)
       .filter((record) => record.nodeId === "searching");
@@ -314,7 +305,6 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
       "a replayed ancestor opens no browser — that is the point of an item-scoped checkpoint",
     );
 
-    /* ── terminal evidence cites the RETRY's execution ────────────────────── */
     const result = h.database.authority.runResults.get(retried.envelope.runId);
     assert.ok(result);
     const dependency = result.dependencies.find(({ nodeId }) => nodeId === "live-probe");
@@ -349,7 +339,7 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     const h = await harness();
     const first = await failFirst(h);
     const itemId = first.envelope.itemId;
-    const original = h.database.authority.runCheckpoints.get(WORKFLOW_ID, itemId, "live-probe", 1, 1);
+    const original = h.database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 });
     assert.ok(original);
     const beforeBytes = canonicalJsonStringify(original);
     const fresh = { ...queuedRun(), envelope: { ...queuedRun().envelope,
@@ -366,7 +356,7 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
       .filter(record => record.nodeId === "live-probe");
     assert.deepEqual(executions.map(record => [record.attempt, record.claimGeneration, record.runId]),
       [[1, 1, first.envelope.runId], [2, 1, fresh.envelope.runId]]);
-    assert.equal(canonicalJsonStringify(h.database.authority.runCheckpoints.get(WORKFLOW_ID, itemId, "live-probe", 1, 1)), beforeBytes);
+    assert.equal(canonicalJsonStringify(h.database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 })), beforeBytes);
     const paths = [...new Set(h.emitter.events().filter(event => event.spanPath.includes("/live-probe#"))
       .map(event => event.spanPath))];
     assert.deepEqual(paths, [
@@ -403,7 +393,6 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
       }),
       /at attempt 1, which that item has already spent/,
     );
-    // A gap is not a collision, so it is allowed and never fabricated.
     assert.equal(
       h.database.authority.runs.nextItemAttempt({ workflow: WORKFLOW_ID, itemId }),
       3,
@@ -411,7 +400,7 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     );
 
 
-    const stored = h.database.authority.runCheckpoints.get(WORKFLOW_ID, itemId, "live-probe", 1, 1);
+    const stored = h.database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 });
     assert.ok(stored !== undefined);
     assert.throws(
       () => h.database.authority.runCheckpoints.insert({

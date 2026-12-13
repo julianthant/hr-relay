@@ -176,7 +176,7 @@
     "tests/backend/runtime/execution/run-executor.control-nodes.integration.test.ts": 785,
     "tests/backend/runtime/workers/worker-loop.worker-run-loop.integration.test.ts": 703,
     "tests/backend/runtime/workers/worker-pool.test.ts": 522,
-    "tests/backend/runtime/writes/write-sequencer.helper-seam.integration.test.ts": 625,
+    "tests/backend/runtime/writes/write-sequencer.helper-seam.integration.test.ts": 620,
     "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 747,
     "tests/backend/storage/admission/admission.profile-storage.integration.test.ts": 725,
     "tests/backend/storage/artifacts/server-verified-artifact-reader.integration.test.ts": 737,
@@ -224,7 +224,7 @@
     "tests/support/helpers/dry-run-scenario-fixtures.ts": 541,
     "tests/support/helpers/kuali-finalization-fixtures.ts": 698,
     "tests/support/helpers/phase1f-executor-harness.ts": 401,
-    "tests/support/helpers/separations-composition-fixtures.ts": 479
+    "tests/support/helpers/separations-composition-fixtures.ts": 470
   },
   "functions": {
     "scripts/bench/read-lanes.ts#measureG4": 243,

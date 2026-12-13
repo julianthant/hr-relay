@@ -70,7 +70,7 @@ async function openProvedDraft(session: Session, token: string) {
   const started = await session.startDuoReenrol(token, operationId, "key");
   const attemptId = started.methods.key.attemptId;
   assert.ok(attemptId);
-  assert.equal(session.confirmDuoReenrol(token, operationId, "key", attemptId).step, "ready");
+  assert.equal(session.confirmDuoReenrol({ token, operationId, method: "key", attemptId }).step, "ready");
   return operationId;
 }
 
@@ -406,11 +406,11 @@ describe("Duo re-enrolment transition authority", () => {
       rename(source, destination);
     });
     syncBuiltinESMExports();
-    assert.throws(() => session.confirmDuoReenrol(active.token, operationId, "key", firstAttempt), error => error === completionLost);
+    assert.throws(() => session.confirmDuoReenrol({ token: active.token, operationId, method: "key", attemptId: firstAttempt }), error => error === completionLost);
     fault.mockRestore();
     syncBuiltinESMExports();
 
-    assert.equal((await session.cancelDuoReenrolAttempt(active.token, operationId, "key", firstAttempt)).methods.key.state, "unknown");
+    assert.equal((await session.cancelDuoReenrolAttempt({ token: active.token, operationId, method: "key", attemptId: firstAttempt })).methods.key.state, "unknown");
     assert.equal(await openProvedDraft(session, active.token), operationId);
     await assert.rejects(session.commitDuoReenrol(active.token, operationId), (error: unknown) => {
       assert.ok(error instanceof ProfileSessionRefusedError);

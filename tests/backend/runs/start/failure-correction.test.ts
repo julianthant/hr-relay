@@ -94,7 +94,7 @@ it("serves only the declared durable failure and carries its provenance through 
     input: { ...run.input.parsed, value: { ...z.record(z.string(), JsonValueSchema).parse(run.input.parsed.value), operatorEmployeeId: "10800001" } },
     canonicalInputDigest: "b".repeat(64), matchKey: "4510" });
   assert.ok(request.rerunSource);
-  const rerun = buildRerunPlan(repositories, separationsDescriptor, request.rerunSource, [planned]);
+  const rerun = buildRerunPlan(repositories, separationsDescriptor, request.rerunSource, { planned: [planned] });
   const consumed = SourceBoundRunSchema.parse({ ...rerun, confirmationCommandId: uuidOf(100) });
   assert.deepEqual(consumed.source, request.rerunSource);
   assert.equal(consumed.source.failureCorrection?.failureId, failure.failureId);
@@ -148,7 +148,7 @@ it("replans a missing Kuali document as the corrected item, preserving lineage a
   assert.notDeepEqual(planned.input.protectedBindings, run.input.parsed.protectedBindings);
   assert.deepEqual(run.input.parsed.value, original);
   assert.ok(request.rerunSource);
-  const rerun = buildRerunPlan(repositories, separationsDescriptor, request.rerunSource, plan.planned);
+  const rerun = buildRerunPlan(repositories, separationsDescriptor, request.rerunSource, { planned: plan.planned });
   assert.deepEqual(SourceBoundRunSchema.parse({ ...rerun, confirmationCommandId: uuidOf(101) }).source, request.rerunSource);
   assert.deepEqual(rerun.source.selectedStepKeys, separationsDescriptor.timeline.map(step => step.key));
 

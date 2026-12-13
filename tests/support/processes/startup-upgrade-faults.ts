@@ -61,7 +61,7 @@ function observeAdmission(state: Observations, lifetime: RuntimeLifetimeLock, in
     state.phase = "service-inspection";
     try { return inspect(...args); }
     catch (error) {
-      if (chain(error).has(injected)) state.retainedAdmissions.add(args[0]);
+      if (chain(error).has(injected)) state.retainedAdmissions.add(args[0].admission);
       throw error;
     } finally { state.phase = undefined; }
   };

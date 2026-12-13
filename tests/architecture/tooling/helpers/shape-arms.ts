@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import ts from "typescript";
 
@@ -261,4 +262,38 @@ export function effectAndTimerFindings(
     if (timerCount > 0) timers[file] = timerCount;
   }
   return { [SHAPE_ARM_RULES.effectHooks]: effects, [SHAPE_ARM_RULES.timerCalls]: timers };
+}
+
+function exceedsRestLimit(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
+  const rest = node.parameters.at(-1);
+  if (!rest?.dotDotDotToken || !rest.type) return false;
+  const prefix = node.parameters.length - 1 - Number(node.parameters[0].name.getText() === "this");
+  const type = checker.getTypeFromTypeNode(rest.type);
+  return (type.isUnion() ? type.types : [type]).some(variant => {
+    if (!checker.isTupleType(variant)) return false;
+    const length = variant.getProperty("length");
+    if (!length) throw new Error(`Missing tuple length for ${rest.getText()}.`);
+    const sizes = checker.getTypeOfSymbolAtLocation(length, rest);
+    return (sizes.isUnion() ? sizes.types : [sizes]).some(size => size.isNumberLiteral() && prefix + size.value > 4);
+  });
+}
+
+export function restTupleFindings(cwd: string, files: readonly string[]): Record<string, number> {
+  const paths = files.filter(file => /\.[cm]?tsx?$/u.test(file) && readFileSync(resolve(cwd, file), "utf8").includes("..."));
+  const program = ts.createProgram(paths.map(file => resolve(cwd, file)), {
+    jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    paths: { "@/*": [resolve(cwd, "src/dashboard/*")] }, strict: true, target: ts.ScriptTarget.ES2024, types: [],
+  });
+  const checker = program.getTypeChecker();
+  const findings: Record<string, number> = {};
+  for (const file of paths) {
+    const source = program.getSourceFile(resolve(cwd, file));
+    if (!source) throw new Error(`Cannot scan rest parameters in ${file}.`);
+    function visit(node: ts.Node): void {
+      if (ts.isFunctionLike(node) && exceedsRestLimit(node, checker)) findings[file] = (findings[file] ?? 0) + 1;
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  return findings;
 }

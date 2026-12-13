@@ -141,7 +141,7 @@ async function fixture(rows: number, workflowId: string = descriptor.id) {
           : { state: "complete", reportedRowCount: rows }, observedAt: NOW, source: "ss-smart-hr-list-and-detail" }); },
   };
   const sessions: Parameters<typeof checkParkedWrite>[0]["sessions"] = {
-    withDriver: async (_need, _instance, _signal, operation) => { events.push("read"); if (failRead) throw new Error("synthetic-read-unavailable"); const result = await withBrowserActionSession(UUID_6, () => operation(driver, async () => {
+    withDriver: async (_need, _instance, _signal, { operation }) => { events.push("read"); if (failRead) throw new Error("synthetic-read-unavailable"); const result = await withBrowserActionSession(UUID_6, () => operation(driver, async () => {
       if (failCapture) throw new RecoveryActivityError(new Error("synthetic-capture-failure"));
       recordBrowserAction("screenshot", "ucpath.smart-hr.transaction-search", `${UUID_5}:${UUID_8}`);
     })); afterRead(); return result; },

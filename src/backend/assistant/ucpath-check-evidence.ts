@@ -36,7 +36,7 @@ export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, 
 
 function searchCandidate(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord) {
   const { envelope, claimGeneration } = run;
-  const search = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, "search-person", envelope.attempt, claimGeneration, envelope.runId);
+  const search = repositories.runCheckpoints.get({ workflowId: envelope.workflow, itemId: envelope.itemId, nodeId: "search-person", attempt: envelope.attempt, claimGeneration, runId: envelope.runId });
   if (search?.runId !== envelope.runId || search.descriptorVersion !== envelope.descriptorVersion || search.contractFingerprint !== envelope.contractFingerprint)
     throw unavailable();
   const evidence = searchProof.safeParse(search.output);

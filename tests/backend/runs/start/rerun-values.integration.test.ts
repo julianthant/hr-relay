@@ -116,12 +116,12 @@ describe("source-bound Rerun value read", () => {
     const sourceRef = { ...request(source), intent: "rerun" as const, selectedStepKeys: h.descriptor.timeline.map(step => step.key) };
     assert.throws(() => previewRerunWarnings(repositories, h.descriptor, sourceRef),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
-    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, stored.planned),
+    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, { planned: stored.planned }),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
     h.registerDescriptor(launchDescriptor("reject-active", { gateDependency: true }));
     assert.throws(() => previewRerunWarnings(repositories, h.descriptor, sourceRef),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
-    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, stored.planned),
+    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, { planned: stored.planned }),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
   });
   it("leaves an earlier value rejected by the current input uncopied without coercing it", async () => {
@@ -206,11 +206,11 @@ describe("source-bound Rerun value read", () => {
       const repositories = { ...h.database.authority,
         runCheckpoints: { ...h.database.authority.runCheckpoints, listByItem: () => rows,
           listByAttempt: (workflowId: string, itemId: string, nodeId: string, attempt: number) => rows.filter(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt),
-          get: (...[workflowId, itemId, nodeId, attempt, generation]: Parameters<typeof h.database.authority.runCheckpoints.get>) => rows.find(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt && row.claimGeneration === generation) } };
+          get: ({ workflowId, itemId, nodeId, attempt, claimGeneration: generation }: Parameters<typeof h.database.authority.runCheckpoints.get>[0]) => rows.find(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt && row.claimGeneration === generation) } };
       const refuses = (error: unknown) => error instanceof RerunRefusedError
         && error.code === (incompatible ? "schema-mismatch" : "invalid-value");
       assert.throws(() => previewRerunWarnings(repositories, h.descriptor, rerunSource), refuses);
-      assert.throws(() => buildRerunPlan(repositories, h.descriptor, rerunSource, stored.planned, plan.rerun?.warningDigest), refuses);
+      assert.throws(() => buildRerunPlan(repositories, h.descriptor, rerunSource, { planned: stored.planned, acknowledgment: plan.rerun?.warningDigest }), refuses);
     }
   });
   it.each([false, true])("refuses a parked UNKNOWN source after descriptor advance %s", async older => {

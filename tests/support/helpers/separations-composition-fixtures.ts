@@ -70,7 +70,6 @@ export const COMPOSITION_UCPATH_NAME = "Deterministic Person";
 export const COMPOSITION_OTHER_NAME = "Somebody Else";
 export const COMPOSITION_DOCUMENT_NAME = "Person, Deterministic";
 export const COMPOSITION_TIMEKEEPER = "Deterministic Timekeeper";
-/** The timekeeper's stored initials; deliberately not the letters of the name. */
 export const COMPOSITION_TIMEKEEPER_INITIALS = "TQ";
 export const COMPOSITION_RECEIPT = "T009000001";
 export const COMPOSITION_WORKER_ID = "separations-worker-1";
@@ -83,7 +82,6 @@ export const SWEEP_NODE = "clear-pending";
 export const TERMINATION_NODE = "file-termination";
 export const FINALIZE_NODE = "finalize-kuali";
 
-/** The reconciled dates the graph's own fold produces for the fixture timecard. */
 export const COMPOSITION_KUALI_LDW = "06/12/2026";
 export const COMPOSITION_LAST_DAY_WORKED = "06/12/2026";
 export const COMPOSITION_SEPARATION_DATE = "06/19/2026";
@@ -100,7 +98,6 @@ export const COMPOSITION_TERMINATION_COMMENTS =
   `Termination eff ${COMPOSITION_EFFECTIVE_DATE}. Last Day Worked ${COMPOSITION_LAST_DAY_WORKED}. `
   + `Holiday Pay on ${COMPOSITION_SEPARATION_DATE}. Kuali form #${COMPOSITION_DOCUMENT}.`;
 
-/** Recomputed through the production builder, never copied. */
 export const COMPOSITION_FINALIZATION_COMMENTS = buildFinalizationComments({
   existingComments: COMPOSITION_EXISTING_COMMENTS,
   dateChangeComments: COMPOSITION_DATE_CHANGE_COMMENTS,
@@ -115,7 +112,6 @@ export const COMPOSITION_VARIABLES: KualiFinalizationVariables = Object.freeze({
   payrollTitleCode: "004921",
   payrollTitle: "STDT 2",
   timekeeperName: COMPOSITION_TIMEKEEPER,
-  // Use the reconciled date constants so separately spelled fixtures cannot accidentally agree.
   lastDayWorked: COMPOSITION_LAST_DAY_WORKED,
   separationDate: COMPOSITION_SEPARATION_DATE,
   terminationEffectiveDate: COMPOSITION_EFFECTIVE_DATE,
@@ -135,7 +131,6 @@ export const COMPOSITION_RUN_INPUT = Object.freeze({
   searchTimeoutMs: 15_000,
 });
 
-/** What `resolve-action` produces, as the live Action List renders it. */
 export const COMPOSITION_ACTION_HREF =
   `/build/space/5e47518b90adda9474c14adb/actions/${COMPOSITION_ACTION_ID}`;
 
@@ -160,7 +155,6 @@ export function compositionPendingSet(rows: readonly UcpathTransactionRow[]) {
   };
 }
 
-/** The natural keys the three commit contracts derive — recomputed, never copied. */
 export function compositionSweepIdempotencyKey(rows: readonly UcpathTransactionRow[]): string {
   return ucpathPendingSweepIdempotencyKey({
     emplId: COMPOSITION_EID,
@@ -329,12 +323,9 @@ export interface CompositionHarness {
 }
 
 export async function compositionHarness(options: Readonly<{
-  /** UCPath transaction rows the probe will scan. */
   rows?: readonly UcpathTransactionRow[];
   employmentRecords?: readonly UcpathTerminationEmploymentRecordObservation[];
-  /** Who UCPath Page B shows AFTER staging — the beat-③ mismatch arm. */
   ucpathNameAfterStage?: string;
-  /** Who the Kuali document shows AFTER staging — the same arm, one system over. */
   kualiEidAfterStage?: string;
 
   persistedFinalization?: KualiObservedFinalizationFields;
@@ -408,7 +399,7 @@ export async function compositionHarness(options: Readonly<{
     profile: opened.profile, path: opened.path, closeController,
     ucpath, kuali, database, clock, emitter, ids, sequencer,
     bound: <Result>(work: () => Promise<Result>): Promise<Result> =>
-      withBoundRunConfigFingerprint(manager, COMPOSITION_CONFIG_FINGERPRINT, work, "headless", { runId: COMPOSITION_RUN_ID, descriptorFingerprint: separationsDescriptor.contractFingerprint }),
+      withBoundRunConfigFingerprint(manager, COMPOSITION_CONFIG_FINGERPRINT, work, { browserMode: "headless", screenshotContext: { runId: COMPOSITION_RUN_ID, descriptorFingerprint: separationsDescriptor.contractFingerprint } }),
     dispose: async (): Promise<void> => {
       await closeController(); await opened.close();
     },

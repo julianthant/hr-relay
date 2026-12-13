@@ -45,7 +45,7 @@ it("holds the fenced lease and attempt through the verifier deadline and rejects
   });
   const execution = assert.rejects(withBoundRunConfigFingerprint(h.manager, run.envelope.configFingerprint,
     () => sequencer.executeTransaction(contextFor(run, claim, writeFixtureSaveDescriptor)),
-    "headless", { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint }),
+    { browserMode: "headless", screenshotContext: { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint } }),
   error => error instanceof WriteParkedError && error.parkCode === "unknown");
 
   try {

@@ -94,7 +94,6 @@ export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = wri
     childManager.configureExecution(child.id, stores);
     executionOwners.set(child.id, { slot: owner.member, manager: childManager });
   }
-  // Delegation admission reads a dependency's `data.observed` spans back from the timeline.
   const emitter = durableSpans ? timeline : recordingEmitter().emitter;
   const worker = workerRunLifecyclePort(lifecycle);
   const common = { lifecycle: worker, stores, authority: database, sessions: manager, emitter,
@@ -141,7 +140,7 @@ export async function sourceBoundHarness(descriptor: AnyWorkflowDescriptor = wri
     const executing = descriptors.resolve(claimed.envelope.workflow); assert.ok(executing);
     return withBoundRunConfigFingerprint(manager, claimed.envelope.configFingerprint, () => executeClaimedRun({ ...common, sessions: manager, descriptor: executing, writeSequencer: sequencer }, {
       run: claimed, claim: { workerId: WorkerIdSchema.parse(slot.workerId), claimGeneration: claimed.claimGeneration }, signal: new AbortController().signal,
-    }), claimed.envelope.browserMode, { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint });
+    }), { browserMode: claimed.envelope.browserMode, screenshotContext: { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint } });
   }
   function fresh(run: RunRecord) { const value = database.authority.runs.get(run.envelope.runId); assert.ok(value); return value; }
   let disposeAttempted = false, disposeFailure: Error | undefined;

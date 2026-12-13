@@ -154,7 +154,7 @@ function bind(deps: StartPlanServiceDeps, repositories: AuthorityRepositories, {
   repositories.runtimeConfig.requireSettingsCurrent();
   deps.preflight?.assertReady(workflowPreflightScope(descriptor, { ...record, resolvedInstance: record.resolvedInstance }));
   if (ingress.rerunSource !== undefined) {
-    const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, record.planned, ingress.warningAcknowledgment, record.stepOmissions, deps.authorityRead.runLifecycle?.evidenceSchemaHash);
+    const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, { planned: record.planned, acknowledgment: ingress.warningAcknowledgment, stepOmissions: record.stepOmissions, schemaReader: deps.authorityRead.runLifecycle?.evidenceSchemaHash });
     record = StartPlanRecordSchema.parse({ ...record, rerun, inputFingerprint: derivePlannedInputFingerprint(
       record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, rerun, record.stepOmissions, record.testSubject) });
   } else if (ingress.warningAcknowledgment !== undefined) {

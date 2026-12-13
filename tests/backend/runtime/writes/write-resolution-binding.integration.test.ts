@@ -122,7 +122,7 @@ it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination
   const { run, intent } = parkedSaveFixture(WRITE_FIXTURE_NOW, { omitSweep: sweep === "omitted", config });
   assert.equal(authority.runs.enqueue({ ...run, lifecycle: { state: "queued" }, version: 1, claimGeneration: 0 }).state, "inserted");
   seedTerminationDependencies(authority, run, sweep);
-  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), run, intent, "recheck");
+  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), { run, intent, arm: "recheck" });
   if (sweep === "mismatching") {
     assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "schema-failure");
   } else {
@@ -483,7 +483,6 @@ describe("write-resolution binding — what a parked write may survive", () => {
     assert.equal(key.detail.includes(WRITE_FIXTURE_EID), false);
     assert.ok(key.detail.includes(WRITE_FIXTURE_KEY_DIGEST.slice(0, 12)));
     assert.ok(key.detail.includes("same external transaction"));
-    // `requireWriteResolutionBinding` hands the caller the transaction node.
     const required = requireWriteResolutionBinding({
       arm: "operator-confirmed-absent",
       descriptor: writeFixtureDescriptorAfterUnrelatedEdit,
@@ -502,14 +501,12 @@ describe("write-resolution binding — what a parked write may survive", () => {
       binding.checks.find((check) => check.check === "permanent-key-identity")?.rederiveFailure?.category,
       "key-drift",
     );
-    // The message names the arm, BOTH fingerprints, and safe references for both keys.
     assert.ok(binding.message.includes("operator-confirmed-absent"));
     assert.ok(binding.message.includes(writeFixtureDescriptor.contractFingerprint.slice(0, 12)));
     assert.ok(binding.message.includes(WRITE_FIXTURE_MOVED_FINGERPRINT.slice(0, 12)));
     assert.equal(binding.message.includes(WRITE_FIXTURE_KEY), false);
     assert.equal(binding.message.includes(WRITE_FIXTURE_MOVED_EID), false);
     assert.ok(binding.message.includes(WRITE_FIXTURE_KEY_DIGEST.slice(0, 12)), "the fenced digest must be named");
-    // The whole table is rendered: what held, what moved, what could not run.
     assert.ok(binding.message.includes("[held]  transaction-node"));
     assert.ok(binding.message.includes("[MOVED] permanent-key-identity"));
     assert.ok(binding.message.includes("[skip]  binding-proof-identity"));

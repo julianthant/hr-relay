@@ -280,7 +280,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   let machine: RuntimeAdmission | undefined, runtime: ReturnType<typeof composeProfileRuntime> | undefined;
   let observedLayoutOwner = false;
   const openSource = AuthorityDatabase.stopped.openFixedLayoutSource.bind(AuthorityDatabase);
-  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
+  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation(({ machine: owner, admission, clock }) => {
     assert.equal(admission.browserRegistry.hasCurrentBrowserRegistry(), true);
     const binding = admission.browserRegistry.captureBrowserRegistryContext();
     const row = createBrowserRoots(admission).inventory().roots.find(value => value.owner.kind === "signup" && value.owner.operationId === operation.operationId);
@@ -288,7 +288,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     assert.equal(row.launch.state, "closed"); assert.equal(row.native, undefined);
     assert.equal(existsSync(join(binding.machineRoot, row.directory)), true);
     observedLayoutOwner = true;
-    return openSource(owner, admission, clock);
+    return openSource({ machine: owner, admission, clock });
   });
   try {
     seedRegisteredSignupBrowser(profile.machine, operation);

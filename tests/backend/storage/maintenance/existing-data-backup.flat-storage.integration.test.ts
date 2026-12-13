@@ -80,7 +80,7 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
     assert.throws(() => admission.upgrade.assertReadyStoppedProfileUpgradeOwner(admission), /profile-stopped-upgrade-owner-required/u);
     assert.throws(() => admission.checks.assertArtifactRoot(f.artifact), /flat-backup-artifact-refused/u);
     assert.throws(() => admission.upgrade.assertProfileMigration(f.databasePath, 6), /profile-initialization-authority-required/u);
-    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(admission, f.databasePath, f.processLockRoot, systemClock), /flat-backup-upgrade-refused/u);
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission, path: f.databasePath, processLockRoot: f.processLockRoot, clock: systemClock }), /flat-backup-upgrade-refused/u);
     const preparation = vi.spyOn(profileBrowserClosure, "probeClosed");
     let closure: Awaited<ReturnType<typeof prepareStoppedBackupClosure>>;
     try {

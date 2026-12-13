@@ -74,10 +74,10 @@ function rebuildStagedProjections(
     try {
       const slowOperations = createSlowOperationEvents("http", clock);
       staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(
-        stagedAdmission,
-        { path: stagedPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-storage-restore" },
+        { admission: stagedAdmission,
+        input: { path: stagedPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-storage-restore" },
         clock,
-        slowOperations.hook,
+        slowOperation: slowOperations.hook },
       );
       attachStorageSlowOperations(slowOperations, staged, clock, stateRoot);
     } catch (error) {
@@ -117,7 +117,7 @@ export const { resumePendingAutomaticRestore, restoreNewestPersonBackup, upgrade
   },
   openFixedLayoutSource(machine, admission, clock) {
     const slowOperations = createSlowOperationEvents("http", clock);
-    const database = AuthorityDatabase.stopped.openFixedLayoutSource(machine, admission, clock, slowOperations.hook);
+    const database = AuthorityDatabase.stopped.openFixedLayoutSource({ machine, admission, clock, slowOperation: slowOperations.hook });
     attachStorageSlowOperations(slowOperations, database, clock, admission.stateRoot);
     return database;
   },

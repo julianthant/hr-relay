@@ -78,11 +78,11 @@ export function registerOnboarding(app: App, ctx: ProfileContext, mountActive: R
   });
   app.post("/api/v1/profile/onboarding/duo/confirm", async c => {
     const request = ConfirmProfileOnboardingDuoRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(profileRuntime.storage.session.confirmOnboardingDuo(draft.token, request.operationId, request.method, request.attemptId));
+    return c.json(profileRuntime.storage.session.confirmOnboardingDuo({ token: draft.token, operationId: request.operationId, method: request.method, attemptId: request.attemptId }));
   });
   app.post("/api/v1/profile/onboarding/duo/cancel", async c => {
     const request = CancelProfileOnboardingDuoRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(await profileRuntime.storage.session.cancelOnboardingDuo(draft.token, request.operationId, request.method, request.attemptId));
+    return c.json(await profileRuntime.storage.session.cancelOnboardingDuo({ token: draft.token, operationId: request.operationId, method: request.method, attemptId: request.attemptId }));
   });
   app.post("/api/v1/profile/onboarding/cancel", async c => {
     const request = CancelProfileOnboardingRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId, true);

@@ -263,17 +263,17 @@ it("requires a real verified own backup before changing the ready source schema"
   const f = await readyBoundEight(), restore = f.acquireRestore();
   const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
   try {
-    const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade(owner, f.path, f.processLockRoot, systemClock);
+    const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock });
     const before = storageTree(f.stateRoot);
-    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock, inspection.authorityContentFingerprint),
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock, expectedFingerprint: inspection.authorityContentFingerprint }),
       { message: "upgrade-verified-backup-required" });
     assert.deepEqual(storageTree(f.stateRoot), before);
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     const backedBefore = storageTree(f.stateRoot);
-    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock,
-      inspection.authorityContentFingerprint, { ...verified, manifest: { ...verified.manifest, sha256: FingerprintSchema.parse("0".repeat(64)) } }, verifyStoppedBackupManifestAtPath),
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock,
+      expectedFingerprint: inspection.authorityContentFingerprint, backup: { ...verified, manifest: { ...verified.manifest, sha256: FingerprintSchema.parse("0".repeat(64)) } }, verifyBackup: verifyStoppedBackupManifestAtPath }),
     { message: "profile-stopped-upgrade-backup-changed" });
     assert.deepEqual(storageTree(f.stateRoot), backedBefore);
     const original = readFileSync(verified.backupPath), sourceBefore = rawEight(f.path);
@@ -291,7 +291,7 @@ it("refuses changed source content inside the real migration transaction and can
   const f = await readyBoundEight(), restore = f.acquireRestore();
   const owner = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
   try {
-    const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade(owner, f.path, f.processLockRoot, systemClock);
+    const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock });
     const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure => backupStoppedAuthority(closure, owner, f.stateRoot, systemClock, f.processLockRoot, restore, "schema-migration"));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
@@ -301,8 +301,8 @@ it("refuses changed source content inside the real migration transaction and can
     try { assert.equal(raw.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(new Date(Date.now() + 1000).toISOString()).changes, 1); }
     finally { raw.close(); }
     const before = storageTree(f.stateRoot);
-    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock,
-      inspection.authorityContentFingerprint, verified, verifyStoppedBackupManifestAtPath), { message: "profile-stopped-upgrade-source-changed" });
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock,
+      expectedFingerprint: inspection.authorityContentFingerprint, backup: verified, verifyBackup: verifyStoppedBackupManifestAtPath }), { message: "profile-stopped-upgrade-source-changed" });
     assert.deepEqual(storageTree(f.stateRoot), before);
     const restored = new DatabaseSync(f.path);
     try { assert.equal(restored.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(original).changes, 1); }
@@ -381,9 +381,9 @@ it("cannot recreate a ready source removed after real stopped inspection and bef
   const saved = join(f.workspace, "owned-source-preimage");
   const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase);
   let crossed = false;
-  const spy = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation((actual, path, root, clock) => {
+  const spy = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation(({ admission: actual, path, processLockRoot: root, clock }) => {
     assert.equal(actual, owner); assert.equal(path, f.path); assert.equal(root, f.processLockRoot);
-    const result = inspect(actual, path, root, clock);
+    const result = inspect({ admission: actual, path, processLockRoot: root, clock });
     assert.equal(result.schemaVersion, 8);
     renameSync(f.path, saved); crossed = true;
     return result;
@@ -391,7 +391,7 @@ it("cannot recreate a ready source removed after real stopped inspection and bef
   try {
     const before = storageTree(f.stateRoot);
     delete before["state.db"];
-    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped(owner, f.path, f.processLockRoot, systemClock),
+    assert.throws(() => AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock }),
       error => error instanceof Error && Reflect.get(error, "code") === "ERR_SQLITE_ERROR" && Reflect.get(error, "errcode") === 14);
     assert.equal(crossed, true);
     assert.equal(existsSync(f.path), false);

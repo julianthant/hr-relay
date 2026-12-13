@@ -65,8 +65,8 @@ async function stoppedReadFlatQueuedRunCancellation(path: string) {
   return readFlatQueuedRunCancellation(path);
 }
 
-async function stoppedCancelQueuedRunsNative6(...args: [browserClosure: ProfileBrowserClosure, lease: InstallationLease, restore: OfflineMaintenanceOperation, expectedDigest: string, clock: Clock]) {
-  const [browserClosure, lease, restore, expectedDigest, clock] = args;
+async function stoppedCancelQueuedRunsNative6(options: { browserClosure: ProfileBrowserClosure, lease: InstallationLease, restore: OfflineMaintenanceOperation, expectedDigest: string, clock: Clock }) {
+  const { browserClosure, lease, restore, expectedDigest, clock } = options;
   return cancelQueuedRunsNative6({ browserClosure, lease, restore, expectedDigest, clock });
 }
 
@@ -106,25 +106,25 @@ function stoppedInspectEvidenceSchemaUpgrade(admission: RuntimeAdmission, descri
   return inspectEvidenceSchemaUpgrade(admission, descriptors, registeredPersonEvidencePlans(admission));
 }
 
-function stoppedConvertEvidenceSchemas(inspectEvidence: typeof inspectEvidenceSchemaUpgrade, ...args: [admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], processLockRoot: string, clock: Clock, expectedFingerprint: string, backup: VerifiedBackup, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup]): void {
-  const [admission, descriptors, processLockRoot, clock, expectedFingerprint, backup, verifyBackup] = args;
+function stoppedConvertEvidenceSchemas(inspectEvidence: typeof inspectEvidenceSchemaUpgrade, options: { admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], processLockRoot: string, clock: Clock, expectedFingerprint: string, backup: VerifiedBackup, verifyBackup: (admission: RuntimeAdmission, path: string) => VerifiedBackup }): void {
+  const { admission, descriptors, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = options;
   convertEvidenceSchemas({ admission, descriptors, processLockRoot, clock, expectedFingerprint, backup, verifyBackup,
     inspect: inspectEvidence });
 }
 
-function inspectBoundStoppedUpgrade(...args: [admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, snapshotLifetime?: "operation" | "reader"]) {
-  const [admission, path, processLockRoot, clock, snapshotLifetime = "operation"] = args;
+function inspectBoundStoppedUpgrade(options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, snapshotLifetime?: "operation" | "reader" }) {
+  const { admission, path, processLockRoot, clock, snapshotLifetime = "operation" } = options;
   return inspectStoppedUpgrade({ admission, path, processLockRoot, clock, snapshotLifetime });
 }
 
-function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, ...args: [admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup]) {
-  const [admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup] = args;
+function stoppedUpgradeStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expectedFingerprint?: string, backup?: VerifiedBackup, verifyBackup?: (admission: RuntimeAdmission, manifestPath: string) => VerifiedBackup }) {
+  const { admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = options;
   return upgradeStopped({ admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup },
     inspectUpgrade);
 }
 
-function stoppedCompactStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, ...args: [admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expected: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }>]): "compacted" | "failed" | undefined {
-  const [admission, path, processLockRoot, clock, expected] = args;
+function stoppedCompactStopped(inspectUpgrade: typeof inspectBoundStoppedUpgrade, options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, expected: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }> }): "compacted" | "failed" | undefined {
+  const { admission, path, processLockRoot, clock, expected } = options;
   return compactStopped({ admission, path, processLockRoot, clock, expected }, inspectUpgrade);
 }
 
@@ -140,8 +140,8 @@ function stoppedInspectTimelinePageReadOnly(admission: RuntimeAdmission, path: s
   return inspectTimelinePageReadOnly(admission, path, input, pageCount);
 }
 
-function stoppedInspectTimelineReadOnly(...args: [admission: RuntimeAdmission, path: string, visit: TimelineAuthorityVisit, busyTimeoutMs?: number, includeRecoveryEvidence?: boolean]) {
-  const [admission, path, visit, busyTimeoutMs = 250, includeRecoveryEvidence = false] = args;
+function stoppedInspectTimelineReadOnly(options: { admission: RuntimeAdmission, path: string, visit: TimelineAuthorityVisit, busyTimeoutMs?: number, includeRecoveryEvidence?: boolean }) {
+  const { admission, path, visit, busyTimeoutMs = 250, includeRecoveryEvidence = false } = options;
   return inspectTimelineReadOnly({ admission, path, visit, busyTimeoutMs, includeRecoveryEvidence });
 }
 
@@ -149,8 +149,8 @@ function stoppedInspectPreservedRecoveryEvidenceReadOnly(admission: RuntimeAdmis
   return inspectPreservedRecoveryEvidenceReadOnly(admission, path, busyTimeoutMs);
 }
 
-function stoppedReclaimStoppedDiagnostics(...args: [admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, operation: OfflineMaintenanceOperation]): number {
-  const [admission, path, processLockRoot, clock, operation] = args;
+function stoppedReclaimStoppedDiagnostics(options: { admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock, operation: OfflineMaintenanceOperation }): number {
+  const { admission, path, processLockRoot, clock, operation } = options;
   return reclaimStoppedDiagnostics({ admission, path, processLockRoot, clock, operation });
 }
 

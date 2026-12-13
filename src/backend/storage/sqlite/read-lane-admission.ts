@@ -161,7 +161,7 @@ export function openReadLane(lane: ReturnType<typeof admitReadLane>, busyTimeout
   const { start, admission, assertSource } = lane;
   const capture = start.historyArchive !== undefined;
   const image = capture || start.startupProof !== undefined ? { position: start.startupProof, capture } : undefined;
-  const native = AuthorityDatabase.stopped.openReadLaneNative(admission, start.path, busyTimeoutMs, image);
+  const native = AuthorityDatabase.stopped.openReadLaneNative({ admission, path: start.path, busyTimeoutMs, laneImage: image });
   try {
     assertSource();
     const history = native.history.readLaneHistory(start.historyArchive === undefined ? undefined : { ...start.historyArchive, cursorOffset: start.cursorOffset });

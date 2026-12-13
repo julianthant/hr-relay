@@ -48,7 +48,6 @@ import { MOCK_DIST_DIR } from "../../helpers/dashboard/served-fixtures/bundle.js
 import { FIXTURE_BOOTSTRAP } from "./fixture-bootstrap.js";
 import { startFixtureServer } from "../../helpers/dashboard/served-fixtures/fixture-bff.js";
 
-/** Local-only executor fixture; measured Explorer, Logs and source routes are production code. */
 const retainedOperationAuthorityOwners = new Set<object>();
 
 export async function startOperationAuthorityServer(mode: "local" | "browser" | "separation" | "separation-failed" | "separation-ambiguous" = "local") {
@@ -115,7 +114,7 @@ export async function startOperationAuthorityServer(mode: "local" | "browser" | 
       const claimed = { workerId: claim.run.lifecycle.workerId, claimGeneration: claim.run.claimGeneration };
       const outcome = await withBoundRunConfigFingerprint(sessions, active.configFingerprint, () => executeClaimedRun({ ...deps, descriptor: compiled.descriptor }, { run: claim.run,
         claim: claimed, signal }),
-        claim.run.envelope.browserMode, { runId: claim.run.envelope.runId, descriptorFingerprint: claim.run.envelope.contractFingerprint });
+        { browserMode: claim.run.envelope.browserMode, screenshotContext: { runId: claim.run.envelope.runId, descriptorFingerprint: claim.run.envelope.contractFingerprint } });
       if (outcome.state === "failed" && mode === "separation-failed" || outcome.state === "parked-gate" && mode === "separation-ambiguous") return undefined;
       if (outcome.state !== "done") throw new Error(`operation-fixture-executor-${outcome.state}: ${database.authority.failures.listByRun(run.envelope.runId).map((failure) => failure.summary).join("; ")}`);
       const result = database.authority.runResults.get(run.envelope.runId);

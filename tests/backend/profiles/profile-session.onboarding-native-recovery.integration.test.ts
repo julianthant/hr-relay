@@ -288,7 +288,7 @@ async function readyFixture(legacy = false) {
   const f = await privateDraftFixture(provider, legacy);
   const pending = await f.profile.storage.session.startOnboardingDuo(f.draft.token, f.draft.operationId, "key");
   const attemptId = pending.methods.key.attemptId; assert.ok(attemptId);
-  f.profile.storage.session.confirmOnboardingDuo(f.draft.token, f.draft.operationId, "key", attemptId);
+  f.profile.storage.session.confirmOnboardingDuo({ token: f.draft.token, operationId: f.draft.operationId, method: "key", attemptId });
   assert.equal(f.profile.storage.session.readOnboarding(f.draft.token, f.draft.operationId).step, "ready");
   assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
   assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json"), "utf8"))).profiles.length, 0);

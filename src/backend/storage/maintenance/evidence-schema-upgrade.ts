@@ -42,7 +42,7 @@ export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descri
     const backup = verifyStoppedBackupManifestAtPath(admission, join(admission.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     assertStoppedBackupClosure(closure, admission, operation);
     await admission.upgrade.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot, backupManifestPath: backup.manifestPath });
-    AuthorityDatabase.stopped.convertEvidenceSchemas(admission, descriptors, processLockRoot, clock, plan.inspection.authorityContentFingerprint, backup, verifyStoppedBackupManifestAtPath);
+    AuthorityDatabase.stopped.convertEvidenceSchemas({ admission, descriptors, processLockRoot, clock, expectedFingerprint: plan.inspection.authorityContentFingerprint, backup, verifyBackup: verifyStoppedBackupManifestAtPath });
     assertStoppedBackupClosure(closure, admission, operation);
     plan = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade(admission, descriptors);
     if (plan.pending.some(pending => pending.id === conversion.id))

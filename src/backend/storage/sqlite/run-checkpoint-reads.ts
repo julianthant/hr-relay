@@ -7,7 +7,7 @@ import { checkpointHistoryTable } from "./isolated-history-store.js";
 type Reads = Omit<AuthorityRepositories["runCheckpoints"], "insert">;
 type DecodeCheckpoint = (row: Record<string, SQLOutputValue>) => RunCheckpointRecord;
 
-function checkpointRowByKey(database: DatabaseSync, ...[workflow, item, node, attempt, generation, runId]: Parameters<Reads["get"]>) {
+function checkpointRowByKey(database: DatabaseSync, { workflowId: workflow, itemId: item, nodeId: node, attempt, claimGeneration: generation, runId }: Parameters<Reads["get"]>[0]) {
   const key = checkpointLookupKey(workflow, item, node, attempt, generation);
   const owner = runId === undefined ? null : RunIdSchema.parse(runId);
   const [row, duplicate] = database.prepare("SELECT * FROM run_checkpoints WHERE id=? AND (? IS NULL OR run_id=?) LIMIT 2").all(key, owner, owner);
@@ -27,8 +27,8 @@ function listCheckpoints(database: DatabaseSync, decode: DecodeCheckpoint, sql: 
 
 export function createRunCheckpointReads(database: DatabaseSync, decode: DecodeCheckpoint): Reads {
   return {
-    get: (...key) => {
-      const row = checkpointRowByKey(database, ...key);
+    get: (key) => {
+      const row = checkpointRowByKey(database, key);
       return row === undefined ? undefined : decode(row);
     },
     latest: (...key) => {

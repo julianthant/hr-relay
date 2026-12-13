@@ -22,7 +22,7 @@ type Context = Parameters<typeof scopeFor>[0] & { run: RunRecord; input: JsonVal
 
 function completedCheckpoint(context: Context, node: Transaction, reference: Reference, sources: ReadonlyMap<string, RunRecord>) {
   const { repositories, descriptor, run, schemaReader } = context;
-  const checkpoint = repositories.runCheckpoints.get(run.envelope.workflow, run.envelope.itemId, node.id, reference.attempt, reference.claimGeneration);
+  const checkpoint = repositories.runCheckpoints.get({ workflowId: run.envelope.workflow, itemId: run.envelope.itemId, nodeId: node.id, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
   const original = sources.get(reference.runId);
   if (checkpoint === undefined || checkpoint.runId !== reference.runId || original === undefined || continuationEvidenceDigest(checkpoint) !== reference.digest) {
     throw new RerunRefusedError("invalid-value", "Completed transaction checkpoint cannot be authenticated.");

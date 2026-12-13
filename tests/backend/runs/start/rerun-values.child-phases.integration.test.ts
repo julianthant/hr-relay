@@ -129,7 +129,7 @@ async function runThrough(h: Harness, dryRun: boolean, stepOmissions?: readonly 
   for (const child of h.database.authority.runs.listChildren(root.envelope.runId)) {
 
     const { configFingerprint, browserMode, contractFingerprint } = child.envelope;
-    await withBoundRunConfigFingerprint(h.manager, configFingerprint, () => h.execute(child), browserMode, { runId: child.envelope.runId, descriptorFingerprint: contractFingerprint });
+    await withBoundRunConfigFingerprint(h.manager, configFingerprint, () => h.execute(child), { browserMode, screenshotContext: { runId: child.envelope.runId, descriptorFingerprint: contractFingerprint } });
   }
   if (h.fresh(root).lifecycle.state !== "terminal") await h.execute(root);
   return h.fresh(root);

@@ -30,7 +30,7 @@ describe("Rerun source and provenance boundary", () => {
         copiedFrom: [{ nodeId: "submit-write", fieldPath: "output.value.transactionId", targetFieldPath: "eid" }] } }), /does not match/);
       assert.deepEqual(effects(), before, "every negative control leaves authority and publication unchanged");
       const changedDescriptor = { ...h.descriptor, contractFingerprint: FingerprintSchema.parse("f".repeat(64)) };
-      assert.throws(() => buildRerunPlan(h.database.authority, changedDescriptor, RerunSourceSchema.parse(request.rerunSource), []),
+      assert.throws(() => buildRerunPlan(h.database.authority, changedDescriptor, RerunSourceSchema.parse(request.rerunSource), { planned: [] }),
         /workflow runtime nodes require the exact object returned by defineWorkflowDescriptor/u);
       assert.deepEqual(h.fresh(source), source);
     } finally { await h.dispose(); }

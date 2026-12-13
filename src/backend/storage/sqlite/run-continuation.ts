@@ -91,15 +91,13 @@ export function readContinuationGate(repositories: ContinuationRepositories, env
   return retained;
 }
 
-/** A checkpoint a continuation retains, read back by its owner run and digest. */
 export function retainedCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints">, envelope: RunEnvelope,
   reference: NonNullable<RunEnvelope["continuation"]>["checkpoints"][number]) {
-  const row = repositories.runCheckpoints.get(envelope.workflow, envelope.itemId, reference.nodeId, reference.attempt, reference.claimGeneration, reference.runId);
+  const row = repositories.runCheckpoints.get({ workflowId: envelope.workflow, itemId: envelope.itemId, nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration, runId: reference.runId });
   if (row === undefined || row.runId !== reference.runId || continuationEvidenceDigest(row) !== reference.digest) throw new RunContinuationRefusedError("run-continuation-checkpoint-unavailable");
   return row;
 }
 
-/** The row a run's consumer at `claimGeneration` was bound from: its newest row up to that claim, else the row it was created with. */
 export function originalCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints"> & Pick<ContinuationRepositories, "lifecycleJournal">,
   source: RunRecord, nodeId: string, claimGeneration: number) {
   const own = repositories.runCheckpoints.listByAttempt(source.envelope.workflow, source.envelope.itemId, nodeId, source.envelope.attempt)
@@ -113,7 +111,6 @@ export function originalCheckpoint(repositories: Pick<AuthorityRepositories, "ru
   return reference === undefined ? undefined : retainedCheckpoint(repositories, source.envelope, reference);
 }
 
-/** A fresh Start excludes cancelled work and binds reference-dependent tasks to their captured worksheets. */
 export function readRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints"> & { readonly runs?: Pick<AuthorityRepositories["runs"], "get">; readonly lifecycleJournal?: Pick<AuthorityRepositories["lifecycleJournal"], "findContinuationIssue">; readonly gateResults?: AuthorityRepositories["gateResults"] }, envelope: RunEnvelope, nodeId: string, freshTasks = false, referenceTypeId?: string) {
   if (envelope.continuation !== undefined) {
     if (repositories.runs === undefined || repositories.gateResults === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
@@ -141,7 +138,6 @@ export function readRunCheckpoint(repositories: Pick<AuthorityRepositories, "run
   return latest;
 }
 
-/** True when the row's run, or a run it was delegated from, was cancelled. */
 function writtenUnderCancel(runs: Pick<AuthorityRepositories["runs"], "get"> | undefined, runId: string): boolean {
   for (let run = runs?.get(runId); run !== undefined; run = run.envelope.parent === undefined ? undefined : runs?.get(run.envelope.parent.runId)) {
     if (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled") return true;

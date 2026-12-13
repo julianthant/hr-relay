@@ -26,9 +26,9 @@ describe("worker browser sessions", () => {
       browserScreenshotCapture: { async capture() {} },
     });
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => {
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => {
         throw new Error("injected task failure");
-      }),
+      } }),
       (error: unknown) => error instanceof AggregateError
         && error.errors.some((failure: unknown) => failure instanceof Error && /injected task failure/.test(failure.message))
         && error.errors.some((failure: unknown) => failure instanceof Error && /injected screenshot persistence failure/.test(failure.message)),
@@ -53,7 +53,7 @@ describe("worker browser sessions", () => {
       UCPATH_REUSE,
       "prod",
       SIGNAL,
-      async (driver) => {
+      { operation: async (driver) => {
         active += 1;
         maximum = Math.max(maximum, active);
         if (hold) {
@@ -62,7 +62,7 @@ describe("worker browser sessions", () => {
         }
         active -= 1;
         return driver.system;
-      },
+      } },
     );
     const first = run(true);
     await firstDidStart;
@@ -80,8 +80,8 @@ describe("worker browser sessions", () => {
     const taskFailureHarness = sessionFactory();
     const taskFailureSessions = await manager(taskFailureHarness);
     await assert.rejects(
-      taskFailureSessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, () =>
-        Promise.reject(new Error("injected task failure"))),
+      taskFailureSessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: () =>
+        Promise.reject(new Error("injected task failure")) }),
       /injected task failure/,
     );
     assert.deepEqual(taskFailureSessions.activeSystems(), []);
@@ -90,7 +90,7 @@ describe("worker browser sessions", () => {
     const resetFailureHarness = sessionFactory({ resetFailureAt: 1 });
     const resetFailureSessions = await manager(resetFailureHarness);
     await assert.rejects(
-      resetFailureSessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "result"),
+      resetFailureSessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "result" }),
       /injected reset failure/,
     );
     assert.deepEqual(resetFailureSessions.activeSystems(), []);
@@ -98,7 +98,7 @@ describe("worker browser sessions", () => {
 
     const parkedHarness = sessionFactory();
     const parkedSessions = await manager(parkedHarness);
-    await parkedSessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "result");
+    await parkedSessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "result" });
     await parkedSessions.closeAll("parked");
     assert.deepEqual(parkedSessions.activeSystems(), []);
     assert.equal(parkedHarness.closes(), 1);
@@ -115,17 +115,17 @@ describe("worker browser sessions", () => {
     const operationDidStart = new Promise<void>((resolve) => {
       operationStarted = resolve;
     });
-    const inFlight = sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => {
+    const inFlight = sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => {
       operationStarted();
       await operationMayFinish;
       return "result";
-    });
+    } });
     await operationDidStart;
     const closing = sessions.closeAll("parked");
     await Promise.resolve();
     assert.equal(harness.closes(), 0);
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "must not run"),
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "must not run" }),
       /cannot start while worker sessions are closing for parked/,
     );
     releaseOperation();
@@ -143,10 +143,10 @@ describe("worker browser sessions", () => {
     const operationDidStart = new Promise<void>((resolve) => {
       operationStarted = resolve;
     });
-    const lease = sessions.withDriver(UCPATH_REUSE, "prod", controller.signal, async () => {
+    const lease = sessions.withDriver(UCPATH_REUSE, "prod", controller.signal, { operation: async () => {
       operationStarted();
       return new Promise<string>(() => undefined);
-    });
+    } });
     await operationDidStart;
     controller.abort();
     await assert.rejects(lease, /driver lease was aborted during use/);
@@ -172,12 +172,12 @@ describe("worker browser sessions", () => {
       { ...UCPATH_REUSE, access: "transaction" },
       "prod",
       controller.signal,
-      async (_driver, ownership) => {
+      { operation: async (_driver, ownership) => {
         ownership.retainAfterFence();
         operationStarted();
         await operationMayFinish;
         return "result";
-      },
+      } },
     ).then(
       (value) => ({ state: "fulfilled" as const, value }),
       (error: unknown) => ({ state: "rejected" as const, error }),
@@ -210,10 +210,10 @@ describe("worker browser sessions", () => {
       { ...UCPATH_REUSE, access: "transaction" },
       "prod",
       controller.signal,
-      async () => {
+      { operation: async () => {
         operationStarted();
         return await new Promise<string>(() => undefined);
-      },
+      } },
     );
 
     await operationDidStart;
@@ -227,7 +227,7 @@ describe("worker browser sessions", () => {
     const harness = sessionFactory({ loginFailure: true, closeFailureAt: 1 });
     const sessions = await manager(harness);
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "must not run"),
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "must not run" }),
       (error) => error instanceof AggregateError
         && error.errors.some((failure: unknown) => failure instanceof Error
           && /injected login failure/.test(failure.message))
@@ -236,7 +236,7 @@ describe("worker browser sessions", () => {
     );
     assert.deepEqual(sessions.activeSystems(), ["ucpath"]);
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "must not run"),
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "must not run" }),
       /unresolved failed-close proof/,
     );
     await sessions.closeAll("worker-stop");
@@ -251,7 +251,7 @@ describe("worker browser sessions", () => {
       { system: "onbase", access: "read", session: "reuse-worker", exclusive: true },
       "prod",
       SIGNAL,
-      async () => "result",
+      { operation: async () => "result" },
     );
     await assert.rejects(
       sessions.closeAll("worker-stop"),
@@ -265,7 +265,7 @@ describe("worker browser sessions", () => {
         { system: "onbase", access: "read", session: "reuse-worker", exclusive: true },
         "prod",
         SIGNAL,
-        async () => "must not run",
+        { operation: async () => "must not run" },
       ),
       /unresolved failed-close proof/,
     );
@@ -282,16 +282,12 @@ describe("bounded browser-session acquisition", () => {
     const scheduler = new ManualScheduler(clock);
     const sessions = await manager(harness, [], { clock, scheduler });
 
-    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => "must not run");
+    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => "must not run" });
     const rejection = assert.rejects(lease, (error) => error instanceof Error
       && /exceeded its 60000ms timeouts\.sessionAcquireMs bound/.test(error.message)
-      // The refusal must tell the operator which leaf to move, and must not
-      // suggest lengthening the task deadline to hide a dead session.
       && /timeouts\.duoApprovalSeconds/.test(error.message)
       && /never lengthen taskMs/.test(error.message));
 
-    // Let the acquisition reach the hung login, then expire its bound. The
-    // TASK deadline is not involved: nothing here arms one.
     await new Promise((resolve) => setImmediate(resolve));
     const pending = scheduler.pending();
     assert.equal(pending.length, 1, "exactly one bound is armed: the acquisition's");
@@ -299,7 +295,6 @@ describe("bounded browser-session acquisition", () => {
     pending[0].fire();
     await rejection;
 
-    // The bound is a REFUSAL, never a silent retry that hides a dead session.
     assert.equal(harness.opens(), 1);
     assert.equal(harness.logins(), 1);
   });
@@ -310,7 +305,7 @@ describe("bounded browser-session acquisition", () => {
     const scheduler = new ManualScheduler(clock);
     const sessions = await manager(harness, [], { clock, scheduler });
 
-    assert.equal(await sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => "read"), "read");
+    assert.equal(await sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => "read" }), "read");
     assert.deepEqual(scheduler.pending(), []);
     assert.equal(harness.opens(), 1);
   });

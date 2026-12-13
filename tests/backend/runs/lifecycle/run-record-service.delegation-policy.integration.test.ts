@@ -234,9 +234,9 @@ async function executeClaimedParent(f: Awaited<ReturnType<typeof createDelegatio
         after();
         return value;
       } } }, { run: claimed, claim: { workerId: owner.workerId, claimGeneration: claimed.claimGeneration }, signal: world.SIGNAL }),
-    claimed.envelope.browserMode, { runId: claimed.envelope.runId,
+    { browserMode: claimed.envelope.browserMode, screenshotContext: { runId: claimed.envelope.runId,
       descriptorFingerprint: claimed.envelope.contractFingerprint,
-      ...(claimed.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: claimed.envelope.captureBrowserScreenshots }) });
+      ...(claimed.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: claimed.envelope.captureBrowserScreenshots }) } });
   assert.equal(observed, 1);
   return outcome;
 }
@@ -481,10 +481,10 @@ it("refuses a real awaited child outcome after canonical cancellation revokes th
       observed++;
       assert.equal(f.execution.kernel.execute(f.cancel()).state, "applied");
       return value;
-    } } }, { run: claimed.run, claim: { workerId: owner.workerId, claimGeneration: claimed.run.claimGeneration }, signal: world.SIGNAL }), claimed.run.envelope.browserMode, {
+    } } }, { run: claimed.run, claim: { workerId: owner.workerId, claimGeneration: claimed.run.claimGeneration }, signal: world.SIGNAL }), { browserMode: claimed.run.envelope.browserMode, screenshotContext: {
       runId: claimed.run.envelope.runId, descriptorFingerprint: claimed.run.envelope.contractFingerprint,
       ...(claimed.run.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: claimed.run.envelope.captureBrowserScreenshots }),
-    });
+    } });
   assert.deepEqual(outcome, { state: "abandoned", runId: f.root.envelope.runId, reason: "cancelled" });
   assert.equal(observed, 1);
   terminal(f.currentRoot(), "cancelled");

@@ -227,7 +227,7 @@ it("admits a new read when unchanged lookup input and records have expired obser
     if (dependency.state !== "resolved") return [];
     assert.equal(dependency.checkpoint.runId,replacement.run.envelope.runId);
     const reference = dependency.checkpoint;
-    const checkpoint = f.database.authority.runCheckpoints.get(reference.workflowId,reference.itemId,dependency.nodeId,reference.attempt,reference.claimGeneration);
+    const checkpoint = f.database.authority.runCheckpoints.get({ workflowId: reference.workflowId,itemId: reference.itemId,nodeId: dependency.nodeId,attempt: reference.attempt,claimGeneration: reference.claimGeneration });
     assert.ok(checkpoint);
     return checkpoint.provenance.map(fact => f.clock.nowMs() - Date.parse(fact.source === "derived" ? fact.originalObservedAt : fact.observedAt));
   });

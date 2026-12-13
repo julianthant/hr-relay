@@ -52,7 +52,7 @@ describe("native immutable parked positive settlement",()=>{
     expect(f.db.authority.commands.get(UUID_5)).toBeUndefined();expect(f.db.authority.commandAudits.get(UUID_6)).toBeUndefined();
     expect(f.db.authority.writeIntents.get(f.parked.writeIntentId)).toEqual(f.parked);
     expect(f.db.authority.writeAttempts.get(f.original.writeAttemptId)).toEqual(f.original);
-    expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();
+    expect(f.db.authority.runCheckpoints.get({ workflowId: p.checkpoint.workflowId,itemId: p.checkpoint.itemId,nodeId: p.checkpoint.nodeId,attempt: p.checkpoint.attempt,claimGeneration: p.checkpoint.claimGeneration })).toBeUndefined();
     expect(f.db.authority.timelineEvents.page({runId:f.run.envelope.runId,limit:100})).toHaveLength(0);
     expect(f.db.authority.runs.get(f.run.envelope.runId)).toEqual(f.run);expect(f.db.getMeta().authorityGeneration).toBe(generation);
   });
@@ -235,7 +235,7 @@ describe("native permanent confirmation publication",()=>{
     expect(service.delete(request).state).toBe("deleted");f.restart();
     expect(f.db.authority.runs.get(f.run.envelope.runId)).toBeUndefined();
     expect(f.db.authority.timelineEvents.get(publication.timeline.eventId)).toBeUndefined();
-    expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();
+    expect(f.db.authority.runCheckpoints.get({ workflowId: p.checkpoint.workflowId,itemId: p.checkpoint.itemId,nodeId: p.checkpoint.nodeId,attempt: p.checkpoint.attempt,claimGeneration: p.checkpoint.claimGeneration })).toBeUndefined();
     expect(f.db.authority.writeIntents.getPublication(f.parked.writeIntentId)).toEqual(publication);
     expect(reconstructConfirmedOperation(f.db.authority,publication.timeline)).toEqual({ledger:p.transaction,span:p.committedSpan});
     expect(f.db.authority.writeAttempts.get(f.original.writeAttemptId)).toEqual(f.original);
@@ -274,7 +274,7 @@ describe("native permanent confirmation publication",()=>{
     expect(f.db.authority.writeIntents.get(intent.writeIntentId)).toEqual(intent);
     expect(f.db.authority.writeAttempts.get(UUID_8)).toEqual(attempt);
     expect(f.db.authority.writeIntents.getPublication(intent.writeIntentId)).toBeUndefined();
-    expect(f.db.authority.runCheckpoints.get(checkpoint.workflowId,checkpoint.itemId,checkpoint.nodeId,checkpoint.attempt,checkpoint.claimGeneration)).toBeUndefined();
+    expect(f.db.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId,itemId: checkpoint.itemId,nodeId: checkpoint.nodeId,attempt: checkpoint.attempt,claimGeneration: checkpoint.claimGeneration })).toBeUndefined();
     expect(f.db.getMeta().authorityGeneration).toBe(generation);
   });
   it.each([undefined,"intent-state","attempt-state","transaction-checkpoint","timeline-event"])("binds ordinary N+1 confirmation and rolls back before acknowledgment after %s",async fault=>{

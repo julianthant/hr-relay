@@ -19,7 +19,6 @@ import { ManualScheduler, recordingEmitter, recordingLogger } from "../../../sup
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode, type WriteFixtureWorld } from "../../../support/fixtures/write-sequencer-fixtures.js";
 
-/* ── behavioral ordering over the real sequencer ─────────────────────────── */
 
 interface OrderingHarness {
   readonly world: WriteFixtureWorld;
@@ -64,7 +63,7 @@ async function orderingHarness(flushDiagnostics?: () => Promise<void>): Promise<
       manager,
       context.run.envelope.configFingerprint,
       () => sequencer.executeTransaction(context),
-      "headless", { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint },
+      { browserMode: "headless", screenshotContext: { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint } },
     );
   return {
     world, database, path: profile.path, clock, sessions, sequencer, execute,
@@ -141,7 +140,6 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
       h.world.onCommitClick = () => {
         const fenced = h.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
         assert.ok(fenced && fenced.status === "attempting", "the fence is durable BEFORE the click");
-        // The minted capability is bound to the exact fenced proof digest.
         assertSequencerMintedMutationCapability(h.world.lastCapability, {
           intentGeneration: fenced.generation,
           bindingDigest: fenced.bindingProofDigest,
@@ -188,8 +186,6 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
       const first = h.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
       assert.ok(first && first.status === "committed");
 
-      // Same worker pool, a different person stages next; the probe's absent
-      // evidence must bind the OTHER key's digest or the sequencer refuses it.
       h.world.subjectEid = otherEid;
       const otherEvidence = absentProbeEvidence(WRITE_FIXTURE_NOW);
       otherEvidence.evidence.idempotencyKeyDigest = deriveIdempotencyKeyDigest(

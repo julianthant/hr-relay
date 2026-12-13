@@ -73,8 +73,8 @@ export function probingSequencer(h: Harness, probe: CommitProbe, hooks?: WriteSe
     operator: "local-operator", log: recordingLogger().log, ...(hooks === undefined ? {} : { hooks }),
   });
   const bound = <Result>(run: RunRecord, work: () => Promise<Result>): Promise<Result> =>
-    withBoundRunConfigFingerprint(h.manager, run.envelope.configFingerprint, work, "headless",
-      { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
+    withBoundRunConfigFingerprint(h.manager, run.envelope.configFingerprint, work, { browserMode: "headless",
+      screenshotContext: { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint } });
   return {
     stores,
     sequencer,

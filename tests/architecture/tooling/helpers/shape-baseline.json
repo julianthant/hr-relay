@@ -954,7 +954,6 @@
     "tests/backend/runs/provenance/task-provenance.person-lookup-task-bindings.test.ts": 1,
     "tests/backend/runs/queries/run-detail.identity-gate-section.integration.test.ts": 1,
     "tests/backend/runs/queries/run-detail.timeline-evidence.integration.test.ts": 1,
-    "tests/backend/runtime/writes/write-sequencer.helper-seam.integration.test.ts": 1,
     "tests/backend/storage/admission/installation.control-upgrade-steps.test.ts": 2,
     "tests/backend/storage/browser-roots.flat-census.integration.test.ts": 1,
     "tests/backend/storage/sqlite/migrations.change-log.integration.test.ts": 1,

@@ -33,14 +33,14 @@ it("reads native writes within one transaction and isolates returned run and che
     const current = repositories.runs.get(run.envelope.runId); assert.ok(current);
     assert.equal(current.version, run.version + 1);
     assert.equal(runClaim(current)?.heartbeatAt, LATER);
-    assert.equal(repositories.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, 1, 1), undefined);
+    assert.equal(repositories.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId, attempt: 1, claimGeneration: 1 }), undefined);
     assert.equal(repositories.runCheckpoints.insert(checkpoint).state, "inserted");
     const stored = repositories.runCheckpoints.listByAttempt(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, 1)[0];
     assert.deepEqual(stored, checkpoint); assert.ok(stored);
     assert.equal(Object.isFrozen(stored), false);
     assert.equal(Reflect.set(stored, "writtenAt", LATER), true);
     Reflect.set(stored.output, "value", { changed: true });
-    assert.deepEqual(repositories.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, 1, 1), checkpoint);
+    assert.deepEqual(repositories.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId, attempt: 1, claimGeneration: 1 }), checkpoint);
     assert.deepEqual(repositories.runCheckpoints.latest(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId), checkpoint);
   });
 });
@@ -111,7 +111,7 @@ it("isolates native values shared by different readers in a read snapshot", asyn
     assert.deepEqual(checkpoints, [checkpoint]);
     const first = checkpoints[0]; assert.ok(first);
     assert.equal(Reflect.set(first.output, "value", { changed: true }), true);
-    assert.deepEqual(db.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, 1, 1), checkpoint);
+    assert.deepEqual(db.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId, attempt: 1, claimGeneration: 1 }), checkpoint);
     assert.deepEqual(db.authority.runCheckpoints.listByItem(checkpoint.workflowId, checkpoint.itemId), [checkpoint]);
   });
 });

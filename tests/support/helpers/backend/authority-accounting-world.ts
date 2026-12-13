@@ -325,11 +325,11 @@ export function createAuthorityAccountingTestWorld() {
       writtenAt: NOW,
     });
     if (database.authority.runCheckpoints.get(
-      checkpoint.workflowId,
-      checkpoint.itemId,
-      checkpoint.nodeId,
-      checkpoint.attempt,
-      checkpoint.claimGeneration,
+      { workflowId: checkpoint.workflowId,
+      itemId: checkpoint.itemId,
+      nodeId: checkpoint.nodeId,
+      attempt: checkpoint.attempt,
+      claimGeneration: checkpoint.claimGeneration },
     ) === undefined) {
       database.authority.runCheckpoints.insert(checkpoint);
     }

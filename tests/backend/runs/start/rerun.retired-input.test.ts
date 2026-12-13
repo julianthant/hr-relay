@@ -215,7 +215,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
     const retained = retainedAsPreInitials(currentSource()), entry = freshEntry();
     assert.notEqual(CURRENT_INITIALS, "LR");
     const preview = previewRerunWarnings(repositoriesOf(retained), descriptor, sourceOf(retained.run), retiredReader);
-    const plan = buildRerunPlan(repositoriesOf(retained), descriptor, sourceOf(retained.run), [entry], preview.warningDigest, undefined, retiredReader);
+    const plan = buildRerunPlan(repositoriesOf(retained), descriptor, sourceOf(retained.run), { planned: [entry], acknowledgment: preview.warningDigest, stepOmissions: undefined, schemaReader: retiredReader });
     assert.deepEqual(plan.warnings, preview.warnings);
     assert.equal(plan.warningDigest, preview.warningDigest);
     assert.equal(plan.acknowledgment, preview.warningDigest);
@@ -250,7 +250,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
     const retained = retainedAsPreInitials(currentSource()), fresh = freshPlan(), source = sourceOf(retained.run);
     let readerCalls = 0;
     const reader: EvidenceSchemaReader = (...args) => { readerCalls += 1; return retiredReader(...args); };
-    const rerun = buildRerunPlan(repositoriesOf(retained), descriptor, source, fresh.planned, previewRerunWarnings(repositoriesOf(retained), descriptor, source, reader).warningDigest, undefined, reader);
+    const rerun = buildRerunPlan(repositoriesOf(retained), descriptor, source, { planned: fresh.planned, acknowledgment: previewRerunWarnings(repositoriesOf(retained), descriptor, source, reader).warningDigest, stepOmissions: undefined, schemaReader: reader });
     const plan = StartPlanRecordSchema.parse({ ...fresh, rerun,
       inputFingerprint: derivePlannedInputFingerprint(fresh.planned, fresh.ingressSchemaHash, fresh.canonicalInputSchemaHash, rerun, fresh.stepOmissions) });
     const created: CreateRunRequest[] = [], consumed: unknown[] = [];
