@@ -17,7 +17,8 @@ import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvir
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
 import { resolveCheckoutProfile } from "../dev/checkout-profile.js";
-import { assertCopySigninTarget, CopySigninError, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
+import { CopySigninError } from "./copy-signin-launch.js";
+import { assertCopySigninTarget, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
 
 const profile = "development";
 const ports = runtimeProfiles[profile];

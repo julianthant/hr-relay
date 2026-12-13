@@ -60,9 +60,11 @@ function detachedBranch(checkout: string, git: CheckoutGit): string {
   return branch;
 }
 
-export function resolveCheckoutProfile(checkout: string): "staging" | "development" {
+export function resolveCheckoutProfile(checkout: string, named?: "staging" | "development"): "staging" | "development" {
   const git = checkoutGit(checkout);
-  const branch = git(["branch", "--show-current"]) || detachedBranch(checkout, git);
+  const current = git(["branch", "--show-current"]);
+  if (named !== undefined && current !== "" && current !== "staging" && current !== "development") return named;
+  const branch = current || detachedBranch(checkout, git);
   if (branch !== "staging" && branch !== "development") throw new CheckoutProfileMissingError(checkout, branch);
   return branch;
 }
