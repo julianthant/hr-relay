@@ -15,6 +15,25 @@ export type { OutcomeWire, ProposedStatus, QueueStatus, TerminalOutcomeResult };
 
 const RELAY_CANCELLATION = { logout: "RUN_LOGOUT_CANCELLED", "stale-queue": "RUN_STALE_QUEUE_CANCELLED", "sign-in-hold": "RUN_SIGN_IN_HOLD_CANCELLED" } as const;
 
+type Pause = "paused" | "requested" | undefined;
+
+function completedTone(status: ProposedStatus, outcome: QueueBusinessOutcome | undefined) {
+  const completedOutcome = (status === "verifiedDone" || status === "doneWarnings") ? outcome : undefined;
+  if (!completedOutcome) return { completedOutcome, tone: undefined };
+  const key = completedOutcome.tone === "success" ? "verifiedDone" : completedOutcome.tone === "warning" ? "doneWarnings" : "cancelled";
+  return { completedOutcome, tone: DS_STATUS[key] };
+}
+
+function pauseState(pauseControl: QueueSurfaceWire["pauseControl"] | undefined): Pause {
+  if (pauseControl?.state === "paused") return "paused";
+  return pauseControl?.state === "pause-pending" ? "requested" : undefined;
+}
+
+function badgeMeaning(status: ProposedStatus, cancelledBy: QueueSurfaceWire["cancelledBy"] | undefined, pause: Pause, interrupt: StepInterruptWire | undefined): string | undefined {
+  if (status === "cancelled" && cancelledBy !== undefined && cancelledBy !== "operator") return ERROR_CATALOG[RELAY_CANCELLATION[cancelledBy]].text;
+  return pause === "paused" ? undefined : stepInterruptLabel(interrupt);
+}
+
 export function StatusBadge({
   status,
   label,
@@ -38,12 +57,9 @@ export function StatusBadge({
   hideIcon?: boolean;
   presentation?: "default" | "queue";
 }) {
-  const completedOutcome = (status === "verifiedDone" || status === "doneWarnings") ? outcome : undefined;
-  const tone = completedOutcome ? DS_STATUS[completedOutcome.tone === "success" ? "verifiedDone" : completedOutcome.tone === "warning" ? "doneWarnings" : "cancelled"] : undefined;
-  const pause = pauseControl?.state === "paused" ? "paused" : pauseControl?.state === "pause-pending" ? "requested" : undefined;
-  const meaning = servedMeaning ?? (status === "cancelled" && cancelledBy !== undefined && cancelledBy !== "operator"
-    ? ERROR_CATALOG[RELAY_CANCELLATION[cancelledBy]].text
-    : pause === "paused" ? undefined : stepInterruptLabel(interrupt));
+  const { completedOutcome, tone } = completedTone(status, outcome);
+  const pause = pauseState(pauseControl);
+  const meaning = servedMeaning ?? badgeMeaning(status, cancelledBy, pause, interrupt);
   return <StatusPill status={status} pause={pause} className={tone && cn(tone.chip, tone.text)} label={completedOutcome?.label ?? label} age={age} size="sm" hideIcon={pause === "paused" ? false : hideIcon} presentation={presentation}
     {...(meaning === undefined ? {} : { meaning })} />;
 }
