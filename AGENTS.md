@@ -133,7 +133,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 - Separate backend and UI lanes for one area; merge the backend first.
 - Keep `main` for released production, `staging` for operator preview and `development` for Task integration. Use PRs for all changes, including docs and roadmap changes. Target `development` for tasks, fixes and chores.
   Put `Closes #<issue>` in the body and auto-merge on required checks. Never push directly to `development`, `staging` or `main`.
-  Never rebase, force-push or merge a PR by hand.
+  Never rebase, force-push or merge a PR by hand. Start each PR body from its target's template: [the default](.github/pull_request_template.md) for `development`, [`staging.md`](.github/PULL_REQUEST_TEMPLATE/staging.md) for `staging` and [`production.md`](.github/PULL_REQUEST_TEMPLATE/production.md) for `main`; in the browser, add `?template=staging.md` or `?template=production.md` to the compare URL.
 - Wait for a live dry run and operator sign-off on workflow behavior PRs. Before requesting live or mock sign-off, verify each ticket acceptance item on the exact surface the operator will judge and report the evidence. Find check names in [branches and checks](docs/engineering/branches-and-checks.md).
 - Refer workflow or CI configuration edits, HR write-path changes, weakened guards and expanded scope to the operator.
 - File an out-of-scope audit addition separately with the original as its blocker. Land the original as reviewed.
