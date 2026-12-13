@@ -1,12 +1,12 @@
 import ts from "typescript";
-import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl } from "./exception-entries.js";
+import { assertionGrowth, exceptionEntries, moduleEntries, rulings, rulingUrl, type SourceChange } from "./exception-entries.js";
 
 export function auditGrowth(path: string, before: string, after: string, ledger: unknown): string[] {
   if (path.endsWith("/loosened-assertion-rulings.json")) return assertionGrowth(before, after);
   return compareEntries(path, exceptionEntries(path, before), exceptionEntries(path, after), ledger);
 }
 
-export function auditModuleGrowth(before: string, after: string, targets: readonly string[], ledger: unknown) {
+export function auditModuleGrowth(before: string, after: string, targets: Parameters<typeof moduleEntries>[2], ledger: unknown) {
   const { prior, current } = moduleEntries(before, after, targets);
   return compareEntries("tests/architecture/tooling/helpers/module-interfaces.json", prior, current, ledger);
 }
@@ -130,12 +130,6 @@ function shapeFindings(path: string, source: string) {
     if (width > 200) findings.push("over 200 code columns " + lines[index]);
   });
   return findings;
-}
-
-export interface SourceChange {
-  path: string;
-  before: string;
-  after: string;
 }
 
 function consume(findings: string[], finding: string) {

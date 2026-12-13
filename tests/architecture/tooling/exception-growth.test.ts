@@ -362,7 +362,7 @@ describe("exception growth", () => {
     for (const path of json) {
       const old = git(["ls-tree", "--name-only", base, "--", path]).length ? before(path) : "";
       const errors = path === helpers + "module-interfaces.json"
-        ? auditModuleGrowth(old, read(path), survivingTargets(base), permits)
+        ? auditModuleGrowth(old, read(path), { targets: survivingTargets(base), delta }, permits)
         : auditGrowth(path, old, read(path), permits);
       violations.push(...errors);
     }
