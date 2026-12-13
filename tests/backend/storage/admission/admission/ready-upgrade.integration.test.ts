@@ -11,10 +11,10 @@ it("keeps a ready upgrade owner revoked when a mismatched source check lands rig
   const fixture = await readyBoundEight(), operation = fixture.acquireRestore();
   const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase.stopped);
   let fingerprint: string | undefined;
-  const final = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation((...args) => {
-    const result = inspect(...args);
-    const [admission, path, , , mode] = args;
-    if (mode === undefined) {
+  const final = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation(options => {
+    const result = inspect(options);
+    const { admission, path, snapshotLifetime } = options;
+    if (snapshotLifetime === undefined) {
       fingerprint = result.authorityContentFingerprint;
       queueMicrotask(() => assert.throws(() => admission.upgrade.assertAuthorityBackupSource(path, "mismatched"), /profile-stopped-upgrade-source-changed/u));
     }
