@@ -85,7 +85,6 @@ export function resolveCheckoutProfile(checkout: string): CheckoutProfile {
   if (registered === undefined) throw new CheckoutProfileMissingError(checkout, branch);
   return { profile: "development", branch: registered };
 }
-}
 
 export function recordCheckoutBranch(git: CheckoutGit, branch: "staging" | "development"): void {
   git(["config", "--local", "extensions.worktreeConfig", "true"]);
