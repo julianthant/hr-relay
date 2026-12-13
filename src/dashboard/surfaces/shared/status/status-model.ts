@@ -1,6 +1,7 @@
 import type { ComponentType, SVGProps } from "react";
 import { cn } from "../../../lib/class-names.js";
-import { DS_STATUS, dsStatusAccessibleName, dsStatusText, type DsStatus } from "../../../ds/ui.js";
+import { type DsStatus } from "../../../ds/ui.js";
+import { DS_STATUS, dsStatusAccessibleName, dsStatusText } from "../../../ds/primitives/status-model.js";
 import {
   queueDisplayOf,
 } from "../../../../models/dashboard/status-vocabulary.js";

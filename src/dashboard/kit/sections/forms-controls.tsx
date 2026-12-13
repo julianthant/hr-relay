@@ -3,9 +3,10 @@ import { cn } from "../../lib/class-names.js";
 import {
   BodySection, Button, Checkbox, ChoicePicker, DateInput, DateRangeInput, Dialog, DialogBody, DialogContent,
   DialogFooter, Field, FormGroup, Input, LockedValue, PathControl, RadioGroup, RankedList, ResultRow,
-  SectionLabel, SegmentedChoice, Select, Switch, Textarea, UnitField, ValueField, dsText,
+  SectionLabel, SegmentedChoice, Select, Switch, Textarea, UnitField, ValueField,
   type DsRankedItem
 } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 
 function LaunchControls() {
   const [launchControlsOpen, setLaunchControlsOpen] = useState(false);

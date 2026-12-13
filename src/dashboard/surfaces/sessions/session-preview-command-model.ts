@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useToasts } from "../../ds/ui.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { requestAdd, requestControl } from "./session-preview-actions.js";
 import type { SessionPreviewCommandPort, SessionPreviewOperation, SessionPreviewRequest, SessionPreviewResult } from "./session-preview-contract.js";

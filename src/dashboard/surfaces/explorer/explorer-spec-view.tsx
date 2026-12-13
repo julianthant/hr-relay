@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { CheckCheck, Monitor, Workflow } from "lucide-react";
 import type { ExplorerReviewSpec } from "../../../models/dashboard/explorer-review-spec.js";
-import { dsFocus, PageHeading, Select } from "../../ds/ui.js";
+import { PageHeading, Select } from "../../ds/ui.js";
+import { dsFocus } from "../../ds/theme/tokens.js";
 import { FieldRow, FieldRows } from "../shared/steps/field-row.js";
 import { ClickLine } from "../shared/steps/click-line.js";
 import { NoteLine } from "../shared/steps/note-line.js";

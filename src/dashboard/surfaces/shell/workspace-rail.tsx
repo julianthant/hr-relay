@@ -2,7 +2,8 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { AppLockup } from "./app-lockup.js";
 import { LogOut, PanelLeft, Settings, type LucideIcon } from "lucide-react";
-import { IconButton, Tooltip, useToasts } from "../../ds/ui.js";
+import { IconButton, Tooltip } from "../../ds/ui.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
 import type { PaletteAction } from "./search/search-palette-model.js";
 import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";

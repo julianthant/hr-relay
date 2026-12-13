@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
-import { useToasts } from "../../ds/ui.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { DashboardClient } from "../../client/index.js";
 import { useDashboardCommandBinding, useDashboardClient } from "../../state/client-context-model.js";
 import type { TypedInputDraft, TypedInputSurface } from "../../../models/workflow/ingress.js";
