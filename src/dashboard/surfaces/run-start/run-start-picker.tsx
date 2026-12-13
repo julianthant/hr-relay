@@ -1,6 +1,6 @@
 import { createElement, memo, useLayoutEffect, useMemo, useRef } from "react";
 import { SearchInput, dsFg, dsFocus, dsText } from "../../ds/ui.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { runPickerGroups } from "./run-start-picker-model.js";
 import { categoryIcon } from "../shell/workflow-rail-model.js";
