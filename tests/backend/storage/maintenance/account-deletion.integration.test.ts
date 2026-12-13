@@ -145,7 +145,10 @@ function holdStorageHealthReads() {
   assert.ok(passThrough);
   onTestFinished(() => { read.mockImplementation(passThrough); });
   const hold = Promise.withResolvers<void>();
-  read.mockImplementation(async input => { await hold.promise; return passThrough(input); });
+  read.mockImplementation(async input => {
+    await hold.promise;
+    return passThrough(input);
+  });
   return () => { hold.resolve(); };
 }
 
