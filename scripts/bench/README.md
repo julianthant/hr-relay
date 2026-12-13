@@ -192,6 +192,7 @@ and their sum cannot exceed the recorded duration. A lane waits for the profiler
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
 of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+At ready and on growth, the probe requests worker profiles before the synchronous main heap read so workers can respond while it runs.
 Successive growth requests have distinct files. The command validates every allocation profile before publication.
 V8 can answer with a sample whose node is missing from the profile tree. When that is the profile's only defect, the probe requests it
 up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. The probe lets a synchronous Inspector request return before asking again.

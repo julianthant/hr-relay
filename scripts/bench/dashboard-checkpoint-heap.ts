@@ -111,14 +111,15 @@ function startHeapSampling(directory: string, captures: Ledger) {
     if (moment === "peak") growth += 1;
     const label = moment === "peak" && growth > 1 ? `peak-${String(growth)}` : moment;
     const entry = requestCapture(captures, `heap-${label}-main.heapprofile`, "file", context);
+    if (moment !== "quit") {
+      for (const [sessionId, thread] of workers) {
+        const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
+        collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
+      }
+    }
     collectProfile(directory, entry, deliver => {
       session.post("HeapProfiler.getSamplingProfile", (error, result) => { deliver(error === null ? result.profile : undefined); });
     });
-    if (moment === "quit") return;
-    for (const [sessionId, thread] of workers) {
-      const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
-      collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
-    }
   };
 }
 
