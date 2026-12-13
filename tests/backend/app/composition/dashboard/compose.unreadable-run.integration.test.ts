@@ -9,8 +9,10 @@ import { composeProfileRuntime } from "../../../../../src/backend/app/compositio
 import { initializeRegisteredPersonStores } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { profileBrowserClosure } from "../../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { isStartupProfileHeld } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
@@ -19,7 +21,7 @@ import { historyArchivePath, writeHistoryArchive } from "../../../../../src/back
 import type { ReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
-import { ConfigSnapshotIdSchema, IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
+import { ConfigSnapshotIdSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -102,8 +104,10 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
     const backups = new AuthorityBackupService(fixture.admission, writer.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock);
     expect((await backups.request({ trigger: "schema-migration", requiredGeneration: writer.getMeta().authorityGeneration })).manifests).toHaveLength(1);
     writer.authority.runs.enqueue(healthy);
+    const timeline = createTimelineEmitter({ repository: writer.authority.timelineEvents, clock });
     for (const run of [damaged, finished]) {
       writer.authority.runs.enqueue(run);
+      timeline.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
       expect(testRunService(writer, clock).transition({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
         lifecycle: { state: "terminal", outcome: "cancelled", endedAt: AT } }).state).toBe("applied");
     }
