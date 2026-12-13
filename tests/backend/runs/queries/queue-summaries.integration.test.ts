@@ -456,7 +456,8 @@ it("agrees with independent expected totals and the retained Activity projector 
 });
 
 it("bins the enqueue instant and refuses a timezone mismatch before an indexed day bound can hide a run",async ()=>{
-  const f=await foundationFixture({ profileFixture: profileFixtures.create });try{
+  const f=await foundationFixture({ profileFixture: profileFixtures.create });
+  try{
     const enqueuedAt="2026-09-09T07:20:00.000Z";
     const queued=RunRecordSchema.parse({...f.run,
       envelope:{...f.run.envelope,runId:id(3200),itemId:id(3200),enqueuedAt},
@@ -466,7 +467,6 @@ it("bins the enqueue instant and refuses a timezone mismatch before an indexed d
     const { workerId }=testAdmittedWorker(f.db,f.clock,{path:f.path,workflow:"person-lookup",poolIndex:2,browserSystems:["ucpath","crm"]});
     const claim=f.db.authority.runs.claimNext({workflow:"person-lookup",workerId,now:claimTime});
     assert.equal(claim.state,"claimed");
-
     const day=activityDatePartAtInstant(enqueuedAt,PACIFIC_TIME_ZONE);
     const report=queryActivitySummaries(f.db,{from:day,to:day,generatedAt:NOW},{descriptors:{resolve:()=>undefined},ledger:{foldActivityRange:()=>({systems:[]})}});
     const enqueueBucket=report.volume?.buckets.find(bucket=>Date.parse(bucket.start)<=Date.parse(enqueuedAt)&&Date.parse(enqueuedAt)<Date.parse(bucket.endExclusive));

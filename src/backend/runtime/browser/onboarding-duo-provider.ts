@@ -59,7 +59,8 @@ async function show(runtime: DuoRuntime, owner: DraftDuoBrowserOwner) {
   const previous = runtime.browser, generation = runtime.windowState.generation;
   try { await showBrowser(runtime, owner); }
   catch (cause) {
-    if (runtime.windowState.state !== "failed" && runtime.browser === previous && runtime.windowState.generation === generation && (!previous || sameOwner(previous.owner, owner))) runtime.windowState = { state: "failed", generation, code: "DUO_SETUP_OPEN_FAILED" };
+    if (runtime.windowState.state !== "failed" && runtime.browser === previous && runtime.windowState.generation === generation
+      && (!previous || sameOwner(previous.owner, owner))) runtime.windowState = { state: "failed", generation, code: "DUO_SETUP_OPEN_FAILED" };
     throw cause;
   }
 }
@@ -86,9 +87,14 @@ export function createProfileOnboardingDuoProvider(options: OnboardingDuoProvide
     browserState: (operationId: string) => browserState(runtime, operationId),
     recoverBrowser: (owner: DraftDuoBrowserOwner, generation: number) => recoverBrowser(runtime, owner, generation),
     showBrowser: (owner: DraftDuoBrowserOwner) => show(runtime, owner),
-    async openPortal(owner: DraftDuoBrowserOwner) { await showBrowser(runtime, owner); if (!runtime.browser) throw new ProfileOnboardingDuoProviderError("unavailable", "provider"); await openPortal(runtime, runtime.browser); },
+    async openPortal(owner: DraftDuoBrowserOwner) {
+      await showBrowser(runtime, owner);
+      if (!runtime.browser) throw new ProfileOnboardingDuoProviderError("unavailable", "provider");
+      await openPortal(runtime, runtime.browser);
+    },
     closeBrowser: (owner: DraftDuoBrowserOwner) => closeOwnedBrowser(runtime, owner),
-    start: (attempt: DraftDuoAttempt, bind: (context: DraftDuoObservedContext) => Promise<DraftDuoCapability>, onFailure: (error: Error) => Promise<void>) => startAttempt(runtime, attempt, bind, onFailure),
+    start: (attempt: DraftDuoAttempt, bind: (context: DraftDuoObservedContext) => Promise<DraftDuoCapability>,
+      onFailure: (error: Error) => Promise<void>) => startAttempt(runtime, attempt, bind, onFailure),
     cancel: (attempt: DraftDuoAttempt) => cancelAttempt(runtime, attempt),
   });
 }

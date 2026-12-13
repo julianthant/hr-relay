@@ -24,7 +24,9 @@ it("projects a declaration's typed scalar text without changing raw values, miss
   const display = { cases: [{ value: true, text: "Boolean yes" }, { value: "true", text: "String true" }, { value: 1, text: "Number one" }] };
   const origins = dataOriginViewsOf(personLookupModule).map(origin => ({ ...origin, operatorFields: Object.keys({ ...raw, missing: undefined }).map(field => ({ label: field, kind: "output" as const, fieldPath: field, ...(field === "unchanged" ? {} : { display }) })) }));
   const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority, descriptors: { resolve: () => ({ dataOrigins: origins }) } };
-  const section = buildRunLogsSection(deps, run.envelope.runId, undefined, { authority: run }); assert.equal(section.section, "logs"); if (section.section !== "logs") throw Error("logs required");
+  const section = buildRunLogsSection(deps, run.envelope.runId, undefined, { authority: run });
+  assert.equal(section.section, "logs");
+  if (section.section !== "logs") throw Error("logs required");
   const row = section.payload.rows?.find(row => row.kind === "observed"); assert.ok(row?.kind === "observed");
   assert.deepEqual(row.displayFields?.map(field => [field.label, "value" in field ? field.value : "unread"]), [["boolean", "Boolean yes"], ["string", "String true"], ["number", "Number one"], ["unchanged", "active"], ["protected", "Redacted"]]);
   assert.deepEqual(row.points.filter(point => point.field !== "protected").map(point => point.values[0].state === "allowed" ? point.values[0].value : null), [true, "true", 1, "active"]);
@@ -90,7 +92,8 @@ it("flags each declared field a failed read task never observed, on the node's l
   const fieldsFor = (dir: "read" | "write") => {
     const origins = dataOriginViewsOf(personLookupModule).map(origin => ({ ...origin, ...(origin.taskId === taskId ? { dir } : {}), operatorFields: ["status", "title", "department"].map(field => ({ label: field, kind: "output" as const, fieldPath: field })) }));
     const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority, trust, descriptors: { resolve: () => ({ dataOrigins: origins }) } };
-    const section = buildRunLogsSection(deps, run.envelope.runId, undefined, { authority: run }); assert.ok(section.section === "logs");
+    const section = buildRunLogsSection(deps, run.envelope.runId, undefined, { authority: run });
+    assert.ok(section.section === "logs");
     const row = section.payload.rows?.find(candidate => candidate.kind === "observed"); assert.ok(row?.kind === "observed");
     return row.displayFields;
   };

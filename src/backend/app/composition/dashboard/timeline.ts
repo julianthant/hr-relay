@@ -24,7 +24,10 @@ const RETENTION_SWEEP_MS = 24 * 60 * 60 * 1000;
 
 export const GATE_PARK_WATCH_MS = 1_000;
 
-type TimelineInput = { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter };
+type TimelineInput = { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"];
+  projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission;
+  readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">;
+  lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter };
 
 function scheduleRetention({ database, clock, startupCleanups, admission, lifecycle, debugEvents }: TimelineInput) {
   const cutoff = (days: number) => localDatePart(new Date(clock.nowMs() - days * 24 * 60 * 60 * 1000));

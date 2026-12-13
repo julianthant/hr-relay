@@ -80,7 +80,10 @@ export async function closeBrowser(runtime: DuoRuntime, session: OwnedBrowser): 
     const started = runtime.options.clock.monotonicMs();
     try {
       session.draining = drainBrowser(runtime, session, progress);
-      await Promise.race([session.draining, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { progress.expired = true; reject(new ProfileOnboardingDuoProviderError("unknown", "browser-lifetime")); }, runtime.options.closeProofMs * 2); })]);
+      await Promise.race([session.draining, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => {
+        progress.expired = true;
+        reject(new ProfileOnboardingDuoProviderError("unknown", "browser-lifetime"));
+      }, runtime.options.closeProofMs * 2); })]);
       return { state: "closed" as const };
     } catch (error) {
       let closureFailure = error;
@@ -108,7 +111,8 @@ async function removePrevious(runtime: DuoRuntime, previous: OwnedBrowser, check
 
 async function stopPrevious(runtime: DuoRuntime, previous: OwnedBrowser, owner: DraftDuoBrowserOwner, check: () => void) {
   if (!previous.process) throw new Error("DUO_SETUP_STOP_FAILED");
-  await previous.process.stop(runtime.options.closeProofMs); check();
+  await previous.process.stop(runtime.options.closeProofMs);
+  check();
   await Promise.allSettled([previous.launching, previous.draining, previous.startup, previous.setupOpening, previous.portalOpening, previous.pump]); check();
   const attempt = runtime.active;
   if (attempt) {
@@ -163,5 +167,9 @@ export async function recoverBrowser(runtime: DuoRuntime, owner: DraftDuoBrowser
     runtime.windowState = { state: "closed", generation };
   })();
   try { await runtime.reopening; }
-  finally { runtime.reopening = undefined; runtime.reopeningGeneration = undefined; runtime.reopeningOwner = undefined; }
+  finally {
+    runtime.reopening = undefined;
+    runtime.reopeningGeneration = undefined;
+    runtime.reopeningOwner = undefined;
+  }
 }

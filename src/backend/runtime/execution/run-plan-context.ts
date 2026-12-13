@@ -50,12 +50,14 @@ function childValue(context: RunExecutionContext, source: RunRecord, dependency:
 
 function sourceValue(deps: RunExecutionContext["deps"], dependencyNode: RuntimeFlowNode | undefined, checkpoint: RunCheckpointRecord) {
   return dependencyNode?.kind === "transaction"
-    ? JsonValueSchema.parse(projectTransactionOutcome(dependencyNode.commit.uses, checkpoint.output.value, "Continuation source scope", { checkpoint, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash })) : checkpoint.output.value;
+    ? JsonValueSchema.parse(projectTransactionOutcome(dependencyNode.commit.uses, checkpoint.output.value, "Continuation source scope",
+      { checkpoint, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash })) : checkpoint.output.value;
 }
 
 function sourceReader(context: RunExecutionContext, continuationSources: ReturnType<typeof validateRunContinuation>) {
   const { deps, descriptor, runId, nodes, getRun } = context;
-  const sourceScopeFor = (sourceRunId: string, dependsOn: readonly NodeId[], pick: (source: RunRecord, dependency: NodeId) => RunCheckpointRecord | undefined, { conditions = true, reader }: { conditions?: boolean; reader?: NodeId } = {}): RuntimeScope => {
+  const sourceScopeFor = (sourceRunId: string, dependsOn: readonly NodeId[], pick: (source: RunRecord,
+    dependency: NodeId) => RunCheckpointRecord | undefined, { conditions = true, reader }: { conditions?: boolean; reader?: NodeId } = {}): RuntimeScope => {
     const source = sourceRunId === runId ? getRun() : continuationSources.find(row => row.envelope.runId === sourceRunId);
     if (source === undefined) throw new RunContinuationRefusedError("run-continuation-input-source-unavailable");
     const values: Record<string, JsonValue> = {};
@@ -130,8 +132,10 @@ function recheckInputs(context: RunExecutionContext, startIndex: number | undefi
 function delegationSchemaChanged(context: RunExecutionContext, node: ChildRunRuntimeNode,
   manifest: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>["manifest"]) {
   const { deps } = context;
-  return (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-input", id: manifest.manifestId }, manifest, manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
-      || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-result", id: manifest.manifestId }, manifest, manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output");
+  return (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-input", id: manifest.manifestId }, manifest,
+    manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
+      || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-result", id: manifest.manifestId }, manifest,
+        manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output");
 }
 
 function delegationReader(context: RunExecutionContext) {

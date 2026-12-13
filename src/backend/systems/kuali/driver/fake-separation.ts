@@ -1,5 +1,6 @@
 import { EidSchema } from "../../../../rules/identity/ids.js";
-import { KUALI_BLANK_OPTION_TEXT, KUALI_RRSS_SEPARATION_READY, KUALI_SEPARATION_FORM_TYPE, KualiSeparationDocumentReadSchema, KualiSeparationDocumentSchema, KualiTransactionNumberSchema, parseKualiFormDate } from "../../../../models/ui/kuali-separation-document.js";
+import { KUALI_BLANK_OPTION_TEXT, KUALI_RRSS_SEPARATION_READY, KUALI_SEPARATION_FORM_TYPE, KualiSeparationDocumentReadSchema,
+  KualiSeparationDocumentSchema, KualiTransactionNumberSchema, parseKualiFormDate } from "../../../../models/ui/kuali-separation-document.js";
 import type { KualiDateField, KualiOptionField, KualiSeparationDocumentRead, KualiTextField, KualiTransactionNumberField } from "../../../../models/ui/kuali-separation-document.js";
 import { KUALI_TERMINATION_TYPE_OPTIONS } from "../../../../rules/separations/index.js";
 

@@ -131,7 +131,10 @@ function wireTransport(input: OwnedLaunch, transport: ConnectOverCDPTransport,
       try { value = JSON.parse(raw); }
       catch { transport.close(); disconnect(); return; }
       if (typeof value !== "object" || value === null || Array.isArray(value)) { transport.close(); disconnect(); return; }
-      if ("id" in value && value.id === BROWSER_CLOSE_MESSAGE_ID) { if ("error" in value) refuseClose(); continue; }
+      if ("id" in value && value.id === BROWSER_CLOSE_MESSAGE_ID) {
+        if ("error" in value) refuseClose();
+        continue;
+      }
       const message = value;
       setImmediate(() => transport.onmessage?.(message));
     }
@@ -148,6 +151,20 @@ async function connectContext(chromium: typeof import("playwright").chromium, tr
   await pipe.detach();
   if (native) await installNativeSsoGuard(context);
   return context;
+}
+
+function chromiumTransport(writePipe: Writable, readPipe: Readable, failure: () => Error | undefined): ConnectOverCDPTransport {
+  return {
+    send(message) {
+      const birthFailure = failure();
+      if (birthFailure !== undefined) throw new Error("DUO_SETUP_OPEN_FAILED", { cause: birthFailure });
+      writePipe.write(JSON.stringify(message) + "\0");
+    },
+    close() {
+      writePipe.end();
+      readPipe.destroy();
+    },
+  };
 }
 
 async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0]): Promise<BrowserContext> {
@@ -168,7 +185,10 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     child.once("close", () => { if (birthFailure !== undefined) { exited = true; resolve(); } });
   });
   registerProcess(input, { exit, startup, child }, { exited: () => exited, birthFailure: () => birthFailure, processFailure: () => processFailure },
-    reject => { closeRefused = reject; return transport; });
+    reject => {
+      closeRefused = reject;
+      return transport;
+    });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = () => new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("DUO_SETUP_OPEN_FAILED")), timeoutMs); });
   const stopped = () => exit.then(async () => { await closed; throw new Error(profileInUse ? PROFILE_IN_USE_MESSAGES[0] : "DUO_SETUP_OPEN_FAILED", birthFailure === undefined ? undefined : { cause: birthFailure }); });
@@ -177,13 +197,7 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     if (child.pid !== undefined) throw new Error("DUO_SETUP_OPEN_FAILED");
     return await Promise.race([stopped(), timeout()]).finally(() => clearTimeout(timer));
   }
-  const transport: ConnectOverCDPTransport = {
-    send(message) {
-      if (birthFailure !== undefined) throw new Error("DUO_SETUP_OPEN_FAILED", { cause: birthFailure });
-      writePipe.write(JSON.stringify(message) + "\0");
-    },
-    close() { writePipe.end(); readPipe.destroy(); },
-  };
+  const transport = chromiumTransport(writePipe, readPipe, () => birthFailure);
   const scoped = wireTransport(input, transport, { readPipe, writePipe }, () => closeRefused?.(new Error("DUO_SETUP_STOP_FAILED")));
   startup.connecting = connectContext(chromium, scoped?.host ?? transport, timeoutMs, scoped === undefined);
   const timedOut = timeout();

@@ -45,7 +45,8 @@ async function acknowledgePause(base: ExecutionBase, failure: RunTerminalAdmissi
   }
 }
 
-async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unknown, settleControl: ReturnType<typeof controlSettlement>): Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> {
+async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unknown,
+  settleControl: ReturnType<typeof controlSettlement>): Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> {
   const { deps, input, claim, descriptor, runId, instant, getRun, checkCancellation, taskStepPending } = base;
   const abandoned = (reason: string) => ({ state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason }) });
   if (failure instanceof RunLifecycleRefusedError && !confirmedOwnerLoss(failure)) {

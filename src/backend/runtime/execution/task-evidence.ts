@@ -86,7 +86,10 @@ function upstream(env: TaskEnvironment, node: TaskRuntimeNode, contract: AnyRead
       skippedTasks: [...conditionIds].filter(id => skippedReasons.get(id) === "condition-false" && nodes.some(node => String(node.id) === id && node.kind === "task")),
       skippedGates: [...conditionIds].filter(id => skippedReasons.get(id) === "condition-false" && nodes.some(node => String(node.id) === id && node.kind === "gate")),
     },
-    children: node.dependsOn.flatMap((dependency) => { const child = childUpstreamEvidenceFor(env, dependency); return child === undefined ? [] : [child]; }),
+    children: node.dependsOn.flatMap((dependency) => {
+      const child = childUpstreamEvidenceFor(env, dependency);
+      return child === undefined ? [] : [child];
+    }),
     checkpoints: node.dependsOn.flatMap((dependency) => {
       if (childResultEvidence.has(String(dependency))) return [];
       const record = checkpointRecords.get(String(dependency));

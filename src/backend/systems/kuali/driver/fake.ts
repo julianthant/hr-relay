@@ -10,7 +10,9 @@ import { UiActionProofSchema } from "../../../../models/ui/driver.js";
 import { KUALI_RRSS_DISPLAYED_EID, KUALI_RRSS_SAVE_BUTTON, KualiRrssDocumentDriverSchema } from "../../../../models/ui/kuali-rrss-document.js";
 import type { KualiRrssDocumentDriver } from "../../../../models/ui/kuali-rrss-document.js";
 import type { KualiFinalPayChoice } from "../../../../models/ui/kuali-separation-document.js";
-import { KUALI_RRSS_FINALIZATION_STAGED, KualiCommentsChangedError, KualiDepartmentOptionNotOfferedError, KualiFinalizationReadBackSchema, KualiFinalizationStageNotPersistedError, KualiFinalizationStagingSchema, KualiFinalizationTargetSchema, KualiObservedFinalizationFieldsSchema, compareKualiFinalizationFields, kualiFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
+import { KUALI_RRSS_FINALIZATION_STAGED, KualiCommentsChangedError, KualiDepartmentOptionNotOfferedError, KualiFinalizationReadBackSchema,
+  KualiFinalizationStageNotPersistedError, KualiFinalizationStagingSchema, KualiFinalizationTargetSchema, KualiObservedFinalizationFieldsSchema,
+  compareKualiFinalizationFields, kualiFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
 import type { KualiFinalizationFieldName, KualiFinalizationReadBack, KualiFinalizationStaging, KualiFinalizationTarget, KualiObservedFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
 
 import { KUALI_FAKE_DEPARTMENT_OPTIONS, readFakeSeparation } from "./fake-separation.js";

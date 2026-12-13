@@ -5,7 +5,8 @@ import { BrowserDocumentIdSchema, DuoKeyNameSchema } from "../../../models/confi
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { DraftDuoAttempt, DraftDuoCapability, DraftDuoObservedContext } from "../../profiles/onboarding-duo.js";
 import { ProfileOnboardingDuoFailureSchema, type ProfileOnboardingDuoEvent } from "../../../models/profiles/profile.js";
-import { ProfileOnboardingDuoProviderError, DuoDiagnosticReportError, reportDuoEvent, workerCall, type ProviderSession, type DuoRuntime, closingPollFailure, failureEvent, slowOperation, browserCurrent, sameOwner, keyMayExist, failureKind } from "./onboarding-duo-state.js";
+import { ProfileOnboardingDuoProviderError, DuoDiagnosticReportError, reportDuoEvent, workerCall, type ProviderSession,
+  type DuoRuntime, closingPollFailure, failureEvent, slowOperation, browserCurrent, sameOwner, keyMayExist, failureKind } from "./onboarding-duo-state.js";
 import { selectSetup } from "./onboarding-duo-portal.js";
 
 const IdSchema = z.string().min(1).max(4096);
@@ -180,7 +181,10 @@ export async function close(runtime: DuoRuntime, session: ProviderSession): Prom
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settlement: Settlement = { expired: false };
     try {
-      await Promise.race([settleAttempt(runtime, session, settlement), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { settlement.expired = true; reject(new ProfileOnboardingDuoProviderError("unknown", "browser-lifetime")); }, runtime.options.closeProofMs); })]);
+      await Promise.race([settleAttempt(runtime, session, settlement), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => {
+        settlement.expired = true;
+        reject(new ProfileOnboardingDuoProviderError("unknown", "browser-lifetime"));
+      }, runtime.options.closeProofMs); })]);
       return { state: "closed" as const };
     } catch (error) {
       const causes = [...new Set([session.failure, ...session.pollFailures, settlement.stopFailure, error].filter(value => value !== undefined))];
@@ -263,7 +267,8 @@ async function installAttempt(runtime: DuoRuntime, session: ProviderSession, bin
   }, Math.max(1, Date.parse(attempt.expiresAt) - runtime.options.clock.nowMs()));
 }
 
-export async function startAttempt(runtime: DuoRuntime, attempt: DraftDuoAttempt, bindObservedContext: (context: DraftDuoObservedContext) => Promise<DraftDuoCapability>, onFailure: (error: Error) => Promise<void>): Promise<void> {
+export async function startAttempt(runtime: DuoRuntime, attempt: DraftDuoAttempt,
+  bindObservedContext: (context: DraftDuoObservedContext) => Promise<DraftDuoCapability>, onFailure: (error: Error) => Promise<void>): Promise<void> {
   if (runtime.active) {
     if (canonicalJsonStringify(runtime.active.attempt) !== canonicalJsonStringify(attempt) || runtime.active.revoked) throw new ProfileOnboardingDuoProviderError("refused", "busy");
     return runtime.active.startup;

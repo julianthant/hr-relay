@@ -113,7 +113,14 @@ async function closeNative(session: Session, closeDeadline: number, nativeErrors
 function settleLaunch(session: Session, nativeErrors: unknown[]) {
   const { directory } = session;
   if (nativeErrors.length === 0) {
-    try { session.launch?.closed(); session.proven = true; if (session.reserved) { profileReservations.delete(directory); session.reserved = false; } } catch (error) { nativeErrors.push(error); }
+    try {
+      session.launch?.closed();
+      session.proven = true;
+      if (session.reserved) {
+      profileReservations.delete(directory);
+      session.reserved = false;
+    }
+    } catch (error) { nativeErrors.push(error); }
   }
   if (nativeErrors.length > 0) {
     try { session.launch?.uncertain(new CommandBrowserClosureError(nativeErrors)); } catch (error) { nativeErrors.push(error); }
@@ -157,12 +164,15 @@ async function launchBrowser(session: Session) {
     assertCurrent();
   }
 
-  session.launch = roots.beginLaunch({ ...rootInput, credentialFingerprint: fingerprint }); profileReservations.add(directory); session.reserved = true;
+  session.launch = roots.beginLaunch({ ...rootInput, credentialFingerprint: fingerprint });
+  profileReservations.add(directory);
+  session.reserved = true;
   assertPrivateProfilePath(config.paths.browserProfileRoot, directory);
   mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
   const extensionDirectory = join(directory, 'relay-extension');
   if (config.features.duoWebAuthn) { mkdirSync(directory, { recursive: true, mode: 0o700 }); stageFastDuoExtension(config.paths.duoExtensionDir, extensionDirectory, 'workflow'); }
-  assertCurrent(); session.nativeLaunch = { state: 'launching' };
+  assertCurrent();
+  session.nativeLaunch = { state: 'launching' };
   const outcome = await launcher.launch({ profileDirectory: directory, headless: config.browser.headless, extensionDirectory,
     ...(config.features.duoWebAuthn ? {} : { nativeOnly: true }), acceptDownloads: true, downloadsPath: config.paths.downloadsDir,
     viewport: config.browser.headless ? { width: config.display.screenWidth, height: config.display.screenHeight } : null,
@@ -174,7 +184,8 @@ async function launchBrowser(session: Session) {
   session.nativeLaunch = outcome;
   if (outcome.state !== 'opened') throw outcome.error;
   session.context = outcome.context;
-  session.lifecycle = observeContextLifecycle(session.context); session.launch.opened();
+  session.lifecycle = observeContextLifecycle(session.context);
+  session.launch.opened();
   return session.context;
 }
 
@@ -193,24 +204,35 @@ async function useBrowser<Result>(session: Session, context: BrowserContext, use
     if (source === undefined) throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE');
     session.broker = await provisionWorkflowDuo({ context, config, source, accountName: credentials.userId,
       assertOwner: assertCurrent, assertSigningScope: () => {
-        assertCurrent(); assertDuoCeremonyLeaseToken(session.signing, { system: 'sharepoint' });
+        assertCurrent();
+        assertDuoCeremonyLeaseToken(session.signing, { system: 'sharepoint' });
         if (session.signing.holder.commandId !== input.commandId || session.signing.holder.workerId !== undefined || session.signing.credentialKey !== source.identity()
           || clock.nowMs() >= Date.parse(session.signing.expiresAt)) throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE');
       } });
   }
   assertCurrent();
-  const page = context.pages()[0] ?? await context.newPage(); session.setupReady = true; assertCurrent();
+  const page = context.pages()[0] ?? await context.newPage();
+  session.setupReady = true;
+  assertCurrent();
   session.callbackStarted = true;
   return use({ page, signal: controller.signal, assertCurrent, credentials, duoCeremony: session.gate,
     ...(login.withLogin === undefined ? {} : { withLogin: login.withLogin }),
     acquisitionRemainingMs: () => Math.max(0, deadline - clock.monotonicMs()),
-    assertDuoCurrent: () => { assertCurrent(); session.broker?.assertCurrent(); },
+    assertDuoCurrent: () => {
+      assertCurrent();
+      session.broker?.assertCurrent();
+    },
     recordEvidence: evidence => { assertCurrent(); if (evidence.system !== 'sharepoint') throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE');
       options.recordEvidence({ commandId: input.commandId, system: 'sharepoint', phase: 'authenticated' }); },
     withDuoSigningScope: async (token, operation) => {
       assertCurrent(); assertDuoCeremonyLeaseToken(token, { system: 'sharepoint' });
       if (session.signing !== undefined || token.holder.commandId !== input.commandId || token.holder.workerId !== undefined) throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE');
-      session.signing = token; try { const value = await operation(); assertCurrent(); return value; } finally { session.signing = undefined; }
+      session.signing = token;
+      try {
+        const value = await operation();
+        assertCurrent();
+        return value;
+      } finally { session.signing = undefined; }
     } });
 }
 
@@ -226,7 +248,11 @@ async function executeBrowser<Result>(command: Command, use: (browser: CommandBr
   const session: Session = { ...browserSession(command), nativeLaunch: { state: 'not-attempted' } };
   const { entry, entry: { controller }, timer, login, assertCurrent } = session;
   const close = () => session.closePromise ??= closeSession(session);
-  const interrupted = () => { if (session.context !== undefined && session.setupReady) void close().catch((error: unknown) => { entry.failure = error instanceof CommandBrowserClosureError ? error : new CommandBrowserClosureError([error]); }); };
+  const interrupted = () => {
+    if (session.context !== undefined && session.setupReady) void close().catch((error: unknown) => {
+      entry.failure = error instanceof CommandBrowserClosureError ? error : new CommandBrowserClosureError([error]);
+    });
+  };
   controller.signal.addEventListener('abort', interrupted, { once: true });
   let result: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
@@ -278,7 +304,9 @@ async function withCommand<T>(manager: Manager, input: CommandBrowserInput, body
     if (browserFailure !== undefined && browserFailure.error !== failure?.error) failure = { error: failure === undefined
       ? browserFailure.error : new AggregateError([failure.error, browserFailure.error], 'command-browser-operation-failed') };
     if (failure !== undefined) retainCommandFailure(entry, failure.error);
-    input.signal.removeEventListener('abort', cancel); if (entry.failure === undefined) manager.active = undefined; finished();
+    input.signal.removeEventListener('abort', cancel);
+    if (entry.failure === undefined) manager.active = undefined;
+    finished();
   }
   if (failure !== undefined) throw failure.error;
   if (outcome === undefined) throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE');
@@ -290,9 +318,22 @@ export function createCommandBrowserManager(options: Options) {
   const owner = (id: string) => { if (id !== manager.profileId) throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE'); };
   return Object.freeze({ withCommand: <T>(input: CommandBrowserInput, body: (scope: CommandBrowserScope) => Promise<T>) => withCommand(manager, input, body),
     withBrowser: <T>(input: CommandBrowserInput, use: (context: CommandBrowserContext) => Promise<T>) => withCommand(manager, input, scope => scope.withBrowser(use)),
-    hasUnquiescedWork(id: string): boolean { owner(id); return manager.active !== undefined; },
-    requestCancellation(id: string): void { owner(id); manager.closing = true; manager.active?.controller.abort(new CommandBrowserError('COMMAND_BROWSER_CANCELLED')); },
-    async awaitCancellation(): Promise<void> { if (!manager.closing) throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE'); const entry = manager.active;
-      if (entry !== undefined) { await entry.completion; if (entry.failure !== undefined) throw entry.failure; } },
+    hasUnquiescedWork(id: string): boolean {
+      owner(id);
+      return manager.active !== undefined;
+    },
+    requestCancellation(id: string): void {
+      owner(id);
+      manager.closing = true;
+      manager.active?.controller.abort(new CommandBrowserError('COMMAND_BROWSER_CANCELLED'));
+    },
+    async awaitCancellation(): Promise<void> {
+      if (!manager.closing) throw new CommandBrowserError('COMMAND_BROWSER_UNAVAILABLE');
+      const entry = manager.active;
+      if (entry !== undefined) {
+        await entry.completion;
+        if (entry.failure !== undefined) throw entry.failure;
+      }
+    },
   });
 }

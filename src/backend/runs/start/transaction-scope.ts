@@ -26,7 +26,9 @@ type Scope = {
 
 function checkpointOutput(checkpoint: NonNullable<ReturnType<typeof readRunCheckpoint>>, node: Nodes[number] | undefined, schemaReader?: EvidenceSchemaReader) {
   const schema = node?.kind === "task" ? node.uses.output : node?.kind === "transaction" ? TransactionOutcomeSchema : undefined;
-  if (schema === undefined || (schemaReader?.({ kind: "task-output", id: checkpointRecordKey(checkpoint) }, checkpoint, checkpoint.output.schemaHash, deriveSchemaHash(schema, "output")) ?? checkpoint.output.schemaHash) !== deriveSchemaHash(schema, "output") || !schema.safeParse(checkpoint.output.value).success) {
+  if (schema === undefined || (schemaReader?.({ kind: "task-output", id: checkpointRecordKey(checkpoint) }, checkpoint,
+    checkpoint.output.schemaHash, deriveSchemaHash(schema, "output")) ?? checkpoint.output.schemaHash)
+    !== deriveSchemaHash(schema, "output") || !schema.safeParse(checkpoint.output.value).success) {
     throw new RerunRefusedError("schema-mismatch", "Saved transaction dependency is incompatible.");
   }
   return node?.kind === "transaction" ? JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, checkpoint.output.value, "Transaction continuation", { checkpoint, schemaReader })) : checkpoint.output.value;
@@ -43,7 +45,9 @@ function gateOutput(context: Context, origin: Source, dependency: string, node: 
   const { source } = origin;
   const gate = readContinuationGate(repositories, source.envelope, dependency);
   if (gate === undefined && dependencySkipped(context, origin, node)) return undefined;
-  if (gate === undefined || node?.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate, gate.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? gate.result.schemaHash) !== deriveSchemaHash(node.result, "output") || !node.result.safeParse(gate.result.value).success) {
+  if (gate === undefined || node?.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId,
+    gate.gateId]) }, gate, gate.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? gate.result.schemaHash)
+    !== deriveSchemaHash(node.result, "output") || !node.result.safeParse(gate.result.value).success) {
     throw new RerunRefusedError("invalid-value", "Saved transaction dependency is unavailable.");
   }
   return gate.result.value;

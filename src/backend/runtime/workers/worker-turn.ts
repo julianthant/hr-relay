@@ -167,7 +167,11 @@ function refusals(loop: WorkerLoop) {
       const result = reportWorkerAdmissionRefusal(deps, preflightRefusal, commandId, 0);
       lastRefusal = { refusal: preflightRefusal, correlationId: commandId, omitted: result === "budget-full" ? 1 : 0 };
     }
-    if (deps.exitWhenIdle) { loop.status.preflightRefusal = preflightRefusal; loop.status.stopped = "preflight-refused"; return true; }
+    if (deps.exitWhenIdle) {
+      loop.status.preflightRefusal = preflightRefusal;
+      loop.status.stopped = "preflight-refused";
+      return true;
+    }
     refusalStreak += 1;
     const delay = Math.min(PREFLIGHT_RETRY_CAP_MS, (deps.idleCadence?.() ?? deps.idleRepollMs) * 2 ** (refusalStreak - 1));
     turn.idleDelayMs = delay;

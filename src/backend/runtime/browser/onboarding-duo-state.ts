@@ -71,7 +71,9 @@ export type ProviderSession = {
   capability?: DraftDuoCapability; credentialId?: string; requestId?: string; keyRequested?: boolean; accepted: boolean; revoked: boolean;
   startup?: Promise<void>; pump?: Promise<void>;
   pollFailures: Set<ProfileOnboardingDuoProviderError>;
-  reportFailure: (error: Error) => Promise<void>; reporting?: Promise<void>; failure?: ProfileOnboardingDuoProviderError; retentionFailed?: boolean; stopFailureAfterSettlement?: ProfileOnboardingDuoProviderError; expiry?: ReturnType<typeof setTimeout>; close?: Promise<Readonly<{ state: "closed" | "uncertain" }>>;
+  reportFailure: (error: Error) => Promise<void>; reporting?: Promise<void>; failure?: ProfileOnboardingDuoProviderError;
+    retentionFailed?: boolean; stopFailureAfterSettlement?: ProfileOnboardingDuoProviderError;
+    expiry?: ReturnType<typeof setTimeout>; close?: Promise<Readonly<{ state: "closed" | "uncertain" }>>;
   enrollmentRequestId?: string;
 };
 

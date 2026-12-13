@@ -140,7 +140,8 @@ export class SessionCustody {
             || this.#options.clock.nowMs() >= Date.parse(signingToken.expiresAt)) throw new DuoProvisioningError();
         },
         assertOwner: () => { input.signal.throwIfAborted(); assertCurrent();
-          if (lifecycle.closed() || this.#owned.get(profileDirectory)?.context !== context) throw new DuoProvisioningError(); } }).catch(error => { throw new DuoProvisioningError({ cause: error }); });
+          if (lifecycle.closed() || this.#owned.get(profileDirectory)?.context !== context)
+            throw new DuoProvisioningError(); } }).catch(error => { throw new DuoProvisioningError({ cause: error }); });
       this.#owned.set(profileDirectory, { context, lifecycle, duo });
     }
   }

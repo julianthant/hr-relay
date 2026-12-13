@@ -2,7 +2,8 @@ import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../mode
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { assertRetainedReceiptDependencies, evaluateReceiptRederivation, type ReceiptBindingCheckResult } from "../../runtime/writes/receipt-derivation-binding.js";
-import { LATEST_RECEIPT_COMPOSITION, ReceiptWriteCompletionAuthorityUnavailableError, ensureReceiptFromStore, type EnsureReceiptOutcome, type EvidenceReceiptStore, type ReceiptBuildInput, type ReceiptComposition, type ReceiptWriteEvidence } from "./receipt-persistence.js";
+import { LATEST_RECEIPT_COMPOSITION, ReceiptWriteCompletionAuthorityUnavailableError, ensureReceiptFromStore, type EnsureReceiptOutcome,
+  type EvidenceReceiptStore, type ReceiptBuildInput, type ReceiptComposition, type ReceiptWriteEvidence } from "./receipt-persistence.js";
 import { protectReceiptFact, protectReceiptAction, receiptVerdict, assertEvidenceRefsResolve, receiptContext, type ReceiptContext } from "./receipt-entries.js";
 import { admitReceipt } from "./receipt-admission.js";
 import { deriveActionWriteProof } from "./receipt-write-proof.js";
@@ -44,7 +45,8 @@ function deriveReceipt(
 }
 
 function finishReceipt(context: ReceiptContext) {
-  const { lifecycle, inputFacts, observations, outputs, verification, warnings, composition, receiptId, envelope, generatedAt, failure, protect, decisions, actions, reuse, retained, run, descriptor, binding } = context;
+  const { lifecycle, inputFacts, observations, outputs, verification, warnings, composition, receiptId, envelope,
+    generatedAt, failure, protect, decisions, actions, reuse, retained, run, descriptor, binding } = context;
   const { confidence, result: receiptResult } = receiptVerdict(lifecycle.outcome, {
     input: inputFacts, observations, output: outputs, verification, warnings,
   });

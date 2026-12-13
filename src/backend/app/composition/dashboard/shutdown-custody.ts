@@ -31,15 +31,31 @@ export function retainPublicFailureCustody(error: Error, retainedCustodyFailures
   return custodyUnproved;
 }
 
-type ShutdownInput = Pick<DashboardRuntimeResources, "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<DashboardRuntimeResources, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody;
+type ShutdownInput = Pick<DashboardRuntimeResources,
+  "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<DashboardRuntimeResources,
+  "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes,
+  "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean };
+  stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>;
+  noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>;
+  historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody;
   profile: Readonly<{ token: string; runtime: Readonly<{
     activity: Pick<ProfileRuntimeActivity, "registerCommandActivity">;
     logout: Pick<ProfileRuntimeLogout, "beginClose" | "drainForLogout" | "awaitClosurePreparation" | "close">;
   }> }>;
 };
 
+type ProducerTimers = Pick<ShutdownInput, "diagnosticRetentionTimer" | "gateParkTimer" | "historyTimer"> & { watchTimer: ShutdownInput["watchTimer"] };
+
+function clearProducerTimers({ diagnosticRetentionTimer, gateParkTimer, historyTimer, watchTimer }: ProducerTimers) {
+  clearInterval(diagnosticRetentionTimer);
+  clearInterval(gateParkTimer);
+  clearInterval(historyTimer);
+  clearInterval(watchTimer);
+}
+
 function registerProducerClosure(input: ShutdownInput, stepFailures: DashboardStopFailure[]) {
-  const { profile, notificationObserver, loopDelayMonitor, stopTimeline, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, server, gateParkTimer, historyTimer, watchTimer, custody } = input;
+  const { profile, notificationObserver, loopDelayMonitor, stopTimeline, readLanes, settingsProcesses,
+    diagnosticRetentionTimer, hub, server, gateParkTimer, historyTimer, watchTimer, custody } = input;
   let producerClosure: Promise<void> | undefined, producersClosed = false;
   const closeProducers = (): Promise<void> => {
     producerClosure ??= (async () => {
@@ -52,10 +68,7 @@ function registerProducerClosure(input: ShutdownInput, stepFailures: DashboardSt
       })();
       const timelineClosure = stopTimeline().catch((error: unknown) => { failures.push(error); });
       const assistantClosure = input.stopAssistant?.().catch((error: unknown) => { failures.push(error); });
-      clearInterval(diagnosticRetentionTimer);
-      clearInterval(gateParkTimer);
-      clearInterval(historyTimer);
-      clearInterval(watchTimer);
+      clearProducerTimers({ diagnosticRetentionTimer, gateParkTimer, historyTimer, watchTimer });
       try { loopDelayMonitor.stop(); } catch (cause) { stepFailures.push({ step: "loop-monitor-stop", cause }); }
       const notificationClosure = (async () => {
         try { await notificationObserver.stop(); } catch (error) { failures.push(error); }
@@ -172,7 +185,8 @@ function recordFailures({ machine, clock }: ApplicationResources, stepFailures: 
 async function backupOnStop({ input, installation, clock }: ApplicationResources) {
   try { await (input.shutdownBackup ?? backupRegisteredPeopleAtCleanShutdown)(installation.workspace, input.lifetimeLock, clock); }
   catch (error) {
-    if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
+    if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor
+      === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
     throw new RuntimeCustodyUncertainError([error]);
   }
 }

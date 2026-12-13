@@ -139,8 +139,11 @@ function boundManifest(authority: DelegationAuthority, parent: RunRecord, { node
   const manifest = DelegationManifestSchema.parse(member.manifest);
   const retained = authority.authority.delegationManifests.get(manifest.manifestId);
   if (retained === undefined || canonicalJsonStringify(retained) !== canonicalJsonStringify(manifest)
-    || manifest.parentRunId !== parent.envelope.runId || (authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-input", id: manifest.manifestId }, manifest, manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
-    || (authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-result", id: manifest.manifestId }, manifest, manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")) throw new Error("delegation-manifest-binding-mismatch");
+    || manifest.parentRunId !== parent.envelope.runId || (authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-input",
+      id: manifest.manifestId }, manifest, manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
+    || (authority.runLifecycle?.evidenceSchemaHash({ kind: "delegation-result", id: manifest.manifestId }, manifest,
+      manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? manifest.resultSchemaHash)
+      !== deriveSchemaHash(node.target.result, "output")) throw new Error("delegation-manifest-binding-mismatch");
   verifyPlan(manifest, plan);
   return manifest;
 }
@@ -153,7 +156,8 @@ function authenticateChildren(authority: DelegationAuthority, parent: RunRecord,
     assertChildBinding(parent, child, context, target);
     if (child.envelope.descriptorVersion !== target.version || child.envelope.contractFingerprint !== target.contractFingerprint
       || child.input.ingressSchemaHash !== manifest.inputSchemaHash
-      || canonicalJsonStringify(parseCanonicalInputSnapshot(target.canonicalInput, child.input.parsed, { owner: { kind: "run-input", id: child.envelope.runId }, source: child.input, schemaReader: authority.runLifecycle?.evidenceSchemaHash }))
+      || canonicalJsonStringify(parseCanonicalInputSnapshot(target.canonicalInput, child.input.parsed, { owner: { kind: "run-input",
+        id: child.envelope.runId }, source: child.input, schemaReader: authority.runLifecycle?.evidenceSchemaHash }))
         !== canonicalJsonStringify(plan.children[index]?.input)) throw new Error("delegation-child-input-mismatch");
     if (dependency.parentRunId !== parent.envelope.runId || dependency.childRunId !== entry.childRunId
       || dependency.childItemId !== entry.childItemId || child.envelope.itemId !== entry.childItemId

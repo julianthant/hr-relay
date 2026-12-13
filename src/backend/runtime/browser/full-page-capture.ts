@@ -127,7 +127,10 @@ export async function captureFullPage(page: Page, options: Readonly<{
     const image = stitchCaptureBands(bands);
     if ((options.sampleLabels?.length ?? 0) === 0) return image;
     return await labelCapture(session, image);
-  } catch (error) { state.failure = { cause: error }; throw error; }
+  } catch (error) {
+    state.failure = { cause: error };
+    throw error;
+  }
   finally { await restoreCaptureState(session); }
 }
 

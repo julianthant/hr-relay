@@ -52,7 +52,10 @@ function replayGate(p: Planning, node: Extract<RuntimeFlowNode, { kind: "gate" }
   const { deps, initial, envelope, runId } = p.context;
   const { outputs } = p.state;
   const { problems, plan, continuationSources } = p;
-  if ((stored.runId !== runId && !envelope.continuation?.gates.some(row => row.runId === stored.runId && row.nodeId === node.id)) || String(stored.nodeId) !== String(node.id) || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? stored.result.schemaHash) !== deriveSchemaHash(node.result, "output")) throw new Error(`gate "${node.id}" stored result binding changed`);
+  if ((stored.runId !== runId && !envelope.continuation?.gates.some(row => row.runId === stored.runId && row.nodeId === node.id))
+    || String(stored.nodeId) !== String(node.id) || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result",
+    id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, deriveSchemaHash(node.result,
+    "output")) ?? stored.result.schemaHash) !== deriveSchemaHash(node.result, "output")) throw new Error(`gate "${node.id}" stored result binding changed`);
   if (stored.runId !== runId) {
     const source = continuationSources.find(row => row.envelope.runId === stored.runId);
     if (source === undefined || canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(initial.input.parsed)) {

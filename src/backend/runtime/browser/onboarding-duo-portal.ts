@@ -5,7 +5,9 @@ import type { DraftDuoBrowserOwner } from "../../profiles/onboarding-duo.js";
 import type { Locator, Page, Worker } from "playwright";
 import { z } from "zod";
 import { ProfileOnboardingDuoEventSchema, COPY_DUO_FRAME_LIMIT, DUO_SCREENS, DuoFrameOriginSchema, DuoScreenSchema, type CopyDuoScreen } from "../../../models/profiles/profile.js";
-import { ProfileOnboardingDuoProviderError, DuoDiagnosticReportError, reportDuoEvent, type OnboardingDuoProviderOptions, CopySigninDuoGateError, workerCall, type ProviderSession, type OwnedBrowser, type DuoRuntime, failureEvent, browserCurrent, sameOwner, slowOperation, closedWindow } from "./onboarding-duo-state.js";
+import { ProfileOnboardingDuoProviderError, DuoDiagnosticReportError, reportDuoEvent, type OnboardingDuoProviderOptions,
+  CopySigninDuoGateError, workerCall, type ProviderSession, type OwnedBrowser, type DuoRuntime,
+  failureEvent, browserCurrent, sameOwner, slowOperation, closedWindow } from "./onboarding-duo-state.js";
 
 function trustedPortalUrl(value: string): boolean {
   const url = URL.parse(value);
@@ -76,7 +78,8 @@ export async function ownedPage(runtime: DuoRuntime, session: OwnedBrowser, url:
   const { context, worker } = session;
   if (!context || !worker) throw new ProfileOnboardingDuoProviderError("unavailable", "worker");
   const token = randomUUID(), marker = `about:blank#relay-target=${token}`;
-  const opened = context.waitForEvent("page", { predicate: page => page.waitForURL(marker, { waitUntil: "commit", timeout: runtime.options.closeProofMs }).then(() => true, () => false), timeout: runtime.options.closeProofMs });
+  const opened = context.waitForEvent("page", { predicate: page => page.waitForURL(marker, { waitUntil: "commit",
+    timeout: runtime.options.closeProofMs }).then(() => true, () => false), timeout: runtime.options.closeProofMs });
   const [page, raw] = await Promise.all([opened, workerCall(worker, install ? "browserInstall" : "browserPage", install ? [token, copySetup(runtime, session)] : [marker])]);
   const target = z.strictObject({ tabId: z.number().int().nonnegative(), windowId: z.number().int().nonnegative(), url: z.literal(marker) }).parse(raw);
   browserCurrent(runtime, session);
@@ -98,7 +101,8 @@ async function selectPage(runtime: DuoRuntime, session: OwnedBrowser, page: Page
 export async function selectSetup(runtime: DuoRuntime, resource: ProviderSession): Promise<void> {
   const session = runtime.browser;
   if (!session || session.revoked || session.enrollingCopy || !session.setup || session.setup.isClosed()) return;
-  if (session.context !== resource.context || session.worker !== resource.worker || session.profileDirectory !== resource.profileDirectory || !sameOwner(session.owner, resource.attempt)) throw new ProfileOnboardingDuoProviderError("refused", "scope");
+  if (session.context !== resource.context || session.worker !== resource.worker || session.profileDirectory !== resource.profileDirectory
+    || !sameOwner(session.owner, resource.attempt)) throw new ProfileOnboardingDuoProviderError("refused", "scope");
   if (!session.worker || session.setup.url() !== new URL("options.html", session.worker.url()).href) throw new ProfileOnboardingDuoProviderError("refused", "scope");
   await selectPage(runtime, session, session.setup);
 }
@@ -229,7 +233,8 @@ async function navigatePortal(runtime: DuoRuntime, session: OwnedBrowser, snapsh
   const started = runtime.options.clock.monotonicMs();
   try {
     const page = session.portal ?? await ownedPage(runtime, session, "about:blank");
-    session.portal = page; browserCurrent(runtime, session);
+    session.portal = page;
+    browserCurrent(runtime, session);
     await selectPage(runtime, session, page);
     await page.goto("https://duo.ucsd.edu", { waitUntil: "domcontentloaded", timeout: runtime.options.closeProofMs }).catch((cause: unknown) => {
       if (cause instanceof Error && cause.name === "TimeoutError") throw new Error("UCSD_DUO_NAVIGATION_TIMEOUT", { cause });
@@ -275,10 +280,12 @@ async function openPortalNow(runtime: DuoRuntime, session: OwnedBrowser, snapsho
 
 export async function focusPage(runtime: DuoRuntime, session: OwnedBrowser, page: Page): Promise<void> {
   browserCurrent(runtime, session);
-  await selectPage(runtime, session, page); browserCurrent(runtime, session);
+  await selectPage(runtime, session, page);
+  browserCurrent(runtime, session);
   try {
     if (!session.worker) throw new ProfileOnboardingDuoProviderError("unavailable", "worker");
-    await workerCall(session.worker, "browserFocus"); browserCurrent(runtime, session);
+    await workerCall(session.worker, "browserFocus");
+    browserCurrent(runtime, session);
     if (!session.context) throw new ProfileOnboardingDuoProviderError("unavailable", "provider");
     await runtime.focus.show(session.context, page);
   }
@@ -359,7 +366,10 @@ export async function pumpWindow(runtime: DuoRuntime, session: OwnedBrowser, wor
     let operationFailure: unknown;
     try {
       browserCurrent(runtime, session);
-      if (request.kind === "window-closed") { closedWindow(runtime); continue; }
+      if (request.kind === "window-closed") {
+        closedWindow(runtime);
+        continue;
+      }
       if (request.kind === "event") {
         observeEvent(runtime, owner, request.event);
         await workerCall(worker, "browserReply", [request.id, { ok: true, value: { observed: true } }]);

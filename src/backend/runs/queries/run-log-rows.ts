@@ -33,7 +33,8 @@ export function observedFieldsForLogs(entry: Extract<RunLogScanEntry, { kind: "o
   return projectObservedOperatorFields(entry.event, entry.producer.operatorFields, entry.historical);
 }
 
-const atPath = (value: unknown, path: readonly string[], order: readonly number[] = [], address: readonly (string | number)[] = []): readonly Readonly<{ observed: unknown; order: readonly number[]; address: readonly (string | number)[] }>[] => {
+const atPath = (value: unknown, path: readonly string[], order: readonly number[] = [],
+  address: readonly (string | number)[] = []): readonly Readonly<{ observed: unknown; order: readonly number[]; address: readonly (string | number)[] }>[] => {
   if (Array.isArray(value)) return value.flatMap((member, index) => atPath(member, path, [...order, index], [...address, index]));
   if (path.length === 0) return [{ observed: value, order, address }];
   const [head, ...tail] = path;

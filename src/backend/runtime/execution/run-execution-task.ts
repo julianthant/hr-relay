@@ -42,10 +42,7 @@ export type TaskCapabilityWiring = Readonly<{
   artifacts?: ContentAddressedArtifactWriter;
 }>;
 
-function admittedClientFor(
-  capability: ProviderCapabilityId,
-  dependencies: ProviderClientDependencies,
-): ProviderClient<ProviderCapabilityId> {
+function admittedClientFor(capability: ProviderCapabilityId, dependencies: ProviderClientDependencies): ProviderClient<ProviderCapabilityId> {
   switch (capability) {
     case "ocr.extract": return createProviderClient(capability, dependencies);
     case "ocr.review": return createProviderClient(capability, dependencies);
@@ -61,9 +58,7 @@ const RunnableTaskSchema = z.custom<(args: {
   ctx: Readonly<Record<string, unknown>>;
 }) => Promise<unknown>>((value) => typeof value === "function", "task implementation requires run");
 
-function observeRaceLoser(error: unknown): void {
-  void error;
-}
+function observeRaceLoser(error: unknown): void { void error; }
 
 async function raceAbortable<Result>(
   operation: Promise<Result>,
@@ -238,7 +233,8 @@ function undeclaredCapture(contract: AnyReadTaskContract) {
   return () => Promise.reject(new TaskError(contract.id, "BROWSER_SCREENSHOT_CAPTURE_FAILED", "Task screenshot capture requires declared task ownership"));
 }
 
-function prepareInvocation(env: TaskEnvironment, details: Invocation, controller: AbortController, resources: { taskLogger: TaskLogger; collector: ReturnType<typeof taskCollector>; parsedInput: unknown }) {
+function prepareInvocation(env: TaskEnvironment, details: Invocation, controller: AbortController,
+  resources: { taskLogger: TaskLogger; collector: ReturnType<typeof taskCollector>; parsedInput: unknown }) {
   const { task, contract, capabilityWiring } = details;
   const { taskLogger, collector, parsedInput } = resources;
   const run = RunnableTaskSchema.parse(task.impl.run);
@@ -262,19 +258,21 @@ function prepareInvocation(env: TaskEnvironment, details: Invocation, controller
 
 function requireInstance(instanceSelection: string | undefined, runId: string, need: SessionNeed, contract: AnyReadTaskContract): asserts instanceSelection is string {
   if (instanceSelection === undefined) {
-    throw new Error(
-      `run ${runId} resolved no ${need.system} instance at enqueue, and ${contract.id} needs one`,
-    );
+    throw new Error(`run ${runId} resolved no ${need.system} instance at enqueue, and ${contract.id} needs one`);
   }
 }
 
-async function runArmed(env: TaskEnvironment, details: Invocation, prepared: ReturnType<typeof prepareInvocation>) {
-  const { deps, claim, clock, envelope, runId, drainBrowserActions } = env.context;
-  const { need, node, task, contract, spanPath, failureCauses } = details;
-  const { controller, taskLogger, parsedInput, run, ctxCommon, ctxExtras } = prepared;
-  const retain = deps.retainCallback === undefined ? undefined : (operation: Promise<unknown>) => {
+function retainOperation({ deps, runId, claim, envelope }: TaskEnvironment["context"]) {
+  return deps.retainCallback === undefined ? undefined : (operation: Promise<unknown>) => {
     deps.retainCallback?.({ runId, claimGeneration: claim.claimGeneration, attempt: envelope.attempt }, operation);
   };
+}
+
+async function runArmed(env: TaskEnvironment, details: Invocation, prepared: ReturnType<typeof prepareInvocation>) {
+  const { deps, clock, envelope, runId, drainBrowserActions } = env.context;
+  const { need, node, task, contract, spanPath, failureCauses } = details;
+  const { controller, taskLogger, parsedInput, run, ctxCommon, ctxExtras } = prepared;
+  const retain = retainOperation(env.context);
   if (need === undefined) {
     return await withBrowserActionNotes(clock, () => raceAbortable(
       Promise.resolve().then(() => run({ input: parsedInput, ctx: { ...ctxCommon, ...ctxExtras } })),
@@ -295,9 +293,11 @@ async function runArmed(env: TaskEnvironment, details: Invocation, prepared: Ret
             })),
             controller.signal, contract.id, retain,
           ), { taskId: contract.id, nodeId: String(node.id), attempt: envelope.attempt, log: screenshotLog }),
-          controller.signal,
-          contract.id, retain,
-        ).catch((error: unknown) => { errors.operationFailure = { error }; throw error; }),
+          controller.signal, contract.id, retain,
+        ).catch((error: unknown) => {
+          errors.operationFailure = { error };
+          throw error;
+        }),
         (actions) => {
           try { drainBrowserActions(spanPath, actions, contract.id); }
           catch (error) {

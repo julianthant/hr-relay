@@ -212,7 +212,8 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       system: input.system,
     });
     const instance = RuntimeInstanceSchema.parse(input.instance);
-    const identity = { ...input, instance, browserMode, profileDirectory, signInFingerprint: browserSignInFingerprint(config, this.#options.protectedSecrets, { system: input.system, instance, duo: this.#options.duo }) };
+    const identity = { ...input, instance, browserMode, profileDirectory, signInFingerprint: browserSignInFingerprint(config,
+      this.#options.protectedSecrets, { system: input.system, instance, duo: this.#options.duo }) };
     const { profileRevision: _revision, resetRequired: _reset, ...admitted } = BrowserProfileAdmissionSchema.parse(await this.#options.admitProfile(identity, "cleanup"));
     this.#options.assertCurrent(input.workerId);
     if (canonicalJsonStringify(admitted) !== canonicalJsonStringify(identity)) throw new ProfileCustodyUnavailableError();

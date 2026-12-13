@@ -115,7 +115,10 @@ class NotificationObserver {
     this.running = (async () => {
       const publications = this.observeSources();
       if (publications !== undefined) await publications;
-      try { await this.deps.health(); this.healthFailure = undefined; } catch { this.healthFailure = "NOTIFICATION_OBSERVATION_FAILED"; }
+      try {
+        await this.deps.health();
+        this.healthFailure = undefined;
+      } catch { this.healthFailure = "NOTIFICATION_OBSERVATION_FAILED"; }
       this.statusMoved();
     })().finally(() => { this.running = undefined; });
     return this.running;

@@ -9,7 +9,8 @@ import type { GateResultRecord } from "../../../models/workflow/gates.js";
 import type { EvidenceEntryId } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { findHistoricalReceiptWrite, readReusedReceiptWrite, type ReadConfirmedWrite, type ReceiptBuildInput, type ReceiptWriteEvidence } from "./receipt-persistence.js";
-import { type Fact, type Decision, type Verification, type GateEvidenceInput, type ProtectReceiptField, protectReceiptFact, protectReceiptAction, receiptVerdict, settlementWarnings, assertEvidenceRefsResolve, previewWarningSummary } from "./receipt-entries.js";
+import { type Fact, type Decision, type Verification, type GateEvidenceInput, type ProtectReceiptField, protectReceiptFact,
+  protectReceiptAction, receiptVerdict, settlementWarnings, assertEvidenceRefsResolve, previewWarningSummary } from "./receipt-entries.js";
 import { transactionOutputValue, recordedTransactionOutcome, retainedWriteProof, transactionDecisions, commitActionOf } from "./receipt-write-proof.js";
 import { provenanceFor, pickCheckpoint, checkpointReuse, assertionDecision, observationFact } from "./receipt-observations.js";
 import { emitGateEvidence } from "./receipt-gates.js";

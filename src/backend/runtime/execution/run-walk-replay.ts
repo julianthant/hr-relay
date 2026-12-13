@@ -46,10 +46,14 @@ async function replayCheckpoint(walk: Walk, node: RuntimeFlowNode, entry: Extrac
   const { failNode, resumePendingProjections, excludedByBranch, recordCheckpointReplay } = walk;
   if (entry.deferred) {
     if (node.kind !== "task") throw new RunContinuationRefusedError("run-continuation-deferred-task-required");
-    if (excludedByBranch(node)) { skippedReasons.set(String(node.id), "branch-not-selected"); return; }
+    if (excludedByBranch(node)) {
+      skippedReasons.set(String(node.id), "branch-not-selected");
+      return;
+    }
     const scope = scopeFor(node.dependsOn);
     if (node.when !== undefined && !evaluateNodeCondition(node.when, scope)) {
-      skippedReasons.set(String(node.id), "condition-false"); return;
+      skippedReasons.set(String(node.id), "condition-false");
+      return;
     }
     const freshness = verifyReplay(walk, node, entry, scope);
     if (freshness.length > 0) {
@@ -92,7 +96,8 @@ function replayGate(walk: Walk, node: RuntimeFlowNode, entry: Extract<Entry, { m
   }
   terminalGateDependencyRecord(node.id, stored);
   const expectedHash = deriveSchemaHash(node.result, "output");
-  if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result", id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, expectedHash) ?? stored.result.schemaHash) !== expectedHash) {
+  if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result", id: canonicalJsonStringify([stored.runId,
+    stored.gateId]) }, stored, stored.result.schemaHash, expectedHash) ?? stored.result.schemaHash) !== expectedHash) {
     throw new Error(
       `gate "${node.id}" stored result is bound to schema ${stored.result.schemaHash}, `
       + `and this descriptor's gate schema is ${expectedHash}`,
@@ -230,7 +235,10 @@ export function plannedStep(walk: Walk, node: RuntimeFlowNode, entry: Entry) {
     } else recordConditionSkip(node);
     return;
   }
-  if (entry.mode === "replay-gate") { replayGate(walk, node, entry); return; }
+  if (entry.mode === "replay-gate") {
+    replayGate(walk, node, entry);
+    return;
+  }
   if (skipNode(walk, node, entry)) return;
   if (entry.mode === "asserted") return assertTask(walk, node, entry);
   if (envelope.dryRun && node.kind !== "transaction" && node.dependsOn.some(id => previewOnly.has(String(id)))) {

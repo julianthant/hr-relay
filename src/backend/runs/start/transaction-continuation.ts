@@ -32,7 +32,9 @@ function completedCheckpoint(context: Context, node: Transaction, reference: Ref
 
 function completedOutcome(node: Transaction, { checkpoint, descriptor, schemaReader }: ReturnType<typeof completedCheckpoint>) {
   if (checkpoint.descriptorVersion !== descriptor.version || checkpoint.contractFingerprint !== descriptor.contractFingerprint
-    || (schemaReader?.({ kind: "task-output", id: checkpointRecordKey(checkpoint) }, checkpoint, checkpoint.output.schemaHash, deriveSchemaHash(TransactionOutcomeSchema, "output")) ?? checkpoint.output.schemaHash) !== deriveSchemaHash(TransactionOutcomeSchema, "output")) throw new RerunRefusedError("schema-mismatch", "Completed transaction contract changed.");
+    || (schemaReader?.({ kind: "task-output", id: checkpointRecordKey(checkpoint) }, checkpoint, checkpoint.output.schemaHash,
+      deriveSchemaHash(TransactionOutcomeSchema, "output")) ?? checkpoint.output.schemaHash) !== deriveSchemaHash(TransactionOutcomeSchema,
+      "output")) throw new RerunRefusedError("schema-mismatch", "Completed transaction contract changed.");
   const parsed = TransactionOutcomeSchema.safeParse(checkpoint.output.value);
   if (!parsed.success) throw new RerunRefusedError("schema-mismatch", "Completed transaction outcome is invalid.");
   const outcome = parsed.data;

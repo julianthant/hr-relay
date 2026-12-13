@@ -85,7 +85,12 @@ function connectParent(runtime: WorkerRuntime, activity: Activity, sessions: () 
   const send = process.send?.bind(process);
   if (launch !== undefined) {
     if (send === undefined || !process.connected || process.disconnect === undefined) throw new Error("runtime-parent-channel-required");
-    const fail = (error: unknown): void => { failure.channel ??= error; logChannel?.fail(error); browserHost?.disconnect(error); stopController.abort(error); };
+    const fail = (error: unknown): void => {
+      failure.channel ??= error;
+      logChannel?.fail(error);
+      browserHost?.disconnect(error);
+      stopController.abort(error);
+    };
     const router = createIpcRouter({ on: (event, listener) => process.on(event, listener), off: (event, listener) => process.off(event, listener),
       disconnect: process.disconnect.bind(process) }, fail);
     custody.router = router;
@@ -127,7 +132,11 @@ export function workerChannel(runtime: WorkerRuntime) {
   });
   const callbacks: Pick<WorkerLoopDependencies, "controlPoll" | "claimTurn" | "watchForWork" | "bindSessions" | "browserActivity" | "browserObservation" | "onStanding" | "onClosureUnproved"> = {
     controlPoll: () => control.stopRequested ? "stop" : paused() ? "pause" : "run",
-    claimTurn: { begin: () => channel?.beginRun() ?? true, end: () => { activity.claim(undefined); channel?.endRun(); refresh(); } },
+    claimTurn: { begin: () => channel?.beginRun() ?? true, end: () => {
+      activity.claim(undefined);
+      channel?.endRun();
+      refresh();
+    } },
     watchForWork: channel?.watchForWork,
     bindSessions: sessions => {
       boundSessions = sessions;
@@ -139,11 +148,20 @@ export function workerChannel(runtime: WorkerRuntime) {
       const key = Symbol(activity);
       browserActivities.set(key, activity);
       refresh();
-      return () => { browserActivities.delete(key); refresh(); };
+      return () => {
+        browserActivities.delete(key);
+        refresh();
+      };
     },
     browserObservation: observation => { channel?.browser(observation); },
-    onStanding: refusal => { activity.setStanding(refusal); refresh(); },
+    onStanding: refusal => {
+      activity.setStanding(refusal);
+      refresh();
+    },
     onClosureUnproved: error => { custody.closureFailure = error; },
   };
-  return { callbacks, channel, control, claimed(runId: RunId) { activity.claim(runId); refresh(); } };
+  return { callbacks, channel, control, claimed(runId: RunId) {
+    activity.claim(runId);
+    refresh();
+  } };
 }

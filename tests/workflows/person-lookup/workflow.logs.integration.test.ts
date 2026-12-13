@@ -55,7 +55,8 @@ it.each([
   const w=await world();queuedEventOf(w,{seed:86,descriptor:personLookupModule.descriptor});const run=w.authority.records.get(uuidOf(86));assert.ok(run);
   const at=w.clock.now().toISOString();w.writer.emit({t:"data.observed",ts:at,observedAt:at,workflow:"person-lookup",runId:run.envelope.runId,attempt:1,traceId:run.envelope.traceId,spanPath:`${run.envelope.traceId}/${nodeId}#1.1`,nodeId,taskId,points:[{direction:"read",field,values:[{key:field,state:"allowed",classification:"safe-diagnostic",transform:"allow",value}]}]});w.projection.ingestFromTimeline();
   const deps={runReader:w.runReader,timeline:w.timeline,stateRoot:w.stateRoot,projection:w.projection,authority:w.authority,descriptors:{resolve:()=>({dataOrigins:dataOriginViewsOf(personLookupModule)})}};
-  const section=buildRunLogsSection(deps,run.envelope.runId,undefined,{ authority: run });assert.ok(section.section==="logs");
+  const section=buildRunLogsSection(deps,run.envelope.runId,undefined,{ authority: run });
+  assert.ok(section.section==="logs");
   const fields=section.payload.rows?.flatMap(row=>row.kind==="observed"?row.displayFields??[]:[])??[];
   assert.deepEqual(fields.map(field=>[field.label,"value" in field?field.value:"unread"]),text===null?[]:[[label,text]]);
 });

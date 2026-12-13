@@ -5,7 +5,8 @@ import { basename, isAbsolute, join } from "node:path";
 import { PROFILE_ENROLLMENT_EXTENSION_MODE } from "../../../models/config/duo-credential-store.js";
 import type { SignupBrowserRootInput } from "../../storage/browser-roots.js";
 import type { DraftDuoBrowserOwner } from "../../profiles/onboarding-duo.js";
-import { ProfileOnboardingDuoProviderError, DuoDiagnosticReportError, reportDuoEvent, workerCall, type OwnedBrowser, type DuoRuntime, closingPollFailure, failureEvent, slowOperation, closedWindow, browserCurrent, sameOwner, keyMayExist } from "./onboarding-duo-state.js";
+import { ProfileOnboardingDuoProviderError, DuoDiagnosticReportError, reportDuoEvent, workerCall, type OwnedBrowser, type DuoRuntime,
+  closingPollFailure, failureEvent, slowOperation, closedWindow, browserCurrent, sameOwner, keyMayExist } from "./onboarding-duo-state.js";
 import { ownedPage, pumpWindow, focusPage } from "./onboarding-duo-portal.js";
 import { reportFailure, retainPollFailure, close } from "./onboarding-duo-attempt.js";
 import { closeBrowser } from "./onboarding-duo-closure.js";
@@ -36,7 +37,10 @@ function launchWindow(runtime: DuoRuntime, session: OwnedBrowser) {
   catch (error) { throw new ProfileOnboardingDuoProviderError("unavailable", "browser-root", error); }
   session.launchStarted = true;
   session.launching = runtime.browserLauncher.launch({ profileDirectory: session.profileDirectory, headless: false,
-    extensionDirectory, acceptDownloads: false, downloadsPath: session.profileDirectory, viewport: null, timeoutMs: runtime.options.closeProofMs, ownedProcess: process => { session.process = process; process.onExit(() => { if (runtime.browser === session) closedWindow(runtime); }); }, disablePasswordManager: true }).then(context => {
+    extensionDirectory, acceptDownloads: false, downloadsPath: session.profileDirectory, viewport: null, timeoutMs: runtime.options.closeProofMs, ownedProcess: process => {
+      session.process = process;
+      process.onExit(() => { if (runtime.browser === session) closedWindow(runtime); });
+    }, disablePasswordManager: true }).then(context => {
     session.context = context;
     context.on("close", () => contextClosed(runtime, session));
     return context;
@@ -66,7 +70,11 @@ async function setupWindow(runtime: DuoRuntime, session: OwnedBrowser) {
     if (runtime.browser === session && runtime.windowState.state !== "reopening" && runtime.windowState.state !== "failed") runtime.windowState = { state: "checking", generation: runtime.windowState.generation };
     try {
       const attempt = runtime.active;
-      if (attempt) { await reportFailure(runtime, attempt, error); if (pollFailure) retainPollFailure(attempt, error); await close(runtime, attempt); }
+      if (attempt) {
+        await reportFailure(runtime, attempt, error);
+        if (pollFailure) retainPollFailure(attempt, error);
+        await close(runtime, attempt);
+      }
       else if (!(error instanceof DuoDiagnosticReportError)) reportDuoEvent(owner, failureEvent(error));
     } catch (reportError) { session.pumpFailure = new AggregateError([error, reportError]); }
   });
@@ -77,7 +85,8 @@ async function setupWindow(runtime: DuoRuntime, session: OwnedBrowser) {
   await session.setup.waitForLoadState("domcontentloaded");
   if (relayTarget?.workArea) {
     const frame = await session.setup.evaluate(() => ({ width: Math.max(0, window.outerWidth - window.innerWidth), height: Math.max(0, window.outerHeight - window.innerHeight) }));
-    await workerCall(worker, "browserBounds", [relayTarget.workArea, frame]); browserCurrent(runtime, session);
+    await workerCall(worker, "browserBounds", [relayTarget.workArea, frame]);
+    browserCurrent(runtime, session);
   }
   session.setup.on("close", () => { if (runtime.browser === session && context.pages().every(page => page.isClosed())) closedWindow(runtime); });
   runtime.windowState = { state: "open", generation: runtime.windowState.generation };
@@ -91,15 +100,19 @@ async function reuseWindow(runtime: DuoRuntime, previous: OwnedBrowser, owner: D
     if (previous.pumpFailure !== undefined) throw new ProfileOnboardingDuoProviderError("unknown", "worker", previous.pumpFailure);
     return showBrowser(runtime, owner);
   }
-  browserCurrent(runtime, previous); await previous.startup; browserCurrent(runtime, previous);
+  browserCurrent(runtime, previous);
+  await previous.startup;
+  browserCurrent(runtime, previous);
   if (!previous.worker || !previous.context) throw new ProfileOnboardingDuoProviderError("unavailable", "provider");
   const setupUrl = new URL("options.html", previous.worker.url()).href;
   if (previous.setupOpening || !previous.setup || previous.setup.isClosed()) {
     previous.setupOpening ??= (async () => {
-      const page = await ownedPage(runtime, previous, setupUrl); browserCurrent(runtime, previous);
+      const page = await ownedPage(runtime, previous, setupUrl);
+      browserCurrent(runtime, previous);
       return page;
     })();
-    previous.setup = await previous.setupOpening; browserCurrent(runtime, previous);
+    previous.setup = await previous.setupOpening;
+    browserCurrent(runtime, previous);
     previous.setupOpening = undefined;
   }
   if (previous.setup.url() !== setupUrl) throw new ProfileOnboardingDuoProviderError("refused", "scope");

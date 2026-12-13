@@ -39,7 +39,6 @@ import type {
   RunRecordServiceDependencies,
   RunRecoveryOutcome,
 } from "./run-record-service.js";
-
 type RecoveryDependencies = Pick<RunRecordServiceDependencies,
   "clock" | "ids" | "admitQueuedRun" | "publishQueued" | "resolveDescriptor"> & {
   readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction"> & Readonly<{ runLifecycle: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> }>;
@@ -193,7 +192,8 @@ type AttemptSource = { dependencies: RecoveryDependencies; port: RecoveryPort; r
 function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRetrySourceRequestSchema>,
   command: z.infer<typeof RunLifecycleCommandRecordSchema>, publication?: RunQueuedPublication): RunMutationOutcome {
   const { dependencies, repositories, run, descriptor } = source;
-  const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
+  const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories,
+    run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
   if (delegation !== undefined && (repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
     || request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint)) return refused({ reason: "runtime-stale" });
   if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
@@ -252,7 +252,8 @@ function assertRecoveryScope(repositories: AuthorityRepositories, request: z.inf
 function recoverAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRecoverRunRequestSchema>,
   command: z.infer<typeof RunLifecycleCommandRecordSchema>, publication?: RunQueuedPublication): RunMutationOutcome {
   const { dependencies, port, repositories, run, descriptor } = source;
-  const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
+  const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories,
+    run, { ...request, refreshAuthorization: parentRefreshAuthorization(dependencies, repositories, run) });
   if (delegation !== undefined && (request.continuationOwner === undefined
     && repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
     || !runSettingsAvailable(repositories, run.envelope)

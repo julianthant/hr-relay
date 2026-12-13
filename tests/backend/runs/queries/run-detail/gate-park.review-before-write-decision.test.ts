@@ -98,7 +98,8 @@ describe("hireReviewDecision", () => {
 
   it("serves Use existing employee with only the Person Org confirmed matches, and no new hire", () => {
     const other = { emplId: "10000002", name: "Dropped Person" };
-    const decision = hireReviewDecision("new-hire", SearchPersonMatchOutputSchema.parse({ hits: [PERSON, other], confirmed: [PERSON], dropped: [{ ...other, reason: "dob" }] }), NAMES, { arms: ARMS, gateId: "hire-review", expectedVersion: 7 });
+    const decision = hireReviewDecision("new-hire", SearchPersonMatchOutputSchema.parse({ hits: [PERSON, other],
+      confirmed: [PERSON], dropped: [{ ...other, reason: "dob" }] }), NAMES, { arms: ARMS, gateId: "hire-review", expectedVersion: 7 });
     assert.deepEqual(decision?.options.map(({ id }) => id), ["existing-person"]);
     const input = decision?.options[0]?.input;
     assert.equal(input?.kind, "candidate");
@@ -150,7 +151,8 @@ describe("hireReviewDecision", () => {
     assert.deepEqual(punctuation?.options, [], "a name equal only after punctuation is never offered: the UCPath hire accepts case and spacing alone");
     assert.match(punctuation?.context ?? "", /Other name: Ravenshaw Jones, Leona \(••••0004, No Person Org record\)/u);
     const sameName = { emplId: "10000002", name: "Ravenshaw, Leona" };
-    const decision = hireReviewDecision("rehire", SearchPersonMatchOutputSchema.parse({ hits: [sameName], confirmed: [], dropped: [{ ...sameName, reason: "No Person Org record" }] }), NAMES, { arms: ARMS, gateId: "hire-review", expectedVersion: 7 });
+    const decision = hireReviewDecision("rehire", SearchPersonMatchOutputSchema.parse({ hits: [sameName], confirmed: [],
+      dropped: [{ ...sameName, reason: "No Person Org record" }] }), NAMES, { arms: ARMS, gateId: "hire-review", expectedVersion: 7 });
     assert.deepEqual(decision?.options.map(({ id }) => id), ["existing-person"]);
     assert.equal(JSON.stringify(decision).includes(SSN), false);
     assert.equal(JSON.stringify(hireReviewDecision("new-hire", allDropped, NAMES, { arms: ARMS, gateId: "hire-review", expectedVersion: 7 })).includes(SSN), false);

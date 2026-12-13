@@ -18,50 +18,63 @@ const SSN_CONTROL_NAME = /social security|national id|\bssn\b/iu;
 const CAPTURE_MASK_ATTRIBUTE = "data-relay-capture-mask";
 type SsnWatchWindow = Window & { __relaySsnWatch?: { settle(covered: Node[]): boolean | "observer-unavailable"; stop(): void } };
 
+const ssnWatchOptions = {
+  source: SSN_CONTROL_NAME.source,
+  flags: SSN_CONTROL_NAME.flags,
+  mark: CAPTURE_MASK_ATTRIBUTE,
+  controlSelector: "input, textarea, [role=textbox], [role=spinbutton]",
+  nonTextInputs: ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"],
+};
+
+function installSsnWatch({ source, flags, mark, controlSelector, nonTextInputs }: typeof ssnWatchOptions) {
+  const pattern = new RegExp(source, flags), marked = new Set<Element>(), target = window as SsnWatchWindow;
+  const scan = { shown(el: Element): boolean {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && el.checkVisibility({ visibilityProperty: true });
+    }, named(el: Element): boolean { const root = el.getRootNode() as Document | ShadowRoot;
+      const labelledBy = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/u).filter(id => id !== "").map(id => root.getElementById(id)?.textContent ?? null);
+      const labels = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? [...el.labels ?? []].map(label => label.textContent) : [];
+      return [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), ...labelledBy, ...labels].some(name => name !== null && pattern.test(name));
+    },
+    controls(root: ParentNode): Element[] { return [...root.querySelectorAll(controlSelector)].filter(el => el.isConnected && scan.named(el)); },
+    covered(el: Element): boolean { return marked.has(el) && el.getAttribute(mark) === ""; },
+    uncovered(): boolean { return scan.controls(document).some(el => scan.shown(el) && !scan.covered(el)); },
+    textEntry(el: Element): boolean { return el instanceof HTMLInputElement ? !nonTextInputs.includes(el.type) : el.matches(controlSelector); },
+    shadowRoots(root: ParentNode): ShadowRoot[] { return [...root.querySelectorAll("*")].flatMap(el => el.shadowRoot === null ? [] : [el.shadowRoot]); },
+    shadowed(): boolean { const roots = scan.shadowRoots(document);
+      for (const root of roots) {
+        if ([...root.querySelectorAll(controlSelector)].some(el => scan.textEntry(el) && !scan.covered(el))) return true;
+        roots.push(...scan.shadowRoots(root));
+      }
+      return false; },
+    escaped(record: MutationRecord): boolean { return [...record.removedNodes].some(node => node instanceof Element
+        && [node, ...node.querySelectorAll(controlSelector)].some(el => el.matches(controlSelector) && el.isConnected && !document.contains(el) && scan.textEntry(el))); },
+    unmarked(record: MutationRecord): boolean { return record.attributeName === mark && record.target instanceof Element && marked.has(record.target) && record.target.getAttribute(mark) !== ""; },
+  };
+  target.__relaySsnWatch?.stop();
+  let seen: boolean | "observer-unavailable" = false;
+  const observer = new MutationObserver(records => {
+    if (seen === "observer-unavailable") return;
+    try { if (scan.uncovered() || records.some(record => scan.escaped(record) || scan.unmarked(record))) seen = true; }
+    catch { seen = "observer-unavailable"; }
+  });
+  target.__relaySsnWatch = { settle(next) {
+      if (seen === "observer-unavailable") return seen;
+      for (const node of next) if (node instanceof Element) { node.setAttribute(mark, ""); marked.add(node); }
+      const exposed = seen || scan.uncovered() || scan.shadowed();
+      seen = false;
+      return exposed;
+    }, stop() {
+      observer.disconnect();
+      for (const el of marked) el.removeAttribute(mark);
+      delete target.__relaySsnWatch;
+    } };
+  observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: ["class", "style", "hidden", "open", "aria-label", "aria-labelledby", "placeholder", "title", "for", "id", mark] });
+}
+
 function watchSsnControls(frame: Frame): Promise<void> {
-  return frame.evaluate(({ source, flags, mark }) => {
-    const pattern = new RegExp(source, flags), marked = new Set<Element>();
-    const controlSelector = "input, textarea, [role=textbox], [role=spinbutton]";
-    const nonTextInputs = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
-    const scan = {
-      shown(el: Element): boolean { const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && el.checkVisibility({ visibilityProperty: true }); },
-      named(el: Element): boolean { const root = el.getRootNode() as Document | ShadowRoot;
-        const labelledBy = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/u).filter(id => id !== "").map(id => root.getElementById(id)?.textContent ?? null);
-        const labels = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? [...el.labels ?? []].map(label => label.textContent) : [];
-        return [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), ...labelledBy, ...labels].some(name => name !== null && pattern.test(name));
-      },
-      controls(root: ParentNode): Element[] { return [...root.querySelectorAll(controlSelector)].filter(el => el.isConnected && scan.named(el)); },
-      covered(el: Element): boolean { return marked.has(el) && el.getAttribute(mark) === ""; },
-      uncovered(): boolean { return scan.controls(document).some(el => scan.shown(el) && !scan.covered(el)); },
-      textEntry(el: Element): boolean { return el instanceof HTMLInputElement ? !nonTextInputs.includes(el.type) : el.matches(controlSelector); },
-      shadowRoots(root: ParentNode): ShadowRoot[] { return [...root.querySelectorAll("*")].flatMap(el => el.shadowRoot === null ? [] : [el.shadowRoot]); },
-      shadowed(): boolean { const roots = scan.shadowRoots(document);
-        for (const root of roots) {
-          if ([...root.querySelectorAll(controlSelector)].some(el => scan.textEntry(el) && !scan.covered(el))) return true;
-          roots.push(...scan.shadowRoots(root));
-        }
-        return false; },
-      escaped(record: MutationRecord): boolean { return [...record.removedNodes].some(node => node instanceof Element
-          && [node, ...node.querySelectorAll(controlSelector)].some(el => el.matches(controlSelector) && el.isConnected && !document.contains(el) && scan.textEntry(el))); },
-      unmarked(record: MutationRecord): boolean { return record.attributeName === mark && record.target instanceof Element && marked.has(record.target) && record.target.getAttribute(mark) !== ""; },
-    };
-    const target = window as SsnWatchWindow; target.__relaySsnWatch?.stop();
-    let seen: boolean | "observer-unavailable" = false;
-    const observer = new MutationObserver(records => {
-      if (seen === "observer-unavailable") return;
-      try { if (scan.uncovered() || records.some(record => scan.escaped(record) || scan.unmarked(record))) seen = true; }
-      catch { seen = "observer-unavailable"; }
-    });
-    target.__relaySsnWatch = { settle(next) {
-        if (seen === "observer-unavailable") return seen;
-        for (const node of next) if (node instanceof Element) { node.setAttribute(mark, ""); marked.add(node); }
-        const exposed = seen || scan.uncovered() || scan.shadowed();
-        seen = false; return exposed;
-      },
-      stop() { observer.disconnect(); for (const el of marked) el.removeAttribute(mark); delete target.__relaySsnWatch; },
-    };
-    observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open", "aria-label", "aria-labelledby", "placeholder", "title", "for", "id", mark] });
-  }, { source: SSN_CONTROL_NAME.source, flags: SSN_CONTROL_NAME.flags, mark: CAPTURE_MASK_ATTRIBUTE });
+  return frame.evaluate(installSsnWatch, ssnWatchOptions);
 }
 
 const PLAYWRIGHT_OBJECTS = new Set(["page", "frame", "locator", "elementHandle", "jsHandle", "browserContext"]);

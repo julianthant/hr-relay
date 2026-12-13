@@ -127,7 +127,10 @@ export function bindWorkerResources(context: WorkerContext, services: Services, 
   const { scheduler, artifacts } = timeline;
   const { artifactProjector, diagnostics, browserScreenshotCapture, ocr } = diagnosticsFor(context, artifacts, custody);
   const workerNominatim = input.lifetimeLock instanceof RuntimeLifetimeLock ? undefined : createNominatimWorkerAdapter(clock);
-  custody.resources = createRunResourcesFactory({runReader:runRecordService,duo,ocr,nominatim:workerNominatim ?? createNominatimGeocodeAdapter({clock}),preflight:runtimePreflight,admission,database,authority:database.authority,artifacts,clock,ids,isolation:input.isolation,protectedSecrets,scheduler,environment:env,
+  custody.resources = createRunResourcesFactory({
+    runReader: runRecordService, duo, ocr, nominatim: workerNominatim ?? createNominatimGeocodeAdapter({ clock }),
+    preflight: runtimePreflight, admission, database, authority: database.authority, artifacts, clock, ids,
+    isolation: input.isolation, protectedSecrets, scheduler, environment: env,
     browserSessionsRequired: systems.size > 0,
     assertBrowserRoot,
     onDebug: workerSessionDiagnostics(debugEvents),

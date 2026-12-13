@@ -56,7 +56,8 @@ function profileFixture({ options, now, events, profiles, staged, absence, prepa
       return { state: "present", proof: I9ProfileProofSchema.parse(row) };
     },
     async prepareProfile(input, capture) {
-      staged.profile = undefined; staged.remote = undefined;
+      staged.profile = undefined;
+      staged.remote = undefined;
       const target = I9ProfileTargetSchema.parse(input);
       await prepare(["new-profile", "first-name", "middle-name", "last-name", "ssn", "dob", "email", "worksite", "profile-readback"], capture);
       staged.profile = target;
@@ -65,7 +66,8 @@ function profileFixture({ options, now, events, profiles, staged, absence, prepa
     },
     async saveProfile(capability) {
       assertMintedMutationCapability(capability);
-      const target = staged.profile; if (target === undefined) throw new Error("I-9 fixture profile is not staged");
+      const target = staged.profile;
+      if (target === undefined) throw new Error("I-9 fixture profile is not staged");
       staged.profile = undefined;
       events.push("commit:profile");
       const proof = I9ProfileProofSchema.parse({ kind: "i9-profile", profileId: options.createdProfileId ?? String(900001 + profiles.length),
@@ -93,7 +95,8 @@ function remoteFixture({ options, now, events, records, staged, absence, prepare
       return { state: "present", proof: I9RemoteProofSchema.parse(row) };
     },
     async prepareRemote(input, capture) {
-      staged.remote = undefined; staged.profile = undefined;
+      staged.remote = undefined;
+      staged.profile = undefined;
       const target = I9RemoteTargetSchema.parse(input);
       await prepare(["remote-profile", "remote-section1", "remote-start-date", "remote-email-readback"], capture);
       staged.remote = target;
@@ -102,7 +105,8 @@ function remoteFixture({ options, now, events, records, staged, absence, prepare
     },
     async createRemote(capability) {
       assertMintedMutationCapability(capability);
-      const target = staged.remote; if (target === undefined) throw new Error("I-9 fixture remote record is not staged");
+      const target = staged.remote;
+      if (target === undefined) throw new Error("I-9 fixture remote record is not staged");
       if (containsDryRunSample(target)) throw new Error("I-9 fixture cannot submit a preview target");
       staged.remote = undefined;
       events.push("commit:remote");

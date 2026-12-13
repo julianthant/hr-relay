@@ -105,7 +105,10 @@ async function cleanupPost(session: CDPSession, state: PostState, cleanup: unkno
   let stopPending = state.armed && !state.postCommitted;
   state.armed = false;
   if (state.refused) {
-    try { await state.refused; stopPending = false; } catch (error) { cleanup.push(error); }
+    try {
+      await state.refused;
+      stopPending = false;
+    } catch (error) { cleanup.push(error); }
   }
   if (stopPending) {
     try { await session.send("Page.stopLoading"); } catch (error) { cleanup.push(error); }

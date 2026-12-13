@@ -45,7 +45,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     path: "src/backend/runtime/browser/onboarding-duo-window.ts",
     reason: "A failed browser poll revokes the session before retaining its cause. Only target closure after context closure can settle the poll. Reporting failures aggregate with the original failure without retrying the sink or the ceremony.",
     statements: [
-      statement("promise", "65c3fb454fb0a4a9194a4db9e99193520cd4ae421615313b55c593a0292d2612", 1)
+      statement("promise", "fcdc0d29736e6469890bdfdd272bd08a983076cbd38716ddb8a9e2d506b3be64", 1)
     ]
   },
   {

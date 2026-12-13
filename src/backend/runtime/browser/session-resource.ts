@@ -115,9 +115,15 @@ function authentication(plan: SessionPlan, connection: Connection, scope: Return
 
 function pageScope(plan: SessionPlan, page: Page, options: BrowserSessionFactoryOptions) {
   const { system, sessionId, workerId, assertCurrent } = plan;
-  const recordEvidence = (evidence: AuthenticatedApplicationEvidence): void => { assertCurrent(); options.onAuthenticationEvidence?.(evidence); };
+  const recordEvidence = (evidence: AuthenticatedApplicationEvidence): void => {
+    assertCurrent();
+    options.onAuthenticationEvidence?.(evidence);
+  };
   const events = subscribe(plan, page, options);
-  const emit = (phase: DebugEvent["phase"], code?: string): void => { if (phase !== "failed") assertCurrent(); options.onDebug?.(workerId, { phase, correlationId: sessionId, ...(code === undefined ? {} : { code }) }); };
+  const emit = (phase: DebugEvent["phase"], code?: string): void => {
+    if (phase !== "failed") assertCurrent();
+    options.onDebug?.(workerId, { phase, correlationId: sessionId, ...(code === undefined ? {} : { code }) });
+  };
   const label = `worker ${workerId} ${system} session`;
   return { page, config: options.config, options, label, emit, recordEvidence, events, diagnostics: events.diagnostics };
 }

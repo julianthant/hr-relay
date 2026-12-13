@@ -146,7 +146,8 @@ function memberCommands(input: WorkerPoolCompositionInput, state: PoolState, poo
   const ensure = async (member: WorkerPoolMember): Promise<void> => {
     const view = viewOf(member.workerId);
     if (view !== undefined && view.state !== "exited") return;
-    const failure = claimFailure(view, at => work.demand().admittedSince(member.workflowId, at)); if (failure !== undefined) throw new WorkerPoolError(failure);
+    const failure = claimFailure(view, at => work.demand().admittedSince(member.workflowId, at));
+    if (failure !== undefined) throw new WorkerPoolError(failure);
     assertStartsOpen();
     respawned.delete(member.workerId);
     await pool.start(member);

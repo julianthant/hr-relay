@@ -11,7 +11,8 @@ interface CaptureState {
   measure: () => BandGeometry;
   restore: () => void;
 }
-export type CaptureWindow = Window & { __relayCapture?: CaptureState; __relayCaptureSecrets?: { choose?: () => ScrollTarget; install?: (target: ScrollTarget) => { hide(elements: Iterable<HTMLElement>): void };
+export type CaptureWindow = Window & { __relayCapture?: CaptureState; __relayCaptureSecrets?: { choose?: () => ScrollTarget;
+  install?: (target: ScrollTarget) => { hide(elements: Iterable<HTMLElement>): void };
   clip?: (input: ClipInput) => BandGeometry;
   measure?: (target: ScrollTarget) => BandGeometry; observer: MutationObserver; seen: boolean; restore: () => void } };
 
@@ -45,8 +46,7 @@ export async function observeSecrets(frame: Frame, selector: string): Promise<vo
 
 function selectTarget() {
   Object.assign((window as CaptureWindow).__relayCaptureSecrets!, { choose(): ScrollTarget {
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const viewportScroller = document.scrollingElement ?? document.documentElement;
+    const vw = window.innerWidth, vh = window.innerHeight, viewportScroller = document.scrollingElement ?? document.documentElement;
     const winOverflow = Math.max(0, viewportScroller.scrollHeight - vh);
     const all = [...document.querySelectorAll<HTMLElement>("*")].slice(0, 25_000);
     const visibility = { visible(el: HTMLElement): boolean {
@@ -62,7 +62,8 @@ function selectTarget() {
     for (const el of all) {
       const overflow = el.scrollHeight - el.clientHeight;
       if (!["auto", "scroll"].includes(getComputedStyle(el).overflowY) || overflow <= bestElOverflow || !visibility.visible(el)) continue;
-      bestEl = el; bestElOverflow = overflow;
+      bestEl = el;
+      bestElOverflow = overflow;
     }
     let bestFrame: HTMLIFrameElement | null = null, bestFrameOverflow = 0;
     for (const frame of document.querySelectorAll("iframe")) {
@@ -71,16 +72,18 @@ function selectTarget() {
       const scroller = doc.scrollingElement ?? doc.documentElement;
       const overflow = scroller.scrollHeight - scroller.clientHeight;
       if (overflow <= bestFrameOverflow || !visibility.visible(frame)) continue;
-      bestFrame = frame; bestFrameOverflow = overflow;
+      bestFrame = frame;
+      bestFrameOverflow = overflow;
     }
     const selection = { pick(): Pick<ScrollTarget, "mode" | "target" | "targetWindow"> {
-      let mode: "window" | "element" | "iframe" = "window";
-      let target: HTMLElement | null = null;
-      let targetWindow: Window = window;
+      let mode: ScrollTarget["mode"] = "window", target: HTMLElement | null = null, targetWindow: Window = window;
       if (bestFrame && bestFrameOverflow > winOverflow && bestFrameOverflow >= bestElOverflow) {
-        mode = "iframe"; target = bestFrame; targetWindow = bestFrame.contentWindow!;
+        mode = "iframe";
+        target = bestFrame;
+        targetWindow = bestFrame.contentWindow!;
       } else if (bestEl && bestElOverflow > winOverflow) {
-        mode = "element"; target = bestEl;
+        mode = "element";
+        target = bestEl;
       }
       return { mode, target, targetWindow };
     } };
