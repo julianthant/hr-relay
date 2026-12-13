@@ -99,6 +99,7 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
     driving.stdin.write(`${JSON.stringify({ pid, executable: child.spawnfile,
       kind: request.field === "paths.i9CheckTrackerPath" ? "file" : "folder", action, path, shim: shimPath })}\n`);
     const [result] = await Promise.all([pending, driverClosed]);
+    assert.doesNotMatch(stderr, /#< CLIXML|<Obj S="progress"/iu);
     for (const line of stderr.split(/\r?\n/u)) {
       if (line.startsWith('{"nativeButton":') || line.startsWith('{"nativeCommand":')) process.stderr.write(`${line}\n`);
     }
@@ -107,7 +108,7 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
     assert.equal(authorizationRefused, false);
     assert.equal(ready, true, "the exact owned dialog and controls must be ready before acting");
     assert.equal(controller.signal.aborted, action === "abort");
-    assert.equal(stdout.replace(/\r\n/gu, "\n"), "BOUND\nREADY\nDONE\n");
+    assert.equal(stdout.replace(/\r\n/gu, "\n"), "BOUND\nDRIVER_READY\nREADY\nDONE\n");
     assert.ok(child.exitCode !== null || child.signalCode !== null, "helper must exit before picker settles");
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
     return result;
@@ -154,6 +155,27 @@ async function compileDialogShim(): Promise<void> {
 describe.runIf(process.platform === "win32")("Windows native picker dialogs", () => {
   beforeAll(compileDialogShim);
   afterAll(() => { if (shimRoot !== undefined) rmSync(shimRoot, { recursive: true, force: true }); });
+  it("starts the UI clock at driver readiness after loading the assemblies", () => {
+    const signal = driverScript.indexOf("[Console]::WriteLine('DRIVER_READY')");
+    const lastLoad = driverScript.lastIndexOf("Add-Type");
+    assert.ok(lastLoad >= 0 && lastLoad < signal);
+    assert.match(driverScript.slice(signal), /^\[Console\]::WriteLine\('DRIVER_READY'\)\s+\[Console\]::Out\.Flush\(\)\s+\$watch = \[Diagnostics\.Stopwatch\]::StartNew\(\)/u);
+    assert.equal(driverScript.indexOf("[Diagnostics.Stopwatch]::StartNew()") > signal, true);
+  });
+
+  it("stops a driver that never signals readiness at the original total deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = exercise({ field: "paths.reportsDir" }, "cancel");
+      vi.advanceTimersByTime(19_999);
+      assert.equal(launched[0]?.child.killed, false);
+      vi.advanceTimersByTime(1);
+      await assert.rejects(pending, /NATIVE_PICKER_DRIVER_READY_DEADLINE/u);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("selects the hinted Unicode and quoted folder through the actual OK control", async () => {
     const p = paths();
     assert.deepEqual(await exercise({ field: "paths.reportsDir", initialPath: p.folder }, "select"),
