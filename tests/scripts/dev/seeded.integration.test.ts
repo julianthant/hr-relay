@@ -32,11 +32,10 @@ function seeded(cwd: string, temporary: string, ...args: string[]) {
     closed,
     stop: () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGINT"); return closed; },
     async ready() {
-      return await vi.waitFor(() => {
+      return await vi.waitUntil(() => {
         assert.equal(child.exitCode, null, stdout + stderr);
-        const url = /http:\/\/127\.0\.0\.1:\d+\//u.exec(stripVTControlCharacters(stdout))?.[0];
-        assert.ok(url, stdout + stderr);
-        return url;
+        assert.equal(child.signalCode, null, stdout + stderr);
+        return /http:\/\/127\.0\.0\.1:\d+\//u.exec(stripVTControlCharacters(stdout))?.[0];
       }, { timeout: 170_000 });
     },
   };
