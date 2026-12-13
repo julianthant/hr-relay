@@ -218,7 +218,7 @@ it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelate
         writeFileSync(witness, signed("witness", next)); writeFileSync(pin, signed("pin", { current: next }));
         if (change === "generation +2") {
           using db = new DatabaseSync(join(admission.stateRoot, "state.db"));
-          db.exec("UPDATE database_states SET authority_generation=authority_generation+1 WHERE id=1");
+          db.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
         }
       }
       changed = true;
