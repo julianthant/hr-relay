@@ -1,5 +1,6 @@
 import { unusedWorkerPool } from "../helpers/backend/unused-worker-pool.js";
 import { DatabaseSync } from "node:sqlite";
+import { Session } from "node:inspector/promises";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { FakeKeyringEntry } from "../helpers/credential-keychain-fake.js";
@@ -14,6 +15,7 @@ import { createCredentialStore } from "../../../src/backend/storage/configuratio
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
+import { z } from "zod";
 import { workflowModuleOf, childWorkflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../fixtures/intake-kernel-seams.js";
 
@@ -24,6 +26,47 @@ if ((role !== "owner" && role !== "successor") || mode === undefined || serializ
 const boundary = mode.replace(/-failed$/u, "");
 const phase = (name: string) => { process.stderr.write(`EC phase ${role}:${name} ${Math.round(performance.now())}\n`); };
 phase("loaded");
+const ProfileSchema = z.object({ nodes: z.array(z.object({ id: z.number(), callFrame: z.object({ functionName: z.string(), url: z.string(), lineNumber: z.number() }),
+  children: z.array(z.number()).optional() })), samples: z.array(z.number()), timeDeltas: z.array(z.number()) });
+const profiler = new Session();
+async function startProfile() {
+  profiler.connect();
+  await profiler.post("Profiler.enable");
+  await profiler.post("Profiler.start");
+}
+function frameLabel(frame: { functionName: string; url: string; lineNumber: number }) {
+  const at = frame.url.includes("/src/") ? frame.url.slice(frame.url.indexOf("/src/") + 1) : frame.url.split("/").slice(-2).join("/");
+  return `${frame.functionName === "" ? "(anonymous)" : frame.functionName} ${at}:${String(frame.lineNumber + 1)}`;
+}
+function topTotals(totals: Map<string, number>, count: number) {
+  return [...totals].sort((left, right) => right[1] - left[1]).slice(0, count);
+}
+async function emitProfile() {
+  const { profile } = z.object({ profile: ProfileSchema }).parse(await profiler.post("Profiler.stop"));
+  const byId = new Map(profile.nodes.map(node => [node.id, node]));
+  const parents = new Map<number, number>();
+  for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node.id);
+  const self = new Map<string, number>(), inclusive = new Map<string, number>(), files = new Map<string, number>();
+  profile.samples.forEach((id, index) => {
+    const micros = profile.timeDeltas[index] ?? 0, node = byId.get(id);
+    if (node === undefined) return;
+    self.set(frameLabel(node.callFrame), (self.get(frameLabel(node.callFrame)) ?? 0) + micros);
+    const file = node.callFrame.url === "" ? "(native)" : node.callFrame.url;
+    files.set(file, (files.get(file) ?? 0) + micros);
+    const seen = new Set<string>();
+    for (let current: number | undefined = id; current !== undefined; current = parents.get(current)) {
+      const frame = byId.get(current)?.callFrame;
+      if (frame === undefined || !frame.url.includes("/src/")) continue;
+      const label = frameLabel(frame);
+      if (seen.has(label)) continue;
+      seen.add(label);
+      inclusive.set(label, (inclusive.get(label) ?? 0) + micros);
+    }
+  });
+  for (const [kind, totals, count] of [["self", self, 25], ["file", files, 15], ["src", inclusive, 40]] as const) {
+    for (const [label, micros] of topTotals(totals, count)) process.stderr.write(`EC profile ${kind} ${String(Math.round(micros / 1000))}ms ${label}\n`);
+  }
+}
 async function send(value: unknown) {
   await new Promise<void>((resolve, reject) => process.send?.(value, error => error ? reject(error) : resolve()));
 }
@@ -59,6 +102,7 @@ if (role === "owner") {
     request, now: f.clock.now().toISOString(), ...retained() };
   await send(info);
   phase("evidence-sent");
+  if (mode === "settlement") await startProfile();
   if (boundary === "before-commit") {
     const transaction = f.database.withAuthorityTransaction.bind(f.database);
     f.database.withAuthorityTransaction = work => transaction(repositories => {
@@ -120,12 +164,12 @@ if (role === "owner") {
     receipts.ensureReceipt(parent.envelope.runId);
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1,1]);
   }
+  if (mode === "settlement") await emitProfile();
   await send({ ...info, ...retained() });
   phase("crashing");
   process.kill(process.pid, "SIGKILL");
   throw new Error("EC retry controller did not terminate at its requested boundary");
 } else {
-  const { z } = await import("zod");
   const info = z.object({ workspace: z.string(), profileId: z.string(), path: z.string(), keychain: z.array(z.tuple([z.string(), z.string()])),
     parentId: z.string(), originalVersion: z.number(), originalResult: z.string(), originalEnvelope: z.string(), receiptId: z.string(), originalReceipt: z.string(),
     failedId: z.string(), request: CommandRequestSchema, resume: CommandRequestSchema.optional(), now: z.string(),
