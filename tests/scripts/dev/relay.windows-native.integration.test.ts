@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -122,7 +123,6 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       'process.send({ type: "hrauto-dashboard-ready" });',
       'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
       ""].join("\n"));
-    // The real start and build, pointed at this test's bind, control folder, bundle folder and backend.
     writeFileSync(join(root, "scripts", "dev", "relay-start.ts"), [
       'const { appendFileSync } = require("node:fs");',
       `void import(${JSON.stringify(new URL("../../../scripts/dev/relay-start.ts", import.meta.url).href)}).then(async ({ startRelayFromCheckout }) => {`,
@@ -167,7 +167,7 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         "$ErrorActionPreference='Stop'; $profile=[Console]::In.ReadToEnd() | ConvertFrom-Json; Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {& ($env:SystemRoot+'\\System32\\taskkill.exe') /PID $_.ProcessId /T /F; if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}}"],
       { input: JSON.stringify(join(root, "launcher", "edge")), encoding: "utf8", windowsHide: true });
       assert.equal(cleanup.status, 0, cleanup.stderr);
-      rmSync(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 });
