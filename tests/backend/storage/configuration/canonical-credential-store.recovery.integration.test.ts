@@ -213,13 +213,22 @@ it("burns a real inherited process allocation when that process exits before rel
   try {
     const run = (request: string, mode: string) => runInheritedRuntimeChild(restarted ?? w.f.lifetime, new URL("../../../support/processes/duo-credential-worker.ts", import.meta.url),
       [w.f.workspace, w.profileId, w.input.credentialId, request, mode, w.clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env) });
-    const [first, peer] = await Promise.all([run("first independent process", "close"), run("concurrent independent process", "close")]);
-    assert.equal(peer.status, 0); assert.equal(peer.signal, null); assert.equal(peer.stderr, "");
+    async function concurrentReservations() {
+      using reader = new DatabaseSync(w.f.path, { readOnly: true });
+      reader.exec("BEGIN; SELECT 1 FROM database_states");
+      assert.equal(reader.prepare("PRAGMA journal_mode").get()?.journal_mode, "wal");
+      return await Promise.all([run("first independent process", "close"), run("concurrent independent process", "close")]);
+    }
+    const [first, peer] = await concurrentReservations();
+    assert.equal(peer.stderr, "");
+    assert.equal(peer.status, 0);
+    assert.equal(peer.signal, null);
+    assert.equal(first.stderr, "");
     const concurrent = JSON.parse(peer.stdout) as { pid: number; count: number };
     const crashed = await run("dead process reservation", "crash"), next = await run("fresh process after death", "close");
     assert.equal(first.status, 0); assert.equal(crashed.status, 23); assert.equal(next.status, 0);
     assert.equal(first.signal, null); assert.equal(crashed.signal, null); assert.equal(next.signal, null);
-    assert.equal(first.stderr, ""); assert.equal(crashed.stderr, ""); assert.equal(next.stderr, "");
+    assert.equal(crashed.stderr, ""); assert.equal(next.stderr, "");
     const a = JSON.parse(first.stdout) as { pid: number; count: number }, b = JSON.parse(crashed.stdout) as { pid: number; count: number }, c = JSON.parse(next.stdout) as { pid: number; count: number };
     assert.notEqual(a.pid, process.pid); assert.notEqual(b.pid, a.pid); assert.notEqual(c.pid, b.pid);
     assert.notEqual(concurrent.pid, a.pid); assert.notEqual(concurrent.pid, process.pid);

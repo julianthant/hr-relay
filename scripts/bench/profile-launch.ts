@@ -1,5 +1,5 @@
 import { execFile, execFileSync, fork, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { cpSync, mkdtempSync, realpathSync } from "node:fs";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ export const CloneDashboardReadySchema = z.object({
   port: z.int().min(1).max(65535),
 });
 
-type ScratchPrefix = "relay-bench-code-" | "relay-idle-" | typeof SEEDED_STORE_PREFIX | `relay-checkpoint-${"profiled" | "timed" | "report"}-`;
+type ScratchPrefix = "relay-speed-" | "relay-speed-app-" | "relay-bench-code-" | "relay-idle-" | typeof SEEDED_STORE_PREFIX | `relay-checkpoint-${"profiled" | "timed" | "report"}-`;
 
 export function benchDirectory(prefix: ScratchPrefix): string {
   return mkdtempSync(join(realpathSync(prefix === "relay-idle-" ? "/tmp" : tmpdir()), prefix));
@@ -91,6 +91,34 @@ export async function startBenchRuntime(input: DashboardComposeInput) {
 
 export function benchGit(args: string[] = ["rev-parse", "HEAD"]): string {
   return execFileSync("git", args, { encoding: "utf8", stdio: "pipe", env: workerBootstrapEnvironment() }).trim();
+}
+
+export function startOperatorTiming(resource: string) {
+  return execFileSync("fleet", ["custody", "started", resource, "--operator"], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000,
+  });
+}
+
+export function buildSpeedProfile(packaged: boolean) {
+  const build = packaged ? ["app:package:mac", "--", process.arch] : ["web:build"];
+  execFileSync("npm", ["run", ...build], { env: workerBootstrapEnvironment(), stdio: "inherit" });
+}
+
+export function copySpeedApp(directory: string) {
+  const app = join(directory, "Relay.app");
+  const arch = process.arch === "arm64" ? "mac-arm64" : "mac";
+  cpSync(join("dist/mac-package", arch, "Relay.app"), app, { recursive: true, verbatimSymlinks: true });
+  return app;
+}
+
+export function signSpeedApp(app: string) {
+  execFileSync("codesign", ["--force", "--sign", "-", app], { stdio: "inherit" });
+}
+
+export function runSpeedSettings(entry: string, workspace: string, seeded: boolean) {
+  return execFileSync(process.execPath, ["--import", "tsx", entry, workspace], {
+    env: benchServeEnvironment(workspace, seeded), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+  });
 }
 
 export function buildBenchCheckout(cwd: string, inheritInput: boolean): void {

@@ -108,6 +108,12 @@ answers remain independent of the producer under test. Tests never rewrite track
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
+Only the operator runs `npm run speed:profile` under Fleet custody of `timing-window-mac2`.
+The [speed profile](../../scripts/bench/README.md#operator-speed-profile) reports each target
+on a private clone or seeded store. The `operator-speed-profile` architecture guard keeps the
+command out of workflows, tests, hooks, Fleet configuration and other npm scripts. Task CI
+exercises the measurement library on seeded data without enforcing host timing targets.
+
 The dashboard checkpoint (`scripts/bench/dashboard-checkpoint.ts`, described in `scripts/bench/README.md`)
 holds the backend memory budget: on the built backend bundle, backend RSS p95 over five timed launches is at most
 700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
