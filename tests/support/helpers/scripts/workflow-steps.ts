@@ -11,7 +11,6 @@ import type { CiPlan } from "../../../../scripts/test/ci-plan.js";
 export const load = (name: string) => readFileSync(new URL(`../../../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 export const workflowSources = {
   development: load("development"),
-  full: load("full"),
   pr: load("pr"),
   staging: load("staging"),
   production: load("production"),
@@ -76,7 +75,7 @@ export function summary(workflow: string, name: string, plan: CiPlan, inputs: Su
 
 type AdapterRefs = { base?: string; head?: string; draft?: boolean; affected?: typeof none };
 
-export function selectUsingAdapter(kind: "fast" | "portable" | "release" | "full", event: string, refs: AdapterRefs, selectedFilters: Record<string, string>): CiPlan {
+export function selectUsingAdapter(kind: "fast" | "portable" | "release", event: string, refs: AdapterRefs, selectedFilters: Record<string, string>): CiPlan {
   const { base = "", head = "", draft = false, affected = none } = refs;
   const outputs: Record<string, string> = {};
   runInNewContext(githubScript("select"), {

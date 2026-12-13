@@ -11,7 +11,7 @@ import {
   publication, releaseResults, selectUsingAdapter, summary, uploadGate, workflowSources,
 } from "../../support/helpers/scripts/workflow-steps.js";
 
-const { development, full, pr, staging, production, checks } = workflowSources;
+const { development, pr, staging, production, checks } = workflowSources;
 
 const taskBranch = "task/ci/demo";
 
@@ -109,24 +109,25 @@ describe("separate event and admitted proof workflows", () => {
     expect(() => expectNodeVersionPins(malformed, "malformed.yml")).toThrow("malformed.yml setup-node step 2");
   });
 
-  it("executes each entry's actual shared selection adapter", () => {
+  it("executes the shared selection adapter for staging, release and manual entries", () => {
     expect(selectUsingAdapter("portable", "pull_request", { base: "staging", head: "development" }, filters)).toEqual(planFor("portable"));
-    expect(selectUsingAdapter("portable", "pull_request", { base: "main", head: "staging" }, filters)).toEqual(planFor("portable"));
-    expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "staging" }, filters).fullRelease).toBe(false);
+    expect(() => selectUsingAdapter("portable", "pull_request", { base: "main", head: "staging" }, filters)).toThrow("Portable CI requires a staging pull request.");
+    expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "staging" }, { ...filters, shared: "false" }))
+      .toMatchObject({ workflow: "release", fullRelease: true, coverage: true, perf: true, smoke: true, testJobs: 40 });
+    expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "staging", draft: true }, filters))
+      .toMatchObject({ fullRelease: true, coverage: false, integration: false });
     expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "fix/other" }, filters).fullRelease).toBe(false);
-    expect(selectUsingAdapter("full", "push", { head: "staging" }, {})).toMatchObject({ workflow: "full", fullRelease: true, perf: true, smoke: true, testJobs: 40 });
-    expect(selectUsingAdapter("full", "workflow_dispatch", { head: "staging" }, {})).toMatchObject({ workflow: "full", fullRelease: true, testJobs: 40 });
     expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "hotfix/x" }, filters)).toEqual(planFor("release", { head: "hotfix/x" }));
     expect(planFor("release", { head: "hotfix/x" }).fullRelease).toBe(true);
     expect(selectUsingAdapter("release", "workflow_dispatch", {}, {})).toMatchObject({ perf: false, smoke: false });
     expect(selectUsingAdapter("release", "workflow_dispatch", {}, {}).testJobs).toBe(40);
-    expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "staging" }, { ...filters, shared: "false" }).testJobs).toBe(0);
+    expect(selectUsingAdapter("release", "pull_request", { base: "main", head: "hotfix/x" }, { ...filters, shared: "false" }).testJobs).toBe(0);
     expect(() => selectUsingAdapter("portable", "pull_request", { base: "staging", head: "development" }, {})).toThrow();
   });
 
   it("uses small runners for selection, metadata, and workflow results", () => {
     for (const [workflow, name] of [
-      [checks, "changes"], [development, "development"], [pr, "metadata"], [pr, "non-task-result"], [full, "full"],
+      [checks, "changes"], [development, "development"], [pr, "metadata"], [pr, "non-task-result"],
       [staging, "staging"], [production, "production"],
     ]) expect(job(workflow, name)).toContain("runs-on: ubuntu-slim");
   });
@@ -158,7 +159,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(manual) } } }, {})).toBe(false);
   });
 
-  it("collects coverage on existing Full shards and merges it without a second test pass", () => {
+  it("collects coverage on the staging-to-main release shards and merges it without a second test pass", () => {
     const directory = new URL("../../../.github/workflows/", import.meta.url);
     for (const file of readdirSync(directory, { withFileTypes: true })) {
       if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
@@ -169,23 +170,25 @@ describe("separate event and admitted proof workflows", () => {
     const coverage = job(checks, "coverage");
     const condition = coverage.match(/^ {4}if: (.+)$/mu)?.[1];
     assert.ok(condition);
-    for (const kind of ["fast", "portable", "release", "full"]) {
-      expect(expression(condition, {}, {}, kind)).toBe(kind === "full");
+    const cut = planFor("release", { head: "staging" });
+    for (const plan of [planFor("fast"), planFor("portable"), planFor("release"), planFor("release", { head: "staging", draft: true }), cut]) {
+      const needs = { changes: { outputs: { plan: JSON.stringify(plan) } } };
+      expect(expression(condition, needs, {}, plan.workflow)).toBe(plan === cut);
       for (const shard of ["ubuntu", "macos"]) {
         const body = job(checks, shard);
         const flags = body.match(/^ {6}COVERAGE_FLAGS: (.+)$/mu)?.[1];
         assert.ok(flags);
-        expect(expression(flags, {}, {}, kind)).toBe(kind === "full"
+        expect(expression(flags, needs, {}, plan.workflow)).toBe(plan === cut
           ? "--coverage --no-coverage.thresholds --coverage.reporter=json" : "");
         expect(body).toContain("coverage-final.json");
-        expect(body).toContain("if: inputs.kind == 'full'");
+        expect(body).toContain("if: fromJSON(needs.changes.outputs.plan).coverage");
       }
     }
     expect(coverage).toContain("needs: [changes, ubuntu, macos]");
     expect(coverage).toContain("pattern: coverage-*");
     expect(coverage).toContain('scripts/ci/full-coverage.ts "$RUNNER_TEMP/full-coverage" "$PLAN"');
     expect(coverage).not.toContain("npm run test:");
-    expect(checks).toContain("value: ${{ jobs.coverage.result }}");
+    expect(checks).not.toContain("coverage-result");
     expect(jobNames(checks)).not.toContain("release-batch");
   });
 
@@ -228,8 +231,8 @@ describe("separate event and admitted proof workflows", () => {
     }
     expect(job(checks, "unit")).toContain("needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]");
     expect(job(checks, "unit")).not.toMatch(/^ {4}needs:.*\btimings\b/mu);
-    expect(job(staging, "staging")).toContain("needs: [names, checks, full-proof]");
-    expect(job(production, "production")).toContain("needs: [checks, codeql, dependencies, full-proof]");
+    expect(job(staging, "staging")).toContain("needs: [names, checks]");
+    expect(job(production, "production")).toContain("needs: [checks, codeql, dependencies]");
   });
 
   it("retains native/bootstrap budgets, post-failure groups and exact file membership", () => {
@@ -284,7 +287,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(publication(source, omitted, quiet)).toBe("upload=false\n");
   });
 
-  it("requires both selected native groups and preserves legitimate work omissions", () => {
+  it("requires the selected native group and preserves legitimate work omissions", () => {
     const plan = planFor("release");
     expect(summary(checks, "integration", plan, { outcomes: releaseResults })).toBe("success");
     for (const platform of ["macos"]) {
@@ -295,7 +298,7 @@ describe("separate event and admitted proof workflows", () => {
     const omitted = planFor("release", { filters: { ...filters, shared: "false" } });
     const outcomes = { ...releaseResults, ubuntu: { result: "skipped" }, macos: { result: "skipped" } };
     expect(summary(checks, "unit", omitted, { outcomes })).toBe("success");
-    expect(summary(production, "production", omitted, { outcomes: { checks: { result: "success" }, codeql: { result: "skipped" }, dependencies: { result: "success" }, "full-proof": { result: "success" } } })).toBe("success");
+    expect(summary(production, "production", omitted, { outcomes: { checks: { result: "success" }, codeql: { result: "success" }, dependencies: { result: "success" } } })).toBe("success");
   });
 });
 
