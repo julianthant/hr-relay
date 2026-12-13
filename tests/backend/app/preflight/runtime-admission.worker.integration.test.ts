@@ -11,7 +11,6 @@ import { FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identit
 import { PreflightAdmissionRefusal, PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { PreflightRunnerTimeoutError } from "../../../../src/models/preflight/preflight.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
-import { fail } from "../../../../src/backend/storage/admission/installation/control-files.js";
 import { assertBlockedRefusal, createRuntimeAdmissionFixture } from "../../../support/helpers/backend/runtime-admission-fixture.js";
 
 const { harness, dispose, close } = createRuntimeAdmissionFixture();
@@ -237,10 +236,7 @@ async function queuedClaim(h: Awaited<ReturnType<typeof harness>>) {
   return { original, request: { commandId: randomUUID(), workflow: plan.workflowId, workerId, runtimeConfig: selectRunRuntime(h.database.authority) } };
 }
 
-const registryObservationChanged = (): Error => {
-  try { return fail("profile-registry-observation-changed"); }
-  catch (error) { assert.ok(error instanceof Error); return error; }
-};
+const registryObservationChanged = (): Error => new Error("runtime-control: profile-registry-observation-changed");
 
 it("re-prepares and claims when a concurrent profile registry change is held open through the first preparation", async () => {
   let preparations = 0;
