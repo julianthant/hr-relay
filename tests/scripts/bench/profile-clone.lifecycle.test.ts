@@ -1,9 +1,11 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempDisposableSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { readBenchChildExit, runReadBenchOnClone, withBenchProfileClone } from "../../../scripts/bench/profile-clone.js";
+import { runBench, trials } from "../../../scripts/bench/bench-result.js";
+import { benchPath } from "../../../scripts/bench/bench-workspace.js";
+import { readBenchChildExit, runReadBenchOnClone, withBenchClone as withBenchProfileClone } from "../../../scripts/bench/profile-clone.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 
 const bench = vi.hoisted(() => ({
@@ -15,6 +17,10 @@ const bench = vi.hoisted(() => ({
 
 vi.mock("node:child_process", async original => ({
   ...await original<typeof import("node:child_process")>(), spawn: bench.spawn, fork: bench.fork,
+}));
+vi.mock("../../../scripts/bench/bench-workspace.js", async original => ({
+  ...await original<typeof import("../../../scripts/bench/bench-workspace.js")>(),
+  benchSnapshot: () => join(realpathSync(tmpdir()), "source"),
 }));
 vi.mock("../../../src/backend/app/config/runtime-isolation.js", () => ({
   get disposableProfileWorkspace() { return bench.workspace; },
@@ -55,6 +61,8 @@ afterEach(() => {
 function syntheticRoot() {
   const root = mkdtempDisposableSync(join(realpathSync(tmpdir()), "read-bench-test-"));
   for (const key of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(key, root.path);
+  mkdirSync(join(root.path, "source"));
+  writeFileSync(join(root.path, "source.owner.json"), JSON.stringify({ pid: process.pid }));
   vi.stubEnv("BENCH_PARENT_ONLY", "synthetic");
   vi.stubEnv(RUNTIME_PROFILE_ENV, "staging");
   vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -62,7 +70,7 @@ function syntheticRoot() {
 }
 
 function requireReleased(root: string) {
-  if (readdirSync(root).length !== 0) throw new Error("private copy retained after verified shutdown");
+  if (readdirSync(root).sort().join(",") !== "source,source.owner.json") throw new Error("private copy retained after verified shutdown");
 }
 
 it("rejects #2517 c711cbfdb2 retention after a failed timing gate with verified shutdown", async () => {
@@ -77,7 +85,7 @@ it("rejects #2517 c711cbfdb2 retention after a failed timing gate with verified 
   expect(() => requireReleased(root.path)).toThrow("private copy retained after verified shutdown");
 });
 
-const existingOutcomes = ["pass", "failed gate", "rebase failure", "spawn failure"] as const;
+const existingOutcomes = ["pass", "failed gate", "missing sample", "rebase failure", "spawn failure"] as const;
 
 async function checkReadClone(outcome: typeof existingOutcomes[number] | "child error") {
   using root = syntheticRoot();
@@ -85,6 +93,7 @@ async function checkReadClone(outcome: typeof existingOutcomes[number] | "child 
   const child = Object.assign(new EventEmitter(), { pid: outcome === "spawn failure" ? undefined : 123 });
   const run = vi.fn(async (workspace: string) => {
     expect(bench.rebase).toHaveBeenCalledWith(expect.objectContaining({ workspace, owner: "bench-clone" }));
+    if (outcome === "missing sample") runBench("first read", { ms: trials(2) }, { ms: [1] });
     return outcome !== "failed gate";
   });
   const send = vi.fn((message: unknown, done: (error: null) => void) => {
@@ -119,7 +128,7 @@ async function checkReadClone(outcome: typeof existingOutcomes[number] | "child 
     if (outcome !== "rebase failure") expect(send).toHaveBeenCalledWith({ kind: "read-bench-closed", code }, expect.any(Function));
   }
   expect(bench.spawn).toHaveBeenCalledTimes(1);
-  expect(run).toHaveBeenCalledTimes(Number(outcome === "pass" || outcome === "failed gate"));
+  expect(run).toHaveBeenCalledTimes(Number(outcome === "pass" || outcome === "failed gate" || outcome === "missing sample"));
   if (outcome === "rebase failure" || outcome === "child error") {
     expect(send).not.toHaveBeenCalled();
     expect(existsSync(`${bench.workspace}.retained.json`)).toBe(true);
@@ -176,4 +185,23 @@ it("returns the ephemeral port assigned to the benchmark listener", async () => 
   const port = await listenBench(server);
   expect(port).toBeGreaterThan(0);
   expect(server.address()).toMatchObject({ address: "127.0.0.1", port });
+});
+
+it("clears parent profile and port inputs and releases a failed gate", async () => {
+  using root = syntheticRoot();
+  vi.stubEnv(DISPOSABLE_PROFILE_WORKSPACE_ENV, join(root.path, "untrusted"));
+  vi.stubEnv("PORT", "3940");
+  const { benchServeEnvironment } = await import("../../../scripts/bench/profile-launch.js");
+  const passed = await withBenchProfileClone("development", async workspace => {
+    const env = benchServeEnvironment(workspace, false);
+    expect(env[DISPOSABLE_PROFILE_WORKSPACE_ENV]).toBe(workspace);
+    expect(env.PORT).toBeUndefined();
+    expect(benchPath(workspace)).toBe(workspace);
+    expect(() => benchPath(root.path)).toThrow("bench-path-outside-clone");
+    expect(process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV]).toBeUndefined();
+    return false;
+  });
+  expect(passed).toBe(false);
+  expect(() => benchPath(root.path)).toThrow("bench-clone-required");
+  requireReleased(root.path);
 });
