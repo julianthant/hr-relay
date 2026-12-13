@@ -166,7 +166,7 @@ describe("exception growth", () => {
   it("matches a reviewed catch repin to its source once at the same count", () => {
     const file = helpers + "reviewed-catch-defaults.ts";
     const original = "try { work(); } catch { return false; }";
-    const changed = "try { work(); } catch { log(); return false; }";
+    const changed = "try { work(); } catch {\n  return false;\n}";
     const row = (path: string, text: string, occurrences = 1) => ({
       path, statements: [{ kind: "try", sha256: createHash("sha256").update(text).digest("hex"), occurrences }],
     });
@@ -181,6 +181,17 @@ describe("exception growth", () => {
     assert.equal(audit(register(row("new.ts", "unrelated"))).length, 1);
     delta[1].after = "try { different(); } catch { return false; }";
     assert.equal(audit(register(row("new.ts", delta[1].after))).length, 1);
+  });
+
+  it.each([
+    ["try", "try { read(); } catch { failClosed(); return true; }"],
+    ["promise", "read().catch(() => { failClosed(); return true; })"],
+  ])("requires a ruling when a %s handler drops or replaces its leading call", (kind, original) => {
+    const audit = catchTransfer(kind, original);
+    for (const text of [original.replace("failClosed(); ", ""), original.replace("failClosed", "recover")]) {
+      assert.deepEqual(audit([{ path: "extra.ts", text }]), [catchError(kind, text)]);
+    }
+    assert.deepEqual(audit([{ path: "extra.ts", text: original.replace("failClosed();", "failClosed( );") }]), []);
   });
 
   it.each([
