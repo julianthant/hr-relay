@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
+import { type ChildProcess, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
-import { runDevDashboard } from "../../../../../scripts/dev/dashboard.js";
-import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { z } from "zod";
+import { reserveSeededFolders, validateSeededStoreDirectory } from "../../../../../src/backend/app/config/launch-workspace.js";
+import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
 import { AssistantActivityWireSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
@@ -20,7 +21,7 @@ import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/
 import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
-import { RUNTIME_PROFILE_ENV } from "../../../../../src/models/config/secrets.js";
+import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, windowsLocalApplicationData, workerBootstrapEnvironment } from "../../../../../src/models/config/secrets.js";
 import { previewRerunSeedPath } from "./preview-rerun-seed.js";
 
 function thrown(value: unknown): Error {
@@ -34,14 +35,75 @@ function storeFiles(root: string): Record<string, string> {
   }));
 }
 
-async function seededPorts() {
-  const locks: RuntimeLifetimeLock[] = [];
-  try {
-    for (let index = 0; index < 3; index += 1) locks.push(await RuntimeLifetimeLock.acquire(0));
-    const [backend, lifetime, frontend] = locks;
-    assert.ok(backend && lifetime && frontend);
-    return { backendPort: backend.port, lockPort: lifetime.port, frontendPort: frontend.port };
-  } finally { await Promise.all(locks.map(lock => lock.close())); }
+const BoundPort = z.number().int().positive().max(65535);
+const SeededReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
+
+function monitorSeeded(child: ChildProcess) {
+  let timer: NodeJS.Timeout | undefined;
+  let failure: Error | undefined;
+  const stopped = new Promise<number>((resolve, reject) => {
+    child.on("error", error => { failure ??= error; });
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code === null) failure ??= new Error(`seeded terminated by signal ${String(signal)}`);
+      else if (code !== 0) failure ??= new Error(`seeded exited with code ${String(code)}`);
+      if (failure !== undefined) reject(failure);
+      else resolve(0);
+    });
+  });
+  const stop = () => {
+    if (timer === undefined && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      timer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, 5_000);
+      try { if (child.connected) child.send("stop"); }
+      catch (error) { failure ??= thrown(error); }
+    }
+    return stopped;
+  };
+  return { stopped, stop };
+}
+
+const seededEntry = 'import { runEphemeralSeeded } from "./src/backend/app/bootstrap/seeded-dashboard.ts"; await runEphemeralSeeded(process.argv[1]);';
+
+type Cleanup = () => void | Promise<number>;
+type SeededOptions = { entry?: string; reserve?: typeof reserveSeededFolders; remove?: (directory: string) => void };
+
+function removeSeed(directory: string) {
+  rmSync(directory, { recursive: true, force: true });
+}
+
+async function withSeeded(
+  run: (start: () => ReturnType<typeof startSeeded>, directory: string) => Promise<void>,
+  options: SeededOptions = {},
+) {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-seeded-reads-"));
+  const cleanups: Cleanup[] = [() => (options.remove ?? removeSeed)(directory)];
+  const failures: unknown[] = [];
+  try { await run(() => startSeeded(directory, cleanups, options), directory); }
+  catch (error) { failures.push(error); }
+  for (const cleanup of cleanups.reverse()) {
+    try { await cleanup(); }
+    catch (error) { if (!failures.includes(error)) failures.push(error); }
+  }
+  if (failures.length) throw new AggregateError(failures, "seeded case failed", { cause: failures[1] ?? failures[0] });
+}
+
+function launchSeeded(directory: string, cleanups: Cleanup[], { entry = seededEntry, reserve = reserveSeededFolders }: SeededOptions) {
+  validateSeededStoreDirectory(directory);
+  const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+    ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+  cleanups.push(reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID()));
+  const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
+    env, stdio: ["ignore", "inherit", "inherit", "ipc"],
+  });
+  const { stopped, stop } = monitorSeeded(child);
+  cleanups.push(stop);
+  const ready = Promise.race([
+    once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => SeededReady.parse(message)),
+    stopped.then(code => { throw new Error(`seeded stopped before readiness with code ${String(code)}`); }),
+  ]);
+  return { ready, stop };
 }
 
 function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
@@ -53,25 +115,33 @@ function seedStore(scenario: string, directory: string, seedScript = "scripts/se
   });
 }
 
-async function startSeeded(directory: string) {
-  const signals = new EventEmitter();
-  const ports = await seededPorts();
-  const stopped = runDevDashboard({ seeded: { storeDirectory: directory, ...ports }, signals, webArgs: ["-e", "setInterval(() => {}, 60_000)"] });
-  const stop = () => { signals.emit("SIGTERM"); return stopped; };
+async function assertSeededPortsHeld({ backendPort, lockPort }: { backendPort: number; lockPort: number }) {
+  assert.notEqual(backendPort, lockPort);
+  for (const port of [backendPort, lockPort]) {
+    await assert.rejects(async () => {
+      const competitor = await RuntimeLifetimeLock.acquire(port);
+      await competitor.close();
+    }, RuntimeAlreadyRunningError);
+  }
+}
+
+async function startSeeded(directory: string, cleanups: Cleanup[], options: SeededOptions) {
+  const { ready, stop } = launchSeeded(directory, cleanups, options);
+  const deadline = Date.now() + 30_000;
+  const ports = await ready;
+  await assertSeededPortsHeld(ports);
   const base = `http://127.0.0.1:${String(ports.backendPort)}`;
   const read = async (path: string) => {
     const response = await fetch(base + path);
     if (response.status !== 200) assert.fail(`${path}: HTTP ${String(response.status)} ${await response.text()}`);
     return await response.json() as unknown;
   };
-  const deadline = Date.now() + 30_000;
   let last: unknown;
   while (Date.now() < deadline) {
-    try { await read("/api/v1/profile/state"); last = undefined; break; }
+    try { await read("/api/v1/profile/state"); return { base, read, stop }; }
     catch (error) { last = error; await new Promise(resolve => setTimeout(resolve, 200)); }
   }
-  if (last !== undefined) { await stop(); throw thrown(last); }
-  return { base, read, stop };
+  throw thrown(last);
 }
 
 async function readEventStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
@@ -118,14 +188,81 @@ async function notificationStatus(base: string, day: string): Promise<string> {
   return stream;
 }
 
-it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-reads-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+const exitFailureEntry = `
+  process.once("message", message => {
+    if (message === "stop") process.once("exit", code => { if (code === 0) process.exitCode = 17; });
+  });
+  ${seededEntry}
+`;
+
+function failingRelease(error: Error): typeof reserveSeededFolders {
+  return (seeded, nonce) => {
+    const release = reserveSeededFolders(seeded, nonce);
+    return () => { release(); throw error; };
+  };
+}
+
+it.each(["exit", "stalled child", "exit and release failure"] as const)(
+  "retains invalid readiness and the child exit status after IPC shutdown with %s", async scenario => {
+    const entry = `
+      const send = process.send.bind(process);
+      process.send = message => send({ ...message, lockPort: 0 });
+      ${exitFailureEntry}
+      ${scenario === "stalled child" ? 'process.removeAllListeners("message"); setTimeout(() => process.exit(18), 15_000);' : ""}
+    `;
+    const releaseError = new Error("seeded folder release denied");
+    const reserve = scenario === "exit and release failure" ? failingRelease(releaseError) : reserveSeededFolders;
+    await assert.rejects(withSeeded(async start => { await start(); }, { entry, reserve }), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length, scenario === "exit and release failure" ? 3 : 2);
+      const readiness: unknown = error.errors[0];
+      assert.ok(readiness instanceof z.ZodError);
+      assert.deepEqual(readiness.issues.map(issue => issue.path), [["lockPort"]]);
+      assert.equal(error.cause, error.errors[1]);
+      const cleanup: unknown = error.errors[1];
+      assert.ok(cleanup instanceof Error);
+      assert.match(cleanup.message, scenario === "stalled child" ? /SIGKILL/u : /code 17/u);
+      if (scenario === "exit and release failure") assert.equal(error.errors[2], releaseError);
+      return true;
+    });
+  });
+
+it("keeps the read assertion, failed exit and seed removal failure in order", async () => {
+  const removal = new Error("seed removal denied");
+  await assert.rejects(withSeeded(async start => {
+    const seeded = await start();
+    assert.equal(await seeded.read("/api/v1/profile/state"), null, "injected read failure");
+  }, { entry: exitFailureEntry, remove(directory) { removeSeed(directory); throw removal; } }), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 3);
+    const primary: unknown = error.errors[0];
+    assert.ok(primary instanceof assert.AssertionError && primary.message.includes("injected read failure"));
+    assert.ok(error.errors[1] instanceof Error && error.errors[1].message.includes("code 17"));
+    assert.equal(error.errors[2], removal);
+    return true;
+  });
+});
+
+it("reports reservation release failure after both refused and successful spawn", async () => {
+  const release = new Error("reservation release denied");
+  const reserve = failingRelease(release);
+  const run = (entry: string) => withSeeded(async start => { await start(); }, { entry, reserve });
+  await assert.rejects(run("\0"), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    const refusal: unknown = error.errors[0];
+    assert.ok(refusal instanceof TypeError && refusal.message.includes("null bytes"));
+    assert.equal(error.errors[1], release);
+    return true;
+  });
+  await assert.rejects(run(seededEntry), { errors: [release] });
+});
+
+it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", () =>
+  withSeeded(async (start, directory) => {
     await seedStore("everyday", directory);
-    const seeded = await startSeeded(directory);
+    const seeded = await start();
     const before = storeFiles(directory);
-    stop = seeded.stop;
     const { base, read } = seeded;
     assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "installed", profile: "development", scenario: "everyday" });
     const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));
@@ -189,35 +326,20 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.match(stream, /"state":"ready"/u);
     assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);
     assert.deepEqual(storeFiles(directory), before);
-    assert.equal(await stop(), 0);
-    stop = undefined;
+    assert.equal(await seeded.stop(), 0);
     assert.deepEqual(storeFiles(directory), before);
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 120_000);
+  }), 120_000);
 
-it("serves unknown browser mode for a historical run without recorded mode", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-rerun-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+it("serves unknown browser mode for a historical run without recorded mode", () =>
+  withSeeded(async (start, directory) => {
     await seedStore("everyday", directory, previewRerunSeedPath);
-    const seeded = await startSeeded(directory);
-    stop = seeded.stop;
+    const seeded = await start();
     await assertRerunWithUnknownBrowserMode(seeded.read);
-    assert.equal(await stop(), 0);
-    stop = undefined;
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 120_000);
+    assert.equal(await seeded.stop(), 0);
+  }), 120_000);
 
-it("holds the Duo account read when a migration stage is pending and preserves the seed", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-duo-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+it("holds the Duo account read when a migration stage is pending and preserves the seed", () =>
+  withSeeded(async (start, directory) => {
     await seedStore("everyday", directory);
     const keys = join(directory, ".tracker", "data", "machine", "credential-keys");
     const head = readdirSync(keys).find(name => name.endsWith(".json"));
@@ -225,39 +347,25 @@ it("holds the Duo account read when a migration stage is pending and preserves t
     const stage = join(keys, `.${head.slice(0, -5)}.00000000-0000-4000-8000-0000000000d0.reenrol-head.canonical.tmp`);
     const pending = readFileSync(join(keys, head));
     writeFileSync(stage, pending, { mode: 0o600 });
-    const seeded = await startSeeded(directory);
-    stop = seeded.stop;
+    const seeded = await start();
     assert.deepEqual(readFileSync(stage), pending);
     const before = storeFiles(directory);
     const response = await fetch(`${seeded.base}/api/v1/profile/account/duo-keys`);
     assert.equal(response.status, 409);
     assert.equal(await refusalCode(response), "CREDENTIAL_OPERATION_PENDING");
     assert.deepEqual(storeFiles(directory), before);
-    assert.equal(await stop(), 0);
-    stop = undefined;
+    assert.equal(await seeded.stop(), 0);
     assert.deepEqual(storeFiles(directory), before);
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 120_000);
+  }), 120_000);
 
-it("accepts the signed-out seeded scenario without signing up a person", async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-seeded-signed-out-")));
-  let stop: (() => Promise<number>) | undefined;
-  try {
+it("accepts the signed-out seeded scenario without signing up a person", () =>
+  withSeeded(async (start, directory) => {
     await seedStore("signed-out", directory);
     const before = storeFiles(directory);
-    const seeded = await startSeeded(directory);
-    stop = seeded.stop;
+    const seeded = await start();
     const profile = PublicProfileStateSchema.parse(await seeded.read("/api/v1/profile/state"));
     assert.deepEqual(profile, { state: "signed-out", signUpRequired: true });
     assert.deepEqual(DashboardEnvironmentSchema.parse(await seeded.read("/api/v1/environment")), { kind: "installed", profile: "development", scenario: "signed-out" });
     assert.deepEqual(storeFiles(directory), before);
-    assert.equal(await stop(), 0);
-    stop = undefined;
-  } finally {
-    await stop?.();
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 60_000);
+    assert.equal(await seeded.stop(), 0);
+  }), 60_000);

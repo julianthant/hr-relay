@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { benchGit, startBenchHttp } from "./profile-launch.js";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
@@ -67,10 +67,9 @@ async function timedHttp(origin: string, path: string, init?: RequestInit) {
 }
 
 export async function measureSearchLaneHttp(input: Parameters<typeof composeShell>[0] & { readLanes: DashboardReadLanes }, repeats: number) {
-  const [{ composeShell }, { registerShellRoutes }, { startDashboardHttpServer }, { failureStatus }] = await Promise.all([
+  const [{ composeShell }, { registerShellRoutes }, { failureStatus }] = await Promise.all([
     import("../../src/backend/app/composition/dashboard/shell.js"),
     import("../../src/backend/transports/http/routes/shell.js"),
-    import("../../src/backend/transports/http/http-server.js"),
     import("../../src/backend/transports/http/routes/failure-status.js"),
   ]);
   const byDay = new Map<string, number>();
@@ -78,7 +77,8 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
   for (const row of input.database.history.dashboardHistory().dashboard.readRunSummaries()) {
     if (row.workflow === "ocr" && row.parent !== null) continue;
     const day = searchPartitionDay(new Date(row.enqueuedAt));
-    if (day <= today) byDay.set(day, (byDay.get(day) ?? 0) + 1);
+    const count = byDay.get(day);
+    if (day <= today) byDay.set(day, count === undefined ? 1 : count + 1);
   }
   const busiest = [...byDay].sort(([dayA, countA], [dayB, countB]) => countB - countA || dayB.localeCompare(dayA))[0];
   if (busiest === undefined) throw new Error("search-lane-bench-no-history");
@@ -104,7 +104,7 @@ export async function measureSearchLaneHttp(input: Parameters<typeof composeShel
       app.use("*", async (c, next) => { c.set("requestActorId", actor); await next(); });
       app.onError((error, c) => { const { body, status } = failureStatus(error); return c.json(body, status); });
       registerShellRoutes(app, shell);
-      const server = await startDashboardHttpServer({ app, port: 0 });
+      const server = await startBenchHttp(app);
       try {
         const origin = `http://127.0.0.1:${String(server.port)}`;
         const read = async (path: string) => {
@@ -196,7 +196,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   process.env[RUNTIME_PROFILE_ENV] = profile;
   await runReadBenchOnClone(profile, entryPath, async workspace => {
     const result = await measureCopy(workspace, repeats);
-    const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const commit = benchGit();
     process.stdout.write(`${JSON.stringify({ gate: "G3", profile, commit, node: process.version,
       host: { cpus: availableParallelism(), loadavg: loadavg() }, ...result }, null, 2)}\n`);
     return result.passed;

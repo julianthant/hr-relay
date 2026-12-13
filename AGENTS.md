@@ -100,8 +100,8 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   Put `<module>.test.ts` beside `<module>.integration.test.ts`. Keep architecture, mocks, perf and types in their own
   trees and shared fixtures and helpers in `tests/support/`. Follow the [test-layout guard](tests/architecture/test-layout.test.ts).
   Give each `src/` file over 400 lines a mirrored test or a coverage exception recorded by that guard.
-- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md). Delete scratch `feasibility/**` branches after use. Only the operator starts full-release CI. Never dispatch or rerun CI, except one optional retry per SHA: when a required task job fails before running any check (a runner or checkout failure, such as a git fetch exit in paths-filter), the coder may run `fleet ci rerun <full-sha> --reason <failed-job-url>`. Report a second identical failure; do not rerun it.
-- Land on green task CI and any required PUSH verdict valid for the head. The full run happens only on the push to `staging`. File and link a fix-forward ticket for each full-run failure.
+- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md). Only the operator starts manual release CI. Never dispatch or rerun CI, except one optional retry per SHA: when a required task job fails before running any check (a runner or checkout failure, such as a git fetch exit in paths-filter), the coder may run `fleet ci rerun <full-sha> --reason <failed-job-url>`. Report a second identical failure; do not rerun it.
+- Land on green task CI and any required PUSH verdict valid for the head. Every suite, the macOS native proofs and the coverage floors run on the `staging` to `main` PR. File and link a fix-forward ticket for each failure there.
 - Keep `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` out of Ubuntu shards. Retain release coverage and add native proofs to `scripts/test/ci-files.ts`.
 - Refresh `scripts/test/ci-durations.json` when job end times spread more than a minute.
 - Docs changes follow the [docs style guide](docs/style-guide.md) and pass `npm run docs:check`. They also need affected generated-output checks and any tests that parse the edited documents; prose alone needs no runtime suite.
@@ -113,8 +113,8 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Thing | Name |
 | --- | --- |
 | Ticket branch | `task/<feature>/<lane>`: from `origin/development`, one PR straight into `development`; unfinished work merges unwired (no nav entry or route until the feature's last task) |
-| Standalone fix | `fix/<area>-<symptom>`: from `origin/development`, one issue, one PR into `development` |
-| Chore | `chore/<area>-<change>`: tooling, tests or docs with no product change; from `origin/development`, one PR into `development` |
+| Standalone feature or fix | `feat/<area>-<deliverable>` or `fix/<area>-<symptom>`: from `origin/development`, one issue, one PR into `development` |
+| Typed change | `chore/`, `ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/` or `revert/` with `<area>-<change>`: from `origin/development`, one PR into `development`; `chore/` is maintenance no other prefix covers and `PR metadata` enforces each prefix's [scope](docs/reference/guards-and-tests.md#branch-prefix-scope). A `spike/<area>-<question>` branch is a throwaway proof that never opens a PR |
 | Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
 | Design | `design/<area>`: mock with real components for operator approval, never merged |
 | Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
@@ -123,7 +123,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Evidence | `.work/evidence/<feature>/<lane>/`, masked captures only, deleted when the ticket merges or closes |
 
 - Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
-- Push your own `task/**` and `feasibility/**` branches without asking. Verify their history contains only the published base and authorized topic commits.
+- Push your own `task/**` branches without asking. Verify their history contains only the published base and authorized topic commits.
 - Fleet merges `origin/development`, carries a PUSH forward under the range-diff rule, opens the Task PR with `Closes #<n>` from `roadmap/tickets/<n>/pr-body.md` and removes the worktree and branch after merge. A coder resolves conflicts in a landing round.
 - After Fleet merges `development`, Fleet runs `git range-diff` on the reviewed and new ranges against their development bases and checks the merge resolution.
   Fleet carries the PUSH verdict forward only if the diff is identical except for conflict resolution in
@@ -133,7 +133,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 - Separate backend and UI lanes for one area; merge the backend first.
 - Keep `main` for released production, `staging` for operator preview and `development` for Task integration. Use PRs for all changes, including docs and roadmap changes. Target `development` for tasks, fixes and chores.
   Put `Closes #<issue>` in the body and auto-merge on required checks. Never push directly to `development`, `staging` or `main`.
-  Never rebase, force-push or merge a PR by hand.
+  Never rebase, force-push or merge a PR by hand. Start each PR body from its target's template: [the default](.github/pull_request_template.md) for `development`, [`staging.md`](.github/PULL_REQUEST_TEMPLATE/staging.md) for `staging` and [`production.md`](.github/PULL_REQUEST_TEMPLATE/production.md) for `main`; in the browser, add `?template=staging.md` or `?template=production.md` to the compare URL.
 - Wait for a live dry run and operator sign-off on workflow behavior PRs. Before requesting live or mock sign-off, verify each ticket acceptance item on the exact surface the operator will judge and report the evidence. Find check names in [branches and checks](docs/engineering/branches-and-checks.md).
 - Refer workflow or CI configuration edits, HR write-path changes, weakened guards and expanded scope to the operator.
 - File an out-of-scope audit addition separately with the original as its blocker. Land the original as reviewed.
@@ -152,7 +152,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Export an existing bench helper instead of duplicating it.
   - Carry a gate result (copy proof, live dry run, timing) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
-- Open the milestone's `development` to `staging` PR once its Features merge. The push to `staging` runs the full suite. Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
+- Open the milestone's `development` to `staging` PR once its Features merge. The `staging` to `main` PR runs every suite, the native proofs and the coverage floors. Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
 - At the operator's request, update isolated copies with `npm run profile -- staging` and `npm run profile -- development`.
 
 ## Security considerations

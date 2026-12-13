@@ -1,4 +1,3 @@
-/** Browser-safe synchronous SHA-256 for bundle-safe descriptor identities. */
 const ROUND_CONSTANTS = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -10,8 +9,20 @@ const ROUND_CONSTANTS = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
-/** Lowercase SHA-256 hex, implemented without a Node-only runtime import. */
-export function sha256Hex(text: string): string {
+function expandBlock(view: DataView, offset: number, words: Uint32Array): void {
+  for (let index = 0; index < 16; index += 1) {
+    words[index] = view.getUint32(offset + index * 4, false);
+  }
+  for (let index = 16; index < 64; index += 1) {
+    const left = words[index - 15];
+    const right = words[index - 2];
+    const sigma0 = ((left >>> 7) | (left << 25)) ^ ((left >>> 18) | (left << 14)) ^ (left >>> 3);
+    const sigma1 = ((right >>> 17) | (right << 15)) ^ ((right >>> 19) | (right << 13)) ^ (right >>> 10);
+    words[index] = (words[index - 16] + sigma0 + words[index - 7] + sigma1) >>> 0;
+  }
+}
+
+function paddedMessage(text: string): DataView {
   const input = new TextEncoder().encode(text);
   const paddedLength = Math.ceil((input.length + 9) / 64) * 64;
   const padded = new Uint8Array(paddedLength);
@@ -21,24 +32,18 @@ export function sha256Hex(text: string): string {
   const view = new DataView(padded.buffer);
   view.setUint32(paddedLength - 8, Number(bitLength >> 32n), false);
   view.setUint32(paddedLength - 4, Number(bitLength & 0xffffffffn), false);
+  return view;
+}
 
+export function sha256Hex(text: string): string {
+  const view = paddedMessage(text);
   const hash = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]);
   const words = new Uint32Array(64);
-  for (let offset = 0; offset < paddedLength; offset += 64) {
-    for (let index = 0; index < 16; index += 1) {
-      words[index] = view.getUint32(offset + index * 4, false);
-    }
-    for (let index = 16; index < 64; index += 1) {
-      const left = words[index - 15];
-      const right = words[index - 2];
-      const sigma0 = ((left >>> 7) | (left << 25)) ^ ((left >>> 18) | (left << 14)) ^ (left >>> 3);
-      const sigma1 = ((right >>> 17) | (right << 15)) ^ ((right >>> 19) | (right << 13)) ^ (right >>> 10);
-      words[index] = (words[index - 16] + sigma0 + words[index - 7] + sigma1) >>> 0;
-    }
-
+  for (let offset = 0; offset < view.byteLength; offset += 64) {
+    expandBlock(view, offset, words);
     let a = hash[0];
     let b = hash[1];
     let c = hash[2];

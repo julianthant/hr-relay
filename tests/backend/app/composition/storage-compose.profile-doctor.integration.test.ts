@@ -12,7 +12,7 @@ it("runs storage doctor --json from the machine admission against each ready per
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   try {
     const credentials = join(profile.stateRoot, "credentials", "protected.json"), before = readFileSync(credentials);
-    const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], systemClock, profile.workspace, profile.machine);
+    const doctor = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], systemClock, { admission: profile.machine });
     const report = z.object({ profiles: z.array(z.object({ profileId: z.string(), report: z.object({ authority: z.object({ state: z.string() }) }) })) })
       .parse(JSON.parse(doctor.output));
     assert.deepEqual(report.profiles.map(entry => entry.profileId), [profile.admission.profileBinding.profileId]);

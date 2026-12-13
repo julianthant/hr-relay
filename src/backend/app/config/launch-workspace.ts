@@ -49,9 +49,20 @@ export function within(parent: string, path: string): boolean {
   return !isAbsolute(fromParent) && fromParent !== ".." && !fromParent.startsWith(`..${sep}`);
 }
 
+export function branchProfilesRoot(host: ApplicationDataHostFacts): string {
+  const paths = host.platform === "win32" ? win32 : posix;
+  return paths.join(paths.dirname(installedApplicationDataWorkspace(host, "development")), "Relay-branches");
+}
+
+export function overlapsBranchProfiles(workspace: string, host: ApplicationDataHostFacts): boolean {
+  const root = branchProfilesRoot(host);
+  const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
+  return overlaps(root) || (statSync(root, { throwIfNoEntry: false }) !== undefined && overlaps(realpathSync(root)));
+}
+
 function overlapsInstalledProfile(workspace: string, host: ApplicationDataHostFacts): boolean {
   const overlaps = (path: string) => within(path, workspace) || within(workspace, path);
-  return RuntimeProfileSchema.options.some(profile => {
+  return overlapsBranchProfiles(workspace, host) || RuntimeProfileSchema.options.some(profile => {
     const installed = installedApplicationDataWorkspace(host, profile);
     return overlaps(installed) || (statSync(installed, { throwIfNoEntry: false }) !== undefined && overlaps(realpathSync(installed)));
   });

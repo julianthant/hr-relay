@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { seededClosureCode } from "../../../../src/backend/app/bootstrap/seeded-dashboard.js";
+import { seededClosureCode, runEphemeralSeeded } from "../../../../src/backend/app/bootstrap/seeded-dashboard.js";
+
+it("refuses a relative store before binding ephemeral seeded ports", async () => {
+  await assert.rejects(runEphemeralSeeded("relative-store"), { name: "SeededLaunchRefusedError", field: "storeDirectory" });
+});
 
 describe("seeded closure", () => {
   it("exits after a proved closure and exits non-zero when closure fails", async () => {

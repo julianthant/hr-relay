@@ -35,6 +35,7 @@ What Relay does, in the operator's words.
 | [Onboarding in operator requests](decisions/profiles-onboarding-terminology.md) | When onboarding means profile setup or the HR workflow. |
 | [Workflow spreadsheet output](decisions/spreadsheets-workflow-output.md) | Where workflows publish spreadsheets and how operators export them. |
 | [Operation-scoped storage proofs](decisions/storage-operation-scoped-proofs.md) | When storage verification can be shared within an operation. |
+| [Stopped-store witness](decisions/storage-stopped-store-witness.md) | How startup proves what a lost database held. |
 | [Windows local launcher](decisions/windows-local-launcher.md) | How Relay runs on managed Windows devices. |
 
 ## Engineering

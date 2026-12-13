@@ -145,7 +145,8 @@ pausing parent serves no Resume, and its row, including an operation row with in
 message.
 
 `QueuePanel` accepts `QueueSurfaceWire[]`, `QueueViewState`, `QueueHandlers`, action descriptors,
-workflow labels and filter scope. Wire surfaces are single, preview or operation. Each carries one
+workflow labels, a `listing` group (sort, order, sort instant and filter scope) and a `panel` group (label, day, whether
+it is today and the Start run handler). Wire surfaces are single, preview or operation. Each carries one
 nullable `parent`: null for a physical root, otherwise its authenticated run, visibility and complete
 back-chip route, title and status. Inline children appear under the immediate operation presentation;
 linked children have their own rows and linked-run chips; hidden-unless-failed children appear only
@@ -759,7 +760,7 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
 
-Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant.ts`): cross-date search
+Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant-reads.ts`): cross-date search
 (`find_runs`, `find_people`), run detail (`read_run`, `read_run_logs`), notifications, the workbook library catalog,
 ordinary settings and the generated workflow facts (`describe_workflow`). Each tool declares the origin of every
 free-text output leaf; the redaction audit registers each output as a `process-egress` surface, where only

@@ -14,21 +14,15 @@ export function refusePayPathOperations(): UcpathPayPathDriver {
   return { readPayPathPosition: refuse, stagePayPathWorkStudy: refuse, readPayPathSubject: refuse, submitPayPathWorkStudy: refuse };
 }
 
-/** How the fixture's Save and Submit behaves: files and answers, refuses with an alert, files but the answer is lost, or answers but nothing was filed. */
 export type FakePayPathSubmit = "files" | "alert" | "answer-lost" | "nothing-filed";
 
-/**
- * Deterministic PayPath and SS Smart HR transaction world: the read returns the given read for its own Empl ID or refuses;
- * staging echoes the target unless `stagedValues` overrides what the page kept; Save and Submit adds one Pending row to the transactions.
- */
-export function deterministicPayPathOperations(options: Readonly<{
+type PayPathOptions = Readonly<{
   read?: UcpathPayPathRead; refusal?: UcpathPayPathRefusalCode; alertText?: string; now?: string;
   rows?: readonly UcpathTransactionFinding[]; stagedValues?: Partial<UcpathPayPathStagedValues>; observedName?: string;
   submit?: FakePayPathSubmit; findingsUnreadable?: boolean; stageRefusal?: UcpathPayPathRefusalCode; filedAction?: string;
-}>) {
-  const now = options.now ?? "2026-08-03T18:00:00.000Z";
-  const events: string[] = [];
-  const rows = [...options.rows ?? []];
+}>;
+
+function payPathActions(options: PayPathOptions, now: string, events: string[], rows: UcpathTransactionFinding[]) {
   let staged: UcpathPayPathWorkStudyTarget | undefined;
   const operations: UcpathPayPathDriver = {
     async readPayPathPosition(input) {
@@ -71,6 +65,14 @@ export function deterministicPayPathOperations(options: Readonly<{
       if (submit === "answer-lost") throw new Error("fixture-paypath-answer-lost");
     },
   };
+  return operations;
+}
+
+export function deterministicPayPathOperations(options: PayPathOptions) {
+  const now = options.now ?? "2026-08-03T18:00:00.000Z";
+  const events: string[] = [];
+  const rows = [...options.rows ?? []];
+  const operations = payPathActions(options, now, events, rows);
   const readTransactionFindings = async (input: Readonly<{ emplId: Eid }>): Promise<UcpathTransactionFindings> => {
     events.push(`read:transactions:${directIdentifierDisplay(input.emplId)}`);
     if (options.findingsUnreadable === true) {

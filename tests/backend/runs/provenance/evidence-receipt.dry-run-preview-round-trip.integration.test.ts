@@ -65,13 +65,13 @@ describe("a dry run retains transaction preview accounting", () => {
     const built = buildRunPreviewResult(
       separationsKualiFinalizationDescriptor,
       run,
-      descriptorRuntimeNodes(separationsKualiFinalizationDescriptor).map(node => node.id === preview.nodeId
+      { preview: descriptorRuntimeNodes(separationsKualiFinalizationDescriptor).map(node => node.id === preview.nodeId
         ? { nodeId: node.id, state: "transaction-preview", preview, samples: [] }
         : node.kind === "gate"
           ? { nodeId: node.id, state: "not-run", reason: "condition-false" }
           : { nodeId: node.id, state: "exercised" }),
-      finalizationPreviewDependencies(run),
-      k.clock,
+        evidence: finalizationPreviewDependencies(run),
+        clock: k.clock },
     );
     assert.equal(built.record.resultSchemaHash, PREVIEW_RESULT_SCHEMA_HASH);
 
@@ -106,7 +106,6 @@ describe("a dry run retains transaction preview accounting", () => {
     assert.equal(receipt.result, "partial");
     assert.equal(receipt.confidence, "unknown");
     assert.deepEqual(receipt.output, [], "a preview produced no workflow output");
-    // The run's own inputs are still stated — a preview reads for real.
     assert.ok(receipt.input.length > 0);
 
     assert.deepEqual(k.database.authority.writeIntents.listByRun(run.envelope.runId), []);
@@ -126,8 +125,6 @@ describe("a dry run retains transaction preview accounting", () => {
 
 
   it("derives an already-present preview's receipt, naming the probe rather than a subject", async () => {
-    // A document whose persisted finalization ALREADY equals all twelve values
-    // this run would write is exactly the `already-present` subject.
     const k = await finalizationHarness({ persistedFinalization: FINALIZATION_FIELDS });
     kualiOpen.push(k);
     const held: { k: typeof k; primary?: { error: unknown } } = { k };
@@ -146,13 +143,13 @@ describe("a dry run retains transaction preview accounting", () => {
     const built = buildRunPreviewResult(
       separationsKualiFinalizationDescriptor,
       run,
-      descriptorRuntimeNodes(separationsKualiFinalizationDescriptor).map(node => node.id === preview.nodeId
+      { preview: descriptorRuntimeNodes(separationsKualiFinalizationDescriptor).map(node => node.id === preview.nodeId
         ? { nodeId: node.id, state: "transaction-preview", preview, samples: [] }
         : node.kind === "gate"
           ? { nodeId: node.id, state: "not-run", reason: "condition-false" }
           : { nodeId: node.id, state: "exercised" }),
-      finalizationPreviewDependencies(run),
-      k.clock,
+        evidence: finalizationPreviewDependencies(run),
+        clock: k.clock },
     );
     assert.equal(built.record.resultSchemaHash, PREVIEW_RESULT_SCHEMA_HASH);
 
@@ -181,7 +178,6 @@ describe("a dry run retains transaction preview accounting", () => {
     );
     assert.match(warning.summary, /No external write was attempted/);
 
-    // The verdict is unchanged: an early settlement is still a preview.
     const terminalCheck = receipt.verification
       .find(({ obligation }) => obligation === "completion.terminal-result");
     assert.ok(terminalCheck);
@@ -296,10 +292,10 @@ describe("a publication preview receipt", () => {
     harness.authority.database.authority.runs.enqueue({ ...queued, envelope: { ...queued.envelope, dryRun: true } });
     const claimed = wiring.claim(harness.authority, descriptor), claim = claimed.claim;
     const run = { ...claimed.run, lifecycle: { ...claimed.run.lifecycle, state: "running" as const } };
-    const built = buildRunPreviewResult(descriptor, run, [
+    const built = buildRunPreviewResult(descriptor, run, { preview: [
       { nodeId: "extract", state: "publication-preview" },
       { nodeId: "after", state: "unavailable", reason: "requires-unsubmitted-output" },
-    ], [], harness.authority.clock);
+    ], evidence: [], clock: harness.authority.clock });
     const terminal = { ...run, version: run.version + 1,
       completion: { schemaVersion: 1, kind: "done", expectedVersion: run.version, claim, authorizedAt: built.record.createdAt, resultDigest: deriveRunResultDigest(built.record) },
       lifecycle: { state: "terminal", outcome: "done", endedAt: built.record.createdAt } };
