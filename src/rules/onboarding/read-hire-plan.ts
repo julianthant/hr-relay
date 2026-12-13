@@ -22,6 +22,18 @@ function usDate(value: string): string {
   return `${String(month)}/${String(day)}/${String(year)}`;
 }
 
+function jobDetails(crm: z.output<typeof OnboardingReadHirePlan.input>["crm"]) {
+  const raw = crm.fields;
+  const appointment = /^(\d+)\s+\S/u.exec(clean(raw.appointment));
+  if (appointment?.[1] === undefined) throw new Error("CRM appointment has no classification number");
+  const department = /\((\d{4,6})\)\s*$/u.exec(crm.department.trim());
+  if (department?.[1] === undefined) throw new Error("CRM department has no department number");
+  const wage = /^\$(\d+)(?:\.(\d{1,2}))?(?:\s+per\s+hour)?$/iu.exec(clean(raw.wage));
+  if (wage?.[1] === undefined) throw new Error("CRM compensation rate is not an hourly dollar amount");
+  const hourlyRateMinor = Number(wage[1]) * 100 + Number((wage[2] === undefined ? "" : wage[2]).padEnd(2, "0"));
+  return { employeeClassification: appointment[1], departmentNumber: department[1], hourlyRateMinor };
+}
+
 export function readHirePlan(input: z.input<typeof OnboardingReadHirePlan.input>): z.infer<typeof HirePlanSchema> {
   const parsed = OnboardingReadHirePlan.input.parse(input);
   if (parsed.roster.binding.rowKey.email.toLowerCase() !== parsed.crm.requestedEmail.toLowerCase()) {
@@ -30,13 +42,7 @@ export function readHirePlan(input: z.input<typeof OnboardingReadHirePlan.input>
   const raw = parsed.crm.fields;
   const { legal, preferred } = rosterHireNames(parsed.roster.references,
     { firstName: clean(raw.firstName), middleName: clean(raw.middleName), lastName: clean(raw.lastName) });
-  const appointment = /^(\d+)\s+\S/u.exec(clean(raw.appointment));
-  if (appointment?.[1] === undefined) throw new Error("CRM appointment has no classification number");
-  const department = /\((\d{4,6})\)\s*$/u.exec(parsed.crm.department.trim());
-  if (department?.[1] === undefined) throw new Error("CRM department has no department number");
-  const wage = /^\$(\d+)(?:\.(\d{1,2}))?(?:\s+per\s+hour)?$/iu.exec(clean(raw.wage));
-  if (wage?.[1] === undefined) throw new Error("CRM compensation rate is not an hourly dollar amount");
-  const hourlyRateMinor = Number(wage[1]) * 100 + Number((wage[2] === undefined ? "" : wage[2]).padEnd(2, "0"));
+  const { employeeClassification, departmentNumber, hourlyRateMinor } = jobDetails(parsed.crm);
   const ssn = clean(raw.ssn);
   if (ssn !== "" && !/^\d{3}-\d{2}-\d{4}$/u.test(ssn)) throw new Error("CRM SSN has an invalid format");
   const ssnState = ssn === "" ? "absent" : /^9\d{2}-/u.test(ssn) ? "itin-or-placeholder" : "provided";
@@ -59,8 +65,8 @@ export function readHirePlan(input: z.input<typeof OnboardingReadHirePlan.input>
       dob: CANONICAL_FIELDS.dob.schema.parse(dateCode(dob)),
       address: clean(raw.address), addressLine2: clean(raw.addressLine2), city: clean(raw.city), state: clean(raw.state), postalCode,
       phone: clean(raw.phone), email: clean(raw.email), positionNumber: clean(raw.positionNumber),
-      departmentNumber: department[1], recruitmentNumber: clean(parsed.crm.recruitmentNumber),
-      employeeClassification: appointment[1], hourlyRateMinor, effectiveDate, expectedJobEndDate,
+      departmentNumber, recruitmentNumber: clean(parsed.crm.recruitmentNumber),
+      employeeClassification, hourlyRateMinor, effectiveDate, expectedJobEndDate,
     },
   });
 }

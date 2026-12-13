@@ -10,13 +10,18 @@ import type * as FixtureGateTypes from "../../../../fixtures/dashboard/fixture-g
 import type * as FixtureIdentityTypes from "../../../../fixtures/dashboard/fixture-identity.js";
 import type * as FixtureQueueTypes from "../../../../fixtures/dashboard/fixture-queue.js";
 
+type Setup = {
+  buildFixtureIdentityGate: typeof FixtureGateTypes.buildFixtureIdentityGate;
+  at: typeof FixtureIdentityTypes.at;
+  uuidOf: typeof FixtureIdentityTypes.uuidOf;
+  FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
+};
 
-export function createGatesParkSetup({ buildFixtureIdentityGate, at, uuidOf, FIXTURE_IDS }: {
-buildFixtureIdentityGate: typeof FixtureGateTypes.buildFixtureIdentityGate;
-at: typeof FixtureIdentityTypes.at;
-uuidOf: typeof FixtureIdentityTypes.uuidOf;
-FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
-}) {
+const PARKED_WRITE_SYSTEM = "ucpath";
+
+const PARKED_WRITE_REVISION = 6;
+
+function identityGates({ buildFixtureIdentityGate, at, FIXTURE_IDS }: Setup) {
   const FIXTURE_IDENTITY_GATE = { ...buildFixtureIdentityGate({
     runId: FIXTURE_IDS.openGateRun,
     label: "Identity Approval",
@@ -36,7 +41,10 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
     observedAt: at(23),
     documentName: "Okonkwo, Adaeze",
   }) };
+  return { FIXTURE_IDENTITY_GATE, FIXTURE_IDENTITY_GATE_NAME_MISMATCH };
+}
 
+function parkedIntent({ at, uuidOf, FIXTURE_IDS }: Setup) {
   const PARKED_WRITE_INTENT_ID = uuidOf(906);
 
   const PARKED_WRITE_PROOF = SubjectProofSchema.parse({
@@ -75,38 +83,11 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
   const PARKED_WRITE_TARGET = publicWriteTarget({ writeIntentId: PARKED_WRITE_INTENT.writeIntentId,
     intentGeneration: PARKED_WRITE_INTENT.generation, writeAttemptId: PARKED_WRITE_ATTEMPT.writeAttemptId,
     bindingProofDigest: PARKED_WRITE_BINDING_DIGEST, occurrenceKeyDigest: PARKED_WRITE_INTENT.idempotencyKeyDigest });
+  return { PARKED_WRITE_INTENT_ID, PARKED_WRITE_INTENT, PARKED_WRITE_TARGET };
+}
 
-  const PARKED_WRITE_SYSTEM = "ucpath";
-
-  const PARKED_WRITE_REVISION = 6;
-
-  const PARKED_WRITE_BASE = {
-    acceptsTransactionId: true,
-    runId: FIXTURE_IDS.parkedRun,
-    native: { eventId: uuidOf(9960), order: 50, runId: FIXTURE_IDS.parkedRun, attempt: 1, traceId: traceOf(6), nodeId: "terminate" },
-    writeIntentId: PARKED_WRITE_INTENT_ID,
-    generation: 1,
-    runAttempt: 1,
-    system: PARKED_WRITE_SYSTEM,
-    taskId: "ucpath/terminate-person",
-    idempotencyKeyDigest: "7".repeat(64),
-    fencedAt: at(44),
-    parkedAt: at(45),
-    parkedCode: "unknown",
-    parkedMessage: `Write intent ${PARKED_WRITE_INTENT_ID} is parked (unknown) for `
-      + `${idempotencyKeyDigestReference("7".repeat(64))}. Verify the target system, then use one typed resolution.`,
-    subject: {
-      state: "subject-match",
-      proofId: uuidOf(907),
-      observedAt: at(44),
-      evidence: {
-        kind: "person",
-        identifierKind: "eid",
-        bindingDigest: "3".repeat(64),
-        displaySuffix: "7012",
-      },
-    },
-    proofContract: {
+function proofContract() {
+  return {
       state: "served",
       commitTaskId: "ucpath/terminate-person",
       completionKind: "save-verify",
@@ -129,8 +110,11 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
         { kind: "text", path: "displayedName", minLength: 1, serverOnlyRules: false },
         { kind: "fixed", path: "source", value: "ss-smart-hr-detail-read" },
       ],
-    },
-    actions: [
+  } as const;
+}
+
+function parkedActions(PARKED_WRITE_TARGET: ReturnType<typeof parkedIntent>["PARKED_WRITE_TARGET"]) {
+  return [
       {
         key: "recheck-write",
         label: "Check again",
@@ -167,13 +151,52 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
         },
         writeTarget: PARKED_WRITE_TARGET,
       },
-    ],
+  ] as const;
+}
+
+function parkedWrite({ at, uuidOf, FIXTURE_IDS }: Setup, { PARKED_WRITE_INTENT_ID, PARKED_WRITE_TARGET }: ReturnType<typeof parkedIntent>) {
+  const PARKED_WRITE_BASE = {
+    acceptsTransactionId: true,
+    runId: FIXTURE_IDS.parkedRun,
+    native: { eventId: uuidOf(9960), order: 50, runId: FIXTURE_IDS.parkedRun, attempt: 1, traceId: traceOf(6), nodeId: "terminate" },
+    writeIntentId: PARKED_WRITE_INTENT_ID,
+    generation: 1,
+    runAttempt: 1,
+    system: PARKED_WRITE_SYSTEM,
+    taskId: "ucpath/terminate-person",
+    idempotencyKeyDigest: "7".repeat(64),
+    fencedAt: at(44),
+    parkedAt: at(45),
+    parkedCode: "unknown",
+    parkedMessage: `Write intent ${PARKED_WRITE_INTENT_ID} is parked (unknown) for `
+      + `${idempotencyKeyDigestReference("7".repeat(64))}. Verify the target system, then use one typed resolution.`,
+    subject: {
+      state: "subject-match",
+      proofId: uuidOf(907),
+      observedAt: at(44),
+      evidence: {
+        kind: "person",
+        identifierKind: "eid",
+        bindingDigest: "3".repeat(64),
+        displaySuffix: "7012",
+      },
+    },
+    proofContract: proofContract(),
+    actions: parkedActions(PARKED_WRITE_TARGET),
   } as const;
 
   const FIXTURE_PARKED_WRITE = { ...PARKED_WRITE_BASE,
     decision: parkedWriteDecision({ taskId: PARKED_WRITE_BASE.taskId, parkedCode: PARKED_WRITE_BASE.parkedCode, readBack: false, acceptsTransactionId: PARKED_WRITE_BASE.acceptsTransactionId },
       ActionDescriptorWireSchema.array().parse(PARKED_WRITE_BASE.actions)) };
+  return FIXTURE_PARKED_WRITE;
+}
 
+export function createGatesParkSetup(setup: Setup) {
+  const { FIXTURE_IDS } = setup;
+  const { FIXTURE_IDENTITY_GATE, FIXTURE_IDENTITY_GATE_NAME_MISMATCH } = identityGates(setup);
+  const intent = parkedIntent(setup);
+  const { PARKED_WRITE_INTENT } = intent;
+  const FIXTURE_PARKED_WRITE = parkedWrite(setup, intent);
   const FIXTURE_GATE_PARK_SECTIONS = Object.freeze({
     [FIXTURE_IDS.parkedRun]: Object.freeze({
       "parked-write": sectionResponse({ section: "parked-write", payload: FIXTURE_PARKED_WRITE }),
