@@ -1,5 +1,3 @@
-
-
 import { jobRowFromCells } from "../ucpath-job-rows.js";
 
 import {
@@ -8,8 +6,6 @@ type IdentityGateDetail
 import type { CommandAction } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { identityReviewWire } from "./identity-review-wire.js";
 import type { ActionDescriptorWire } from "../../../../src/models/dashboard/actions.js";
-
-
 
 import {
   type IdentityEvidencePacket,
@@ -30,19 +26,14 @@ export function identityApprovalAction(label: string): CommandAction {
   };
 }
 
-export function createIdentityCeremonyFixtures(
-  NOW: string,
-  CHECKED: string,
-  NAME_SEARCH: string,
-  runId: (n: number) => string,
-) {
-  function jobRows() {
-    return [jobRowFromCells([
-      "0", "07/01/2025", "Active", "SDCMP", "40012345", "000414",
-      "Housing Dining Hospitality", "004920", "STDT 3", "", "0.500000", "Student",
-    ], 0)];
-  }
+function jobRows() {
+  return [jobRowFromCells([
+    "0", "07/01/2025", "Active", "SDCMP", "40012345", "000414",
+    "Housing Dining Hospitality", "004920", "STDT 3", "", "0.500000", "Student",
+  ], 0)];
+}
 
+function identityPackets(NOW: string, CHECKED: string) {
   function packetOf(input: {
     readonly documentName: string;
     readonly searchResolvesEid: string;
@@ -72,14 +63,23 @@ export function createIdentityCeremonyFixtures(
           jobTitle: "STDT 3",
           employeeStatus: "active",
           hrStatus: 'Active', startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
-hdh: true,
+          hdh: true,
         },
         candidateEids: [input.searchResolvesEid as never],
       },
       plan: noSeparationWritePlan("this fixture composes no separation write plan"),
     });
   }
+  return packetOf;
+}
 
+export function createIdentityCeremonyFixtures(
+  NOW: string,
+  CHECKED: string,
+  NAME_SEARCH: string,
+  runId: (n: number) => string,
+) {
+  const packetOf = identityPackets(NOW, CHECKED);
   const ONE_CLICK = packetOf({ documentName: "Exampleperson, Identity Middle", searchResolvesEid: CHECKED });
 
   const CHOOSE = packetOf({ documentName: "Exampleperson, Identity Middle", searchResolvesEid: NAME_SEARCH });
