@@ -65,7 +65,7 @@ function detectors(input: RuntimeInput) {
       const revision = checks.some(check => check.startsWith("secrets.")) ? protectedSecretRevision(input.protectedSecrets) : null;
       return canonicalJsonStringify([revision, duoReadiness]);
     }
-    catch { throw new PreflightAdmissionRefusal("unavailable", "Protected settings presence could not be verified."); }
+    catch (error) { throw new PreflightAdmissionRefusal("unavailable", "Protected settings presence could not be verified.", { cause: error }); }
   };
   const runners = (scope: PreflightAdmissionScope) => {
     const config = readConfig(scope);
