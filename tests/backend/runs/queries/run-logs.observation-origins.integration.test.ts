@@ -26,7 +26,7 @@ for (const full of [false, true]) it(`preserves causal observation identity thro
   w.projection.ingestFromTimeline();
   const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule) }) } };
-  const section = buildRunLogsSection(deps, run.envelope.runId, undefined, run);
+  const section = buildRunLogsSection(deps, run.envelope.runId, undefined, { authority: run });
   assert.ok(section.section === "logs");
   const row = section.payload.rows?.find(row => row.kind === "observed");
   assert.ok(row?.kind === "observed");

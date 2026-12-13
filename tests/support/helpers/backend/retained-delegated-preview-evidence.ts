@@ -27,7 +27,6 @@ export async function verifyRetainedDelegatedPreviewEvidence(
   let reopened: AuthorityDatabase | undefined;
   let closeLogs: (() => void) | undefined;
   try {
-    // Every UCPath session opens the persisted contact page afresh; a dry run never saves, so it stays the original.
     const pages: ReturnType<typeof createDeterministicUcpathContactPage>[] = [];
     const filing = await onbaseFilingFixture(1);
     const sessions = sessionFactoryHarness({ onbase: filing.session(() => f.clock), ucpath: () => {
@@ -48,7 +47,6 @@ export async function verifyRetainedDelegatedPreviewEvidence(
     assert.equal(member.lifecycle.state === "terminal" ? member.lifecycle.outcome : member.lifecycle.state, "done");
     const previews = [completed.run, member].map(run => {
       const result = f.database.authority.runResults.get(run.envelope.runId); assert.ok(result);
-      // The parent and the member (which now delegates its OnBase filing) both store a delegated dry-run preview.
       const hash = "06bdc474498e86c00a7982fce5a5b223704504ccd91f8c4ed2f9fb5384c6984f";
       assert.equal(result.resultSchemaHash, hash);
       assert.equal(result.result.schemaHash, hash);
@@ -104,7 +102,7 @@ export async function verifyRetainedDelegatedPreviewEvidence(
     assert.ok(detail.descriptors.resolve("emergency-contact-member")?.dataOrigins?.length);
     for (const run of [completed.run, member, database.authority.runs.get(f.run.envelope.runId)]) {
       assert.ok(run);
-      const logs = buildRunLogsSection(detail, run.envelope.runId, projection.runFold(run.envelope.runId), run);
+      const logs = buildRunLogsSection(detail, run.envelope.runId, projection.runFold(run.envelope.runId), { authority: run });
       assert.equal(logs.section, "logs"); if (logs.section !== "logs") throw new Error("logs required");
       if (run.envelope.workflow === "ocr") assert.equal(logs.payload.dryRunPreview, undefined);
       else {

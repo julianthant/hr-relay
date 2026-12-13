@@ -150,7 +150,7 @@ const LISTED_SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 
 function storedSignInFailure(detail: string, observedUrl: string,
   { system = "ucpath", check, step = "verify-landing" }: Readonly<{ system?: "ucpath" | "crm"; check?: "application-route"; step?: BrowserLoginError["step"] }> = {}) {
-  const login = new BrowserLoginError(system, step, detail, observedUrl, undefined, undefined, check);
+  const login = new BrowserLoginError(system, step, detail, { observedUrl, check });
   return buildNodeFailureRecord({ writes: [], run: QUEUED_RUN,
     failureId: "10000000-0000-4000-8000-000000000007", nodeId: NODE_ID, taskId: TASK_ID,
     error: new TaskError(TASK_ID, login.code, login.message, { cause: login }),
@@ -293,7 +293,7 @@ describe("refused sign-in detail", () => {
     assert.equal(multibyte.debug?.omittedBytes, short.debug.omittedBytes);
 
     const huge = new Error("y".repeat(200_000));
-    const login = new BrowserLoginError("ucpath", "verify-landing", "the check refused", LISTED_SSO, { cause: huge });
+    const login = new BrowserLoginError("ucpath", "verify-landing", "the check refused", { observedUrl: LISTED_SSO, options: { cause: huge } });
     const failure = buildNodeFailureRecord({ writes: [], run: QUEUED_RUN,
       failureId: "10000000-0000-4000-8000-000000000007", nodeId: NODE_ID, taskId: TASK_ID,
       error: new TaskError(TASK_ID, login.code, login.message, { cause: login }),
@@ -304,7 +304,7 @@ describe("refused sign-in detail", () => {
     assert.ok(debug.originalBytes > 200_000);
     assert.equal(debug.omittedBytes, debug.originalBytes - retainedDebugBytes(debug));
 
-    const cutLogin = new BrowserLoginError("ucpath", "verify-landing", "the check refused", LISTED_SSO);
+    const cutLogin = new BrowserLoginError("ucpath", "verify-landing", "the check refused", { observedUrl: LISTED_SSO });
     cutLogin.stack = `${"a".repeat(96 * 1024 - 1)}€tail`;
     const cutFailure = buildNodeFailureRecord({ writes: [], run: QUEUED_RUN,
       failureId: "10000000-0000-4000-8000-000000000007", nodeId: NODE_ID, taskId: TASK_ID,

@@ -179,7 +179,7 @@ Each workflow's `index.ts` declares its definition, workflow task store and step
 `src/workflows/registry.ts` lists the registrations by hand: `PUBLIC_WORKFLOWS` in Run picker order,
 `ASSISTANT_ONLY_WORKFLOWS` for Assistant starts, and `CHILD_ONLY_WORKFLOWS` for workflows admitted
 through declared delegation edges.
-`src/backend/app/registries/workflow-registry.ts` composes each entry against the shared task-store
+`src/backend/app/registries/workflow-bindings.ts` composes each entry against the shared task-store
 inventory, so a missing or unbound store or contract fails at startup.
 
 `WORKFLOW_MODULES` contains public and Assistant-only standalone workflows. It derives `DESCRIPTORS`,

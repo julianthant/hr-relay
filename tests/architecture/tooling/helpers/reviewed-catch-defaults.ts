@@ -35,11 +35,17 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    path: "src/backend/runtime/browser/onboarding-duo-provider.ts",
-    reason: "Failed UNKNOWN retention or failure callbacks retain both causes and keep closure unproved. The browser pump sends a negative acknowledgment on request failure, revokes before retaining its original failure, and aggregates diagnostic-report failures without retrying a failed sink. Only a Playwright target-close poll failure whose worker did not close before its context may settle with context closing. Genuine poll failures keep their original causes even when closing overtakes their asynchronous catches or a prior failure is already reporting; closing status never substitutes for its event or native proof. A macOS return-to-Relay focus refusal logs its closed diagnostic and preserves the Duo state. Setup and slow-warning failures keep their original causes and attempt existing physical closure. Captured software keys stay UNKNOWN; diagnostic failure alone does not make proved physical closure uncertain. Profile removal and replacement still require settled callbacks, exact owner/private paths and native closure proofs; native failures never trigger a second ceremony.",
+    path: "src/backend/runtime/browser/onboarding-duo-attempt.ts",
+    reason: "Failed UNKNOWN retention or failure callbacks retain both causes and keep closure unproved. A captured software key stays UNKNOWN.",
     statements: [
-      statement("try", "55b1cd67b096a2180af59efbb2f2b54955f255998b96df19a0cd9c0acc4dde53", 1),
-      statement("promise", "6fd70e8524795dd44d893c0924dcc4ed3f45f4270b02f981be7c9f3f308d129c", 1)
+      statement("try", "635ac5290cf66c05bec1b9fb90a0978484c2851cf07987feb7f50d89ef307ca2", 1)
+    ]
+  },
+  {
+    path: "src/backend/runtime/browser/onboarding-duo-window.ts",
+    reason: "A failed browser poll revokes the session before retaining its cause. Only target closure after context closure can settle the poll. Reporting failures aggregate with the original failure without retrying the sink or the ceremony.",
+    statements: [
+      statement("promise", "fcdc0d29736e6469890bdfdd272bd08a983076cbd38716ddb8a9e2d506b3be64", 1)
     ]
   },
   {
@@ -185,7 +191,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     reason: "The navigation rejection observer preserves the original promise raced by the training-reminder wait; the landing wait owns timeout and diagnosis. An empty diagnostic title and Duo screen accompany LANDING_PROBE_UNAVAILABLE; a Duo screen read only adds a masked DuoLandingScreen cause and a thrown BrowserLandingStallError with the original landing cause, never authenticated success. A Duo terminal refusal found by that diagnosis is still thrown, as the Fast Duo or manual Duo refusal. Probe uncertainty stays explicit; initiated clicks, including the Duo device trust click and the manual-Duo push choice, drain before settlement, and compound click, disposal and landing failures retain their causes. Pinned credential submission attempts every handle disposal and rethrows the primary error or aggregates all cleanup failures.",
     statements: [
       statement("promise", "768fb96d69e3a31face89c887d84043269b187d977b8a0afbef2aefbecbd8dfe", 1),
-      statement("try", "97d9f45c2def88f011c2a6ea732bf99f18b2473b4a3512f1145a4b95e44d3d98", 1)
+      statement("try", "9398cccbc14eaab05da7bc3befd90a49255a80d7903078331851a1c1929db9b9", 1)
     ]
   },
   {

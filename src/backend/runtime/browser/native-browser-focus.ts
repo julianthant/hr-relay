@@ -105,6 +105,19 @@ async function browserProcessId(context: BrowserContext): Promise<number> {
   return ProcessIdSchema.parse(processes[0].id);
 }
 
+async function bringToFront(context: BrowserContext, page: Page) {
+  const pipe = await context.newCDPSession(page);
+  let failure: { error: unknown } | undefined;
+  try {
+    const { windowId } = await pipe.send("Browser.getWindowForTarget");
+    await pipe.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    await pipe.send("Page.bringToFront");
+  } catch (error) { failure = { error }; }
+  try { await pipe.detach(); }
+  catch (cleanup) { throw new AggregateError(failure ? [failure.error, cleanup] : [cleanup], "duo-browser-focus-restoration-unproved", { cause: cleanup }); }
+  if (failure) throw failure.error;
+}
+
 export function createDuoBrowserFocus(timeoutMs: number, platform: NodeJS.Platform = process.platform,
   run: FocusCommandRunner = runFocusCommand): DuoBrowserFocus {
   const command = (file: string, args: readonly string[]) => run(file, args, timeoutMs);
@@ -140,16 +153,7 @@ Write-Output 'focused'
       if (platform !== "darwin" && platform !== "win32") return;
       const processId = await browserProcessId(context);
       if (platform === "darwin") {
-        const pipe = await context.newCDPSession(page);
-        let failure: { error: unknown } | undefined;
-        try {
-          const { windowId } = await pipe.send("Browser.getWindowForTarget");
-          await pipe.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
-          await pipe.send("Page.bringToFront");
-        } catch (error) { failure = { error }; }
-        try { await pipe.detach(); }
-        catch (cleanup) { throw new AggregateError(failure ? [failure.error, cleanup] : [cleanup], "duo-browser-focus-restoration-unproved", { cause: cleanup }); }
-        if (failure) throw failure.error;
+        await bringToFront(context, page);
       }
       await activate(processId);
     },
