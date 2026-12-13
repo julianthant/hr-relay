@@ -11,15 +11,13 @@ interface Tip { title: string; rows: readonly { name: string; value: string; sta
 interface Hover { index: number; x: number; top: number }
 
 const sumAt = (series: readonly ChartSeries[], index: number) => series.reduce((total, line) => total + (line.values[index] ?? 0), 0);
-/** A small label above a big number. */
 export function ChartHeading({ label, value }: { label: string; value: string }) {
   return <div className="mb-4"><p className="m-0 text-body text-ui-secondary">{label}</p><p className={`m-0 ${dsText.display} tabular-nums text-ui-primary`}>{value}</p></div>;
 }
 
-/** The chart card. One hover design for every chart: a guide line at the day, the chart's own mark for that day, and a card beside it that stays inside this card. Focus a day (arrow keys move between days) for the same card. */
-function ChartFrame({ label, days, ticks, top, height, header, footer, tip, plot }: {
+function ChartFrame({ label, days, ticks, top, height, header, footer, tip, renderPlot }: {
   label: string; days: readonly ChartDay[]; ticks: readonly { value: number; label: string }[]; top: number; height: number;
-  header?: ReactNode; footer?: ReactNode; tip: (index: number) => Tip; plot: (active: number | null) => ReactNode;
+  header?: ReactNode; footer?: ReactNode; tip: (index: number) => Tip; renderPlot: (active: number | null) => ReactNode;
 }) {
   const card = useRef<HTMLElement>(null), plotArea = useRef<HTMLDivElement>(null), tipBox = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<Hover | null>(null);
@@ -49,7 +47,7 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, plot
     <div ref={plotArea} className="relative ml-9" style={{ height }}>
       {ticks.map(tick => <div key={tick.value} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-ui-stroke" style={{ top: `${(1 - tick.value / top) * 100}%` }}><span className={`absolute -left-9 -top-2 w-7 text-right ${AXIS}`}>{tick.label}</span></div>)}
       {hover && <span aria-hidden className="ds-chart-guide" style={{ left: `${(hover.index + 0.5) / days.length * 100}%` }} />}
-      {plot(hover?.index ?? null)}
+      {renderPlot(hover?.index ?? null)}
       <div className="absolute inset-0 flex" onKeyDown={move}>
         {days.map((day, index) => <div key={day.date} tabIndex={index === current ? 0 : -1} role="img" aria-label={`${day.label}: ${tip(index).rows.map(row => `${row.name} ${row.value}`).join(" · ")}`}
           className="relative h-full min-w-0 flex-1 rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[color:var(--ds-accent)]"
@@ -72,14 +70,13 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, plot
   </figure>;
 }
 
-/** Stacked columns per day, flush, only the top segment rounded; the hovered column lifts. */
 export function StackedBars({ label, days, series, unit, height = RUNS_CHART_HEIGHT, header, footer }: {
   label: string; days: readonly ChartDay[]; series: readonly ChartSeries[]; unit: readonly [string, string]; height?: number; header?: ReactNode; footer?: ReactNode;
 }) {
   const { top, ticks } = countScale(Math.max(...days.map((_, index) => sumAt(series, index))));
   return <ChartFrame label={label} days={days} ticks={ticks} top={top} height={height} header={header} footer={footer}
     tip={index => ({ title: `${sumAt(series, index)} ${sumAt(series, index) === 1 ? unit[0] : unit[1]}`, rows: series.map(line => ({ name: line.label, value: String(line.values[index] ?? 0), status: line.status })) })}
-    plot={active => <div className="pointer-events-none absolute inset-0 flex items-end">
+    renderPlot={active => <div className="pointer-events-none absolute inset-0 flex items-end">
       {days.map((day, index) => <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col-reverse items-center">
         <div className="flex w-3/5 max-w-12 flex-col-reverse" style={{ height: `${sumAt(series, index) / top * 100}%`, filter: active === index ? "var(--chart-lift)" : undefined }}>
           {series.map(line => (line.values[index] ?? 0) > 0 && <span key={line.id} aria-hidden className="block w-full last:rounded-t-[var(--ds-radius-xs)]" style={{ flexGrow: line.values[index] ?? 0, flexBasis: 0, background: line.color }} />)}
@@ -88,7 +85,6 @@ export function StackedBars({ label, days, series, unit, height = RUNS_CHART_HEI
     </div>} />;
 }
 
-/** A small neutral line of one daily count; the latest day carries a dot, and the hovered day takes it. */
 export function SmallLine({ label, name, days, values, summary, header }: {
   label: string; name: string; days: readonly ChartDay[]; values: readonly number[]; summary: (index: number) => string; header?: ReactNode;
 }) {
@@ -97,7 +93,7 @@ export function SmallLine({ label, name, days, values, summary, header }: {
   const y = (value: number) => 100 - value / top * 100;
   return <ChartFrame label={label} days={days} ticks={[]} top={top} height={SMALL_LINE_HEIGHT} header={header}
     tip={index => ({ title: summary(index), rows: [{ name, value: String(values[index] ?? 0) }] })}
-    plot={active => {
+    renderPlot={active => {
       const mark = active ?? values.length - 1;
       return <>
         <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none">

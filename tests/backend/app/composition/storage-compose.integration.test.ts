@@ -28,12 +28,10 @@ import { join as join_m0 } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
 import { composeStorageCommand as composeStorageCommand_m0 } from "../../../../src/backend/transports/cli/storage-command.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { createCredentialSecretSource } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { type RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityDatabaseOptionsSchema } from "../../../../src/backend/storage/sqlite/authority-connection.js";
-import { requireSecret } from "../../../../src/models/config/secrets.js";
-import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
+import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { AuthorityDatabase as AuthorityDatabase_m0, composeStorageCommand as syntheticComposeStorageCommand_m1 } from "../../../support/helpers/synthetic-storage-admission.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
@@ -51,79 +49,17 @@ import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, WRITE_ATTEMPT, WRITE_INTENT_ATTEM
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { atomicWriteCheckpoint, releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { z } from "zod";
+import { assertAuditRetry } from "./storage-compose.audit-retry.js";
 
-
-
-
-
-
-{
-
-const { databases, fixture, protectedCommand, failAudit, cleanup } = createSettingsAuthorityTestWorld();
-
-
-const _afterEachFixture0 = cleanup;
-
-function ordinary(expectedRevision = 1) {
-  const patch = { "concurrency.defaultWorkers": { set: 3 } };
-  return { family: "settings", type: "apply-settings", commandId: randomUUID(), requestedAt: "2026-09-06T12:00:00.000Z", requestedBy: "local-operator", source: "settings-surface",
-    target: { expectedRevision }, payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } };
-}
-
-
+const settingsWorld = createSettingsAuthorityTestWorld();
 
 describe("SQLite settings authority", () => {
-afterEach(_afterEachFixture0);
+  afterEach(settingsWorld.cleanup);
 
   it("after uncertain audit, automatic restore preserves credentials and exact retry repairs the missing audit", async () => {
-    const f = await fixture(undefined, true); const revision = f.store.read().revision; const request = protectedCommand(revision); assert.ok(f.admission);
-    f.database.close();
-    const backup = await takeStoppedProfileBackupFixture(f.admission, f.clock);
-    assert.equal(backup.state, "verified");
-    const directory = join_m0(f.root, "backups", "authority");
-    const name = readdirSync(directory).find((entry) => entry.endsWith(".manifest.json")); assert.ok(name);
-    const backupFiles = Object.fromEntries(readdirSync(directory).map((entry) => [entry, readFileSync(join_m0(directory, entry))]));
-    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "uncertain-audit" }, f.clock, undefined, undefined, undefined, f.store); databases.push(reopened);
-    assert.throws(() => f.execute(request, failAudit(reopened)), /credential-audit-uncertain/u);
-    const credentialPath = join_m0(f.root, "credentials", "protected.json");
-    const credentialBytes = readFileSync(credentialPath);
-    assert.equal(f.store.read().revision, revision + 1);
-    reopened.close();
-    const report = await restoreNewestPersonBackup(f.admission, f.admission.machine.acquireOfflineMaintenance(), f.clock);
-    const restore = { exitCode: 0, output: JSON.stringify(report) };
-    assert.equal(restore.exitCode, 0, restore.output);
-    const renewed = f.renewAfterRestore();
-    assert.throws(() => f.admission!.assertLive(), /profile-restore-context-expired|released admission/u);
-    assert.deepEqual(readFileSync(credentialPath), credentialBytes);
-    const restored = AuthorityDatabase.open(renewed.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "uncertain-restore-retry" }, f.clock, undefined, undefined, undefined, renewed.store); databases.push(restored);
-    assert.equal(restored.authority.commands.get(request.commandId), undefined);
-    const generation = restored.getMeta().authorityGeneration;
-    const foreign = renewed.execute({ ...ordinary(), commandId: request.commandId }, restored);
-    assert.equal(foreign.state, "rejected");
-    if (foreign.state === "rejected") assert.equal(foreign.code, "command-divergent");
-    assert.equal(restored.authority.commands.get(request.commandId), undefined);
-    assert.equal(restored.authority.commandAudits.findByCommand(request.commandId), undefined);
-    assert.deepEqual(readFileSync(credentialPath), credentialBytes);
-    const divergent = structuredClone(request); divergent.payload.entries.sharepointOnboardingRosterUrl.set = "https://roster.example.test/divergent-after-restore";
-    assert.equal(renewed.execute(divergent, restored).state, "rejected");
-    assert.equal(restored.getMeta().authorityGeneration, generation);
-    assert.equal(renewed.execute(request, restored).state, "applied");
-    assert.equal(renewed.execute(request, restored).state, "already-applied");
-    assert.deepEqual(readFileSync(credentialPath), credentialBytes);
-    assert.equal(requireSecret("sharepointOnboardingRosterUrl", createCredentialSecretSource(renewed.store)), "https://roster.example.test/synthetic-private-value");
-    const doctor = await composeStorageCommand_m0(rebuildRuntimeIsolation, ["doctor", "--json"], f.clock, { admission: renewed.admission, credentials: renewed.store });
-    assert.equal(doctor.exitCode, 0, doctor.output);
-    for (const marker of ["synthetic-private-value", "divergent-after-restore"]) {
-      assert.equal(doctor.output.includes(marker), false); assert.equal(restore.output.includes(marker), false);
-      assert.equal(readFileSync(f.path).includes(Buffer.from(marker)), false);
-      for (const bytes of Object.values(backupFiles)) assert.equal(bytes.includes(Buffer.from(marker)), false);
-    }
-    for (const [entry, bytes] of Object.entries(backupFiles)) assert.deepEqual(readFileSync(join_m0(directory, entry)), bytes);
+    await assertAuditRetry(settingsWorld);
   });
 });
-}
-
-{
 
 const admissions = new Map<string, RuntimeAdmission>();
 const openedAuthorities: AuthorityDatabase[] = [];
@@ -153,7 +89,7 @@ const ManifestGenerationSchema = z.object({ authorityGeneration: z.number().int(
 const roots: string[] = [];
 const profiles: Awaited<ReturnType<typeof createBoundProfileFixture>>[] = [];
 
-const _afterEachFixture0 = async () => {
+const cleanupAuthorities = async () => {
   for (const database of openedAuthorities.splice(0)) database.close();
   admissions.clear();
   for (const profile of profiles.splice(0)) await profile.close();
@@ -219,7 +155,7 @@ function createAuthority(p: Paths): number {
 }
 
 describe("automatic storage backup and repair", () => {
-afterEach(_afterEachFixture0);
+  afterEach(cleanupAuthorities);
 
   it("automatic repair refuses a backup that would discard standalone fenced evidence", async () => {
     const p = await paths("ready"); createAuthority(p);
@@ -455,7 +391,6 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(entries.filter((name) => name.endsWith(".tmp")), []);
   });
 
-
   it("lets the doctor exit 0 on a healthy reconciled authority with no backup, reporting it missing", async () => {
     const p = await paths("ready");
     createAuthority(p);
@@ -658,8 +593,7 @@ try {
   assert.equal(accounted.exitCode, 0, accounted.output);
   assert.deepEqual(inspect(p.authorityPath), committed);
 } finally {
-  await _afterEachFixture0();
+  await cleanupAuthorities();
   await rehearsal.cleanup();
 }
 });
-}

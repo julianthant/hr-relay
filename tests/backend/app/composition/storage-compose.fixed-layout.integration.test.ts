@@ -40,6 +40,24 @@ import { boundProfileCredentials,createBoundProfileFixture,prepareUnenrolledPred
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
 
 const hostFacts = { primaryDisplay: null };
+function restorePredecessorSchema(path: string, sourceVersion: number) {
+  const native = new DatabaseSync(path);
+  try {
+    native.exec("BEGIN EXCLUSIVE");
+    restoreSchema18WorkbookReferenceFixture(native);
+    removeEmptySchema18WorkbookCatalog(native);
+    removeEmptySchema17OcrReview(native);
+    if (sourceVersion < 16) removeSchema16PersonPreferences(native);
+    if (sourceVersion < 15) removeSchema15RunPause(native);
+    if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(native);
+    if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(native);
+    if (sourceVersion < 12) restorePreReadingArtifactRetention(native);
+    native.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(sourceVersion);
+    native.exec(`PRAGMA user_version=${sourceVersion}; COMMIT`);
+    assert.equal(inspectOpenDatabase(native, sourceVersion).schemaVersion, sourceVersion);
+  } finally { native.close(); }
+}
+
 async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 | 12 | 13 | 14 | 15 | 16 | typeof CURRENT_AUTHORITY_SCHEMA_VERSION = CURRENT_AUTHORITY_SCHEMA_VERSION) {
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-fixture" }, systemClock,
@@ -86,24 +104,55 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
     if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) prepareUnenrolledPredecessor(profile.machine, binding.profileId);
     await profile.closeController();
     if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-      const native = new DatabaseSync(profile.path);
-      try {
-        native.exec("BEGIN EXCLUSIVE");
-        restoreSchema18WorkbookReferenceFixture(native);
-        removeEmptySchema18WorkbookCatalog(native);
-        removeEmptySchema17OcrReview(native);
-        if (sourceVersion < 16) removeSchema16PersonPreferences(native);
-        if (sourceVersion < 15) removeSchema15RunPause(native);
-        if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(native);
-        if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(native);
-        if (sourceVersion < 12) restorePreReadingArtifactRetention(native);
-        native.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(sourceVersion);
-        native.exec(`PRAGMA user_version=${sourceVersion}; COMMIT`);
-        assert.equal(inspectOpenDatabase(native, sourceVersion).schemaVersion, sourceVersion);
-      } finally { native.close(); }
+      restorePredecessorSchema(profile.path, sourceVersion);
     }
     return { profile, before, credentials, keys };
   } catch (error) { database.close(); await profile.close(); throw error; }
+}
+
+type LayoutFixture = Awaited<ReturnType<typeof predecessor>>;
+
+async function assertStoppedLayoutAccess(f: LayoutFixture, lifetime: RuntimeLifetimeLock, sourceVersion: number) {
+  const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
+  try {
+    if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
+      await assert.rejects(stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+        profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts }),
+        /fixed-layout-current-schema-required/u);
+    } else {
+      const source = await stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+        profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts });
+      try {
+        assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
+        assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
+        assert.throws(() => source.upgrade.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
+      } finally { source.release(); }
+    }
+  } finally { stopped.release(); }
+}
+
+function assertLayoutReadback(f: LayoutFixture, profile: RuntimeAdmission, database: AuthorityDatabase, sourceVersion: number) {
+  assert.equal(database.getMeta().authorityGeneration, f.before.meta.authorityGeneration + 1);
+  const directory = join(profile.stateRoot, "backups", "authority");
+  const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"))
+    .map(name => StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))));
+  assert.deepEqual(manifests.map(manifest => manifest.schemaVersion).sort(),
+    sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION
+      ? [CURRENT_AUTHORITY_SCHEMA_VERSION]
+      : [sourceVersion, CURRENT_AUTHORITY_SCHEMA_VERSION]);
+  for (const manifest of manifests) {
+    assert.equal(manifest.installationId, f.before.binding.installationId); assert.equal(manifest.profileId, f.before.binding.profileId);
+    assert.equal(manifest.verification.quickCheck, "ok"); assert.equal(manifest.verification.foreignKeyViolations, 0);
+  }
+  const current = readSettings(database.authority), active = database.authority.runtimeConfig.get(); assert.ok(active);
+  assert.equal(current.revision, 3); assert.equal(current.settings.actor?.label, f.before.settings.settings.actor?.label);
+  assert.equal(current.settings.paths?.reportsDir, f.before.settings.settings.paths?.reportsDir);
+  const outputPaths = fixedLayoutOutputPaths(f.before.settings.settings, f.before.config.paths, f.profile.stateRoot, profile.stateRoot);
+  for (const key of ["downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath"] as const) assert.equal(current.settings.paths?.[key], outputPaths[key]);
+  const snapshot = database.authority.configSnapshots.get(active.configSnapshotId); assert.ok(snapshot);
+  assert.equal(snapshot.config.paths.stateRoot, profile.stateRoot); assert.equal(snapshot.config.paths.browserProfileRoot, join(profile.stateRoot, "browsers"));
+  assert.equal(readFileSync(join(snapshot.config.paths.downloadsDir, "preserved.txt"), "utf8"), "ordinary output bytes");
+  for (const prior of f.before.snapshots) assert.deepEqual(database.authority.configSnapshots.get(prior.configSnapshotId), prior);
 }
 
 it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCHEMA_VERSION], [false, 11], [true, 11], [false, 10], [false, 12], [false, 13], [true, 13], [false, 14], [true, 14], [false, 15], [false, 16]] as const)("converts the stopped default layout, retains identities/settings/key inodes, and keeps one listener (saved browser: %s, schema: %s)", async (explicitBrowser, sourceVersion) => {
@@ -121,24 +170,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
   });
   let machine: RuntimeAdmission | undefined, profile: RuntimeAdmission | undefined, database: AuthorityDatabase | undefined;
   try {
-    if (explicitBrowser) {
-      const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
-      try {
-        if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-          await assert.rejects(stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
-            profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts }),
-            /fixed-layout-current-schema-required/u);
-        } else {
-          const source = await stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
-            profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts });
-          try {
-            assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
-            assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
-            assert.throws(() => source.upgrade.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
-          } finally { source.release(); }
-        }
-      } finally { stopped.release(); }
-    }
+    if (explicitBrowser) await assertStoppedLayoutAccess(f, lifetime, sourceVersion);
     const locatorPath = join(f.profile.workspace, ".tracker", "control", "locator.json");
     writeFileSync(locatorPath, JSON.stringify({ schemaVersion: 2, installationId: f.before.binding.installationId, generation: 0, stateRootGeneration: 0, artifactRootGeneration: 0,
       stateRoot: join(f.profile.workspace, ".tracker", "data"), artifactRoot: join(f.profile.workspace, ".tracker", "data", "artifacts") }));
@@ -156,24 +188,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     assert.deepEqual(fixedLayoutEntries(join(profile.stateRoot, "credentials")), f.credentials);
     database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "fixed-layout-readback" }, systemClock,
       undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
-    assert.equal(database.getMeta().authorityGeneration, f.before.meta.authorityGeneration + 1);
-    const directory = join(profile.stateRoot, "backups", "authority");
-    const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"))
-      .map(name => StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))));
-    assert.deepEqual(manifests.map(manifest => manifest.schemaVersion).sort(), sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION ? [CURRENT_AUTHORITY_SCHEMA_VERSION] : [sourceVersion, CURRENT_AUTHORITY_SCHEMA_VERSION]);
-    for (const manifest of manifests) {
-      assert.equal(manifest.installationId, f.before.binding.installationId); assert.equal(manifest.profileId, f.before.binding.profileId);
-      assert.equal(manifest.verification.quickCheck, "ok"); assert.equal(manifest.verification.foreignKeyViolations, 0);
-    }
-    const current = readSettings(database.authority), active = database.authority.runtimeConfig.get(); assert.ok(active);
-    assert.equal(current.revision, 3); assert.equal(current.settings.actor?.label, f.before.settings.settings.actor?.label);
-    assert.equal(current.settings.paths?.reportsDir, f.before.settings.settings.paths?.reportsDir);
-    const outputPaths = fixedLayoutOutputPaths(f.before.settings.settings, f.before.config.paths, f.profile.stateRoot, profile.stateRoot);
-    for (const key of ["downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath"] as const) assert.equal(current.settings.paths?.[key], outputPaths[key]);
-    const snapshot = database.authority.configSnapshots.get(active.configSnapshotId); assert.ok(snapshot);
-    assert.equal(snapshot.config.paths.stateRoot, profile.stateRoot); assert.equal(snapshot.config.paths.browserProfileRoot, join(profile.stateRoot, "browsers"));
-    assert.equal(readFileSync(join(snapshot.config.paths.downloadsDir, "preserved.txt"), "utf8"), "ordinary output bytes");
-    for (const prior of f.before.snapshots) assert.deepEqual(database.authority.configSnapshots.get(prior.configSnapshotId), prior);
+    assertLayoutReadback(f, profile, database, sourceVersion);
     const owner = machine;
     assert.throws(() => RuntimeAdmission.issue.forFixedLayoutProfile(owner, { operationId: randomUUID(), profileId: f.before.binding.profileId }), /claim-unissued/u);
     database.close(); database = undefined; profile.release(); profile = undefined; machine.release(); machine = undefined;
