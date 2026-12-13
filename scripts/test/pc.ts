@@ -104,6 +104,7 @@ async function runSuite(host: PcHost, request: ReturnType<typeof parsePcArgs>, t
   const projectArgs = projects.flatMap(project => ["--project", project]);
   await checked(host, env, process.execPath, [vitest, "list", ...projectArgs, "--filesOnly", `--json=${listing}`]);
   const files = selectPcFiles(readVitestListing(listing, host.root), request.files);
+  if (!files.length) throw new Error("Vitest listed no full-suite files");
   const report = join(temp, "report.json");
   const reportEnv = { ...env, FLEET_RESULT_FILE: undefined, FLEET_RERUN_FILES: undefined };
   const code = await host.run(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url), "--vitest-report", report, ...files], reportEnv);

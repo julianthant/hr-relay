@@ -8,7 +8,8 @@ const fixtureFolder = "tests/support/processes/";
 const strictFolders = [fixtureFolder, "tests/support/helpers/"];
 
 function urlReference(node: ts.NewExpression): string | undefined {
-  const [target, base] = node.arguments ?? [];
+  if (!node.arguments) return undefined;
+  const [target, base] = node.arguments;
   if (!ts.isIdentifier(node.expression) || node.expression.text !== "URL" || base?.getText() !== "import.meta.url") return undefined;
   return target !== undefined && ts.isStringLiteralLike(target) && urlLiteral.test(target.text) ? target.text : undefined;
 }
@@ -48,10 +49,12 @@ function resolveLiteral(file: string, literal: string): string {
 export function addPathReferences(
   importers: Map<string, string[]>,
   files: ReadonlyMap<string, string>,
-  literalsOf: (file: string) => readonly string[],
+  literalsOf: (file: string) => readonly string[] | undefined,
 ): void {
   for (const file of files.keys()) {
-    for (const literal of literalsOf(file)) {
+    const literals = literalsOf(file);
+    if (literals === undefined) continue;
+    for (const literal of literals) {
       const resolved = resolveLiteral(file, literal);
       const target = !files.has(resolved) && !resolved.startsWith("tests/") ? resolved.replace(/\.js$/u, ".ts") : resolved;
       if (!target.startsWith("tests/") && !files.has(target)) continue;
