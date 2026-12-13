@@ -207,6 +207,14 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
   beforeAll(async () => {
     const active = await measureSetup("credentials-and-stores", () => withOperationProof(() => seed.finish()));
     seedProfileId = active.profileId;
+    const registry = seed.machine.readProfileRegistry();
+    assert.equal(registry.activeProfileId, seedProfileId);
+    const row = registry.profiles.find(profile => profile.profileId === seedProfileId);
+    assert.equal(row?.lifecycle, "ready");
+    assert.equal(row?.credentialState, "saved");
+    assert.equal(row?.duoState, "ready");
+    assert.ok(row?.registration.onboardingCompletion);
+    assert.deepEqual(seed.machine.machine.readProfileOperations(), []);
     await measureSetup("close", () => seed.closeController());
     const destination = `${seed.workspace}.ready`;
     renameSync(seed.workspace, destination);
