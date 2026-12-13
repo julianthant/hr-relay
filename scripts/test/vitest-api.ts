@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import ts from "typescript";
 import type { Reporter, SerializedError, TestCase, TestModule, TestSuite, Vitest } from "vitest/node";
 import { z } from "zod";
 
@@ -12,6 +13,7 @@ const reportSchema = z.strictObject({
     z.strictObject({ name: z.string().min(1), status: z.literal("passed"), error: z.null() }),
     z.strictObject({ name: z.string().min(1), status: z.literal("failed"), error: z.string().min(1) }),
   ])),
+  skipped: z.array(z.string().min(1)),
   runErrors: z.array(z.string().min(1)),
 });
 const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
@@ -131,8 +133,9 @@ function observedState(test: TestCase, task: RunnerTask): string {
 }
 
 export function readReport(report: string, files: readonly string[], root: string): ReportRow[] {
-  const { testResults, runErrors } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
+  const { testResults, runErrors, skipped } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
   if (runErrors.length) throw new Error(`Vitest reported ${runErrors.length} run error(s):\n${runErrors.join("\n")}`);
+  if (skipped.length) process.stdout.write(`Vitest: ${skipped.length} skipped (platform)\n${skipped.join("\n")}\n`);
   const selected = new Set(files);
   const rows = new Map<string, ReportRow>();
   for (const row of testResults) {
@@ -182,10 +185,55 @@ function unhandledText(error: SerializedError): string {
   return causeChain(error).map(link => `${link.name ?? "Error"}: ${link.message}`).join("\nCaused by: ");
 }
 
-function checkPassedTests(tests: TestCase[], task: RunnerTask, runErrors: string[]): void {
+function declaration(source: ts.SourceFile, item: TestCase | TestSuite): string | undefined {
+  if (!item.location) return undefined;
+  const { line, column } = item.location;
+  const offset = source.getLineStarts()[line - 1] + column - 1;
+  function find(node: ts.Node): string | undefined {
+    if (offset < node.pos || offset > node.end) return undefined;
+    if (ts.isCallExpression(node) && offset >= node.getStart(source) && offset <= node.expression.end) {
+      const callee = node.expression;
+      if (ts.isCallExpression(callee) && ts.isPropertyAccessExpression(callee.expression)
+        && callee.expression.name.text === "each") return callee.expression.expression.getText(source);
+      return callee.getText(source);
+    }
+    return ts.forEachChild(node, find);
+  }
+  return find(source);
+}
+
+const platformGate = /^(it|test|describe|suite)\.(skipIf|runIf)\(\s*process\.platform\s*(===|!==)\s*["'](win32|darwin|linux)["']\s*\)$/u;
+
+function platformSkipped(source: ts.SourceFile, test: TestCase): boolean {
+  let gated = false;
+  let item: TestCase | TestSuite | TestModule = test;
+  while (item.type !== "module") {
+    const callee = declaration(source, item);
+    if (!callee) return false;
+    const gate = platformGate.exec(callee);
+    if (gate) {
+      const matches = (process.platform === gate[4]) === (gate[3] === "===");
+      if (matches === (gate[2] === "skipIf")) gated = true;
+    } else if (!/^(it|test|describe|suite)$/u.test(callee)) return false;
+    item = item.parent;
+  }
+  return gated;
+}
+
+function checkPassedTests(tests: TestCase[], task: RunnerTask, runErrors: string[], skipped: string[]): void {
+  let source: ts.SourceFile | undefined;
   for (const test of tests) {
     const outcome = observedState(test, task);
-    if (outcome !== "passed") runErrors.push(`${test.module.moduleId}: ${test.fullName}: ${outcome}`);
+    if (outcome === "passed") continue;
+    const file = test.module.moduleId;
+    if (outcome === "skipped") {
+      source ??= ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+      if (platformSkipped(source, test)) {
+        skipped.push(`${relative(process.cwd(), file).replaceAll("\\", "/")}: ${test.fullName}`);
+        continue;
+      }
+    }
+    runErrors.push(`${file}: ${test.fullName}: ${outcome}`);
   }
 }
 
@@ -193,6 +241,7 @@ function runReport(testModules: readonly TestModule[], unhandledErrors: readonly
   const rows = new Map<string, ReportRow>();
   const unfinished = new Map<string, string>();
   const runErrors: string[] = [];
+  const skipped: string[] = [];
   for (const { module, tests } of modulesOf({ testModules })) {
     const name = module.moduleId;
     const state = module.state();
@@ -200,8 +249,8 @@ function runReport(testModules: readonly TestModule[], unhandledErrors: readonly
       const error = taskError(module);
       if (!error) runErrors.push(`Vitest reported ${name} failed without an error`);
       else rows.set(name, { name, status: "failed", error });
-    } else if (state === "passed" && tests.length) {
-      checkPassedTests(tests, task, runErrors);
+    } else if ((state === "passed" || state === "skipped") && tests.length) {
+      checkPassedTests(tests, task, runErrors, skipped);
       rows.set(name, { name, status: "passed", error: null });
     } else unfinished.set(name, state === "passed" ? "no collected tests" : state);
   }
@@ -214,7 +263,7 @@ function runReport(testModules: readonly TestModule[], unhandledErrors: readonly
     }
   }
   for (const [name, state] of unfinished) runErrors.push(`Vitest did not finish ${name}: ${state}`);
-  return { testResults: [...rows.values()], runErrors };
+  return { testResults: [...rows.values()], runErrors, skipped };
 }
 
 export async function writeVitestReport(args: readonly string[], projects: string[]) {
@@ -227,7 +276,8 @@ export async function writeVitestReport(args: readonly string[], projects: strin
       writeFileSync(report, JSON.stringify(runReport(testModules, unhandledErrors, experimental_getRunnerTask)));
     },
   };
-  const runner = await createVitest({ run: true, watch: false, project: projects, maxWorkers: 3,
+  const runner = await createVitest({ run: true, watch: false, includeTaskLocation: true, allowOnly: false,
+    project: projects, maxWorkers: 3,
     passWithNoTests: false, reporters: ["verbose", reporter] });
   try {
     await runner.standalone();

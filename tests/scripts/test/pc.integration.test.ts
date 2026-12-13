@@ -177,6 +177,7 @@ describe("full-suite run command", () => {
     const f = fixture();
     const other = process.platform === "win32" ? "darwin" : "win32";
     const run = realVitest(f.host.root, { [green]: `
+      import { describe, it } from "vitest";
       it("ran", () => {});
       it.runIf(process.platform === "${other}")("native case", () => {});
       describe.skipIf(process.platform !== "${other}")("native suite", () => {
@@ -224,7 +225,7 @@ describe("full-suite run command", () => {
       it.skipIf(process.platform === "${process.platform}")("gated", () => {}); it.skip("parked", () => {});
       it.todo("unfinished");
       it.skipIf(true)("disabled", () => {});
-      it("dynamic", context => context.skip());
+      it.runIf(process.platform === "${process.platform}")("dynamic", context => context.skip());
       describe.skipIf(process.platform === "${process.platform}")("suite", () => {
         it.skip("hidden", () => {});
       });

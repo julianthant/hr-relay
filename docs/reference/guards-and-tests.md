@@ -243,7 +243,9 @@ The suite is every unit, integration and architecture file outside `NATIVE_FILES
 
 Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-api.ts) to match
 each path to a single project and run exact specifications. Confirmation rejects duplicate or
-missing results and files with no completed cases. A skipped or pending case prevents a green
+missing results and files with no collected cases. It lists skipped cases by file and title when
+a case or enclosing suite declares a matching `skipIf` or `runIf` comparison of `process.platform`
+with `win32`, `darwin` or `linux`. Other skips, pending cases and focused tests prevent a green
 receipt. Failed files retain the first diagnostic, including nested suite and hook failures.
 The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
 report parsing there, including summary counts and the JSON success flag. Existing duration and
