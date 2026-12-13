@@ -5,6 +5,9 @@ import { PreflightAdmissionRefusal, PreflightObservationChangedError, type Prefl
 import { preflightRunnerTimeout } from "../../../models/preflight/preflight.js";
 import type { WorkerPreflightRefusal } from "../../../models/preflight/preflight-contract.js";
 import type { RuntimePreflight } from "./runtime-admission.js";
+import { randomUUID } from "node:crypto";
+import type { DebugEventEmitter } from "../../logs/debug-events.js";
+import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 
 export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelope"]["runId"]): WorkerPreflightRefusal | undefined {
   const timeout = preflightRunnerTimeout(error);
@@ -21,6 +24,16 @@ export function workerPreflightRefusal(error: unknown, runId?: RunRecord["envelo
     ...(runId === undefined ? {} : { runId }), ...(summary === undefined || summary === "" ? {} : { summary }) };
 }
 
+type FaultScope = Parameters<DebugEventEmitter["emit"]>[1];
+export function blockedClaimCause(debugEvents: DebugEventEmitter, scope: FaultScope) {
+  return (error: unknown, refusal: WorkerPreflightRefusal): void => {
+    if (refusal.code !== "PREFLIGHT_BLOCKED" || refusal.reason !== "unavailable") return;
+    const causes = serializeErrorCauses(error).slice(1).map(cause => cause.code);
+    const code = causes.find(cause => cause !== "INTERNAL_FAILURE") ?? causes[0] ?? "INTERNAL_FAILURE";
+    debugEvents.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), area: "worker-runtime", code, reason: "operation-refused" }, scope);
+  };
+}
+
 class PreparationRequired extends Error {
   constructor(readonly scope: PreflightAdmissionScope, readonly run: RunRecord) { super("Selected run needs preflight preparation."); }
 }
@@ -32,6 +45,7 @@ type ClaimInput = Readonly<{
   beforeConfirmedWrite?(): Promise<void>;
   candidateCurrent(run: RunRecord): boolean;
   onObservationChanged?(attempt: number): void;
+  onPreparationRefused?(error: unknown, refusal: WorkerPreflightRefusal): void;
 }>;
 type Prepared = Readonly<{ runId: string; version: number }>;
 
@@ -63,6 +77,7 @@ async function prepareCandidate(input: ClaimInput, error: PreparationRequired, p
       return { retry: "lost-race" };
     }
     if (refusal === undefined) throw preparationError;
+    input.onPreparationRefused?.(preparationError, refusal);
     if (refusal.code === "PREFLIGHT_BLOCKED" || refusal.code === "PREFLIGHT_TIMEOUT" || attempt === CLAIM_ATTEMPTS - 1) return { refusal };
     input.onObservationChanged?.(attempt + 1);
   }

@@ -2,7 +2,7 @@ import { hasUncertainBrowserLaunch } from "../../runtime/browser/native-browser.
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
-import { claimWithPreflight, workerPreflightRefusal } from "../preflight/worker-admission.js";
+import { blockedClaimCause, claimWithPreflight, workerPreflightRefusal } from "../preflight/worker-admission.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
@@ -178,7 +178,7 @@ function loopDependencies(runtime: WorkerRuntime, connection: Connection): Worke
 }
 
 function composeOwnedWorkerRuntime(runtime: WorkerRuntime, connection: Connection): Pick<WorkerLoopDependencies, "claimNext"> {
-  const { assertCurrent, runtimePreflight, stopController, logChannel, log, workerId, database, input, lifecycle } = runtime;
+  const { assertCurrent, runtimePreflight, stopController, logChannel, log, debugEvents, workerId, database, input, lifecycle } = runtime;
   return {
     claimNext: (request, sessions) => {
       assertCurrent();
@@ -186,6 +186,7 @@ function composeOwnedWorkerRuntime(runtime: WorkerRuntime, connection: Connectio
         preflight: runtimePreflight, signal: stopController.signal,
         ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
         onObservationChanged: attempt => { log.warn("preflight observation changed during claim; re-preparing", { workerId, attempt }); },
+        onPreparationRefused: blockedClaimCause(debugEvents, { kind: "worker", workerId }),
         candidateCurrent: run => database.authority.runs.get(run.envelope.runId)?.version === run.version,
         prepareRun: prepareRun(runtime, sessions),
         claim: admit => database.withAuthorityTransaction((repositories) => {

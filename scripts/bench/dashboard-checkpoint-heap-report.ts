@@ -12,23 +12,42 @@ type HeapNode = { id: number; callFrame: z.infer<typeof CallFrameSchema>; selfSi
 const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.strictObject({
   id: z.int().nonnegative(), callFrame: CallFrameSchema, selfSize: z.number().nonnegative(), children: z.array(HeapNodeSchema),
 }));
-export const HeapProfileSchema = z.strictObject({
+const HeapProfileShape = z.strictObject({
   head: HeapNodeSchema,
   samples: z.array(z.strictObject({ nodeId: z.int().nonnegative(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),
-}).superRefine(({ head, samples }, context) => {
-  const nodes = new Set<number>();
+});
+export const HeapProfileSchema = HeapProfileShape.superRefine(({ head, samples }, context) => {
+  const nodes = new Map<number, number>();
   const visit = (node: HeapNode) => {
     if (nodes.has(node.id)) context.addIssue({ code: "custom", message: `duplicate heap node ${String(node.id)}` });
-    nodes.add(node.id);
+    nodes.set(node.id, node.selfSize);
     node.children.forEach(visit);
   };
   visit(head);
   const ordinals = new Set<number>();
-  for (const { ordinal } of samples) {
-    if (ordinals.has(ordinal)) context.addIssue({ code: "custom", message: `duplicate heap sample ${String(ordinal)}` });
+  for (const { nodeId, ordinal } of samples) {
+    if (!nodes.has(nodeId) || ordinals.has(ordinal)) context.addIssue({ code: "custom", message: `invalid heap sample ${String(ordinal)}` });
     ordinals.add(ordinal);
   }
+  const sampled = new Set(samples.map(sample => sample.nodeId));
+  for (const [id, size] of nodes) {
+    if ((size > 0) !== sampled.has(id)) context.addIssue({ code: "custom", message: `heap sample mismatch at node ${String(id)}` });
+  }
 });
+
+export function hasOnlyMissingNodeSamples(value: unknown): boolean {
+  const shape = HeapProfileShape.safeParse(value);
+  if (!shape.success) return false;
+  const nodes = new Set<number>();
+  const visit = (node: HeapNode) => {
+    nodes.add(node.id);
+    node.children.forEach(visit);
+  };
+  visit(shape.data.head);
+  if (new Set(shape.data.samples.map(sample => sample.ordinal)).size < shape.data.samples.length) return false;
+  const samples = shape.data.samples.filter(sample => nodes.has(sample.nodeId));
+  return samples.length < shape.data.samples.length && HeapProfileSchema.safeParse({ ...shape.data, samples }).success;
+}
 const MiB = 1024 * 1024;
 const mib = (value: number) => `${(value / MiB).toFixed(1)} MiB`;
 
