@@ -1,5 +1,5 @@
 import type { HTMLAttributes, ReactNode } from "react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsBorder, dsRadius, dsSize, dsSurface, dsText } from "../theme/tokens.js";
 
 export function ActionBar({ children, className }: { children: ReactNode; className?: string }) {

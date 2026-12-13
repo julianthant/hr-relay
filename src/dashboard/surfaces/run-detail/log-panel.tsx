@@ -5,7 +5,7 @@ import type { LogStep } from "./logs/log-feed-model.js";
 import { LogActionsMenu, type LogMenuRecords, type LogMenuRerun } from "./logs/log-actions-menu.js";
 import { LogSearch } from "./logs/log-search.js";
 import { LogHeaderCompact } from "./logs/log-header-compact.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { LinkedRunsButton } from "./linked-runs.js";
 import type { LinkedRunEntry } from "./linked-runs-model.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";

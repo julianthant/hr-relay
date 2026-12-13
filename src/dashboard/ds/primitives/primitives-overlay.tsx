@@ -3,7 +3,7 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { X } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { dsElev, dsIcon, dsLayer, dsMotion, dsText } from "../theme/tokens.js";
 import { Button, IconButton } from "./primitives-core.js";
 import { protectNestedPopupEscape, useEntered, useRegisterModal } from "./overlay-model.js";

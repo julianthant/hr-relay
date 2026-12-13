@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { act, Component, createElement, Suspense, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
-import { CodeLoading, preloadable } from "../../../src/dashboard/lib/preloadable.js";
+import { CodeLoading } from "../../../src/dashboard/lib/code-loading.js";
+import { preloadable } from "../../../src/dashboard/lib/preloadable.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;

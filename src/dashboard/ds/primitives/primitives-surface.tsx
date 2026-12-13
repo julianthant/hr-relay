@@ -1,7 +1,7 @@
 import { Surface as HeroSurface } from "@heroui/react";
 import { forwardRef, useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
 import { dsElev, dsFocus, dsIcon, dsRadius, dsText } from "../theme/tokens.js";
 import { useDsEnterTransition } from "./enter-transition-model.js";
