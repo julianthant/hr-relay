@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createHeapProbe, heapProfileFile, heapThreadSlug, readHeapBreakdown, type HeapBreakdown,
 } from "../../../scripts/bench/dashboard-checkpoint-heap.js";
-import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-report.js";
+import { heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
 
 const MiB = 1024 * 1024;
 const memory = (rss: number) => ({ rss, heapUsed: MiB, heapTotal: 2 * MiB, external: 0, arrayBuffers: 0 });
@@ -148,4 +148,12 @@ it("writes a live heap profile for the main thread and for a worker started afte
   expect(sampled.totalBytes).toBeGreaterThan(4 * MiB);
   probe.quit();
   expect(readdirSync(directory)).toContain("heap-quit-main.heapprofile");
+});
+
+it("records a new RSS peak between growth samples without moving the growth interval", async () => {
+  const probe = createHeapProbe({ directory: "unused", profiled: false, read: context => Promise.resolve(breakdown(context.rssBytes)) });
+  await probe.ready(memory(100 * MiB));
+  await probe.peak(memory(110 * MiB));
+  expect(probe.result().heapPeak).toEqual(breakdown(110 * MiB));
+  expect(probe.rss(memory(116 * MiB))).toBeInstanceOf(Promise);
 });

@@ -1,4 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { runBench } from "./bench-result.js";
+import { benchDatabase } from "./bench-sqlite.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createApplicationLifecycle } from "../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -29,6 +31,12 @@ function keylessInvalidations(database: AuthorityDatabase, after: number) {
   });
 }
 
+const targetSchema = z.strictObject({ table: z.enum(KEYLESS_MODEL_TABLES), rowsReadPerRefresh: z.int(), changedEntries: z.int(),
+  invalidatedPages: z.int(), changedRowsAcrossPages: z.int() });
+const countsSchema = z.strictObject({ entries: z.int(), pages: z.int(), through: z.int(), targets: z.array(targetSchema).length(KEYLESS_MODEL_TABLES.length) });
+const lifecycleUpdateSchema = z.strictObject({ committed: z.int(), published: z.int(), peakMs: z.number().nonnegative(),
+  stalls: z.array(z.strictObject({ atMs: z.number(), delayMs: z.number() })) });
+
 export async function measureKeylessInvalidations(database: AuthorityDatabase, model: ReadModel) {
   const seed = keylessInvalidations(database, 0);
   const workload = initializeKeylessWorkload(database);
@@ -37,6 +45,7 @@ export async function measureKeylessInvalidations(database: AuthorityDatabase, m
   await model.whenAt(after, signal);
   const lifecycle = createApplicationLifecycle({ database, model, requestQuit() { throw new Error("unexpected-quit"); },
     onFailure: error => { throw error; }, updateHost: { pending: () => true, async install() { throw new Error("unexpected-install"); } } });
+  let lifecycleUpdate;
   const probe = startModelStallSeries();
   try {
     writeKeylessWorkload(database, workload);
@@ -45,13 +54,15 @@ export async function measureKeylessInvalidations(database: AuthorityDatabase, m
     const published = model.body("lifecycle")?.seq;
     if (committed <= after || published !== committed || snapshot.update !== "deferred") throw new Error("read-lanes-lifecycle-update-unproved");
     await delay(5, undefined, { signal });
-    const lifecycleUpdate = { committed, published, ...probe.result() };
-    const changed = keylessInvalidations(database, after);
-    return { seed, changed, modelSequence: model.position().seq, lifecycleUpdate };
+    lifecycleUpdate = { committed, published, ...probe.result() };
   } finally {
     probe.stop();
     lifecycle.dispose();
   }
+  const changed = keylessInvalidations(database, after);
+  await model.whenAt(changed.through, signal);
+  return runBench("model counts", { seed: countsSchema, changed: countsSchema, modelSequence: z.int(), lifecycleUpdate: lifecycleUpdateSchema },
+    { seed, changed, modelSequence: model.position().seq, lifecycleUpdate });
 }
 
 export function startModelStallSeries() {
@@ -70,7 +81,7 @@ export function startModelStallSeries() {
 }
 
 function moveSchemaCookie(path: string) {
-  using peer = new DatabaseSync(path, { timeout: 5_000, defensive: false });
+  using peer = benchDatabase(path, { timeout: 5_000, defensive: false });
   const cookie = peer.prepare("PRAGMA schema_version").get()?.schema_version;
   if (typeof cookie !== "number") throw new Error("read-lanes-model-schema-cookie-unavailable");
   peer.exec(`PRAGMA schema_version=${String(cookie + 1)}`);

@@ -1,19 +1,13 @@
-import { WorkerLogMessageSchema, type WorkerLogMessage } from "../../../../src/backend/runtime/workers/worker-messages.js";
-import type { LogAppendResult } from "../../../../src/backend/storage/events/log-mutations.js";
 import { runClaim } from "../../../../src/models/run/record.js";
-import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import * as privateFiles from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 
 import * as credentialStores from "../../../../src/backend/storage/configuration/credential-store.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { createWorkerCompositionTestWorld } from "../../../support/helpers/backend/worker-composition-world.js";
-import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
-import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import assert from "node:assert/strict";
 import { WorkerSignInHoldError } from "../../../../src/backend/runtime/workers/worker-sign-in-hold.js";
 import { createHash, randomUUID } from "node:crypto";
-import { EventEmitter } from "node:events";
 import {existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -21,23 +15,25 @@ import { afterEach, describe, it, vi } from "vitest";
 import { composeWorkerRuntime, parseWorkerArguments } from "../../../../src/backend/app/composition/worker-compose.js";
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
-import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 
-import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { type GateSourcePort } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
 
 import { AppSettingsSchema } from "../../../../src/models/config/app-settings.js";
-import { SETTINGS_SCHEMA_HASH, derivePersistedSettingsFingerprint, deriveSettingsPatchFingerprint } from "../../../../src/models/config/settings.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { SETTINGS_RUNTIME_IDENTITY_CORRUPTIONS, persistCorruptJournaledSettings } from "../../../support/fixtures/integration/settings-runtime-corruption-fixtures.js";
-import { RUN_ID, WORKFLOW_ID, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { settingsSetOperations } from "../../../support/fixtures/settings-operation-fixtures.js";
-import { AuthorityDatabase, createCredentialStore, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { RUN_ID, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { AuthorityDatabase, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { happySessionHarness, personLookupQueuedRun, type SessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 
-const {NOW, POOL_INDEX_1, repoRootWithState, seedQueuedRun, reopen, captureSyntheticClosure, resolvedSettings, profileAdmission, stateRootFor, concurrentWorkers, databaseDescriptors, composeInput, cleanup } = createWorkerCompositionTestWorld();
+import { fixtureWorkerIpc } from "./worker-compose.claim-ipc.js";
+import { journalWorkerSettings, persistJournaledWorkerSettings, persistUnjournaledWorkerSettings } from "./worker-compose.claim-settings.js";
 
+const world = createWorkerCompositionTestWorld();
+const {
+  NOW, POOL_INDEX_1, repoRootWithState, seedQueuedRun, reopen, captureSyntheticClosure,
+  resolvedSettings, profileAdmission, stateRootFor, concurrentWorkers, databaseDescriptors, composeInput, cleanup,
+} = world;
 
 afterEach(cleanup);
 const POOL_INDEX_2 = PositiveIntSchema.parse(2);
@@ -73,132 +69,11 @@ it("returns a blocked preflight refusal at drain boot without claiming or openin
   assert.equal(reopen(stateRoot, clock).authority.runs.get(RUN_ID)?.lifecycle.state, "queued");
 });
 
-function persistUnjournaledWorkerSettings(repoRoot: string, clock: TestClock, patch: unknown) {
-  patch = settingsSetOperations(patch);
-  const patchFingerprint = deriveSettingsPatchFingerprint(patch);
-  const command = {
-    commandId: "33333333-3333-4333-8333-333333333333",
-    requestedAt: "2026-08-28T12:00:00.000Z",
-    requestedBy: "local-operator",
-    source: "dashboard",
-    family: "settings",
-    type: "apply-settings",
-    target: { expectedRevision: 1 },
-    payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint, patch },
-  };
-  const baseline = reopen(stateRootFor(repoRoot), clock);
-  try { command.target.expectedRevision = readSettings(baseline.authority).revision; } finally { baseline.close(); }
-  return Object.freeze({ command, settingsFingerprint: derivePersistedSettingsFingerprint({ browser: { headless: false } }) });
-}
-
-function persistJournaledWorkerSettings(
-  repoRoot: string,
-  stateRoot: string,
-  clock: TestClock,
-  patch: unknown,
-): void {
-  const persisted = persistUnjournaledWorkerSettings(repoRoot, clock, patch);
-  const database = AuthorityDatabase.open(
-    { path: join(stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    clock,
-  );
-  try {
-    journalWorkerSettings(database, persisted, stateRoot);
-    const record = readSettings(database.authority);
-    const resolved = resolveConfigWithProvenance(record.settings, hostConfigFacts({}), clock, { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
-    database.withAuthorityTransaction((repositories) => {
-      const configSnapshotId = "55555555-5555-4555-8555-555555555555";
-      repositories.configSnapshots.insert({ ...PREFERENCES_SNAPSHOT,
-        configSnapshotId,
-        revision: record.revision,
-        fingerprint: resolved.fingerprint,
-        capturedAt: clock.now().toISOString(),
-        capturedBy: "local-operator",
-        config: resolved.config,
-        provenance: resolved.provenance,
-      });
-      repositories.runtimeConfig.activate({
-        settingsRevision: record.revision,
-        settingsFingerprint: record.settingsFingerprint,
-        configSnapshotId,
-        configFingerprint: resolved.fingerprint,
-        activatedAt: clock.now().toISOString(),
-      });
-    });
-  } finally {
-    database.close();
-  }
-}
-
-function journalWorkerSettings(
-  database: AuthorityDatabase,
-  persisted: ReturnType<typeof persistUnjournaledWorkerSettings>,
-  stateRoot: string,
-): void {
-  const clock = manualClock(new Date(NOW));
-  if (database.authority.runtimeConfig.get() === undefined) {
-    const resolved = resolveConfigWithProvenance(readSettings(database.authority).settings, hostConfigFacts({}), clock, {
-      stateRoot, artifactRoot: join(stateRoot, "artifacts"),
-    });
-    database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: readSettings(database.authority).revision,
-      fingerprint: resolved.fingerprint, capturedAt: clock.now().toISOString(),
-      capturedBy: "local-operator", config: resolved.config, provenance: resolved.provenance });
-  }
-  const result = executeSettingsCommand({ authority: database, clock, ids: sequentialIdFactory("4"),
-    settings: createSettingsApplicationExecutor((value) => resolveConfigWithProvenance(value, hostConfigFacts({}), clock, { stateRoot, artifactRoot: join(stateRoot, "artifacts") }), createCredentialStore({ stateRoot })) }, persisted.command);
-  assert.equal(result.state, "applied");
-}
-
 function assertStoppedWorkerLifetimes(repoRoot: string, clock: TestClock): void {
   const database = reopen(stateRootFor(repoRoot), clock);
   for (const slot of database.authority.workerSlots.list()) {
     assert.equal(database.authority.runs.listByWorker(slot.workerId).some(run => ["claimed", "validating", "running"].includes(run.lifecycle.state)), false);
   }
-}
-
-function fixtureWorkerIpc(result: (request: WorkerLogMessage) => LogAppendResult = () => "inserted") {
-  const ipc = { send: Object.getOwnPropertyDescriptor(process, "send"), connected: Object.getOwnPropertyDescriptor(process, "connected"),
-    disconnect: Object.getOwnPropertyDescriptor(process, "disconnect"), on: Object.getOwnPropertyDescriptor(process, "on"),
-    off: Object.getOwnPropertyDescriptor(process, "off") };
-  const fixture = new EventEmitter();
-  const originalSend = process.send?.bind(process), on = process.on.bind(process), off = process.off.bind(process);
-  for (const [method, original] of [["on", on], ["off", off]] as const) {
-    Object.defineProperty(process, method, { configurable: true, value: (event: string, listener: (...args: unknown[]) => void) => {
-      if (event === "message") fixture[method](event, listener); else original(event, listener);
-      return process;
-    } });
-  }
-  const deliver = (message: unknown) => queueMicrotask(() => fixture.emit("message", message, undefined));
-  Object.defineProperty(process, "send", { configurable: true, writable: true,
-    value: (message: unknown, ...rest: unknown[]) => {
-      if (!(typeof message === "object" && message !== null && "kind" in message && typeof message.kind === "string" && message.kind.startsWith("worker-"))) {
-        return originalSend !== undefined && Boolean(Reflect.apply(originalSend, process, [message, ...rest]));
-      }
-      const callback = rest.at(-1);
-      if (typeof callback === "function") Reflect.apply(callback, undefined, [null]);
-      const log = WorkerLogMessageSchema.safeParse(message).data;
-      if (log?.kind === "worker-log-append") {
-        const outcome = result(log);
-        deliver({ kind: "worker-log-ack", throughSeq: log.seq,
-          rows: [{ sequence: log.seq, eventId: log.record.eventId, result: outcome }] });
-      } else if (log?.kind === "worker-log-flush") {
-        result(log);
-        deliver({ kind: "worker-log-flushed", requestId: log.requestId, throughSeq: log.throughSeq });
-      } else if (message.kind === "worker-ready") {
-        deliver({ kind: "worker-log-enabled" });
-      }
-      return true;
-    } });
-  Object.defineProperty(process, "connected", { configurable: true, get: () => true });
-  Object.defineProperty(process, "disconnect", { configurable: true, writable: true, value: () => undefined });
-  return {
-    listeners: () => fixture.listenerCount("message"),
-    close() {
-      for (const [key, descriptor] of Object.entries(ipc)) {
-        if (descriptor === undefined) Reflect.deleteProperty(process, key); else Object.defineProperty(process, key, descriptor);
-      }
-    },
-  };
 }
 
 describe("worker CLI argument parsing", () => {
@@ -270,7 +145,7 @@ describe("composed worker runtime", () => {
     const { repoRoot, stateRoot } = await repoRootWithState();
     const clock = manualClock(new Date(NOW));
     seedQueuedRun(stateRoot, clock, personLookupQueuedRun());
-    persistJournaledWorkerSettings(repoRoot, stateRoot, clock, { daemon: { idleRepollMs: 10 } });
+    persistJournaledWorkerSettings(world, { repoRoot, stateRoot }, clock, { daemon: { idleRepollMs: 10 } });
     const database = reopen(stateRoot, clock);
     const stop = new AbortController();
     const refusal = Promise.withResolvers<void>();
@@ -332,7 +207,7 @@ describe("composed worker runtime", () => {
     const { repoRoot, stateRoot } = await repoRootWithState();
     const clock = manualClock(new Date(NOW));
     seedQueuedRun(stateRoot, clock, personLookupQueuedRun());
-    persistJournaledWorkerSettings(repoRoot, stateRoot, clock, { daemon: { idleRepollMs: 10 } });
+    persistJournaledWorkerSettings(world, { repoRoot, stateRoot }, clock, { daemon: { idleRepollMs: 10 } });
     const stop = new AbortController();
     const input = composeInput({ repoRoot, clock, sessions: happySessionHarness(), poolIndex: POOL_INDEX_1,
       args: [WORKFLOW_ID, "--pool-index", "1"], stopSignal: stop.signal });
@@ -513,9 +388,7 @@ describe("composed worker runtime", () => {
     const { repoRoot, stateRoot } = await repoRootWithState();
     const clock = manualClock(new Date(NOW));
     persistJournaledWorkerSettings(
-      repoRoot,
-      stateRoot,
-      clock,
+      world, { repoRoot, stateRoot }, clock,
       { timeouts: { sessionAcquireMs: 1 } },
     );
     seedQueuedRun(
@@ -572,9 +445,7 @@ describe("composed worker runtime", () => {
     seedQueuedRun(stateRoot, clock, personLookupQueuedRun());
     const original = reopen(stateRoot, clock).authority.runs.get(RUN_ID); assert.ok(original);
     persistJournaledWorkerSettings(
-      repoRoot,
-      stateRoot,
-      clock,
+      world, { repoRoot, stateRoot }, clock,
       { browser: { headless: false } },
     );
 
@@ -609,13 +480,14 @@ describe("composed worker runtime", () => {
         afterClaimAdmissionCheck: () => {
           assert.ok(admissionDatabase !== undefined, "claim admission ran before authority opened");
           const persisted = persistUnjournaledWorkerSettings(
+            world,
             repoRoot,
             clock,
             { browser: { headless: false } },
           );
           admissionSettingsRecord = readSettings(admissionDatabase.authority);
           admissionCurrentRecord = admissionDatabase.authority.settingsCurrent.get();
-          journalWorkerSettings(admissionDatabase, persisted, stateRoot);
+          journalWorkerSettings(admissionDatabase, persisted, stateRoot, NOW);
           admissionCrossed = true;
           throw new Error("synthetic stale owner at claim admission");
         },

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Camera, ChevronDown, ClipboardList, Inbox, Info, Pencil, RotateCcw, Trash2 } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
   BulletList, Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,

@@ -10,12 +10,14 @@ import { createHeapProbe, readHeapBreakdown, type HeapBreakdown } from "../../..
 import { runCheckpointCommand } from "../../../scripts/bench/dashboard-checkpoint-run.js";
 import { CHECKPOINT_SCREENS } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, launchLedger, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+import type { withCheckpointStore } from "../../../scripts/bench/dashboard-checkpoint-store.js";
 
 const browser = vi.hoisted(() => vi.fn());
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: browser }));
 vi.mock("../../../scripts/bench/dashboard-checkpoint-store.js", () => ({
-  withCheckpointStore: (_mode: unknown, use: (store: object) => Promise<unknown>) => use({
-    workspace: "unused", retainClone: vi.fn(), targets: { data: "copy", logs: { runId: "run", day: "2026-01-01" }, review: { runId: "review", day: "2026-01-01" } },
+  withCheckpointStore: (_mode: unknown, use: Parameters<typeof withCheckpointStore>[1]) => use({
+    workspace: "unused", profileId: "copy", retainClone: vi.fn(),
+    targets: () => Promise.resolve({ data: "copy" as const, logs: { runId: "run", day: "2026-01-01" }, review: { runId: "review", day: "2026-01-01" } }),
   }),
 }));
 vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", () => ({ hasPendingShutdownBackup: () => false }));
@@ -26,10 +28,12 @@ const memory = (rss: number, committed: number) => ({
 });
 const frame = { functionName: "(root)", url: "", lineNumber: 0, columnNumber: 0 };
 const cpu = { startTime: 1, endTime: 2, samples: [1], timeDeltas: [1], nodes: [{ id: 1, callFrame: frame }] };
-const heap = { head: { callFrame: frame, selfSize: 0, children: [] } };
+const allocated = (size: number) => ({ head: { id: 1, callFrame: frame, selfSize: size, children: [] }, samples: [{ nodeId: 1, ordinal: 1, size }] });
+const heap = allocated(1);
 const traceEvents = [
   { pid: 1, id: 1, name: "Profile", args: { data: { startTime: 1 } } },
   { pid: 1, id: 1, name: "ProfileChunk", args: { data: { cpuProfile: { nodes: cpu.nodes, samples: [1] }, timeDeltas: [1] } } },
+  { pid: 1, id: 1, name: "ProfileChunk", args: { data: { endTime: 2 } } },
 ];
 const outputs: string[] = [];
 afterEach(() => {
@@ -56,7 +60,7 @@ function inspector(scenario: string) {
         if (scenario === "snapshot") vi.spyOn(process, "memoryUsage").mockReturnValue(memory(300, 90));
         if (scenario === "empty growth" && main === 2) return params(null, { profile: {} });
         if (scenario === "reverse" && (main === 2 || main === 3)) {
-          const profile = { head: { ...heap.head, selfSize: main * MiB } };
+          const profile = allocated(main * MiB);
           return reverse("main", () => { params(null, { profile }); });
         }
         if (main === 2 && scenario.startsWith("unanswered")) return;
@@ -91,7 +95,7 @@ function reply(session: Session, params: Record<string, unknown>, scenario: stri
   if (method === "HeapProfiler.getSamplingProfile" && scenario === "worker") return;
   const growth = scenario === "reverse" && method === "HeapProfiler.getSamplingProfile" && id > 3;
   const size = growth ? id : sessionId === "first" ? 1 : 2;
-  const allocation = { head: { ...heap.head, selfSize: size * MiB } };
+  const allocation = allocated(size * MiB);
   const message = JSON.stringify({ id, result: { profile: method === "Profiler.stop" ? cpu : allocation } });
   const emit = () => { session.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker", params: { sessionId, message } }); };
   if (growth) reverse(sessionId, emit);
@@ -173,7 +177,7 @@ async function launch(directory: string, scenario: string) {
   write(CHECKPOINT_FINISHER_FILE, { pid: 2 ** 22 + 1, endEpochMs: 210, code: 0 });
   write("finisher.pid", 1);
   write(CHECKPOINT_FINISHER_PROFILE_FILE, scenario === "empty finisher" ? { ...cpu, samples: [], timeDeltas: [] } : cpu);
-  const reads = CHECKPOINT_SCREENS.flatMap(screen => ["first", "warm"].map(read => ({ screen, read, startEpochMs: 101, endEpochMs: 105, ms: 4 })));
+  const reads = CHECKPOINT_SCREENS.flatMap(screen => (screen === "Queue" ? ["first", "warm", "warm"] : ["first", "warm"]).map(read => ({ screen, read, startEpochMs: 101, endEpochMs: 105, ms: 4 })));
   return { reads, longTasks: [], dayStream: { requestEpochMs: 102, responseEpochMs: 103 } };
 }
 
@@ -234,8 +238,12 @@ it("attributes the last requested growth even when both replies arrive backwards
 });
 
 it.each([["between", 128], ["quit peak", 132]] as const)("marks peak heap unmeasured for %s", async (scenario, rss) => {
+  const initialExit = process.exitCode;
   const { output, result } = run(scenario);
-  await result;
+  try {
+    await result;
+    expect(process.exitCode).toBe(1);
+  } finally { process.exitCode = initialExit; }
   const report = readFileSync(join(output, "checkpoint.md"), "utf8");
   expect(report).toContain(`Backend memory at peak RSS, profiled launch: RSS ${String(rss)}.0 MiB, unmeasured`);
   expect(report).toContain("Backend memory at last growth, profiled launch: RSS 120.0 MiB");

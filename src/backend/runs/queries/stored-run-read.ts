@@ -1,5 +1,4 @@
 import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
-import type { NotificationDisplayContext } from "../../../models/dashboard/notification-wire.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -14,7 +13,7 @@ import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { BulkRunCommandOutcome } from "../../../rules/commands/commands.js";
 
-export const UNAVAILABLE_GATE_ID = "unavailable-gate";
+const UNAVAILABLE_GATE_ID = "unavailable-gate";
 const unownedGate = runTimelineOwnerResolver();
 
 export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descriptor | undefined, workflowId: string) {
@@ -26,7 +25,6 @@ export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descript
 type RegisteredRunExistence = Exclude<RunExistence, { state: "absent" }>
   | (Extract<RunExistence, { state: "absent" }> & { readonly workflowUnavailable?: true });
 
-/** Keep retired runs absent at the trust doors while identifying their exact artifact memberships. */
 export function registeredRunReader(reader: Readonly<{ read(runId: string): RunExistence }>, resolve: (workflowId: string) => unknown) {
   return { read(runId: string): RegisteredRunExistence {
     const existence = reader.read(runId);
@@ -42,7 +40,6 @@ export interface StoredCommandWorkflows {
   workerWorkflow?(workerId: string): string | undefined;
 }
 
-/** A stored command names workflows in its target and affected targets, directly or through a run or worker slot; any retired one withholds the command. */
 export function isRetiredStoredCommand(ports: StoredCommandWorkflows, request: Readonly<{ target: object }>, result?: object): boolean {
   const workflowOf = (target: object): string | undefined => {
     if ("workflowId" in target && typeof target.workflowId === "string") return target.workflowId;
@@ -61,16 +58,6 @@ export function isRetiredStoredCommand(ports: StoredCommandWorkflows, request: R
 
 export function readStoredBulkChildOutcome(outcome: BulkRunCommandOutcome, retired: boolean): BulkRunCommandOutcome {
   return retired ? { ...outcome, detail: UNAVAILABLE_WORKFLOW_LABEL } : outcome;
-}
-
-export const UNAVAILABLE_NOTIFICATION_SUMMARY = `${UNAVAILABLE_WORKFLOW_LABEL}. Open the run for details.`;
-
-/** A stored notification summary names its workflow, run and gate; a retired workflow's summary is served neutral. */
-export function readStoredNotificationSummary(summary: string, resolve: (id: string) => unknown, workflowId: string | undefined,
-  context: NotificationDisplayContext): string {
-  const retired = workflowId !== undefined && resolve(workflowId) === undefined
-    || (context.state === "available" || context.state === "workflow-only") && context.workflow === UNAVAILABLE_WORKFLOW_LABEL;
-  return retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : summary;
 }
 
 export function readStoredRunWorkflow(deps: Pick<RunDetailQueryDeps, "canonical" | "descriptors">, run: RunRecord) {
@@ -115,26 +102,33 @@ export function readStoredRunTimeline(deps: RunDetailQueryDeps, run: RunRecord) 
   const records = readTimelineRecords(deps.timeline, 0, run.envelope.runId).records;
   const workflow = readStoredRunWorkflow(deps, run);
   if (workflow.state === "registered") return records;
-  return records.flatMap((record): TimelineEventRecord[] => {
-    const { payload } = record;
-    if (payload.kind === "note" && !(payload.note.action?.kind === "screenshot" && payload.note.action.targetId.endsWith(".browser-capture"))) {
-      return [storedRunNote(record, workflow)];
-    }
-    if (payload.kind === "span" && (payload.event.t === "gate.opened" || payload.event.t === "gate.resolved")) {
-      const { parentSpanPath: _parent, ...event } = payload.event;
-      if (event.runId !== run.envelope.runId || event.workflow !== run.envelope.workflow || record.workflow !== run.envelope.workflow) {
-        throw new LogIdentityRefusedError("retained gate event identity contradicts run authority");
-      }
-      // Reference reviews have no owner without a descriptor, so run detail omits them.
-      if (unownedGate(event.gate).kind === "unowned-reference") return [];
-      const neutral = { ...event, workflow: UNAVAILABLE_WORKFLOW_ID, gate: UNAVAILABLE_GATE_ID, spanPath: event.traceId };
-      return [{ ...record, workflow: UNAVAILABLE_WORKFLOW_ID, payload: { kind: "span", event: neutral.t === "gate.resolved"
-        ? { ...neutral, resolutionKey: "unavailable", resultHash: "0".repeat(64) } : neutral } }];
-    }
-    if (payload.kind === "span" && ["span.started", "span.ended"].includes(payload.event.t)
-      || payload.kind === "write-parked") return [record];
-    return [];
-  });
+  return records.flatMap(record => historicalEvents(record, workflow, run));
+}
+
+function historicalEvents(record: TimelineEventRecord, workflow: StoredRunWorkflow, run: RunRecord): TimelineEventRecord[] {
+  const { payload } = record;
+  if (payload.kind === "note" && !(payload.note.action?.kind === "screenshot" && payload.note.action.targetId.endsWith(".browser-capture"))) {
+    return [storedRunNote(record, workflow)];
+  }
+  if (payload.kind === "span" && (payload.event.t === "gate.opened" || payload.event.t === "gate.resolved")) {
+    return historicalGate(record, payload.event, run);
+  }
+  if (payload.kind === "span" && ["span.started", "span.ended"].includes(payload.event.t)
+    || payload.kind === "write-parked") return [record];
+  return [];
+}
+
+type HistoricalSpan = Extract<TimelineEventRecord["payload"], { kind: "span" }>["event"];
+
+function historicalGate(record: TimelineEventRecord, gateEvent: Extract<HistoricalSpan, { t: "gate.opened" | "gate.resolved" }>, run: RunRecord): TimelineEventRecord[] {
+  const { parentSpanPath: _parent, ...event } = gateEvent;
+  if (event.runId !== run.envelope.runId || event.workflow !== run.envelope.workflow || record.workflow !== run.envelope.workflow) {
+    throw new LogIdentityRefusedError("retained gate event identity contradicts run authority");
+  }
+  if (unownedGate(event.gate).kind === "unowned-reference") return [];
+  const neutral = { ...event, workflow: UNAVAILABLE_WORKFLOW_ID, gate: UNAVAILABLE_GATE_ID, spanPath: event.traceId };
+  return [{ ...record, workflow: UNAVAILABLE_WORKFLOW_ID, payload: { kind: "span", event: neutral.t === "gate.resolved"
+    ? { ...neutral, resolutionKey: "unavailable", resultHash: "0".repeat(64) } : neutral } }];
 }
 
 export function readStoredLogSpans(deps: RunDetailQueryDeps, run: RunRecord, workflow: StoredRunWorkflow) {
@@ -150,19 +144,16 @@ export function readStoredLogSpans(deps: RunDetailQueryDeps, run: RunRecord, wor
   });
 }
 
-/** A retired run's gate IDs and results are stored internals; no reader marks or serves them. */
 export function readStoredGateRecords(deps: Readonly<{ authority: Pick<RunDetailQueryDeps["authority"], "listGateResults"> }>, run: RunRecord,
   workflow: Readonly<{ state: StoredRunWorkflow["state"] }>) {
   return workflow.state === "registered" ? deps.authority.listGateResults(run.envelope.runId) : [];
 }
 
-/** A retired run's subject, admission and start-plan titles come from stored input; only the operator's name or the neutral label is served. */
 export function readStoredRunTitle(workflow: Readonly<{ state: StoredRunWorkflow["state"] }>, run: RunRecord, registered: () => string): string {
   if (workflow.state === "registered") return registered();
   return (retainedRunProtectedBindings(run).length > 0 ? undefined : run.displayName) ?? UNAVAILABLE_WORKFLOW_LABEL;
 }
 
-/** A retained run's prior parked-write check holds stored subject evidence, so the audit is never read for it. */
 export function readStoredParkedWriteChecks<Check>(deps: RunDetailQueryDeps, run: RunRecord,
   audits: { parkedWriteChecks(runId: string): readonly Check[] } | undefined): readonly Check[] {
   return readStoredRunWorkflow(deps, run).state === "registered" ? audits?.parkedWriteChecks(run.envelope.runId) ?? [] : [];
@@ -170,7 +161,6 @@ export function readStoredParkedWriteChecks<Check>(deps: RunDetailQueryDeps, run
 
 const UNAVAILABLE_FAILURE_PROSE = `${UNAVAILABLE_WORKFLOW_LABEL}. Stored failure details are not shown for this historical run.`;
 
-/** A retired run's stored failure names its subject, page and cause; only the code and its fixed display are served. */
 export function readStoredFailureEvidence(failure: FailureDetailWire, workflow: StoredRunWorkflow): FailureDetailWire {
   if (workflow.state === "registered") return failure;
   const { page: _page, action: _action, nodeId: _nodeId, taskId: _taskId, ...rest } = failure;

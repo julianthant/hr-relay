@@ -50,7 +50,6 @@ async function dismissTraining(context: SystemLoginContext): Promise<void> {
     await run(() => ui.confirmTraining(page).click({ timeout: config.timeouts.navigationMs }));
     recordBrowserAction("clicked", "i9.training.confirm");
   }
-  // The training notice renders Search Options too, so only leaving its route proves the dismissal.
   if (/training/iu.test(new URL(page.url()).pathname)) {
     await run(() => page.waitForURL(url => isAuthenticatedI9Url(url.href), { timeout: config.timeouts.navigationMs }));
   }
@@ -80,7 +79,6 @@ const loginRecipe = defineVerifiedLoginRecipe({
     context.assertCurrent();
     if (!isI9AppHost(page.url())) {
       const origin = new URL(page.url()).origin;
-      // Duo-first: an existing SSO session can skip the form and land on Duo.
       if (origin !== "https://samlproxy.ucop.edu" && origin !== "https://a5.ucsd.edu" && !isAdmittedDuoLanding(page)) {
         await run(() => ui.launch(page).click({ timeout: config.timeouts.navigationMs }));
         recordBrowserAction("clicked", "i9.login.launch");
@@ -102,9 +100,9 @@ const loginRecipe = defineVerifiedLoginRecipe({
       if (!isI9AppHost(page.url())) {
         const landing = await waitForSsoForm("i9", context, token);
         context.assertCurrent();
-        if (landing === "sso-form" && new URL(page.url()).origin !== "https://a5.ucsd.edu") throw new BrowserLoginError("i9", "sso-form", "the UCSD SSO form is on an unexpected origin", page.url());
+        if (landing === "sso-form" && new URL(page.url()).origin !== "https://a5.ucsd.edu") throw new BrowserLoginError("i9", "sso-form", "the UCSD SSO form is on an unexpected origin", { observedUrl: page.url() });
         await submitSsoForm("i9", context, token);
-        await waitForAuthenticatedLanding("i9", context, token, isI9AppHost, config.timeouts.duoApprovalSeconds * 1_000);
+        await waitForAuthenticatedLanding("i9", context, token, { landed: isI9AppHost, timeoutMs: config.timeouts.duoApprovalSeconds * 1_000 });
       }
     }
     context.assertCurrent();
@@ -118,6 +116,6 @@ export const i9LoginRecipe: SystemLoginRecipe = async context => {
   } catch (error) {
     context.assertCurrent();
     if (error instanceof BrowserLoginError) throw error;
-    throw new BrowserLoginError("i9", "verify-landing", "I-9 login could not prove the authenticated application", context.page.url(), { cause: error });
+    throw new BrowserLoginError("i9", "verify-landing", "I-9 login could not prove the authenticated application", { observedUrl: context.page.url(), options: { cause: error } });
   }
 };

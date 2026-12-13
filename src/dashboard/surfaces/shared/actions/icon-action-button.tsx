@@ -1,7 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { IconButton } from "../../../ds/ui.js";
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 
 type Size = "sm" | "md";
 type Tone = "destructive" | "warning" | "primary" | "muted";
