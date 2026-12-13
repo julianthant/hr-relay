@@ -1,16 +1,5 @@
 {
   "eslint/complexity": {
-    "scripts/bench/footprint-bench.ts": 1,
-    "scripts/bench/idle-three-tab.ts": 1,
-    "scripts/bench/read-lanes.ts": 1,
-    "scripts/bench/search-lane.ts": 1,
-    "scripts/build/backend.ts": 1,
-    "scripts/build/workflow-source.ts": 1,
-    "scripts/ci/names-check.ts": 1,
-    "scripts/dev/dashboard.ts": 2,
-    "scripts/dev/relay-backend.ts": 1,
-    "scripts/dev/relay-start.ts": 1,
-    "scripts/dev/relay.ts": 2,
     "src/backend/storage/admission/admission.ts": 2,
     "src/backend/storage/admission/flat-worker-custody.ts": 1,
     "src/backend/storage/admission/installation.ts": 1,
@@ -244,15 +233,6 @@
     "tests/support/processes/credential-source-retention-worker.ts": 1
   },
   "eslint/max-depth": {
-    "scripts/bench/footprint-bench.ts": 10,
-    "scripts/bench/notification-scan.ts": 2,
-    "scripts/bench/queue-day.ts": 8,
-    "scripts/bench/read-lanes.ts": 6,
-    "scripts/bench/run-detail-lane.ts": 10,
-    "scripts/bench/search-lane.ts": 8,
-    "scripts/bench/settings-editor.ts": 4,
-    "scripts/build/workflow-source.ts": 1,
-    "scripts/dev/relay.ts": 4,
     "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 1,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 9,
     "src/backend/storage/artifacts/xlsx-retention-sink.ts": 1,
@@ -363,16 +343,6 @@
     "tests/support/processes/browser-root-retention.ts": 3
   },
   "eslint/max-lines-per-function": {
-    "electron/main.ts": 1,
-    "scripts/bench/footprint-bench.ts": 1,
-    "scripts/bench/idle-three-tab.ts": 1,
-    "scripts/bench/queue-day.ts": 1,
-    "scripts/bench/read-lanes.ts": 3,
-    "scripts/bench/search-lane.ts": 1,
-    "scripts/bench/settings-editor.ts": 1,
-    "scripts/build/backend.ts": 1,
-    "scripts/dev/dashboard.ts": 1,
-    "scripts/dev/relay.ts": 1,
     "src/backend/storage/admission/copy-verifier.ts": 1,
     "src/backend/storage/admission/process-identity.ts": 1,
     "src/backend/storage/artifacts/artifact-sink-projector.ts": 2,
@@ -537,8 +507,6 @@
     "tests/support/processes/credential-source-retention-worker.ts": 2
   },
   "eslint/max-nested-callbacks": {
-    "scripts/bench/read-lanes.ts": 6,
-    "scripts/dev/relay.ts": 1,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 3,
     "src/dashboard/surfaces/run-start/run-start-model.ts": 1,
     "src/dashboard/surfaces/run-start/run-start-spreadsheets-model.ts": 1,
@@ -548,8 +516,6 @@
     "tests/smoke/toast-placement.gallery.ts": 2
   },
   "eslint/max-params": {
-    "scripts/bench/footprint-bench.ts": 1,
-    "scripts/build/backend.ts": 2,
     "src/backend/storage/admission/admission.ts": 1,
     "src/backend/storage/admission/copy-verifier.ts": 1,
     "src/backend/storage/admission/installation.ts": 2,

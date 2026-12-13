@@ -220,14 +220,7 @@ function checkDocsImpact(request: Request): void {
   if (result.status !== 0) process.exit(1);
 }
 
-async function main(): Promise<void> {
-  const request = parse(process.argv.slice(2));
-  await checkDeclarations(request);
-  if (request.all) {
-    const lines = listOffPattern(request.originBranches);
-    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
-    return;
-  }
+function checkBranch(request: Request) {
   const branch = request.branch ?? (request.worktree !== undefined && request.base === undefined && !request.titleSet
     ? undefined
     : currentBranch());
@@ -243,6 +236,17 @@ async function main(): Promise<void> {
       reject(report(branch, "a staging pull request head must be development or main"));
     }
   }
+}
+
+async function main(): Promise<void> {
+  const request = parse(process.argv.slice(2));
+  await checkDeclarations(request);
+  if (request.all) {
+    const lines = listOffPattern(request.originBranches);
+    if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
+    return;
+  }
+  checkBranch(request);
   if (request.titleSet) {
     const problem = titleProblem(request.title ?? "");
     if (problem) reject(problem);

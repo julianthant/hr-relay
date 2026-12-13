@@ -88,12 +88,18 @@ function ownerGeneration(port: number, timeout: number): Promise<string | undefi
   });
 }
 
-export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
+function startOptions(options: RelayStartOptions) {
   const outdir = options.outdir ?? join(ROOT, "dist", "backend");
   const lockPort = options.lockPort ?? profileLauncherPort();
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   const writeError = options.writeError ?? (message => { process.stderr.write(`${message}\n`); });
   const { load: launcher = generationLauncher, ...launcherOptions } = options;
+  return { outdir, lockPort, write, writeError, launcher, launcherOptions };
+}
+
+export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
+  const start = startOptions(options);
+  const { outdir, lockPort, writeError, launcher, launcherOptions } = start;
   if (args.length > 1 || args[0] !== undefined && !["start", "serve", "stop"].includes(args[0])) { writeError("Relay accepts no argument, start, serve or stop."); return 1; }
   for (const deadline = Date.now() + OWNER_WAIT_MS; ;) {
     let publish: (generation: string | undefined) => void = () => undefined;
@@ -102,15 +108,7 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
       socket.on("error", () => { socket.destroy(); });
       void published.then(generation => { if (generation === undefined) socket.destroy(); else socket.end(`${RELAY_PUBLISHED}${generation}\n`, () => { socket.destroy(); }); });
     });
-    if (lock !== undefined) {
-      if (args[0] === "stop") { publish(undefined); lock.close(); writeError("Relay is not running."); return 1; }
-      let generation: string;
-      try { generation = await compile(lock, lockPort, outdir, write); }
-      catch { publish(undefined); lock.close(); writeError(BUILD_FAILED); return 1; }
-      const bundled = await launcher(join(outdir, generation));
-      publish(generation);
-      return await bundled.runRelayCommand(args, { ...launcherOptions, outdir: join(outdir, generation), bind: lock });
-    }
+    if (lock !== undefined) return await startOwner(args, start, lock, publish);
     const generation = await ownerGeneration(lockPort, Math.max(1, deadline - Date.now()));
     const bundled = generation === undefined ? undefined : await launcher(join(outdir, generation)).catch(() => undefined);
     if (bundled !== undefined) {
@@ -148,6 +146,17 @@ function requireProductionRelease(): void {
     error.name = "ProductionCheckoutError";
     throw error;
   }
+}
+
+async function startOwner(args: readonly string[], start: ReturnType<typeof startOptions>, lock: Server, publish: (id: string | undefined) => void) {
+  const { outdir, lockPort, write, writeError, launcher, launcherOptions } = start;
+  if (args[0] === "stop") { publish(undefined); lock.close(); writeError("Relay is not running."); return 1; }
+  let generation: string;
+  try { generation = await compile(lock, lockPort, outdir, write); }
+  catch { publish(undefined); lock.close(); writeError(BUILD_FAILED); return 1; }
+  const bundled = await launcher(join(outdir, generation));
+  publish(generation);
+  return await bundled.runRelayCommand(args, { ...launcherOptions, outdir: join(outdir, generation), bind: lock });
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
