@@ -354,7 +354,16 @@ it("audits 450 changed TS and TSX files with added, kept, deleted and directive 
     if (oid === `HEAD:${paths[449]}`) return Buffer.from("// added\n" + statement);
     return Buffer.from("// @vitest-environment jsdom\n" + statement);
   });
-  expect(auditChanges(read, "base", kept)).toEqual([
+  let cold = true;
+  const partialGit: typeof git = (args, input) => {
+    if (args[0] === "diff" && args.includes("--numstat")) {
+      expect(args).toEqual(expect.arrayContaining(["base", "HEAD", "src/*.ts", "src/*.tsx"]));
+      cold = false;
+    }
+    if (args[0] === "cat-file" && cold) throw new Error("Base blobs would be fetched individually");
+    return read(args, input);
+  };
+  expect(auditChanges(partialGit, "base", kept)).toEqual([
     "src/file-2.ts:1: deleted obligation: Never retry.",
     "src/file-449.tsx:1: // added",
   ]);
