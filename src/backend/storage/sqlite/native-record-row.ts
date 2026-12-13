@@ -251,8 +251,8 @@ function matchesOwner(damage: CheckpointDamage, owner: DamageOwner) {
   return damage.owner.runId === owner.runId && damage.owner.workflowId === owner.workflowId && damage.owner.itemId === owner.itemId;
 }
 
-export function inspectOrdinaryRow(database: object, table: NativeOrdinaryTable, row: unknown, version: number): unknown {
-  try { return nativeOrdinaryRecordFromRow(table, row, version); }
+export function inspectOrdinaryRow(database: object, table: NativeOrdinaryTable, decode: () => unknown): unknown {
+  try { return decode(); }
   catch (error) {
     const damage = proving.get(database);
     if (table !== "run_checkpoints" || !(error instanceof CheckpointDigestMismatch) || !damage || !matchesOwner(damage, error.owner)) throw error;

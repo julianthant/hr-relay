@@ -439,7 +439,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
             const { workers: _removed, ...plan } = payload;
             inspected = { ...raw, payload_json: canonicalJsonStringify(plan) };
           }
-          const record = inspectOrdinaryRow(database, table, inspected, expectedSchemaVersion);
+          const record = inspectOrdinaryRow(database, table, () => nativeOrdinaryRecordFromRow(table, inspected, expectedSchemaVersion));
           if (table === "assistant_chats") {
             if (AssistantChatRecordSchema.parse(record).profileId !== readMetaRow(database).profile_id) throw authorityIntegrityError("assistant-chat-profile-mismatch");
           }
