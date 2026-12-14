@@ -171,10 +171,12 @@ describe("affected integration tests", () => {
       .toThrow('Unresolved child-process path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
   });
 
-  it("selects the tests that start a script whose runtime import graph reaches the changed module", () => {
+  it("selects the tests that start a script whose import graph or started worker entries reach the changed module", () => {
     const { root, write, commit } = fixture();
     write("src/model.ts", "export const value = 1;");
-    write("scripts/bench/run.ts", 'import { value } from "../../src/model.js"; console.log(value);');
+    write("src/lane.ts", 'import { value } from "./model.js"; console.log(value);');
+    write("src/host.ts", 'export const lane = new URL("./lane.js", import.meta.url);');
+    write("scripts/bench/run.ts", 'import { lane } from "../../src/host.js"; console.log(lane);');
     write("scripts/bench/other.ts", 'import "./run.js";');
     write("tests/scripts/bench/run.integration.test.ts", 'const entry = new URL("../../../scripts/bench/run.ts", import.meta.url);');
     write("tests/scripts/bench/other.integration.test.ts", 'const entry = join(process.cwd(), "scripts", "bench", "other.ts");');
