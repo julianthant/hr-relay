@@ -1,4 +1,5 @@
-import type { Locator, Page } from "@playwright/test";
+import { primeSettings, tryDisabledLink } from "./interaction-probes.js";
+import type { Page } from "@playwright/test";
 import { analyticsPeriodLabel, shiftDate } from "../../src/dashboard/surfaces/activity/analytics-model.js";
 import { encodeEditableWorkbook, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
 import { importWorkbook } from "../../src/rules/spreadsheets/workbook-io.js";
@@ -51,19 +52,6 @@ function seededQueueCard(dashboard: DashboardPage, runId: string) {
   return dashboard.queue.locator(`[role="group"][data-demo-row-id="${runId}"]`);
 }
 
-async function tryDisabledLink(openRuns: Locator) {
-  return openRuns.evaluate(async link => {
-    const url = location.href;
-    const clickedAt = performance.now();
-    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    await new Promise<void>(resolve => {
-      const finish = () => resolve();
-      requestAnimationFrame(() => requestAnimationFrame(finish));
-    });
-    return { clickedAt, stayedOnReport: location.href === url };
-  });
-}
-
 function immediateReads() {
   for (const surface of ["first Settings", "warm Settings", "Spreadsheets", "Explorer", "Analytics", "Run logs"] as const) {
     test(`${surface} settles without an immediate-read skeleton`, async ({ dashboard, page }) => {
@@ -78,12 +66,7 @@ function immediateReads() {
         Analytics: page.getByRole("figure", { name: "Runs per day" }),
         "Run logs": dashboard.runPanel.getByRole("region", { name: "Run logs" }),
       }[surface];
-      if (surface === "warm Settings") {
-        await control.click();
-        await expect(content).toBeVisible();
-        await page.getByRole("button", { name: /^(Back to dashboard|Close settings)$/ }).click();
-        await expect(content).toBeHidden();
-      }
+      await primeSettings(surface, page, control, content);
       const activate = () => surface === "Run logs" ? control.press("Enter") : control.click();
       await measure(page, control, { act: activate, settled: () => expect(content).toBeVisible() });
     });

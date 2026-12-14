@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, afterEach, beforeAll, beforeEach, it } from "vitest";
+import { primeSettings, recordMoves, tryDisabledLink } from "../../../../smoke/interaction-probes.js";
+import { holdDashboardSkeletonRead, SKELETON_READ_HOLD_MS } from "./hold-dashboard-skeleton-read.js";
+import { STATE_RULE_NAMES } from "./state-rule-limits.js";
+import { STATE_RULES, type StateRuleContext } from "./state-rules.js";
+import { SIGN_IN_STORIES } from "./stories/sign-in-stories.js";
+import { storyOf } from "./story-catalogue.js";
+import { sceneStubPort } from "../../../fixtures/dashboard/sign-in-story-fixtures.js";
+
+let browser: Browser;
+let page: Page;
+beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
+beforeEach(async () => { page = await browser.newPage(); });
+afterEach(async () => { await page.close(); });
+afterAll(async () => { await browser.close(); });
+
+function context(): StateRuleContext {
+  return { page, storyId: "probe/rule/fixture", story: { title: "Fixture", render: () => null },
+    diagnostics: { seen: [], settle: async () => undefined }, dialogShapes: new Map() };
+}
+
+it("releases the held file read only after the whole window", async () => {
+  await page.clock.install();
+  const held = await holdDashboardSkeletonRead(page, { fileName: "fixture.txt" });
+  await page.evaluate(() => {
+    void new File(["record"], "fixture.txt").arrayBuffer().then(bytes => { document.title = String(bytes.byteLength); });
+  });
+  await page.waitForFunction(read => read.timing.windowStartedAt !== undefined, held);
+  assert.equal(await held.evaluate(read => read.timing.releasedAt), undefined);
+  await page.clock.fastForward(SKELETON_READ_HOLD_MS + 1);
+  await page.waitForFunction(() => document.title === "6");
+  const { windowStartedAt, releasedAt } = await held.evaluate(read => read.timing);
+  assert.ok(windowStartedAt !== undefined && releasedAt !== undefined && releasedAt - windowStartedAt >= SKELETON_READ_HOLD_MS);
+});
+
+it("primes only the warm Settings opening and closes it before measurement", async () => {
+  await page.setContent('<button id="open">Settings</button><section hidden><button>Close settings</button></section>');
+  await page.evaluate(() => {
+    const section = document.querySelector("section");
+    if (!section) throw new Error("missing Settings");
+    document.querySelector("#open")?.addEventListener("click", () => { section.hidden = false; document.title += "open"; });
+    section.querySelector("button")?.addEventListener("click", () => { section.hidden = true; document.title += "close"; });
+  });
+  const open = page.locator("#open"), content = page.locator("section");
+  await primeSettings("first Settings", page, open, content);
+  assert.equal(await page.title(), "");
+  await primeSettings("warm Settings", page, open, content);
+  assert.equal(await page.title(), "openclose");
+  await open.click();
+  assert.equal(await page.title(), "opencloseopen");
+});
+
+it("exercises the disabled link even where pointer input cannot reach it", async () => {
+  await page.setContent('<button disabled style="pointer-events:none">Open runs</button>');
+  const button = page.getByRole("button");
+  await button.evaluate(element => element.addEventListener("click", () => { document.title = "attempted"; }));
+  assert.equal(await button.evaluate(element => document.elementFromPoint(12, 12) === element), false);
+  assert.equal((await tryDisabledLink(button)).stayedOnReport, true);
+  assert.equal(await page.title(), "attempted");
+});
+
+it("ignores toast repositioning between entry and exit", async () => {
+  await page.setContent('<div data-slot="toast"></div><aside aria-label="Session Panel"></aside>');
+  const moves = await recordMoves(page);
+  await page.locator("div").evaluate(toast => {
+    const move = () => toast.dispatchEvent(new TransitionEvent("transitionrun", { bubbles: true, propertyName: "transform" }));
+    move();
+    move();
+    toast.setAttribute("data-ending-style", "");
+    move();
+  });
+  assert.deepEqual((await moves.jsonValue()).map(move => move.phase), ["enter", "exit"]);
+});
+
+it("allows an ellipsis only with reachable full text", async () => {
+  await page.setContent('<div style="width:25px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Full text here</div>');
+  const check = () => STATE_RULES["fits-viewport"].check(context());
+  assert.match((await check()).join(" "), /cut off sideways/u);
+  await page.locator("div").evaluate(element => { element.setAttribute("title", "Full text here"); });
+  assert.deepEqual(await check(), []);
+  await page.locator("div").evaluate(element => {
+    element.removeAttribute("title");
+    element.setAttribute("data-state", "closed");
+    element.setAttribute("aria-label", "Full text here");
+  });
+  assert.deepEqual(await check(), []);
+});
+
+it("exempts one pixel clipping boxes from visible text overflow", async () => {
+  await page.setContent('<div style="width:1px;height:1px;overflow:hidden">Accessible description</div>');
+  assert.deepEqual(await STATE_RULES["fits-viewport"].check(context()), []);
+  await page.locator("div").evaluate(element => { element.setAttribute("style", "width:5px;height:5px;overflow:hidden"); });
+  assert.ok((await STATE_RULES["fits-viewport"].check(context())).length > 0);
+});
+
+const ring = "<style>button:focus {outline: 3px solid blue}</style>";
+const tabs = '<div role="tablist" tabindex="-1" aria-label="Sections"><button role="tab" aria-selected="true">First</button></div>';
+const focus = () => STATE_RULES["named-and-focusable"].check(context());
+
+it("delegates tab list focus only to an enabled selected tab", async () => {
+  await page.setContent(ring + tabs);
+  assert.deepEqual(await focus(), []);
+  await page.getByRole("tab").evaluate(element => element.setAttribute("disabled", ""));
+  assert.match((await focus()).join(" "), /Sections.*cannot be reached/u);
+});
+
+it("lets the previous focus ring clear before reading unfocused styles", async () => {
+  await page.setContent("<button>Run</button>");
+  await page.getByRole("button").evaluate(button => {
+    button.addEventListener("focus", () => { button.style.outline = "3px solid blue"; });
+    button.addEventListener("blur", () => queueMicrotask(() => { button.style.outline = "none"; }));
+    button.focus();
+  });
+  assert.deepEqual(await focus(), []);
+});
+
+it("waits for delayed arrow navigation inside a widget", async () => {
+  await page.setContent(ring + tabs.replace("</div>", '<button role="tab" tabindex="-1">Next</button></div>'));
+  await page.evaluate(() => {
+    const [first, next] = document.querySelectorAll("button");
+    first.onkeydown = event => {
+      if (event.key === "ArrowRight") window.setTimeout(() => next.focus(), 30);
+    };
+  });
+  assert.deepEqual(await focus(), []);
+});
+
+it("rejects queue labels that wrap below or overlap the title", async () => {
+  await page.setContent('<div data-queue-body><span data-demo-row-title>Run</span><span data-queue-labels>Done</span></div>');
+  const check = () => STATE_RULES["status-label-on-title-line"].check(context());
+  assert.deepEqual(await check(), []);
+  const labels = page.locator("[data-queue-labels]");
+  await labels.evaluate(element => element.setAttribute("style", "display:block"));
+  assert.match((await check()).join(" "), /under the title/u);
+  await labels.evaluate(element => element.setAttribute("style", "margin-left:-5px"));
+  assert.match((await check()).join(" "), /overlap/u);
+});
+
+it("runs diagnostics after focus and before queue and title geometry checks", () => {
+  assert.deepEqual(STATE_RULE_NAMES.slice(-4), ["named-and-focusable", "declared-diagnostics", "status-label-on-title-line", "page-title-20px"]);
+});
+
+it("leaves a normal sign-in scene action unanswered", async () => {
+  const pending = sceneStubPort({ step: "login" }).cancel();
+  assert.equal(await Promise.race([pending.then(() => "answered"), new Promise(resolve => setImmediate(resolve, "pending"))]), "pending");
+});
+
+it("requires the exact refusal text for a wrong-password scene", () => {
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/problem/wrong-password").ready, 'text="Wrong email or password"');
+});
+
+it("resets focus after dialog dismissal restores its trigger", async () => {
+  await page.setContent('<button>Cancel sign-up</button><div role="dialog" hidden><button>Cancel sign-up</button></div>');
+  await page.evaluate(() => {
+    const [trigger, confirm] = document.querySelectorAll("button");
+    const dialog = document.querySelector("div");
+    if (!dialog) throw new Error("missing dialog");
+    trigger.onclick = () => { dialog.hidden = false; };
+    confirm.onclick = () => {
+      dialog.hidden = true;
+      window.setTimeout(() => { trigger.focus(); document.title = "restored"; }, 30);
+    };
+  });
+  const story = storyOf(SIGN_IN_STORIES, "sign-in/action/cancelling");
+  assert.ok(story.play);
+  await story.play(page);
+  assert.equal(await page.title(), "restored");
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+});
+
+it("uses a scene control until a finished-state message is declared", () => {
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/step/login").ready, 'button:has-text("Log in")');
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/action/logging-in").ready, 'text="Logging in…"');
+});
