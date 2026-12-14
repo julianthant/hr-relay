@@ -16,7 +16,9 @@ import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { hasStartupResume, requireLifecycleApplied, RunRecordService } from "./run-record-service.js";
 
 export class StartupCrashRecoveryRefusedError extends CatalogedError<"STARTUP_CRASH_RECOVERY_REFUSED"> {
-  constructor(cause: unknown) { super("STARTUP_CRASH_RECOVERY_REFUSED", undefined, { cause }); }
+  constructor(cause: unknown) {
+    super("STARTUP_CRASH_RECOVERY_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, undefined, { cause });
+  }
 }
 
 type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_SIGN_IN_HOLD_CANCELLED";

@@ -3,14 +3,14 @@ import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 
 export class SampleRunRefusedError extends CatalogedError<"SAMPLE_RUN_REFUSED"> {
   constructor() {
-    super("SAMPLE_RUN_REFUSED");
+    super("SAMPLE_RUN_REFUSED", { disposition: "refused", retryable: false, wireText: "message" });
     this.name = "SampleRunRefusedError";
   }
 }
 
 export class LogDisplayRefusedError extends CatalogedError<"RUN_LOG_DISPLAY_VALUE_UNMAPPED"> {
   constructor() {
-    super("RUN_LOG_DISPLAY_VALUE_UNMAPPED");
+    super("RUN_LOG_DISPLAY_VALUE_UNMAPPED", { disposition: "refused", retryable: false, wireText: "catalog" });
     this.name = "LogDisplayRefusedError";
   }
 }
@@ -59,21 +59,21 @@ export class DiagnosticBundleBytesMissingError extends DiagnosticBundleCorruptEr
 
 export class LogIdentityRefusedError extends CatalogedError<"LOGS_IDENTITY_REFUSED"> {
   constructor(message: string, options?: ErrorOptions) {
-    super("LOGS_IDENTITY_REFUSED", message, options);
+    super("LOGS_IDENTITY_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, message, options);
     this.name = "LogIdentityRefusedError";
   }
 }
 
 export class DashboardSnapshotOvertakenError extends CatalogedError<"DASHBOARD_SNAPSHOT_OVERTAKEN"> {
   constructor() {
-    super("DASHBOARD_SNAPSHOT_OVERTAKEN", "dashboard-snapshot-overtaken");
+    super("DASHBOARD_SNAPSHOT_OVERTAKEN", { disposition: "unavailable", retryable: true, wireText: "catalog" }, "dashboard-snapshot-overtaken");
     this.name = "DashboardSnapshotOvertakenError";
   }
 }
 
 export class DashboardReadFailedError extends CatalogedError<"DASHBOARD_READ_FAILED"> {
   constructor(cause: unknown) {
-    super("DASHBOARD_READ_FAILED", "dashboard-read-failed", { cause });
+    super("DASHBOARD_READ_FAILED", { disposition: "failed", retryable: false, wireText: "catalog" }, "dashboard-read-failed", { cause });
     this.name = "DashboardReadFailedError";
   }
 }

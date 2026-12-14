@@ -1,16 +1,16 @@
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError, ProjectionDegradedError, RequestIdentityRefusedError, SectionUnavailableError, TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { ProtectedSubjectDisplayRefusedError } from "../../../runs/start/protected-input.js";
 import { StartStepOmissionRefusedError } from "../../../runs/start/step-selection.js";
 import { browserLoginFailure } from "../../../systems/browser-shared/login-contract.js";
+import { httpFailure } from "./failure-http.js";
 import type { failureStatus, wireError as makeWireError } from "./failure-status.js";
 
 type Failure = ReturnType<typeof failureStatus>;
 
 export function serviceFailure(error: unknown, wireError: typeof makeWireError): Failure | undefined {
   const loginFailure = browserLoginFailure(error);
-  if (loginFailure?.system === "sharepoint") return { status: 409, body: wireError(loginFailure.code, ERROR_CATALOG[loginFailure.code].text, false) };
-  if (error instanceof ProtectedSubjectDisplayRefusedError) return { status: 409, body: wireError(error.code, error.message, false) };
+  if (loginFailure?.system === "sharepoint") return httpFailure(loginFailure, wireError);
+  if (error instanceof ProtectedSubjectDisplayRefusedError) return httpFailure(error, wireError);
   return undefined;
 }
 

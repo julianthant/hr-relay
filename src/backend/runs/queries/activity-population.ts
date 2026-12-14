@@ -14,9 +14,14 @@ import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import type { ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 
+function populationDisposition(code: string) {
+  if (code === "ACTIVITY_POPULATION_RANGE_INVALID" || code === "ACTIVITY_POPULATION_BROWSE_INVALID") return "invalid";
+  return code === "ACTIVITY_POPULATION_SOURCE_MISMATCH" ? "failed" : "refused";
+}
+
 export class ActivityPopulationError extends CatalogedError<Extract<ErrorCatalogCode, `ACTIVITY_POPULATION_${string}`>> {
   constructor(code: Extract<ErrorCatalogCode, `ACTIVITY_POPULATION_${string}`>) {
-    super(code);
+    super(code, { disposition: populationDisposition(code), retryable: false, wireText: "message" });
     this.name = "ActivityPopulationError";
   }
 }

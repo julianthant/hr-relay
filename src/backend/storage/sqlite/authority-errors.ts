@@ -15,7 +15,7 @@ bindErrorOrigin(AuthoritySchemaVersionError, error => error.schemaVersion > CURR
 
 export class AuthorityFormatUnsupportedError extends CatalogedError<"STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED"> {
   constructor(code: "STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED", options?: ErrorOptions) {
-    super(code, undefined, options);
+    super(code, { disposition: "failed", retryable: false, wireText: "catalog" }, undefined, options);
     this.name = "AuthorityFormatUnsupportedError";
   }
 }
@@ -23,14 +23,14 @@ bindErrorOrigin(AuthorityFormatUnsupportedError, error => error.code === "STORAG
 
 export class AuthorityWriterBusyError extends CatalogedError<"DATABASE_WRITER_UNAVAILABLE"> {
   constructor(options: ErrorOptions) {
-    super("DATABASE_WRITER_UNAVAILABLE", "authority-writer-busy: database is locked", options);
+    super("DATABASE_WRITER_UNAVAILABLE", { disposition: "unavailable", retryable: true, wireText: "catalog" }, "authority-writer-busy: database is locked", options);
     this.name = "AuthorityWriterBusyError";
   }
 }
 
 export class AuthoritySnapshotChangedError extends CatalogedError<"STORAGE_SNAPSHOT_CHANGED"> {
   constructor() {
-    super("STORAGE_SNAPSHOT_CHANGED", "isolated-history-snapshot-changed");
+    super("STORAGE_SNAPSHOT_CHANGED", { disposition: "unavailable", retryable: true, wireText: "catalog" }, "isolated-history-snapshot-changed");
     this.name = "AuthoritySnapshotChangedError";
   }
 }
@@ -143,7 +143,7 @@ export function inspectStoredData<T>(inspect: () => T): T {
 
 export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_CONTEXT_REQUIRED"> {
   constructor() {
-    super("CREDENTIAL_CONTEXT_REQUIRED");
+    super("CREDENTIAL_CONTEXT_REQUIRED", { disposition: "failed", retryable: false, wireText: "catalog" });
     this.name = "CredentialContextRequiredError";
   }
 }

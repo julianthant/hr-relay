@@ -45,7 +45,7 @@ export class BrowserLoginError extends CatalogedError<BrowserLoginFailureCode> {
       observedUrl: string; options?: ErrorOptions | undefined; code?: BrowserLoginFailureCode; check?: SignInCheck | undefined;
     },
   ) {
-    super(code, undefined, options);
+    super(code, { disposition: "refused", retryable: false, wireText: "catalog" }, undefined, options);
     this.observedUrl = observedUrl;
     this.check = check;
     this.name = "BrowserLoginError";

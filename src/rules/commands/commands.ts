@@ -67,7 +67,7 @@ export const AssistantCommandAttributionSchema = z.discriminatedUnion("kind", [
 
 export class CommandIdReusedError extends CatalogedError<"COMMAND_ID_REUSED"> {
   constructor(commandId: string) {
-    super("COMMAND_ID_REUSED", `command id ${commandId} was reused with different content`);
+    super("COMMAND_ID_REUSED", { disposition: "invalid", retryable: false, wireText: "catalog" }, `command id ${commandId} was reused with different content`);
     this.name = "CommandIdReusedError";
   }
 }

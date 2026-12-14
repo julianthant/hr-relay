@@ -19,7 +19,7 @@ import type { Clock } from "../../rules/time/clock.js";
 
 export class AssistantAuthorizationError extends CatalogedError<AssistantRefusalCode> {
   constructor(reason: string, code: AssistantRefusalCode = "ASSISTANT_BINDING_STALE") {
-    super(code, reason);
+    super(code, { disposition: "refused", retryable: false, wireText: "catalog" }, reason);
     this.name = "AssistantAuthorizationError";
   }
 }

@@ -15,7 +15,7 @@ import { z } from "zod";
 export const OCR_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 export class OcrSourceRefusedError extends CatalogedError<"OCR_SOURCE_REFUSED"> {
   constructor() {
-    super("OCR_SOURCE_REFUSED", "OCR_SOURCE_REFUSED");
+    super("OCR_SOURCE_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "OCR_SOURCE_REFUSED");
     this.name = "OcrSourceRefusedError";
   }
 }

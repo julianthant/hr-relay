@@ -17,7 +17,7 @@ export const ACTIVITY_SNAPSHOT_LIFETIME_MS = 15 * 60_000;
 export const ActivityRangeSchema = z.strictObject({ from: z.iso.date(), to: z.iso.date() }).refine(range => range.from <= range.to, { message: "activity range ends before it starts" });
 export class ActivitySnapshotError extends CatalogedError<Extract<ErrorCatalogCode, `ACTIVITY_SNAPSHOT_${string}`>> {
   constructor(code: Extract<ErrorCatalogCode, `ACTIVITY_SNAPSHOT_${string}`>) {
-    super(code);
+    super(code, { disposition: "refused", retryable: false, wireText: "message" });
     this.name = "ActivitySnapshotError";
   }
 }

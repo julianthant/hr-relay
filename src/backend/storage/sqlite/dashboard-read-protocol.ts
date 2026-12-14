@@ -138,7 +138,7 @@ export type LaneReply = z.infer<typeof ReplySchema>;
 
 export class ReadSupersededError extends CatalogedError<"READ_SUPERSEDED"> {
   constructor() {
-    super("READ_SUPERSEDED", "read-superseded");
+    super("READ_SUPERSEDED", { disposition: "refused", retryable: false, wireText: "catalog" }, "read-superseded");
     this.name = "ReadSupersededError";
   }
 }
@@ -151,7 +151,7 @@ export class ReadLaneStartError extends Error {
 
 export class ReadLaneRestartedError extends CatalogedError<"READ_LANE_RESTARTED"> {
   constructor(cause?: unknown) {
-    super("READ_LANE_RESTARTED", "read-lane-restarted", { cause });
+    super("READ_LANE_RESTARTED", { disposition: "refused", retryable: true, wireText: "catalog" }, "read-lane-restarted", { cause });
     this.name = "ReadLaneRestartedError";
   }
 }

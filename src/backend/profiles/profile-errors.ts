@@ -4,7 +4,7 @@ import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js"
 
 export class ProfileRuntimeStartFailedError extends CatalogedError<"PROFILE_RUNTIME_START_FAILED"> {
   constructor(options: ErrorOptions) {
-    super("PROFILE_RUNTIME_START_FAILED", undefined, options);
+    super("PROFILE_RUNTIME_START_FAILED", { disposition: "failed", retryable: false, wireText: "catalog" }, undefined, options);
     this.name = "ProfileRuntimeStartFailedError";
   }
 }
@@ -12,7 +12,7 @@ export class ProfileRuntimeStartFailedError extends CatalogedError<"PROFILE_RUNT
 export class ProfileSessionRefusedError extends CatalogedError {
   readonly busyCounts: ProfileBusyCounts | undefined;
   constructor(code: ErrorCatalogCode, options?: ErrorOptions & { readonly busyCounts?: ProfileBusyCounts | undefined }) {
-    super(code, undefined, options);
+    super(code, { disposition: "refused", retryable: false, wireText: "catalog" }, undefined, options);
     this.name = "ProfileSessionRefusedError";
     this.busyCounts = options?.busyCounts;
   }

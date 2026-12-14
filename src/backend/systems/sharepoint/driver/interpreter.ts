@@ -11,7 +11,7 @@ import { submitPinnedUcsdSsoCredentials, waitForAuthenticatedLanding, waitForSso
 type DownloadCode = "SHAREPOINT_LINK_UNSUPPORTED" | "SHAREPOINT_DOWNLOAD_FAILED" | "SHAREPOINT_DOWNLOAD_TOO_LARGE";
 export class SharePointDownloadError extends CatalogedError<DownloadCode> {
   constructor(code: DownloadCode) {
-    super(code);
+    super(code, { disposition: code === "SHAREPOINT_LINK_UNSUPPORTED" ? "invalid" : "refused", retryable: false, wireText: "catalog" });
     this.name = "SharePointDownloadError";
   }
 }
