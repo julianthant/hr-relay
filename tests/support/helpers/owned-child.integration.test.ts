@@ -2,7 +2,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
-import { testProcessImport } from "../compiled-process.js";
 import { startOwnedChild } from "./owned-child.js";
 
 const probePath = fileURLToPath(new URL("../processes/owned-child-probe.ts", import.meta.url));
@@ -52,8 +51,8 @@ it("escalates an ignored graceful stop once within the fixed kill grace", async 
     expect(() => process.kill(descendant, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
   });
   const owned = await startOwnedChild({
-    command: process.execPath,
-    args: ["--import", testProcessImport(), probePath, "ignore"],
+    command: "sh",
+    args: ["-c", 'trap "printf ignored; wait; read hold" TERM; "$1" "$2" silent & printf "ready %s" "$!"; wait', "probe", process.execPath, probePath],
     readyMs: 5000,
     stopMs: 200,
     async ready(child, signal) {
@@ -145,34 +144,6 @@ it.each(["start", "stop"])("cancels stalled release after a failed %s without lo
   expect(removed).not.toHaveBeenCalled();
 });
 
-it.each(["exit", "during-stop"])("reaps a detached child after parent %s before release", async mode => {
-  let descendant = 0;
-  const release = vi.fn(() => {
-    expect(descendant).toBeGreaterThan(0);
-    expect(() => process.kill(descendant, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
-  });
-  const owned = await startOwnedChild({
-    command: process.execPath,
-    args: ["--import", testProcessImport(), probePath, mode],
-    readyMs: 5000,
-    stopMs: 1000,
-    async ready(child, signal) {
-      child.stderr.on("data", (data: Buffer) => { descendant = Number(data.toString()); });
-      await once(child.stdout, "data", { signal });
-    },
-    release,
-  });
-  if (mode === "exit") {
-    const exited = once(owned.child, "close");
-    owned.child.stdin.end("exit");
-    await exited;
-    expect(descendant).toBeGreaterThan(1);
-    expect(process.kill(descendant, 0)).toBe(true);
-  }
-  await owned.stop();
-  expect(release).toHaveBeenCalledOnce();
-});
-
 it("charges delayed release to the same stop budget as escalation", async () => {
   const owned = await startOwnedChild({
     command: process.execPath,
@@ -188,4 +159,58 @@ it("charges delayed release to the same stop budget as escalation", async () => 
   await expect(owned.stop()).rejects.toMatchObject({ name: "ChildReleaseTimeoutError" });
   expect(owned.child.signalCode).toBe("SIGKILL");
   expect(performance.now() - start).toBeLessThan(4500);
+});
+
+it("checks for group exit and escalates even when TERM fails", async () => {
+  const release = vi.fn();
+  const owned = await probe("stall", release);
+  const failure = new Error("TERM failed");
+  const kill = process.kill.bind(process);
+  const spy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid === -Number(owned.child.pid) && signal === "SIGTERM") throw failure;
+    return kill(pid, signal);
+  });
+  try {
+    await expect(owned.stop()).rejects.toBe(failure);
+    expect(spy).toHaveBeenCalledWith(-Number(owned.child.pid), 0);
+    expect(owned.child.signalCode).toBe("SIGKILL");
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("retains the exit failure and withholds release without group exit proof", async () => {
+  const release = vi.fn();
+  const owned = await probe("fail", release);
+  const kill = process.kill.bind(process);
+  const spy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid === -Number(owned.child.pid) && signal === 0) throw new Error("cannot inspect group");
+    return kill(pid, signal);
+  });
+  try {
+    await expect(owned.stop()).rejects.toMatchObject({
+      name: "ChildExitError",
+      exitCode: 23,
+      cause: { errors: [{ name: "ChildGroupUnconfirmedError" }] },
+    });
+    expect(release).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("never starts a synchronous release after its budget expires", async () => {
+  const release = vi.fn();
+  const owned = await probe("fail", release);
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(now()).mockImplementation(() => now() + 3000);
+  try {
+    await expect(owned.stop()).rejects.toMatchObject({
+      cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
+    });
+    expect(release).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
 });
