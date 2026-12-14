@@ -32,7 +32,10 @@ async function pressThrough(surfaces: readonly QueueSurfaceWire[], key: string, 
     useGlobalKeys({
       onStartRun: () => undefined, selectedQueueKey: selected,
       visibleQueueKeys: visibleQueueKeys(surfaces, "attention", NOW), attentionQueueKeys: attentionQueueKeys(surfaces, "attention", NOW),
-      onSelectQueueKey: next => { visited.push(next); setSelected(next); },
+      onSelectQueueKey: next => {
+        visited.push(next);
+        setSelected(next);
+      },
     });
     return null;
   }

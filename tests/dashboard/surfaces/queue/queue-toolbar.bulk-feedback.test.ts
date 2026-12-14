@@ -70,7 +70,10 @@ it("names a sent run from the result's own subjects when no day row is served", 
     await act(async () => root.render(createElement(BulkCommandFeedback, { bulkOutcome, reviewing: true, onReviewed: () => undefined, onSelectRun: () => undefined })));
     const listed = document.querySelector("[data-queue-bulk-result]")?.textContent ?? "";
     assert.ok(listed.includes("Morgan Vale") && !listed.includes(runId(4)), listed);
-  } finally { await act(async () => root.unmount()); host.remove(); }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });
 
 it("names the historical Resume verb when a stale saved selection is refused", () => {
