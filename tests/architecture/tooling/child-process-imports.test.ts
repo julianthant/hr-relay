@@ -9,6 +9,26 @@ const helper = "tests/support/helpers/owned-child.ts";
 const planted = "tests/nested/new.test.ts";
 const direct = 'import { spawn } from "node:child_process"';
 
+function moduleName(node: ts.Node) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
+  if (ts.isExternalModuleReference(node)) return node.expression;
+  if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) return node.argument.literal;
+  if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(node.expression) && node.expression.text === "require"))) return node.arguments[0];
+  return undefined;
+}
+
+function audit(path: string, text: string, limits: Readonly<Record<string, number>>) {
+  if (path === helper || !text.includes("child_process")) return [];
+  let count = 0;
+  walkSource(ts.createSourceFile(path, text, ts.ScriptTarget.Latest), node => {
+    const name = moduleName(node);
+    if (name && ts.isStringLiteralLike(name) && /^(?:node:)?child_process$/u.test(name.text)) count++;
+  });
+  const limit = limits[path] ?? 0;
+  return count > limit ? [`${path}: child process import count ${count} exceeds ${limit}. Use ${helper}.`] : [];
+}
+
 it.each([
   direct,
   'export * from "child_process"',
@@ -17,7 +37,7 @@ it.each([
   'import child = require("node:child_process")',
   'type Child = import("node:child_process").ChildProcess',
 ])("points new test imports at the owned child helper for %s", source => {
-  expect(audit(planted, source, {})).toEqual([`${planted}: 1 child process imports exceed 0. Use ${helper}.`]);
+  expect(audit(planted, source, {})).toEqual([`${planted}: child process import count 1 exceeds 0. Use ${helper}.`]);
 });
 
 it("allows the owner, fixture text, and reductions but rejects growth in a pinned file", () => {

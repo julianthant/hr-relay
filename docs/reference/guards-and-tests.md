@@ -86,6 +86,11 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Pass the readiness signal to pending waits and await `stop()` before the next case.
+The [import guard](../../tests/architecture/tooling/child-process-imports.test.ts) caps direct
+`child_process` imports at the recorded count for each existing importer and zero for new files.
+
 Shared reusable fixtures, helpers, and executable child entrypoints live under
 `tests/support/{fixtures,helpers,processes}/`. Architecture fixtures and helpers may sit beside
 their guard owner. `tests/architecture/tooling/test-data-ownership.test.ts` checks shared-data
