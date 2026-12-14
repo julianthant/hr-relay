@@ -1,5 +1,11 @@
 [
   {
+    "path": "tests/backend/storage/sqlite/authority-database.native-admission.test.ts",
+    "title": "native selected configuration proof > refuses contradictory saved settings at inspection and open before credential effects: %s",
+    "line": "expect(()=>AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials)).toThrow(/settings.*failed native record validation/u);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3169#issuecomment-7716914832"
+  },
+  {
     "path": "tests/scripts/test/ci-files.shared-workflow.test.ts",
     "title": "separate event and admitted proof workflows > retains explicit budgets and complete inner/outer fences without nested admission",
     "line": "expect(workflow).toContain('RELAY_TEST_RAM_MB: \"2048\"');",
