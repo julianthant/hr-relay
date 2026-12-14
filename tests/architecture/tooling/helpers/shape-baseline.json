@@ -73,10 +73,7 @@
     "tests/backend/storage/sqlite/authority-database.incomplete-inventory.integration.test.ts": 1,
     "tests/backend/storage/sqlite/authority-database.test.ts": 1,
     "tests/backend/storage/sqlite/migrations.assistant-phase-1.integration.test.ts": 1,
-    "tests/backend/storage/sqlite/settings-record-conversion.panel-mode.integration.test.ts": 1,
-    "tests/backend/storage/sqlite/storage-doctor.heartbeat-claim.integration.test.ts": 1,
-    "tests/backend/storage/sqlite/storage-doctor.integration.test.ts": 1,
-    "tests/backend/storage/sqlite/workbook-library-repository.operation-state.integration.test.ts": 1
+    "tests/backend/storage/sqlite/settings-record-conversion.panel-mode.integration.test.ts": 1
   },
   "eslint/max-depth": {
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,
@@ -129,9 +126,7 @@
     "tests/backend/storage/sqlite/migrations.workbook-payloads.integration.test.ts": 6,
     "tests/backend/storage/sqlite/ocr-review.state.integration.test.ts": 1,
     "tests/backend/storage/sqlite/pre-build-run-deletion.test.ts": 1,
-    "tests/backend/storage/sqlite/readonly-authority-snapshot.snapshot-behaviour.integration.test.ts": 1,
-    "tests/backend/storage/sqlite/run-summaries.integration.test.ts": 2,
-    "tests/backend/storage/sqlite/storage-doctor.integration.test.ts": 3
+    "tests/backend/storage/sqlite/run-summaries.integration.test.ts": 2
   },
   "eslint/max-lines-per-function": {
     "src/backend/storage/sqlite/assistant-authorization.ts": 1,
@@ -184,8 +179,7 @@
     "src/models/runtime/runtime-environment.ts": 1,
     "src/models/task/task-contract.ts": 1,
     "src/models/validation/canonical-input-schema.ts": 2,
-    "tests/backend/storage/sqlite/authority-database.recovery-fence-fixtures.ts": 1,
-    "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 2
+    "tests/backend/storage/sqlite/authority-database.recovery-fence-fixtures.ts": 1
   },
   "eslint/max-nested-callbacks": {
     "src/backend/storage/sqlite/workbook-library-repository.ts": 3,
@@ -219,9 +213,7 @@
     "src/models/fields/workbook-fields.ts": 1,
     "src/models/run/start-plan.ts": 1,
     "tests/backend/storage/admission/installation.control-upgrade-steps.test.ts": 2,
-    "tests/backend/storage/sqlite/migrations.change-log.integration.test.ts": 1,
-    "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 1,
-    "tests/backend/storage/sqlite/worker-custody-migration.test.ts": 1
+    "tests/backend/storage/sqlite/migrations.change-log.integration.test.ts": 1
   },
   "import/max-dependencies": {
     "src/backend/storage/sqlite/authority-inspection.ts": 1,
