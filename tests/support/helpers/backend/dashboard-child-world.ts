@@ -98,7 +98,7 @@ export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => vo
       try { await step(); }
       catch (error) {
         errors.push(error);
-        if (step === barrier) throw new AggregateError(errors, "Worker closure unconfirmed");
+        if (step === barrier) throw new AggregateError(errors, "Worker closure unconfirmed", { cause: error });
       }
     }
     await barrier();

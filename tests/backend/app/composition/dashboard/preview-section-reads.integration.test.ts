@@ -47,6 +47,10 @@ function removeSeed(directory: string) {
   rmSync(directory, { recursive: true, force: true });
 }
 
+function appendNewFailures(failures: unknown[], error: unknown) {
+  for (const failure of ownedChildFailures(error)) if (!failures.includes(failure)) failures.push(failure);
+}
+
 async function withPreview(
   run: (start: () => ReturnType<typeof startPreview>, directory: string) => Promise<void>,
   options: PreviewOptions = {},
@@ -60,9 +64,7 @@ async function withPreview(
   catch (error) { failures.push(...ownedChildFailures(error)); }
   for (const cleanup of cleanups.reverse()) {
     try { await cleanup(); }
-    catch (error) {
-      for (const failure of ownedChildFailures(error)) if (!failures.includes(failure)) failures.push(failure);
-    }
+    catch (error) { appendNewFailures(failures, error); }
   }
   if (failures.length) throw new AggregateError(failures, "preview case failed", { cause: failures[1] ?? failures[0] });
 }
