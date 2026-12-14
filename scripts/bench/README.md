@@ -74,12 +74,12 @@ evidence. Both data modes use the same per-lane first-read gate.
 Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
 profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
 
-On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command runs
-`fleet custody started timing-window-mac2 --operator` before the build and again before measuring.
+On the main Mac, obtain Fleet custody of `timing-window` before starting. The command runs
+`fleet custody started timing-window --operator` before the build and again before measuring.
 Fleet verifies the operator session against the held window and records the start once. Missing
-or unverifiable custody stops it with `speed-profile-custody-required: timing-window-mac2`.
-The operator runs `fleet custody take timing-window-mac2 --operator --reason "Dashboard speed profile"`
-and waits for the grant before measuring. Run `fleet custody release timing-window-mac2 --operator`
+or unverifiable custody stops it with `speed-profile-custody-required: timing-window`.
+The operator runs `fleet custody take timing-window --operator --reason "Dashboard speed profile"`
+and waits for the grant before measuring. Run `fleet custody release timing-window --operator`
 afterward. Use an operator shell with `FLEET_OPERATOR_TOKEN` configured and no worker role
 or issue. For real data use the private snapshot
 described above. The command builds the dashboard itself.
@@ -231,7 +231,7 @@ schema, serves it on its own ports, ignores any exported copy snapshot and reads
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
 When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
-The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
+The operator holds `timing-window` on the main Mac. Seeded runs need no Development-copy custody.
 
 ```sh
 node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3
