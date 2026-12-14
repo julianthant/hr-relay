@@ -14,12 +14,29 @@ const saves = { reference: "test tests/a.test.ts | saves first", code: "it()" };
 const profile = { reference: "type src/b.ts | Profile", code: "type Profile = string;" };
 
 const unknownSentence = "src/b.ts:2: unknown deleted obligation sentence";
-const ambiguous = [saveRule, orderRule].map(rule => `${rule.message} (location names 2 deleted obligations)`);
+const guidance = "src/a.ts:4: location names 2 deleted obligations. Use Obligation: <location> | <exact deleted text> | <reference>";
+const ambiguous = [
+  `${saveRule.message} (missing enforcement reference)`,
+  `${orderRule.message} (missing enforcement reference)`,
+  guidance,
+];
 
-it("requires a unique location even for full lines with different sentences", () => {
-  const draft = [saveRule, orderRule].map(rule => `Obligation: ${rule.location} | ${rule.text} | ${saves.reference}`).join("\n");
-  expect(missingProofs([saveRule, orderRule], [saves], draft)).toEqual(ambiguous);
-});
+it.each([saves, profile, { reference: "lint .oxlintrc.json | no-debugger", code: "error" }])(
+  "matches shared sentences independently with $reference", proof => {
+    const rules = [saveRule, orderRule];
+    const first = `Obligation: src/a.ts:4 | ${saveRule.text} | ${proof.reference}`;
+    const second = `Obligation: src/a.ts:4 | ${orderRule.text} | none | Review note.`;
+    const draft = `${second}\n${first}`;
+    const review: string[] = [];
+    expect(missingProofs(rules, [proof], draft, review)).toEqual([]);
+    expect(review).toEqual([second]);
+    expect(missingProofs(rules, [proof], first)).toEqual([`${orderRule.message} (missing enforcement reference)`]);
+    expect(missingProofs(rules, [proof], `${draft}\n${first}`)).toEqual([`${saveRule.message} (multiple enforcement references)`]);
+    expect(missingProofs(rules, [proof], `${draft}\nProof: src/a.ts:4 | none | note`)).toEqual([guidance]);
+    expect(missingProofs(rules, [proof], `${draft}\nObligation: src/a.ts:4 | Stale. | none | note`))
+      .toEqual(["src/a.ts:4: unknown deleted obligation sentence"]);
+  },
+);
 
 it.each([
   "Use profiles.", "test tests/order.test.ts", "test setup must finish.", "type narrowing must happen first.",
@@ -244,14 +261,15 @@ it.each(["--draft", "--closing-line"])("prints all no-behaviour citations for re
   const path = join(root, "pr-body.md");
   const lines = [
     "Proof: scripts/notes.ts:1 | none | Records review clearance.",
-    "Proof: scripts/notes.ts:3 | none | Names an alias.",
+    "Obligation: scripts/notes.ts:3 | Alias only. | none | Names an alias.",
+    "Obligation: scripts/notes.ts:3 | Example only. | none | Describes an example.",
   ];
   const body = ["Closes #3219", ...lines].join("\r\n");
   try {
     initRepo(root);
     mkdirSync(join(root, "scripts"));
     const file = join(root, "scripts/notes.ts");
-    writeFileSync(file, "// Review only.\na();\n// Alias only.\nb();\n");
+    writeFileSync(file, "// Review only.\na();\n// Alias only.\n// Example only.\nb();\n");
     git(root, ["add", "."]);
     git(root, ["commit", "-qm", "base"]);
     git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
@@ -274,6 +292,8 @@ const note = "Proof: src/b.ts:2 | none | ";
 
 it.each([
   [note, "empty reason"],
+  [`Obligation: src/b.ts:2 | ${onlyRule.text} | none | `, "empty reason"],
+  [`Obligation: src/b.ts:2 | ${onlyRule.text} | none | ${"x".repeat(201)}`, "reason exceeds 200 characters"],
   [`${note}   `, "empty reason"],
   [note + "x".repeat(201), "reason exceeds 200 characters"],
   [`${note}note\n${note}note`, "multiple enforcement references"],
@@ -326,13 +346,12 @@ it.each(["none | Review only.", "Review only | none | sample.", "test tests/b.te
       `${rule.message} (unresolved or unchanged enforcement reference: ${unchanged})`,
     ]);
     const proof = { reference: "test tests/b.test.ts | Must save first. | none | reason", code: "it()" };
-    expect(missingProofs([rule], [proof], prefix + "none | reason", review)).toEqual([
-      `${rule.message} (use Proof: for a no-behaviour declaration)`,
-    ]);
+    const full = prefix + "none | reason";
+    expect(missingProofs([rule], [proof], full, review)).toEqual([]);
     expect(missingProofs([rule], [proof], `Proof: src/b.ts:2 | ${proof.reference}`, review)).toEqual([]);
-    expect(review).toEqual([]);
+    expect(review).toEqual([full]);
     const declaration = note + "Review only. | Records review clearance.";
     expect(missingProofs([rule], [], declaration, review)).toEqual([]);
-    expect(review).toEqual([declaration]);
+    expect(review).toEqual([full, declaration]);
   },
 );
