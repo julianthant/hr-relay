@@ -46,7 +46,7 @@ export const CredentialDocumentSchema = z.strictObject({
   latestRequest: CredentialLatestRequestSchema.optional(),
 });
 
-export type CredentialHistoryEntry = z.infer<typeof CredentialHistoryEntrySchema>;
+type CredentialHistoryEntry = z.infer<typeof CredentialHistoryEntrySchema>;
 export type CredentialDocument = z.infer<typeof CredentialDocumentSchema>;
 export function privateEqual(left: unknown, right: unknown): boolean {
   try {

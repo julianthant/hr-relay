@@ -13,7 +13,7 @@ import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-
 import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
 import { type CredentialDocument, privateEqual, lastApplied, CredentialDocumentSchema, validateDocumentHistory } from "./credential-document.js";
 
-export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialHistoryEntry, type CredentialDocument, credentialHistoryValueIds, initialDocument } from "./credential-document.js";
+export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialDocument, credentialHistoryValueIds, initialDocument } from "./credential-document.js";
 
 const MAX_CREDENTIAL_DOCUMENT_BYTES = 16 * 1024 * 1024;
 
