@@ -79,20 +79,20 @@ export async function executeIdempotencyProbe(
   }>,
 ): Promise<z.output<ReturnType<typeof probeVerdictSchema>>> {
   const { probeTask, probeRef, need, probeInput, proofSchema, payPathRecheck } = prepareProbe(deps, input);
-  const raw = await deps.sessions.withDriver(need, input.instance, input.signal, async (driver, captureScreenshot) => {
-    const invocation = beginBoundedTask(deps, probeRef.taskId, input.signal, (innerSignal, recordData) => {
+  const raw = await deps.sessions.withDriver(need, input.instance, input.signal, { operation: async (driver, captureScreenshot) => {
+    const invocation = beginBoundedTask(deps, probeRef.taskId, input.signal, { run: (innerSignal, recordData) => {
       input.onTaskSignal?.(innerSignal);
       const run = RunnableTaskSchema.parse(probeTask.impl.run);
       return run({
         input: probeInput,
         ctx: { ...taskCtx(probeRef.taskId, innerSignal, recordData, deps.log), driver },
       });
-    }, input.onRecord === undefined ? undefined : (batch) => input.onRecord?.(probeRef.taskId, batch));
+    }, onRecord: input.onRecord === undefined ? undefined : (batch) => input.onRecord?.(probeRef.taskId, batch) });
     deps.retainCallback?.(invocation.settlement);
     const { raw: output } = await invocation.bounded;
     if (input.screenshotOwner !== undefined) await captureScreenshot();
     return output;
-  }, input.screenshotOwner === undefined ? undefined : { ...input.screenshotOwner, taskId: probeRef.taskId });
+  }, screenshotOwner: input.screenshotOwner === undefined ? undefined : { ...input.screenshotOwner, taskId: probeRef.taskId } });
   try {
     const verdict = probeVerdictSchema(proofSchema).parse(probeTask.contract.output.parse(raw));
     if (payPathRecheck && verdict.state === "present") {

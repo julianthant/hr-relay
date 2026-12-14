@@ -73,7 +73,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
       assert.equal(search.rebuild({ restart: true, limit: 10 }, readMetaRow(raw).authority_generation, parkedAt).state, "published");
     }
     clock.advanceWall(1000);
-    assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, clock),
+    assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock }),
       { state: "upgraded", fromSchemaVersion: 52, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
 
     const admission = profile.machine.profiles.admitProfile(profileId);

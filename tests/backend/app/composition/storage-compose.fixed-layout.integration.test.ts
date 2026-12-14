@@ -116,10 +116,12 @@ async function assertStoppedLayoutAccess(f: LayoutFixture, lifetime: RuntimeLife
   const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
   try {
     if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-      await assert.rejects(stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
+      await assert.rejects(stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+        profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts }),
         /fixed-layout-current-schema-required/u);
     } else {
-      const source = await stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
+      const source = await stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+        profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts });
       try {
         assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
         assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
@@ -172,7 +174,7 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     const locatorPath = join(f.profile.workspace, ".tracker", "control", "locator.json");
     writeFileSync(locatorPath, JSON.stringify({ schemaVersion: 2, installationId: f.before.binding.installationId, generation: 0, stateRootGeneration: 0, artifactRootGeneration: 0,
       stateRoot: join(f.profile.workspace, ".tracker", "data"), artifactRoot: join(f.profile.workspace, ".tracker", "data", "artifacts") }));
-    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts });
     assert.equal(lifetime.port, port); lifetime.assertWorkspace(target);
     await assertRuntimeLifetimeHeld(lifetime);
     assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
@@ -193,14 +195,14 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     if (!explicitBrowser && sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) {
       const sourceControl = join(f.profile.workspace, ".tracker", "control");
       mkdirSync(sourceControl, { mode: 0o700 });
-      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /fixed-layout-two-installations-present/u); }
+      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /fixed-layout-two-installations-present/u); }
       finally { rmSync(sourceControl, { recursive: true }); }
       const journalPath = join(target, ".tracker", "fixed-layout.json"), journal = readFileSync(journalPath);
       rmSync(journalPath);
-      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /fixed-layout-two-installations-present/u); }
+      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /fixed-layout-two-installations-present/u); }
       finally { writeFileSync(journalPath, journal, { mode: 0o600 }); }
     }
-    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts });
     assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
   } finally { publication.mockRestore(); database?.close(); profile?.release(); machine?.release(); await lifetime.close(); await f.profile.close(); rmSync(target, { recursive: true, force: true }); }
 });
@@ -243,7 +245,7 @@ it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelate
       return result;
     });
     try {
-      await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), { message: "fixed-layout-entry-changed" });
+      await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), { message: "fixed-layout-entry-changed" });
       assert.equal(changed, true);
     } finally {
       publish.mockRestore();
@@ -258,11 +260,11 @@ it("resumes configuring at the next startup using the recorded backup and transa
   let lifetime = await RuntimeLifetimeLock.acquire(0);
   const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(() => { throw new Error("injected-before-layout-sql"); });
   try {
-    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /injected-before-layout-sql/u);
+    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /injected-before-layout-sql/u);
     publish.mockRestore();
     const pending = readFixedLayoutIntent(target); assert.equal(pending?.phase, "configuring"); assert.ok(pending);
     await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
-    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts });
     const complete = readFixedLayoutIntent(target); assert.ok(complete); assert.equal(complete.phase, "complete");
     assert.deepEqual(complete.profiles, pending.profiles);
     const plan = complete.profiles[0]; assert.ok(plan);
@@ -276,7 +278,7 @@ it("leaves the source untouched when its required backup fails", async () => {
   const f = await predecessor(), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-refusal-"))), lifetime = await RuntimeLifetimeLock.acquire(0);
   const bytes = readFileSync(f.profile.path), backup = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValueOnce(new Error("injected-layout-backup-failure"));
   try {
-    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /injected-layout-backup-failure/u);
+    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /injected-layout-backup-failure/u);
     assert.deepEqual(readFileSync(f.profile.path), bytes);
     assert.equal(readFixedLayoutIntent(target), undefined);
     assert.equal(existsSync(join(target, ".tracker", "data")), false);
@@ -295,7 +297,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   let machine: RuntimeAdmission | undefined, runtime: ReturnType<typeof composeProfileRuntime> | undefined;
   let observedLayoutOwner = false;
   const openSource = AuthorityDatabase.stopped.openFixedLayoutSource.bind(AuthorityDatabase);
-  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
+  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation(({ machine: owner, admission, clock }) => {
     assert.equal(admission.browserRegistry.hasCurrentBrowserRegistry(), true);
     const binding = admission.browserRegistry.captureBrowserRegistryContext();
     const row = createBrowserRoots(admission).inventory().roots.find(value => value.owner.kind === "signup" && value.owner.operationId === operation.operationId);
@@ -303,7 +305,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     assert.equal(row.launch.state, "closed"); assert.equal(row.native, undefined);
     assert.equal(existsSync(join(binding.machineRoot, row.directory)), true);
     observedLayoutOwner = true;
-    return openSource(owner, admission, clock);
+    return openSource({ machine: owner, admission, clock });
   });
   try {
     seedRegisteredSignupBrowser(profile.machine, operation);
@@ -322,7 +324,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
       source.exec("UPDATE database_states SET schema_version=10 WHERE id=1; PRAGMA user_version=10; COMMIT");
     }
     finally { source.close(); }
-    await prepareApplicationDataWorkspace(profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(profile.workspace, target, lifetime, { hostFacts });
     assert.equal(observedLayoutOwner, true);
     await upgradeRegisteredPersonStores(target, lifetime, hostFacts);
     const stateRoot = join(target, ".tracker", "data", "profiles", operation.profileId);

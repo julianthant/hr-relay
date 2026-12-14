@@ -31,13 +31,7 @@ function checkEvent({ run, repositories, descriptor, request, gate }: EvidenceCo
     && checkpoint.attempt === run.envelope.attempt
     && Number(checkpoint.claimGeneration) === Number(run.claimGeneration);
   const expectedEventId = isCurrentExecution
-    ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(
-      checkpoint.workflowId,
-      checkpoint.itemId,
-      checkpoint.nodeId,
-      checkpoint.attempt,
-      checkpoint.claimGeneration,
-    ))
+    ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint))
     : lifecycleCommandId("timeline-checkpoint-replayed", {
       runId: run.envelope.runId,
       nodeId,

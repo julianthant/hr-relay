@@ -207,7 +207,7 @@ function invokeCommit(execution: CommitExecution, fenced: AttemptingIntent, reco
       deps,
       commitContract.id,
       ownership.signal,
-      (innerSignal, recordData) => {
+      { run: (innerSignal, recordData) => {
         const runImpl = RunnableTaskSchema.parse(commitTask.impl.run);
         assertProbeFresh();
         return runImpl({
@@ -215,7 +215,7 @@ function invokeCommit(execution: CommitExecution, fenced: AttemptingIntent, reco
           ctx: { ...taskCtx(commitContract.id, innerSignal, recordData, commitDiagnostics.log), driver, mutation: capability },
         });
       },
-      commitDiagnostics.observe,
+      onRecord: commitDiagnostics.observe },
     );
   } catch (error) {
     custody.commitEnd = recordCommitFinish("failed");
@@ -284,8 +284,8 @@ async function executeTransaction(runtime: SequencerRuntime, context: WriteSeque
   const plan = { admission, commitTask, prepareTask, trace, afterPrepareSpanPath, assertProbeFresh, deliverCommitEnd };
   const commitInLease: TransactionDriverOperation<unknown> = (...lease) => runCommitInLease(runtime, plan, custody, lease);
   try {
-    return await deps.sessions.withTransactionDriver(need, instance, context.signal, commitInLease,
-      {
+    return await deps.sessions.withTransactionDriver(need, instance, context.signal, { operation: commitInLease,
+      screenshotOwner: {
         taskId: commitContract.id, nodeId: String(node.id), attempt: envelope.attempt,
         log: {
           warn(message, fields) {
@@ -298,7 +298,7 @@ async function executeTransaction(runtime: SequencerRuntime, context: WriteSeque
             });
           }
         },
-      },
+      } },
     );
   } catch (error) {
     return handleLeaseFailure(runtime, plan, custody, error);

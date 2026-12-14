@@ -40,7 +40,6 @@ function readInputPath(value: unknown, path: string, owner: string): string {
   return z.string().min(1).parse(current);
 }
 
-// Normalize EID and name only by their declared match rules; combined eid-and-name has no supported contract.
 function normalizeSubjectIdentifier(
   identity: "eid" | "name" | "eid-and-name",
   raw: string,
@@ -92,7 +91,6 @@ async function readObservedSubject(input: SubjectObservationInput, subject: Pers
       `${commitContract.id} subject observation`,
     );
   } catch {
-    // Subject-read exceptions can contain protected values; retain the named refusal.
     throw new Error(
       `${commitContract.id}: subject observation ${subject.observe} failed on the staged page — `
       + "zero fence, zero click; inspect the bound observation and driver diagnostics",
@@ -129,7 +127,6 @@ async function matchStagedSubject(input: SubjectObservationInput, subject: Perso
   return { expected: expectedEvidence, observed: observedEvidence };
 }
 
-/** Beat ③ — kernel-owned fresh subject observation on the staged page. */
 export async function observeStagedSubject(
   deps: SubjectObservationPorts,
   input: SubjectObservationInput,
@@ -174,7 +171,6 @@ export async function observeStagedSubject(
   }));
 }
 
-/** The staged page-state identity the binding proof binds. */
 function stagedPageStateOf(prepareOutput: unknown, prepareContract: AnyPrepareTaskContract): string {
   if (prepareOutput === null || typeof prepareOutput !== "object"
     || !Object.hasOwn(prepareOutput, "stagedPageState")) {
@@ -210,7 +206,7 @@ export async function stageWritePage(
       deps,
       prepareContract.id,
       signal,
-      (innerSignal, recordData) => {
+      { run: (innerSignal, recordData) => {
         const runImpl = RunnableTaskSchema.parse(prepareTask.impl.run);
         return runImpl({
           input: prepareInput,
@@ -218,7 +214,7 @@ export async function stageWritePage(
             captureScreenshot: input.captureInTask },
         });
       },
-      batch => prepareStep.observe(prepareContract.id, batch),
+      onRecord: batch => prepareStep.observe(prepareContract.id, batch) },
     );
     if (input.capturePrepared !== undefined) await input.capturePrepared();
     prepareOutput = prepareContract.output.parse(raw);

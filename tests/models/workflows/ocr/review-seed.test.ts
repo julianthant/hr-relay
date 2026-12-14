@@ -12,7 +12,7 @@ describe("OCR explicit review seed", () => {
     const { manifest, inputs } = sourceFixture(2, formType);
     const outcomes = inputs.map((input, index) => donePage(input, "Example, Avery", formType === "i9" && index === 1 ? "i9-section2" : undefined));
     const seed = buildOcrReviewSeed({ sourceRunId: SOURCE_RUN_ID,
-      accounting: accountOcrPages(manifest, READING_ID, outcomes, formType), roster: null });
+      accounting: accountOcrPages(manifest, READING_ID, outcomes, { formType }), roster: null });
     assert.equal(seed.formType, formType);
     assert.equal(seed.grouping.subjects[0].completeness, formType === "i9" ? "complete" : "duplicate");
     assert.equal(seed.records[0].subjectName, "Example, Avery");

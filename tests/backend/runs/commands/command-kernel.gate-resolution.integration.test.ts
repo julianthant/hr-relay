@@ -122,13 +122,7 @@ describe("gate resolution", () => {
     if (checkpoint.state !== "inserted") throw new Error("identity checkpoint fixture was not inserted");
     const checkpointEvent = harness.database.authority.timelineEvents.get(deriveStableUuid(
       "timeline-checkpoint-recorded",
-      checkpointLookupKey(
-        checkpoint.record.workflowId,
-        checkpoint.record.itemId,
-        checkpoint.record.nodeId,
-        checkpoint.record.attempt,
-        checkpoint.record.claimGeneration,
-      ),
+      checkpointLookupKey(checkpoint.record),
     ));
     assert.equal(checkpointEvent?.payload.kind, "checkpoint-recorded");
     if (checkpointEvent?.payload.kind !== "checkpoint-recorded") {

@@ -208,7 +208,7 @@ function inspectResumedCredentialSource(admission: RuntimeAdmission, claim: Stop
       return inspectProtectedSettingsSource(decryptSource(sealed, key, Buffer.from(canonicalJsonStringify({ domain: "relay:protected-current:v4", schemaVersion: 4,
         algorithm: "aes-256-gcm", ...source.binding, keyId: metadata.keyId }))));
     }
-    const record = inspectStoppedCanonicalConversionCopy(admission, claim, plan, "protected", bytes);
+    const record = inspectStoppedCanonicalConversionCopy(admission, claim, plan, { kind: "protected", bytes });
     if (record === undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
     return inspectProtectedSettingsSource(record.value);
   }) };
@@ -244,7 +244,7 @@ export function prepareStoppedCredentialConversion(admission: RuntimeAdmission, 
       const inventory = assess(captured.copies);
       inventory.revalidateBeforeKeyIntent(); inventory.revalidate()();
       const plan = source.credentialFormat === "canonical" ? undefined
-        : pending ?? prepareStoppedCanonicalCredentials(admission, claim, source.conversionOperationId, captured.records, captured.retired);
+        : pending ?? prepareStoppedCanonicalCredentials(admission, claim, source.conversionOperationId, { records: captured.records, retired: captured.retired });
       const proof = Object.freeze({ profileId: claim.profileId });
       conversionInventories.set(proof, { claim, admission, plan, revalidate() {
         withOperationProof(() => {

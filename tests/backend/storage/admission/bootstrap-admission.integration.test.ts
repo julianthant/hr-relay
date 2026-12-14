@@ -202,7 +202,9 @@ it("supported single-authority restore re-checks healthy without inventing repai
   try {
     copyFileSync(join(process.cwd(),"package.json"),join(workspace,"package.json"));
     AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"preflight-restore"},clock,undefined,undefined,undefined,boundProfileCredentials(admission)).close();
-    const backup=await withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, join(workspace,rebuildRuntimeIsolation.processLockRoot)).then(closure => backupStoppedAuthority(closure, admission, stateRoot, clock, join(workspace,rebuildRuntimeIsolation.processLockRoot), operation, "schema-migration")));
+    const backup=await withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, admission, operation,
+      { clock, processLockRoot: join(workspace,rebuildRuntimeIsolation.processLockRoot) }).then(closure => backupStoppedAuthority(closure, admission, { stateRoot,
+      clock, processLockRoot: join(workspace,rebuildRuntimeIsolation.processLockRoot), restore: operation, trigger: "schema-migration" })));
     const manifest=backup.manifests.at(-1);assert.ok(manifest);
     const restored=await restoreNewestPersonBackup(admission,admission.machine.acquireOfflineMaintenance(),clock);
     assert.equal(restored.state,"restored");

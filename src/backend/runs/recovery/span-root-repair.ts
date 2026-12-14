@@ -233,11 +233,11 @@ export class OfflineSpanRootRepairService {
         this.#authorityPath,
         this.#busyTimeoutMs,
       );
-      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, {
+      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: {
         path: this.#authorityPath,
         busyTimeoutMs: this.#busyTimeoutMs,
         migrationOwner: "span-root-repair",
-      }, admission, this.#clock);
+      }, operation: admission, clock: this.#clock });
       try {
         const report = database.withAuthorityTransaction(() => this.#repairRoot(database, request, before));
         publishRepairReceipt(database, this.#authorityPath, stopped.stateRoot, report.eventId);

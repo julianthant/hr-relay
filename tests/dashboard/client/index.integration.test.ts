@@ -120,8 +120,6 @@ const JPEG_ARTIFACT_ID = "00000000-1000-4000-8000-000000000001";
 const BUNDLE_PATH = `/api/v1/diagnostic-bundles/${FIXTURE_DIAGNOSTIC_BUNDLE_m1.bundleId}`;
 
 async function withFixture(diagnosticFixture: "restricted-jpeg" | undefined, check: (server: FixtureServer_m1) => Promise<void>): Promise<void> {
-  // API-only unit evidence, never browser or build clearance. No static request
-  // is made. The mock spec separately requires the real working-tree stamp.
   const options = {
     distDir: MOCK_DIST_DIR_m1,
     bundle: { proof: "unverified", reason: "diagnostic API-only unit test; no static bundle is requested or rendered" } as const,
@@ -387,7 +385,7 @@ describe_m5("fictional separation run through production authority", () => {
         assert_m5.ok(count < 128, "bounded complete log traversal");
         const cursor = page.nextCursor.value;
         assert_m5.ok(!cursors.has(cursor), "log cursor must advance"); cursors.add(cursor);
-        const next = await client.runSection(server.runId, "logs", cursor);
+        const next = await client.runSection(server.runId, "logs", { cursor });
         assert_m5.equal(next.section, "logs");
         if (next.section !== "logs") throw new Error("separation-pagination-section-mismatch");
         page = appendLogPage_m5(page, cursor, next.payload);

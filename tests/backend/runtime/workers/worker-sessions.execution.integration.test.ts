@@ -16,16 +16,16 @@ describe("worker execution session identity", () => {
     const events: WorkerSessionEvent[] = [], manager = await world.manager(harness, events);
     const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     const signal = new AbortController().signal;
-    const first = manager.withDriver(need, "prod", signal, async () => {
+    const first = manager.withDriver(need, "prod", signal, { operation: async () => {
       started.resolve();
       await release.promise;
-    });
-    await started.promise;
+    } });
+    assert.equal(await Promise.race([started.promise, first.then(() => "settled")]), undefined);
     const cancel = new AbortController();
-    const waiter = manager.withDriver(need, "prod", cancel.signal, async () => assert.fail("aborted waiter used the browser"));
+    const waiter = manager.withDriver(need, "prod", cancel.signal, { operation: async () => assert.fail("aborted waiter used the browser") });
     cancel.abort();
     await assert.rejects(waiter, /aborted before acquisition/);
-    const fresh = manager.withDriver({ ...need, session: "fresh" }, "prod", signal, async () => "replacement");
+    const fresh = manager.withDriver({ ...need, session: "fresh" }, "prod", signal, { operation: async () => "replacement" });
     try {
       await new Promise<void>(resolve => setImmediate(resolve));
       assert.equal(harness.closes(), 0, "the first lease still owns its browser");
@@ -62,15 +62,15 @@ describe("worker execution session identity", () => {
     } }, events);
     const signal = new AbortController().signal;
     try {
-      const first = await manager.withDriver(need, "prod", signal, async driver => driver);
+      const first = await manager.withDriver(need, "prod", signal, { operation: async driver => driver });
       manager.releaseRunConfigFingerprint();
       expired = true;
       manager.bindRunConfigFingerprint(world.RUN_FINGERPRINT);
-      await manager.withDriver(need, "prod", signal, async driver => {
+      await manager.withDriver(need, "prod", signal, { operation: async driver => {
         assert.notEqual(driver, first, "the expired browser reached the task");
         assert.equal(harness.logins(), 2);
         assert.equal(harness.closes(), 1);
-      });
+      } });
       assert.deepEqual(events.map(event => event.type), [
         "browser-session:start", "browser-session:reset", "browser-session:close",
         "browser-session:start", "browser-session:reset",
@@ -109,16 +109,16 @@ describe("worker execution session identity", () => {
     const signal = new AbortController().signal;
     let calls = 0;
     try {
-      await manager.withDriver(need, "prod", signal, async () => undefined);
+      await manager.withDriver(need, "prod", signal, { operation: async () => undefined });
       const priorScreenshots = harness.screenshots();
-      const lease = manager.withDriver(need, "prod", cancel.signal, async () => { calls++; });
+      const lease = manager.withDriver(need, "prod", cancel.signal, { operation: async () => { calls++; } });
       if (closure === "proved") {
         await assert.rejects(lease, error => error === reason);
         assert.deepEqual(manager.activeSystems(), []);
       } else {
         await assert.rejects(lease, (error: unknown) => error instanceof AggregateError && error.cause === reason
           && error.errors.includes(reason) && error.errors.includes(closeFailure));
-        await assert.rejects(manager.withDriver(need, "prod", signal, async () => { calls++; }), /unresolved failed-close proof/);
+        await assert.rejects(manager.withDriver(need, "prod", signal, { operation: async () => { calls++; } }), /unresolved failed-close proof/);
       }
       assert.equal(calls, 0);
       assert.equal(harness.screenshots(), priorScreenshots, "a cancelled lease must not capture the prior lease's diagnostics");
@@ -136,8 +136,8 @@ describe("worker execution session identity", () => {
     const manager = await world.manager(harness);
     const signal = new AbortController().signal;
     try {
-      await manager.withDriver(need, "prod", signal, async () => undefined);
-      const refusedLease = () => manager.withDriver(need, "prod", signal, async () => assert.fail("unproved browser reached the task"));
+      await manager.withDriver(need, "prod", signal, { operation: async () => undefined });
+      const refusedLease = () => manager.withDriver(need, "prod", signal, { operation: async () => assert.fail("unproved browser reached the task") });
       await assert.rejects(refusedLease, (error: unknown) => error instanceof AggregateError
         && error.errors[0] instanceof Error && error.errors[0].message === "injected reset failure"
         && error.errors[1] instanceof Error && error.errors[1].message === "injected close failure");
@@ -157,7 +157,7 @@ describe("worker execution session identity", () => {
       await manager.prepareProfile({ system: "crm", access: "read", session: "reuse-worker" }, "prod", new AbortController().signal);
       assert.equal(harness.probes(), 1); assert.equal(harness.opens(), 0); assert.equal(harness.closes(), 0);
       assert.equal(harness.logins(), 0); assert.equal(harness.resets(), 0); assert.deepEqual(events, []);
-      await manager.withDriver(need, "prod", new AbortController().signal, async driver => { assert.equal(driver.system, "ucpath"); });
+      await manager.withDriver(need, "prod", new AbortController().signal, { operation: async driver => { assert.equal(driver.system, "ucpath"); } });
       assert.equal(harness.opens(), 1); assert.equal(harness.logins(), 1);
       const resets = harness.resets(), count = events.length;
       await manager.prepareProfile(need, "prod", new AbortController().signal);
@@ -172,7 +172,7 @@ describe("worker execution session identity", () => {
     const manager = await world.manager({ ...harness, factory: { ...harness.factory, probeProfile: async () => { throw failure; } } });
     await assert.rejects(manager.prepareProfile(need, "prod", new AbortController().signal), error => error === failure);
     assert.equal(harness.logins(), 0); assert.equal(harness.opens(), 0);
-    await assert.rejects(manager.withDriver(need, "prod", new AbortController().signal, async () => assert.fail("uncertain probe cannot drive")));
+    await assert.rejects(manager.withDriver(need, "prod", new AbortController().signal, { operation: async () => assert.fail("uncertain probe cannot drive") }));
     manager.releaseRunConfigFingerprint();
     await assert.rejects(manager.closeAll("worker-stop"), WorkerSessionClosureUnprovedError);
     assert.equal(harness.logins(), 0); assert.equal(harness.opens(), 0);
@@ -187,7 +187,7 @@ describe("worker execution session identity", () => {
     manager.configureExecution(childWorkflow, taskStoreRegistry);
     manager.bindRunConfigFingerprint(world.RUN_FINGERPRINT);
     try {
-      await manager.withDriver(need, "prod", new AbortController().signal, async () => undefined);
+      await manager.withDriver(need, "prod", new AbortController().signal, { operation: async () => undefined });
     } finally {
       manager.releaseRunConfigFingerprint();
       await manager.closeAll("parked");
@@ -202,7 +202,7 @@ describe("worker execution session identity", () => {
     manager.configureExecution(world.WORKFLOW_ID, taskStoreRegistry);
     manager.bindRunConfigFingerprint(world.RUN_FINGERPRINT);
     try {
-      await manager.withDriver(need, "prod", new AbortController().signal, async () => undefined);
+      await manager.withDriver(need, "prod", new AbortController().signal, { operation: async () => undefined });
     } finally {
       manager.releaseRunConfigFingerprint();
       await manager.closeAll("worker-stop");
@@ -220,7 +220,7 @@ describe("worker execution session identity", () => {
     const world = createWorkerSessionManagerTestWorld();
     const harness = world.sessionFactory();
     const manager = await world.manager(harness);
-    await manager.withDriver(need, "prod", new AbortController().signal, async () => undefined);
+    await manager.withDriver(need, "prod", new AbortController().signal, { operation: async () => undefined });
     manager.releaseRunConfigFingerprint();
     await manager.parkForExecution(world.WORKFLOW_ID, taskStoreRegistry);
     manager.configureExecution(world.WORKFLOW_ID, taskStoreRegistry);
@@ -239,7 +239,7 @@ describe("worker execution session identity", () => {
     const manager = await world.manager(harness);
     assert.throws(() => manager.configureExecution(childWorkflow, taskStoreRegistry), WorkerSessionClosureUnprovedError);
     try {
-      await manager.withDriver(need, "prod", new AbortController().signal, async () => undefined);
+      await manager.withDriver(need, "prod", new AbortController().signal, { operation: async () => undefined });
       manager.releaseRunConfigFingerprint();
       assert.throws(() => manager.configureExecution(childWorkflow, taskStoreRegistry), WorkerSessionClosureUnprovedError);
     } finally {
@@ -254,7 +254,7 @@ describe("worker execution session identity", () => {
     const world = createWorkerSessionManagerTestWorld();
     const harness = world.sessionFactory({ closeFailureAt: 1 });
     const manager = await world.manager(harness);
-    await manager.withDriver(need, "prod", new AbortController().signal, async () => undefined);
+    await manager.withDriver(need, "prod", new AbortController().signal, { operation: async () => undefined });
     manager.releaseRunConfigFingerprint();
     await assert.rejects(manager.closeAll("parked"), WorkerSessionClosureUnprovedError);
     assert.throws(() => manager.configureExecution(childWorkflow, taskStoreRegistry), WorkerSessionClosureUnprovedError);

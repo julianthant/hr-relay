@@ -16,7 +16,7 @@ it("plans layout with the published dashboard host display and a canonical sourc
   vi.stubEnv(HOST_PRIMARY_DISPLAY_ENV, undefined);
   vi.mocked(probePrimaryDisplayAsync).mockResolvedValue({ state: "detected", screenWidth: 1512, screenHeight: 982, source: "system_profiler" });
   const stopped = new Error("fixture-layout-stop"), lifetime = await RuntimeLifetimeLock.acquire(0);
-  vi.mocked(prepareApplicationDataWorkspace).mockImplementation(async (source, _target, lock, facts) => {
+  vi.mocked(prepareApplicationDataWorkspace).mockImplementation(async (source, _target, lock, { hostFacts: facts }) => {
     assert.equal(source, resolve(source)); assert.equal(lock, lifetime); lock.assertHeld();
     assert.deepEqual(facts.primaryDisplay, { screenWidth: 1512, screenHeight: 982 });
     throw stopped;
@@ -47,7 +47,7 @@ it("starts the dashboard host display probe before admission and plans layout wi
   vi.mocked(probePrimaryDisplayAsync).mockReturnValue(probe.promise);
   const stopped = new Error("fixture-layout-stop"), lifetime = await RuntimeLifetimeLock.acquire(0);
   let probedBeforeAdmission = false;
-  vi.mocked(prepareApplicationDataWorkspace).mockImplementation(async (_source, _target, _lock, facts) => {
+  vi.mocked(prepareApplicationDataWorkspace).mockImplementation(async (_source, _target, _lock, { hostFacts: facts }) => {
     assert.deepEqual(facts.primaryDisplay, { screenWidth: 2560, screenHeight: 1440 });
     throw stopped;
   });

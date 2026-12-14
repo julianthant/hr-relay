@@ -1,3 +1,4 @@
+import { ucpathPendingSweepIdempotencyKey } from "../../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { kualiFinalizationIdempotencyKey } from "../../../src/models/systems/kuali/save-separation-finalization.js";
 import { EidSchema, FingerprintSchema, IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { buildFinalizationComments } from "../../../src/rules/separations/separation-dates.js";
@@ -31,9 +32,9 @@ export const COMPOSITION_KUALI_LDW = "06/12/2026";
 export const COMPOSITION_LAST_DAY_WORKED = "06/12/2026";
 export const COMPOSITION_SEPARATION_DATE = "06/19/2026";
 export const COMPOSITION_EFFECTIVE_DATE = "06/20/2026";
-const COMPOSITION_AS_OF_DATE = "08/14/2026";
+export const COMPOSITION_AS_OF_DATE = "08/14/2026";
 export const COMPOSITION_DEPARTMENT_OPTION = "000412 - Housing/Dining/Hospitality";
-const COMPOSITION_EXISTING_COMMENTS = "";
+export const COMPOSITION_EXISTING_COMMENTS = "";
 
 const COMPOSITION_DATE_CHANGE_COMMENTS =
   `Updated Separation Date from ${COMPOSITION_KUALI_LDW} to ${COMPOSITION_SEPARATION_DATE} `
@@ -52,7 +53,7 @@ const COMPOSITION_FINALIZATION_COMMENTS = buildFinalizationComments({
   asOfDate: COMPOSITION_AS_OF_DATE,
 });
 
-const COMPOSITION_VARIABLES: KualiFinalizationVariables = Object.freeze({
+export const COMPOSITION_VARIABLES: KualiFinalizationVariables = Object.freeze({
   department: COMPOSITION_DEPARTMENT_OPTION,
   payrollTitleCode: "004921",
   payrollTitle: "STDT 2",
@@ -99,6 +100,11 @@ export function compositionPendingSet(rows: readonly UcpathTransactionRow[]) {
   };
 }
 
+export const SWEEP_IDEMPOTENCY_KEY = ucpathPendingSweepIdempotencyKey({
+  emplId: COMPOSITION_EID,
+  expectedName: COMPOSITION_UCPATH_NAME,
+  observedSet: compositionPendingSet([]),
+});
 export const TERMINATION_IDEMPOTENCY_KEY =
   `ucpath:termination|${COMPOSITION_EID}|${COMPOSITION_EFFECTIVE_DATE}`;
 export const FINALIZATION_IDEMPOTENCY_KEY = kualiFinalizationIdempotencyKey({

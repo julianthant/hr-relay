@@ -49,8 +49,8 @@ function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer, taskNo
   };
   const claim = { workerId, claimGeneration: run.claimGeneration };
   return withBoundRunConfigFingerprint(manager, configFingerprint,
-    () => executeClaimedRun(deps, { run, claim, signal: new AbortController().signal }), "headless",
-    { runId, descriptorFingerprint: contractFingerprint });
+    () => executeClaimedRun(deps, { run, claim, signal: new AbortController().signal }), { browserMode: "headless",
+    screenshotContext: { runId, descriptorFingerprint: contractFingerprint } });
 }
 
 function divergentSettlement(h: Harness): Sequencer {

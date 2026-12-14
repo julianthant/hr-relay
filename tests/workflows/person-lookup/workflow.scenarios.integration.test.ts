@@ -446,7 +446,8 @@ describe("approved Person Lookup scenarios", () => {
     const before = JSON.stringify(source);
     const beforeResult = JSON.stringify(database.authority.runResults.get(source.envelope.runId));
     const beforeCheckpoints = JSON.stringify(database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, source.envelope.itemId));
-    const rerun = buildRerunPlan(database.authority, personLookupDescriptor, { runId: source.envelope.runId, expectedVersion: source.version, intent: "rerun", selectedStepKeys: personLookupDescriptor.timeline.map((step) => step.key) }, plan.planned);
+    const rerun = buildRerunPlan(database.authority, personLookupDescriptor, { runId: source.envelope.runId, expectedVersion: source.version,
+      intent: "rerun", selectedStepKeys: personLookupDescriptor.timeline.map((step) => step.key) }, { planned: plan.planned });
     const runtimeConfig = database.authority.runtimeConfig.get(); assert.ok(runtimeConfig);
     const service = new RunRecordService({ database, clock, ids: sequentialIdFactory("c"), publishQueued: () => undefined });
     const admitted = service.retry({ commandId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", runId: source.envelope.runId, expectedVersion: source.version,
