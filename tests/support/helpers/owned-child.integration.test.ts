@@ -73,28 +73,40 @@ it("escalates an ignored graceful stop once within the fixed kill grace", async 
   expect(release).toHaveBeenCalledOnce();
 });
 
+async function aggregateOf(operation: Promise<unknown>) {
+  const result: unknown = await operation.catch((error: unknown) => error);
+  expect(result).toBeInstanceOf(AggregateError);
+  if (!(result instanceof AggregateError)) throw new Error("Missing aggregate");
+  expect(result.cause).toBe(result.errors[0]);
+  expect(result.errors).toHaveLength(2);
+  return result;
+}
+
+const failedExit = { name: "ChildExitError", exitCode: 23 };
+
 it("keeps a failed exit primary and attaches folder release failure", async () => {
   const failure = new Error("folder release failed");
   const owned = await probe("fail", async () => { throw failure; });
-  await expect(owned.stop()).rejects.toMatchObject({
-    name: "ChildExitError",
-    exitCode: 23,
-  });
-  await expect(owned.stop()).rejects.toHaveProperty("cause", expect.any(AggregateError));
-  await expect(owned.stop()).rejects.toMatchObject({ cause: { errors: [failure] } });
+  const result = await aggregateOf(owned.stop());
+  expect(result.cause).toMatchObject(failedExit);
+  expect(result.errors[1]).toBe(failure);
+  await expect(owned.stop()).rejects.toBe(result);
 });
 
 it("preserves the original readiness failure through cleanup", async () => {
   const failure = new Error("invalid handshake");
-  await expect(startOwnedChild({
+  const cleanup = new Error("cleanup");
+  const result = await aggregateOf(startOwnedChild({
     command: process.execPath,
     args: [probePath, "silent"],
     readyMs: 5000,
     stopMs: 200,
     ready: async () => { throw failure; },
-    release: async () => { throw new Error("cleanup"); },
-  })).rejects.toBe(failure);
-  expect(failure.cause).toBeInstanceOf(AggregateError);
+    release: async () => { throw cleanup; },
+  }));
+  expect(result.cause).toBe(failure);
+  expect(result.errors[1]).toBe(cleanup);
+  expect(failure.cause).toBeUndefined();
 });
 
 it("keeps a frozen readiness error as the cause when release also fails", async () => {
@@ -133,11 +145,10 @@ it.each(["start", "stop"])("cancels stalled release after a failed %s without lo
     ready: async () => { throw failure; },
     release,
   }) : (await probe("fail", release)).stop();
-  await expect(result).rejects.toMatchObject({
-    cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
-  });
-  if (phase === "start") await expect(result).rejects.toBe(failure);
-  else await expect(result).rejects.toMatchObject({ name: "ChildExitError", exitCode: 23 });
+  const aggregate = await aggregateOf(result);
+  expect(aggregate.errors[1]).toMatchObject({ name: "ChildReleaseTimeoutError" });
+  if (phase === "start") expect(aggregate.cause).toBe(failure);
+  else expect(aggregate.cause).toMatchObject(failedExit);
   expect(cancelled).toBe(true);
   pending.resolve();
   await pending.promise;
@@ -189,11 +200,9 @@ it("retains the exit failure and withholds release without group exit proof", as
     return kill(pid, signal);
   });
   try {
-    await expect(owned.stop()).rejects.toMatchObject({
-      name: "ChildExitError",
-      exitCode: 23,
-      cause: { errors: [{ name: "ChildGroupUnconfirmedError" }] },
-    });
+    const aggregate = await aggregateOf(owned.stop());
+    expect(aggregate.cause).toMatchObject(failedExit);
+    expect(aggregate.errors[1]).toMatchObject({ name: "ChildGroupUnconfirmedError" });
     expect(release).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();
@@ -208,9 +217,9 @@ it("never starts a synchronous release after its budget expires", async () => {
   await closed;
   const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(3000);
   try {
-    await expect(owned.stop()).rejects.toMatchObject({
-      cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
-    });
+    const aggregate = await aggregateOf(owned.stop());
+    expect(aggregate.cause).toMatchObject(failedExit);
+    expect(aggregate.errors[1]).toMatchObject({ name: "ChildReleaseTimeoutError" });
     expect(release).not.toHaveBeenCalled();
   } finally {
     clock.mockRestore();
@@ -231,21 +240,20 @@ it("rejects group proof observed after the stop deadline without a release callb
   }
 });
 
-it.each(["sync", "microtask"])("rejects a late %s release before the timer runs", async mode => {
+it.each(["sync", "microtask", "rejection"])("rejects a late %s release before the timer runs", async mode => {
   let offset = 0;
   const now = performance.now.bind(performance);
   const release = vi.fn(() => {
     if (mode === "microtask") return Promise.resolve().then(() => { offset = 3000; });
     offset = 3000;
+    if (mode === "rejection") throw new Error("late release rejection");
   });
   const owned = await probe("fail", release);
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + offset);
   try {
-    await expect(owned.stop()).rejects.toMatchObject({
-      name: "ChildExitError",
-      exitCode: 23,
-      cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
-    });
+    const aggregate = await aggregateOf(owned.stop());
+    expect(aggregate.cause).toMatchObject(failedExit);
+    expect(aggregate.errors[1]).toMatchObject({ name: "ChildReleaseTimeoutError" });
     expect(release).toHaveBeenCalledOnce();
   } finally {
     clock.mockRestore();
@@ -272,12 +280,13 @@ it("refuses a mutation after a wait crosses the release deadline before timer de
   }
 });
 
-it.each(["spawn", "continuation"])("rejects late readiness at %s before timer delivery", async phase => {
+it.each(["spawn", "continuation", "rejection"])("rejects late readiness at %s before timer delivery", async phase => {
   let offset = 0;
   const now = performance.now.bind(performance);
   const ready = vi.fn(async () => {
     await Promise.resolve();
     offset = 6000;
+    if (phase === "rejection") throw new Error("late readiness rejection");
   });
   const release = vi.fn();
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + offset);
@@ -306,17 +315,39 @@ it.each(["getter", "attachment"])("retains both failures when cause %s throws", 
     ? Object.defineProperty(original, "cause", { get: inaccessible })
     : new Proxy(original, { defineProperty: inaccessible });
   const cleanup = new Error("release failed");
-  const result = await startOwnedChild({
+  const result = await aggregateOf(startOwnedChild({
     command: process.execPath,
     args: [probePath, "silent"],
     readyMs: 5000,
     stopMs: 200,
     ready: async () => { throw failure; },
     release: () => { throw cleanup; },
-  }).catch((error: unknown) => error);
-  expect(result).toBeInstanceOf(AggregateError);
-  if (!(result instanceof AggregateError)) throw new Error("Missing aggregate");
+  }));
   expect(result.cause).toBe(failure);
   expect(result.errors[0]).toBe(failure);
   expect(result.errors[1]).toBe(cleanup);
+});
+
+it.each(["getter", "proxy", "lookalike"])("records exit 23 after a %s readiness error without inspecting it", async mode => {
+  const inaccessible = vi.fn(() => { throw new Error("failure inspected"); });
+  const original = new Error("readiness failed");
+  if (mode === "getter") Object.defineProperty(original, "name", { get: inaccessible });
+  if (mode === "lookalike") original.name = "ChildExitError";
+  const failure = mode === "proxy" ? new Proxy(original, { getPrototypeOf: inaccessible }) : original;
+  const release = vi.fn();
+  const result = await aggregateOf(startOwnedChild({
+    command: process.execPath,
+    args: [probePath, "fail"],
+    readyMs: 5000,
+    stopMs: 200,
+    async ready(child, signal) {
+      await once(child.stdout, "data", { signal });
+      throw failure;
+    },
+    release,
+  }));
+  expect(result.cause).toBe(failure);
+  expect(result.errors[1]).toMatchObject(failedExit);
+  expect(release).toHaveBeenCalledOnce();
+  expect(inaccessible).not.toHaveBeenCalled();
 });
