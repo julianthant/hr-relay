@@ -18,6 +18,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 
 | Module | Concept |
 | --- | --- |
+| `helpers/owned-child.ts` | Owns the direct child and its POSIX group. Descendants that leave the group or start a new session are outside its scope. Release requires proof the group is gone and time left on the deadline. |
+| `processes/owned-child-probe.ts` | Exercises readiness and shutdown failures in the owned child integration tests. |
 | `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
