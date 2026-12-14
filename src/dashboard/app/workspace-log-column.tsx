@@ -1,5 +1,6 @@
 import { PanelRight } from "lucide-react";
-import { EmptyState, Panel, PanelBody, dsIcon } from "../ds/ui.js";
+import { EmptyState, Panel, PanelBody } from "../ds/ui.js";
+import { dsIcon } from "../ds/theme/tokens.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { LogSample } from "../surfaces/run-detail/logs/log-sample.js";
 import { RunPanelSkeleton } from "../surfaces/shared/loading/loading.js";

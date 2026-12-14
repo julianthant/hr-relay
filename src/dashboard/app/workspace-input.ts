@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
 import type { DashboardClient } from "../client/index.js";
-import type { DemoTheme, useToasts } from "../ds/ui.js";
+import type { DemoTheme } from "../ds/theme/theme.js";
+import type { useToasts } from "../ds/primitives/toast-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import type { RunStartWorkflow } from "../surfaces/run-start/run-start.js";
 import type { AccountPage } from "../surfaces/settings/account/account-settings.js";

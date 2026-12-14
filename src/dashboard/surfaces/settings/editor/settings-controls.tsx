@@ -1,5 +1,6 @@
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
-import { Field, Input, Spinner, Switch, Textarea, UnitField, dsText } from "../../../ds/ui.js";
+import { Field, Input, Spinner, Switch, Textarea, UnitField } from "../../../ds/ui.js";
+import { dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import { settingInput, type SettingsDraftInput, type SettingsDraftOperation } from "./settings-draft-model.js";
 import { settingNote, settingObjectFieldTitle, settingTitle } from "../settings-presentation.js";

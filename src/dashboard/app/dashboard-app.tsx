@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from "react";
 import { useHubMotion } from "../ds/theme/motion.js";
-import { ToastProvider, TooltipProvider, useDemoTheme } from "../ds/ui.js";
+import { ToastProvider, TooltipProvider } from "../ds/ui.js";
+import { useDemoTheme } from "../ds/theme/theme.js";
 import { PersonPreferencesContext } from "../lib/person-preferences.js";
 import { useDashboardClient } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";

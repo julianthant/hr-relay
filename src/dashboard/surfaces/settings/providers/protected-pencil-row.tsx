@@ -1,6 +1,7 @@
 import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, ResultRow, dsIcon } from "../../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, ResultRow } from "../../../ds/ui.js";
+import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { formatSetting } from "../editor/settings-draft-model.js";
 import { SavingMark } from "../editor/settings-controls.js";

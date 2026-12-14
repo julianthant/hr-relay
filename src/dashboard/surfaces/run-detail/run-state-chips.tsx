@@ -4,7 +4,7 @@ import { NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, STARTING_LABEL, isNeedsDuo, isStart
 import { useContext } from "react";
 import { OperatorLabelContext } from "../../state/operator-label.js";
 import { cn } from "../../lib/class-names.js";
-import { dsText } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 
 export function DryRunMark({ className, title = "Dry run — this rehearsal reads the systems and writes nothing." }: { className?: string; title?: string }) {
   return <span title={title}

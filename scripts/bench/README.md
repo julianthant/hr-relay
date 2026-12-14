@@ -158,8 +158,8 @@ The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
 5-minute load at start and peak. It writes the table, a JSON report, the backend, read-lane and finisher CPU profiles, the
-backend heap profiles and one browser trace per screen to a private directory, `--output` or a new temporary one. Traces and
-heap profiles hold page data, so keep the directory private and post only the table and the function lists.
+backend heap profiles and one browser CPU profile per screen to a private directory, `--output` or a new temporary one. Profiles
+hold page data, so keep the directory private and post only the table and the function lists.
 
 | Measure | How it is taken | Target |
 | --- | --- | --- |
@@ -180,20 +180,25 @@ operator navigates. Run Detail ends when the Logs steps from the run-panel strea
 reports backend ready outside the table. The relaunch starts once the last timed quit's finisher has exited and released the lifetime lock, and reports
 backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
-its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
+its browser CPU profiles, one per first read from the page's Inspector `Profiler` domain, list the top inclusive functions on the window's main thread. The profiled launch
 also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
 day stream and until the Queue is visible. If the first request has no response by then, both stream windows remain
 unmeasured and the Queue read keeps its timing. A retry cannot supply the missing response.
 If any timed launch lacks that response, the stream aggregate is unmeasured and the command exits 1. Queue paint timings remain available.
-The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
-ending at the V8 `(root)` frame. The header accepts only the start time and an optional source. CPU frames
+The report rejects a CPU profile whose sampled stack does not end at the V8 `(root)` frame. CPU frames
 must supply a function name, URL, line and column. Names and URLs may be empty strings.
 Backend, read-lane and browser CPU profiles require samples and exactly one end time. Sample intervals are nonnegative whole microseconds
 and their sum cannot exceed the recorded duration. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
 of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+At ready and on growth, the probe requests worker profiles before the synchronous main heap read so workers can respond while it runs.
 Successive growth requests have distinct files. The command validates every allocation profile before publication.
+V8 can answer with a sample whose node is missing from the profile tree. When that is the profile's only defect, the probe requests it
+up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. The probe lets a synchronous Inspector request return before asking again.
+Any other defect is kept at once. A sample refusal reports the attempt count, total samples, samples with missing nodes and repeated ordinals.
+Validation does not require a node to have a size exactly when a sample names it: V8 builds the tree before the sample list while
+sampling and garbage collection continue, so the two can disagree. Attribution uses node sizes only.
 The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
 
 Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
@@ -204,8 +209,8 @@ Before writing either report it lists any failed or unfinished captures and stop
 sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
 Both comparison checkouts must support the same run ledger, including their first launches.
 Choose an empty output directory. Attribution reads only this run’s completed entries.
-If a browser trace fails to finish within 60 seconds of the end request or the session
-is cancelled while waiting, the command names the unfinished trace and stops before writing either report.
+If a browser CPU profile does not return within 60 seconds of the stop request or the session
+is cancelled while waiting, the command names the unfinished profile and stops before writing either report.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
 required measure has no sample.
@@ -222,14 +227,15 @@ The seeded checkpoint builds a disposable Development store at the current
 schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
+When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
 The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
 
 ```sh
 node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3
 ```
 
-The seeded run prints the same table, with the same measures and targets, and writes the same report, profiles and
-traces. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
+The seeded run prints the same table, with the same measures and targets, and writes the same report and
+profiles. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
 keep no target. Both build modes take a private lock. Only the checkpoint gives its store a per-run
 sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
 `<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command

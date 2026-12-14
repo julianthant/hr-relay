@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
-import { TypedInput } from "../../../../src/dashboard/surfaces/run-start/run-start-kit.js";
+import { TypedInput } from "../../../../src/dashboard/surfaces/run-start/run-start-typed-input.js";
 import { InputRunSurfaceSchema } from "../../../../src/models/workflow/ingress.js";
 import { WORK_STUDY_INPUT_PARSER, WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-study/input.js";
 

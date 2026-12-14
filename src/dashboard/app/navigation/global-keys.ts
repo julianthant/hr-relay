@@ -1,6 +1,6 @@
 import { shortcutActionForEvent, useShortcutPreferences } from "../../surfaces/settings/navigation/keyboard-preferences-model.js";
 import { useEffect } from "react";
-import { useDsModalOpen } from "../../ds/ui.js";
+import { useDsModalOpen } from "../../ds/primitives/overlay-model.js";
 
 export interface GlobalKeyBindings {
   readonly queueVisible?: boolean;

@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react";
-import { useToasts } from "../ds/ui.js";
+import { useToasts } from "../ds/primitives/toast-model.js";
 import { useApplicationLifecycle } from "../state/application-lifecycle-model.js";
 import { useDashboardClient } from "../state/client-context-model.js";
 import { useConfirmCloseDuringRun } from "./confirm-close-during-run.js";
