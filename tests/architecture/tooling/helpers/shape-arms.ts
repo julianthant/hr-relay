@@ -1,5 +1,6 @@
 import { posix, resolve } from "node:path";
 import ts from "typescript";
+import { exceedsRestLimit } from "./rest-tuple-params.js";
 export const SHAPE_ARM_RULES = {
   restTupleParams: "shape/rest-tuple-params",
   failureDefault: "shape/failure-default",
@@ -261,21 +262,6 @@ export function effectAndTimerFindings(
     if (timerCount > 0) timers[file] = timerCount;
   }
   return { [SHAPE_ARM_RULES.effectHooks]: effects, [SHAPE_ARM_RULES.timerCalls]: timers };
-}
-
-function exceedsRestLimit(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
-  const rest = node.parameters.at(-1);
-  if (!rest?.dotDotDotToken || (!rest.type && !ts.isArrayBindingPattern(rest.name))) return false;
-  const prefix = node.parameters.length - 1 - Number(node.parameters[0].name.getText() === "this");
-  if (!rest.type && ts.isArrayBindingPattern(rest.name) && prefix + rest.name.elements.filter(item => ts.isOmittedExpression(item) || !item.dotDotDotToken).length > 4) return true;
-  const type = rest.type ? checker.getTypeFromTypeNode(rest.type) : checker.getTypeAtLocation(rest);
-  return (type.isUnion() ? type.types : [type]).some(variant => {
-    if (!checker.isTupleType(variant)) return false;
-    const length = variant.getProperty("length");
-    if (!length) throw new Error(`Missing tuple length for ${rest.getText()}.`);
-    const sizes = checker.getTypeOfSymbolAtLocation(length, rest);
-    return (sizes.isUnion() ? sizes.types : [sizes]).some(size => size.isNumberLiteral() && prefix + size.value > 4);
-  });
 }
 
 export function restTupleFindings(cwd: string, files: readonly string[]): Record<string, number> {
