@@ -7,7 +7,7 @@ import { RuntimeLifetimeLock, RuntimeAlreadyRunningError, OfflineMaintenanceOper
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation.js";
+import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation-recovery.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION, NOW, UUID_1, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { completionFromAuthorization } from "../../../../src/models/run/completion.js";

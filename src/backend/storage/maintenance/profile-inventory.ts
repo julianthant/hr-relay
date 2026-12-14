@@ -83,7 +83,7 @@ export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowser
     const capture = () => withOperationProof(() => stoppedBackupBrowserCensus(admission, operation, { clock, processLockRoot, layout }));
     const before = capture();
     const flatSource = admission.checks.isFlatBackup() ? { operation, capture } : undefined;
-    await browserClosure.probeClosed(before.profiles, before.timing, clock, new AbortController().signal, admission, flatSource);
+    await browserClosure.probeClosed({ profiles: before.profiles, timing: before.timing, clock, signal: new AbortController().signal, owner: admission, flatSource });
     held();
     const after = capture();
     if (before.identity !== after.identity) throw new StorageBackupClosureUnprovedError();

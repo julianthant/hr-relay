@@ -99,8 +99,8 @@ for (const changed of [false, true]) it(`probes every physical browser directory
   const processLockRoot = join(fixture.workspace, rebuildRuntimeIsolation.processLockRoot);
   const { profileRoot, paths } = await seedRegisteredBrowserProfiles(fixture, clock, ["ucpath", "onbase"]);
   const nativeProbe = profileBrowserClosure.probeClosed.bind(profileBrowserClosure);
-  const native = vi.spyOn(profileBrowserClosure, "probeClosed").mockImplementation(async (profiles, timing, ...rest) => {
-    await nativeProbe(profiles, { launchTimeoutMs: scaledMs(timing.launchTimeoutMs), closeProofMs: scaledMs(timing.closeProofMs) }, ...rest);
+  const native = vi.spyOn(profileBrowserClosure, "probeClosed").mockImplementation(async ({ timing, ...rest }) => {
+    await nativeProbe({ ...rest, timing: { launchTimeoutMs: scaledMs(timing.launchTimeoutMs), closeProofMs: scaledMs(timing.closeProofMs) } });
     if (changed) mkdirSync(join(profileRoot, "w31", "ucpath"), { recursive: true, mode: 0o700 });
   });
   let restore: OfflineMaintenanceOperation | undefined;
@@ -115,7 +115,7 @@ for (const changed of [false, true]) it(`probes every physical browser directory
     if (changed) await assert.rejects(proof, ProfileRestoreBrowserCustodyUnprovedError);
     else await proof;
     assert.equal(native.mock.calls.length, 1);
-    assert.deepEqual(native.mock.calls[0]?.[0], paths.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: false })));
+    assert.deepEqual(native.mock.calls[0]?.[0].profiles, paths.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: false })));
     assert.deepEqual(readFileSync(fixture.path), source); assert.deepEqual(fileIdentity(fixture.path), before);
     assert.equal(existsSync(join(fixture.stateRoot, "backups", "suspects")), false);
     fixture.lifetime.assertHeld();
