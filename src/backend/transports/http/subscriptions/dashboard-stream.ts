@@ -1,6 +1,6 @@
 import { onProjectionChange, publicationFor, subscribePublications, unstampedChange } from "./stream-changes.js";
 import { z } from "zod";
-import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationArrival, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import { ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
 import type { NotificationInbox, NotificationPublication } from "../../../runs/notifications/inbox.js";
@@ -41,6 +41,9 @@ interface DashboardStreamProjection extends SnapshotProjection {
 export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly projection: DashboardStreamProjection;
   readonly notificationPublications?: {
+    readonly subscribe: NotificationInbox["onPublication"];
+    readonly resolve: (publication: NotificationPublication, signal: AbortSignal) => Promise<NotificationArrival>;
+  } | {
     readonly subscribe: NotificationInbox["onPublication"];
     readonly project: (publication: NotificationPublication) => { readonly publication: NotificationPublicationWire; readonly listed: NotificationWire };
     readonly target: (publication: NotificationPublication) => NotificationTarget;

@@ -1,6 +1,5 @@
 {
   "scripts/ci/branch-scope.ts": 1,
-  "scripts/ci/docs-existence.ts": 4,
   "scripts/ci/names-check-obligations.ts": 2,
   "scripts/ci/names-check.ts": 3,
   "scripts/test/pc.ts": 2,

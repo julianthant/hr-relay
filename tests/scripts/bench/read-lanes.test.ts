@@ -1,3 +1,9 @@
+import { BroadcastChannel } from "node:worker_threads";
+import { runInNewContext } from "node:vm";
+import { LANES } from "../../../scripts/bench/read-lanes-measure.js";
+import { provedModelStep } from "../../../src/backend/storage/sqlite/read-model/model-lane.js";
+import { collectNotificationRefreshes, instrumentG4Host } from "../../../scripts/bench/read-lanes-g4-backend.js";
+import { instrumentModelLaunch, instrumentNotificationRefresh, instrumentModelStep, instrumentModelRecovery, refreshProbe } from "../../../scripts/bench/read-lanes-notification-probe.js";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
@@ -10,41 +16,18 @@ import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/b
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { sanitizeDebugText } from "../../../src/rules/redaction/redaction.js";
 import { LOG_BATCH_SIZE, WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
-
-const commit = "a".repeat(40);
-const receipt = {
-  gate: "G2", commit, profile: "development", freshCopy: true,
-  shapes: [
-    { shape: "A", verdict: "pass", runCount: 5, ranges: { readyMs: [2_000, 3_000], addedRssMiB: [230, 260] } },
-    { shape: "B", verdict: "fail", runCount: 5, ranges: { readyMs: [5_500, 6_000], addedRssMiB: [370, 410] } },
-  ],
-};
-
-const click = { start: 0, end: 400 };
-const work = { start: 10, end: 550 };
-const scan = { start: 20, end: 30, cached: false };
-const sample = { click, search: work, calendar: work, settings: work, sse: { ...work, firstFrameMs: 500 } };
-const run = {
-  baseline: [{ start: 0, end: 100 }],
-  uncontendedSse: [{ start: 0, end: 100, firstFrameMs: 100 }],
-  contention: [sample],
-  metrics: { stallMs: 20, stallSamples: 1, scans: [scan], scanFailures: 0 },
-  startLoad: [0, 0, 0], endLoad: [0, 0, 0],
-};
-
+import { commit, receipt, run, sample, scan, startupReport, work } from "../../support/fixtures/read-lanes.js";
 it("reports ratios above their former bounds and passes when the absolute bounds are met", () => {
   const result = summarizeG4("A", [run], admitG2Evidence(receipt, commit, "development"));
   expect(result).toMatchObject({ passesG2: true, verdict: "pass", limits: [],
     summaries: [{ p50Ratio: 4, p95Ratio: 4, sseRatio: 5, workloadOverlap: 1 }] });
 });
-
 it("names every absolute bound exceeded by a qualifying workload", () => {
   const slow = { ...run, metrics: { ...run.metrics, stallMs: 20.005 },
     contention: [{ ...sample, click: { start: 0, end: 801 }, sse: { ...sample.sse, firstFrameMs: 501 } }] };
   expect(summarizeG4("A", [slow], admitG2Evidence(receipt, commit, "development")))
     .toMatchObject({ verdict: "fail", limits: ["p50Ms", "p95Ms", "sseMs", "stallMs"] });
 });
-
 it("checks the delivery and publication bounds when the one-window run includes a pushed log batch", () => {
   const gate = admitG2Evidence(receipt, commit, "development");
   const pushed = { ...run, logPush: { notes: 50, deliveryMs: 500, publishMaxMs: 20 } };
@@ -52,7 +35,6 @@ it("checks the delivery and publication bounds when the one-window run includes 
   const slow = { ...pushed, logPush: { ...pushed.logPush, deliveryMs: 501, publishMaxMs: 20.01 } };
   expect(summarizeG4("A", [slow], gate)).toMatchObject({ verdict: "fail", limits: ["logPush.deliveryMs", "logPush.publishMaxMs"] });
 });
-
 it("binds the G4 log probe to the compiled dashboard's note producer and committed-note subscriber", () => {
   const wiring = readFileSync(new URL("../../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url), "utf8");
   const loaded = transformSync(wiring, { loader: "ts", format: "esm", target: "esnext", keepNames: true }).code;
@@ -61,7 +43,6 @@ it("binds the G4 log probe to the compiled dashboard's note producer and committ
   expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
   expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
 });
-
 it("binds both G4 log probe seams in compact output without semicolons", () => {
   const loaded = [
     "const{noteWriter,stopTimeline,diagnosticRetentionTimer}=await composeDashboardTimeline({database,clock})",
@@ -72,7 +53,6 @@ it("binds both G4 log probe seams in compact output without semicolons", () => {
   expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
   expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
 });
-
 it("keeps every G4 batch marker intact through timeline note sanitization", async () => {
   const probe = createG4LogProbe(() => true);
   const messages: string[] = [];
@@ -85,7 +65,6 @@ it("keeps every G4 batch marker intact through timeline note sanitization", asyn
   expect(new Set(messages).size).toBe(LOG_BATCH_SIZE);
   expect(messages.map(sanitizeDebugText)).toEqual(messages);
 });
-
 it("distinguishes a missing G4 log panel from the requested run's refusal", () => {
   expect(() => requireG4LogPanel(null)).toThrow("read-lanes-g4-log-panel-unavailable state=missing");
   expect(() => requireG4LogPanel({ state: "refused", code: "DASHBOARD_READ_FAILED" }))
@@ -97,7 +76,6 @@ it("distinguishes a missing G4 log panel from the requested run's refusal", () =
     .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=SCHEMA_INVALID");
   expect(requireG4LogPanel({ state: "available" })).toBe("available");
 });
-
 it("reports the G4 worker log cause using only safe diagnostic detail", () => {
   const failure = new WorkerLogChannelError(new Error("worker-log-flush-deadline: private value"));
   const report = g4WorkerLogFailure(new AggregateError([failure], "private root message"));
@@ -109,28 +87,95 @@ it("reports the G4 worker log cause using only safe diagnostic detail", () => {
   expect(g4WorkerLogFailure(new Error("unrelated error"))).toBeUndefined();
 });
 
-it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
-  const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
+const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
     { loader: "ts", format: "esm", target: "esnext", minifyWhitespace: true }).code;
+it.each([
+  { shape: "A", expected: ["navigation", "model"] },
+  { shape: "B", expected: ["navigation", "search", "model"] },
+] as const)("launches the installed clone with shape $shape and the model worker", ({ shape, expected }) => {
+  const runtime = compiled("../../../src/backend/app/composition/dashboard/runtime-resources.ts");
+  const call = /createComposedDashboardReadHost\(\{[^}]+\}\)/u.exec(runtime)?.[0];
+  const source = instrumentG4Host(compiled("../../../src/backend/storage/sqlite/dashboard-read-host.ts"), LANES[shape]);
+  const setup = /const names=.*?const navigationStart=/u.exec(source)?.[0].split("const navigationStart=")[0];
+  if (!call || !setup) throw new Error("missing dashboard launch");
+  const started: string[] = [];
+  runInNewContext(call, { admission: {}, database: {}, clock: {}, createComposedDashboardReadHost(input: unknown) {
+    runInNewContext(setup, { input, owner: {}, database: {}, prepareReadLaneStart: (_owner: unknown, _database: unknown, name: string) => started.push(name) });
+  } });
+  expect(started).toEqual(expected);
+});
+it("instruments the compiled model launch, notification refresh and model step for G4", () => {
+  const model = instrumentModelLaunch(compiled("../../../src/backend/storage/sqlite/dashboard-read-host.ts"));
+  expect(model).toContain('lane.name === "model"');
+  const refresh = instrumentNotificationRefresh(compiled("../../../src/backend/runs/projections/read-model/notification-view.ts"));
+  expect(refresh).toContain('globalThis[Symbol.for("relay.g4.refresh")]');
+  expect(() => transformSync(refresh, { loader: "js", format: "esm" })).not.toThrow();
+  const step = instrumentModelStep(compiled("../../../src/backend/storage/sqlite/read-model/model-lane.ts"));
+  expect(step).toContain('.step(provedModelStep,');
+  expect(() => transformSync(step, { loader: "js", format: "esm" })).not.toThrow();
+});
+it("counts a recovered change-page failure before render even when the next publication overlaps", () => {
+  const replica = instrumentModelRecovery(compiled("../../../src/backend/storage/sqlite/read-model/model-replica.ts"));
+  const recovery = /function recover\(replica,error\)\{.*?\}/u.exec(replica)?.[0];
+  if (!recovery) throw new Error("missing recovery");
+  const events: unknown[] = [];
+  const probe = refreshProbe({ postMessage: (event: unknown) => { events.push(event); } });
+  const input = { withProvedSource: <T>(read: () => T) => read(), send: () => {}, outbox: [] };
+  probe.step(provedModelStep, { ...input, step() {
+    runInNewContext(`globalThis[Symbol.for("relay.g4.refresh")]=probe;${recovery};recover({},new AuthoritySnapshotChangedError())`, { probe,
+      rebuildExpired: () => false, AuthoritySnapshotChangedError: Error });
+    return true;
+  } });
+  expect(events).toEqual(["failed"]);
+  expect(() => probe.step(provedModelStep, { ...input, step() { throw new Error("change-page-read"); } })).toThrow("change-page-read");
+  probe.step(provedModelStep, { ...input, outbox: [{ state: "rebuilding" }], step: () => true });
+  probe.step(provedModelStep, { ...input, step: () => false });
+  expect(events).toEqual(["failed", "failed", "failed"]);
+  const scanFailures = events.length;
+  probe.step(provedModelStep, { ...input, step() {
+    probe.begin();
+    return false;
+  }, outbox: [{ state: "live", seq: 1, acknowledged: 1, removed: [], views: [{ key: "notifications", body: "{}", pinned: true }] }] });
+  expect(events).toEqual(["failed", "failed", "failed", expect.objectContaining({ cached: false })]);
+  expect(summarizeG4("A", [{ ...run, metrics: { ...run.metrics, scanFailures } }], admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
+});
+it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
   const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
   expect(launch).toMatch(/\.\.\.workerExecArgv\([^)]*\),"--import","file:[^"]+read-lanes-worker-diagnostics\.ts",/u);
   const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
   expect(bootstrap).toContain('globalThis[Symbol.for("relay.read-lanes.g4.worker-log")](error);');
   expect(() => transformSync(bootstrap, { loader: "js", format: "esm" })).not.toThrow();
 });
-
 it("refuses overlap counts contributed by different clicks", () => {
   const outside = { start: 401, end: 901 };
-  const split = { ...run, contention: [
-    { ...sample, search: outside },
-    { ...sample, calendar: outside },
-  ] };
+  const split = { ...run, contention: [{ ...sample, search: outside }, { ...sample, calendar: outside }] };
   expect(summarizeG4("A", [split], admitG2Evidence(receipt, commit, "development")))
     .toMatchObject({ verdict: "inconclusive",
       summaries: [{ overlap: { search: 1, calendar: 1, settings: 2, sse: 2 }, scanOverlap: 2, workloadOverlap: 0 }] });
 });
+it("drains a failed model refresh queued at the finish boundary before deciding G4", async () => {
+  const worker = new BroadcastChannel("notification-refresh-finish");
+  const events = new BroadcastChannel(worker.name);
+  try {
+    const probe = collectNotificationRefreshes(events);
+    worker.onmessage = ({ data }) => {
+      if (data !== "drain") return;
+      worker.postMessage(scan);
+      worker.postMessage("failed");
+      worker.postMessage("drained");
+    };
+    probe.start();
+    const measured = await probe.finish();
+    expect(measured).toEqual({ scans: [scan], scanFailures: 1 });
+    const metrics = { ...run.metrics, ...measured };
+    expect(summarizeG4("A", [{ ...run, metrics }], admitG2Evidence(receipt, commit, "development")).verdict).toBe("inconclusive");
+  } finally {
+    worker.close();
+    events.close();
+  }
+});
 
-it("requires the uncached scan to run during the shared workload interval", () => {
+it("requires a notification model refresh to run during the shared workload interval", () => {
   const earlyScan = { start: 0, end: work.start, cached: false };
   const split = { ...run, metrics: { ...run.metrics, scans: [earlyScan, { ...scan, cached: true }] } };
   expect(summarizeG4("A", [split], admitG2Evidence(receipt, commit, "development")))
@@ -154,6 +199,8 @@ it("lists a firstReadMs range for every module read-lane-entry loads", () => {
   expect(result.firstReads[ids[0] ?? "missing"]).toEqual([100, 400]);
   expect(result.failures).toEqual([]);
   expect([...firstReadLaneIds()]).toEqual(ids);
+  expect(ids).not.toContain("./notification-sources.js");
+  expect(ids).not.toContain("./notification-wiring.js");
 });
 
 it.each([
@@ -178,12 +225,9 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
 });
 
 const startupReads = (shape: "A" | "B") => Object.fromEntries(
-  (shape === "A" ? loaderIds().slice(0, 7) : loaderIds().slice(7)).map(id => [id, 1_000]),
+  (shape === "A" ? loaderIds().slice(0, 5) : loaderIds().slice(5)).map(id => [id, 1_000]),
 );
-const startupRun = {
-  shape: "A" as const, readyMs: 5_000, addedRssBytes: 350 * 1024 * 1024, firstReads: startupReads("A"),
-  rssBeforeBytes: 1, rssReadyBytes: 1, rssAfterReadBytes: 1, historyArchive: true, cursorOffset: 0, timelineHighWater: 0,
-};
+const startupRun = startupReport(startupReads("A"));
 
 it.each(["readyMs", "addedRssBytes"])("rejects an absent %s in the G2 report and accepts measured zero", field => {
   const run = { ...startupRun, readyMs: 0, addedRssBytes: 0 };
@@ -218,7 +262,7 @@ it.each([
 });
 
 it.each([
-  { shape: "A" as const, modules: 7 },
+  { shape: "A" as const, modules: 5 },
   { shape: "B" as const, modules: 3 },
 ])("times each shape $shape module on its own host as soon as that host is ready", async ({ shape, modules }) => {
   const hosts: string[][] = [];

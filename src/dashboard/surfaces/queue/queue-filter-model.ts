@@ -1,7 +1,7 @@
 import type { StatusBucket } from '../shell/shell-model.js';
 import { DISPLAY_STATUS_LABELS } from '../../../models/dashboard/status-vocabulary.js';
 import { PROPOSED_STATUS, dsStatusOf } from '../shared/status/status-model.js';
-import { BAND_LABEL } from './queue-model.js';
+import { BAND_LABEL } from './queue-bands-model.js';
 
 export const QUEUE_STATUS_FILTER_GROUPS: readonly { label?: string; statuses: readonly StatusBucket[] }[] = [
   { statuses: ['all'] },

@@ -563,8 +563,9 @@ executable enforcement.
 The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
 and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
 and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
-when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
-Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
+when removing uses. Read Markdown through [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Use `markdownBlocks` for CommonMark and GFM nodes, `draftLines` for top-level PR prose and
+`markdownPage` for documentation links, table cells and source lines.
 
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
 child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
@@ -607,11 +608,15 @@ consecutive comment lines. It looks for must, before, after, only, never, requir
 order, ordering and at module initialization. For each removed requirement, put one line in
 the Task PR body. Give the original block's starting line, the sentence with whitespace
 collapsed and one reference. Repeat the reference on each line if it covers several requirements.
+When the starting line holds only one removed requirement, you can leave out the sentence.
+A line without the sentence must name a location that holds exactly one removed requirement.
+An unknown compact location fails even if every requirement already has a citation or the diff removes none.
+Cite each requirement once in either form.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
-Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
+Obligation: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
 ```
 
 Use the exact literal case title from the test registration, the type alias or interface name,
@@ -689,7 +694,8 @@ directory when its suffix is unique. Moving or removing the directory flags its 
 Editing a file inside the directory keeps the directory reference valid.
 The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
 `scripts/ci/names-check.ts`. A change to any other file named in the same passage still
-flags it. Update each reported passage.
+flags it. A link identifies its destination. A filename in a code block counts on the line
+where it appears. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for
