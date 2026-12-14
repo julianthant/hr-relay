@@ -623,23 +623,27 @@ verify the linked evidence and approval. CI checks URL format offline.
 The same scan checks removed requirements, including deleted files, block comments and
 consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
-the Task PR body. Use the original block's starting line. Each location must identify exactly
-one deleted obligation. Cite it once. Unknown or shared locations, malformed lines and
-duplicates fail, including a full and compact citation for the same location.
+the Task PR body. Use the original block's starting line. Cite each deleted sentence once.
+Unknown locations, mismatched sentences, malformed lines and duplicate citations fail.
 
-Start a full citation with `Obligation:` and include the exact deleted sentence with whitespace
-collapsed. Start a compact citation with `Proof:` and omit the sentence. The prefix determines
-the form even when a sentence or test title contains a vertical bar or the word `none`.
+When several sentences share a location, use `Obligation:` for each one. Include the exact
+deleted sentence with whitespace collapsed. Cite repeated copies of the same sentence at
+that location once. If several sentences match the start of a citation, exactly one must
+leave a valid reference. The compact form `Proof:` can omit the sentence only when the
+location has a single occurrence. Both forms accept test, type, lint and `none`
+references. The prefix determines the form even when a sentence or test title contains a
+vertical bar or the word `none`.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
 Proof: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
 Proof: src/report.ts:5 | none | Records the reviewer's clearance.
-Proof: src/list.ts:7 | none | Names an alias for the same registration.
+Obligation: src/list.ts:7 | Alias only. | none | Names an alias for the same registration.
+Obligation: src/list.ts:7 | Example only. | none | Describes sample data.
 ```
 
-If the scanner flags a note that states no behaviour, use `Proof: <location> | none | <reason>`.
+If the scanner flags a note that states no behaviour, use `none | <reason>` as the reference.
 Give a nonblank reason of at most 200 characters on one line. Draft and closing-line checks
 list these declarations under “No-behaviour declarations for review”.
 
