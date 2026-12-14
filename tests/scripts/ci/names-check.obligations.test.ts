@@ -21,6 +21,33 @@ const ambiguous = [
   guidance,
 ];
 
+it("resolves overlapping sentences only when one reference is valid", () => {
+  const long = "Must save | test tests/a.test.ts | saves first.";
+  const rules = deletedObligations(parseSource("src/a.ts", `// ${long}\n// Must save`), parseSource("src/a.ts", ""));
+  const proof = { ...saves, reference: `${saves.reference}. | audit` };
+  const shortLine = `Obligation: src/a.ts:1 | Must save | ${proof.reference}`;
+  const longLine = `Obligation: src/a.ts:1 | ${long} | none | Example.`;
+  const draft = `${shortLine}\n${longLine}`;
+  const review: string[] = [];
+  expect(missingProofs(rules, [proof], draft, review)).toEqual([]);
+  expect(review).toEqual([longLine]);
+  const overlap = { ...saves, reference: `${saves.reference}. | none | Example.` };
+  expect(missingProofs(rules, [proof, overlap], draft)).toEqual([
+    `${rules[0].message} (missing enforcement reference)`,
+    "src/a.ts:1: ambiguous deleted obligation sentence and reference",
+  ]);
+});
+
+it("requires one full citation for repeated normalized text in a deleted block", () => {
+  const before = parseSource("src/a.ts", "// Alias only.\n// Alias   only.");
+  const rules = deletedObligations(before, parseSource("src/a.ts", ""));
+  const line = "Obligation: src/a.ts:1 | Alias only. | none | Names an alias.";
+  expect(rules).toHaveLength(2);
+  expect(missingProofs(rules, [], line)).toEqual([]);
+  expect(missingProofs(rules, [], `${line}\n${line}`)).toEqual([`${rules[0].message} (multiple enforcement references)`]);
+  expect(missingProofs(rules, [], `${line}\nProof: src/a.ts:1 | none | Alias.`)).toEqual([guidance.replace(":4:", ":1:")]);
+});
+
 it.each([saves, profile, { reference: "lint .oxlintrc.json | no-debugger", code: "error" }])(
   "matches shared sentences independently with $reference", proof => {
     const rules = [saveRule, orderRule];
