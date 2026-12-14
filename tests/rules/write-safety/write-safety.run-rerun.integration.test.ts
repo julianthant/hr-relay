@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { afterEach,describe,it } from "vitest";
 import { RerunWarningWireSchema } from "../../../src/models/dashboard/rerun-warning.js";
 import { deriveIdempotencyKeyDigest } from "../../../src/rules/write-safety/write-safety.js";
-import { absentProbeEvidence } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../support/fixtures/write-sequencer-contracts.js";
 
 const { setup, press, pressOnce, mount, unmount, cleanup } = createMountedRerunWorld();
 afterEach(cleanup);

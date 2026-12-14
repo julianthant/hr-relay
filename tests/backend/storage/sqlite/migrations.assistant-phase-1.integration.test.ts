@@ -12,7 +12,11 @@ import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/a
 import { verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { restoreSchema42AssistantStorage, restoreSchema45RunSearch, restoreSchema46AssistantEdits, restoreSchema49AssistantChains, restoreSchema50AssistantExecution, restoreSchema51AssistantAttachments, restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-run-schema.js";
+import {
+  restoreSchema42AssistantStorage, restoreSchema45RunSearch, restoreSchema46AssistantEdits,
+  restoreSchema49AssistantChains, restoreSchema50AssistantExecution, restoreSchema51AssistantAttachments,
+  restoreSchema52RunWatches,
+} from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 it.each([42, 44, 46, 49, 50, 51, 52] as const)("upgrades populated schema-%d history to the current version, verifies its backup and settles the retained turn", async fromSchemaVersion => {

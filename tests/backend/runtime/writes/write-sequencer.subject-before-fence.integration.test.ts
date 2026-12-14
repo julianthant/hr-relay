@@ -19,12 +19,14 @@ import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixt
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import {
-  absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WriteFixtureCommit,
-  WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION,
-  WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureQueuedRun,
-  writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode, type WriteFixtureWorld,
+  absentProbeEvidence, WriteFixtureCommit, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION,
+  WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import {
+  buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions,
+  type WriteFixtureWorld,
 } from "../../../support/fixtures/write-sequencer-fixtures.js";
-
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 interface OrderingHarness {
   readonly world: WriteFixtureWorld;
@@ -49,7 +51,7 @@ async function orderingHarness(flushDiagnostics?: () => Promise<void>, contract 
   const world = createWriteFixtureWorld();
   const registry = buildWriteFixtureRegistry(world, contract);
   const sessions = writeFixtureSessions(world);
-  const manager = await writeFixtureSessionManager(sessions, registry, clock, duoCeremonyGatesOver(database, clock));
+  const manager = await writeFixtureSessionManager(sessions, registry, clock, { duoCeremony: duoCeremonyGatesOver(database, clock) });
   const sequencer = createWriteSequencer({
     lifecycle: testRunLifecycle(database, clock),
     stores: registry,
@@ -144,6 +146,7 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
         );
       };
       h.world.onCommitClick = () => {
+        assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
         const fenced = h.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
         assert.ok(fenced && fenced.status === "attempting", "the fence is durable BEFORE the click");
         assertSequencerMintedMutationCapability(h.world.lastCapability, {
@@ -210,6 +213,8 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
       const secondIntent = h.database.authority.writeIntents.findByPermanentKey(
         "ucpath", `${otherEid}|fixture-termination`);
       assert.ok(secondIntent && secondIntent.status === "committed");
+      assert.equal(secondIntent.idempotencyKeyDigest, otherEvidence.evidence.idempotencyKeyDigest);
+      assert.notEqual(first.idempotencyKeyDigest, secondIntent.idempotencyKeyDigest);
       assert.ok(first.status === "committed" && secondIntent.status === "committed");
       assert.notEqual(
         first.bindingProof.kind === "subject-match" ? first.bindingProof.expected.bindingDigest : undefined,

@@ -55,6 +55,7 @@ describe("fresh session boundary", () => {
     );
     assert.deepEqual(harness.closeReasons(), ["fresh-boundary"]);
     const [firstOpen, close, secondOpen] = harness.trace();
+    assert.deepEqual(harness.trace().map(event => event.system), ["ucpath", "ucpath", "ucpath"]);
     assert.equal(close?.kind === "close" ? close.sessionId : undefined, firstOpen?.sessionId);
     assert.notEqual(secondOpen?.sessionId, firstOpen?.sessionId);
 

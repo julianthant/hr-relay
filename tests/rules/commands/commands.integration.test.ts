@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, it, onTestFinished } from "vitest";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
 import { createSettingsAuthorityTestWorld } from "../../support/helpers/backend/settings-authority-world.js";
-import { inventoryRowOrder } from "../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../support/fixtures/storage/historical-recent-schema.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";

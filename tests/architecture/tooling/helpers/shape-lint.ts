@@ -51,8 +51,12 @@ function runOxlint(cwd: string): Baseline {
     throw new Error("Shape Oxlint failed without reporting a diagnostic.");
   }
 
+  return countDiagnostics(report.diagnostics, cwd);
+}
+
+function countDiagnostics(diagnostics: z.infer<typeof oxlintReport>["diagnostics"], cwd: string): Baseline {
   const counts = new Map<string, Map<string, number>>();
-  for (const { code, filename, message } of report.diagnostics) {
+  for (const { code, filename, message } of diagnostics) {
     const rule = code?.match(/^([\w-]+)\(([\w-]+)\)$/u);
     if (!rule || !filename) throw new Error(`Cannot audit Oxlint diagnostic in ${filename ?? cwd}: ${message}`);
     const key = `${rule[1]}/${rule[2]}`;

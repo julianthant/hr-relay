@@ -11,7 +11,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { correctOcrField } from "../../../support/fixtures/ocr/source-pages.js";
-import { restoreSchema40OcrSearchTerms } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema40OcrSearchTerms } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
 import { scaledMs } from "../../../support/time-scale.js";

@@ -191,6 +191,7 @@ describe("bounded browser-session acquisition", () => {
 
   it("awaits failed acquisition cleanup before closeAll returns", async () => {
     const base = sessionFactory({ loginHangs: true });
+    assert.equal(base.logins(), 0);
     let releaseCleanup: (() => void) | undefined;
     const cleanup = new Promise<void>(resolve => { releaseCleanup = resolve; });
     let closureProved = false;
@@ -216,6 +217,8 @@ describe("bounded browser-session acquisition", () => {
     const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined });
     const rejection = assert.rejects(lease, /timeouts\.sessionAcquireMs bound/);
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(base.logins(), 1);
+    assert.equal(base.closes(), 0);
     scheduler.pending()[0].fire();
     await rejection;
     let shutdownCompleted = false;

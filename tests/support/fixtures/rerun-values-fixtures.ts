@@ -5,7 +5,9 @@ import type { RunCheckpointRecord } from "../../../src/models/workflow/checkpoin
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { createProfileFixtureSet } from "../helpers/admission-fixture.js";
 import { launchHarness as createLaunchHarness } from "./run-launch-fixtures.js";
-import { buildWriteFixtureRegistry, WriteFixturePrepare, WriteFixtureCommit, writeFixtureMemoDescriptor, WRITE_FIXTURE_NODE_ID } from "./write-sequencer-fixtures.js";
+import { buildWriteFixtureRegistry } from "./write-sequencer-fixtures.js";
+import { WriteFixturePrepare, WriteFixtureCommit, WRITE_FIXTURE_NODE_ID } from "./write-sequencer-contracts.js";
+import { writeFixtureMemoDescriptor } from "./write-sequencer-descriptors.js";
 import { z } from "zod";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { defineCanonicalInput } from "../../../src/models/workflow/canonical-input.js";
@@ -132,7 +134,7 @@ type RerunFixtureScope = {
 type LaunchArgs = Parameters<typeof createLaunchHarness>;
 function launchWithProfile(profiles: RerunFixtureScope["profiles"], { enqueue, initializeRuntime,
   selection }: { enqueue?: LaunchArgs[0]; initializeRuntime?: LaunchArgs[1]; selection?: LaunchArgs[2] } = {}) {
-  return createLaunchHarness(enqueue, initializeRuntime, selection, profiles.create);
+  return createLaunchHarness(enqueue, initializeRuntime, selection, { profileFixture: profiles.create });
 }
 
 async function startHarness({ profiles, disposers }: RerunFixtureScope, writes = false, attribution = false, dependency = false) {

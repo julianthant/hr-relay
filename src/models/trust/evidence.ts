@@ -17,12 +17,8 @@ const EvidenceSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("input"), inputFingerprint: FingerprintSchema }),
   z.strictObject({ kind: z.literal("system"), taskId: TaskIdSchema, observedAt: IsoInstantSchema }),
   z.strictObject({ kind: z.literal("checkpoint"), taskId: TaskIdSchema, checkpointFingerprint: FingerprintSchema, observedAt: IsoInstantSchema }),
-    /* A GATE's fact: it came from a human through the typed command, and authority — not the payload — says who and when. */
   z.strictObject({
-    kind: z.literal("gate-result"),
-    gateId: GateIdSchema,
-    resolvedBy: ActorIdSchema,
-    resolvedAt: IsoInstantSchema,
+    kind: z.literal("gate-result"), gateId: GateIdSchema, resolvedBy: ActorIdSchema, resolvedAt: IsoInstantSchema,
   }),
   z.strictObject({
     kind: z.literal("continued-gate-result"), sourceRunId: RunIdSchema, gateId: GateIdSchema,
@@ -41,7 +37,6 @@ const EvidenceSourceSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("operator-correction"), supersedes: EvidenceEntryIdSchema }),
   z.strictObject({ kind: z.literal("derived"), evidence: z.array(EvidenceRefSchema).min(1) }),
-    /* Typed omission facts are operator assertions, never observations. */
   z.strictObject({
     kind: z.literal("operator-assertion"),
     taskId: TaskIdSchema,
@@ -64,7 +59,6 @@ export const EvidenceFactSchema = z.discriminatedUnion("state", [
 
 export const DecisionEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
-    /* The assertion arm adds its own closed kind: it is not a `branch` (no controller chose anything) and emphatically not a `gate` (nobody approved an observation). */
   kind: z.enum(["branch", "gate", "identity", "dedupe", "assertion"]),
   outcome: GateDecisionOutcomeSchema,
   reason: z.string().min(1),
@@ -155,13 +149,8 @@ export const RunEvidenceReceiptSchema = z.strictObject({
 }).superRefine((receipt, context) => {
   const facts = [...receipt.input, ...receipt.observations, ...receipt.output];
   const evidenceIds = [
-    ...facts.map(({ id }) => id),
-    ...receipt.decisions.map(({ id }) => id),
-    ...receipt.actions.map(({ id }) => id),
-    ...receipt.verification.map(({ id }) => id),
-    ...receipt.reuse.map(({ id }) => id),
-    ...receipt.warnings.map(({ id }) => id),
-  ];
+    ...facts, ...receipt.decisions, ...receipt.actions, ...receipt.verification, ...receipt.reuse, ...receipt.warnings,
+  ].map(({ id }) => id);
   if (new Set(evidenceIds).size !== evidenceIds.length) {
     context.addIssue({ code: "custom", message: "receipt evidence ids must be unique" });
   }
@@ -169,9 +158,10 @@ export const RunEvidenceReceiptSchema = z.strictObject({
   const unresolvedMandatoryVerification = receipt.verification.some((verification) => (
     verification.mandatory && (verification.verdict === "unknown" || verification.verdict === "ambiguous")
   ));
+  const unresolved = unresolvedMandatoryFact || unresolvedMandatoryVerification;
   if (receipt.result === "verified-done") {
     if (receipt.confidence !== "verified") context.addIssue({ code: "custom", path: ["confidence"], message: "verified-done requires verified confidence" });
-    if (unresolvedMandatoryFact || unresolvedMandatoryVerification) {
+    if (unresolved) {
       context.addIssue({ code: "custom", path: ["verification"], message: "verified-done forbids unresolved mandatory evidence" });
     }
     if (receipt.warnings.length > 0) context.addIssue({ code: "custom", path: ["warnings"], message: "verified-done forbids warnings" });
@@ -182,10 +172,11 @@ export const RunEvidenceReceiptSchema = z.strictObject({
     if (receipt.warnings.some(({ loadBearing }) => loadBearing)) {
       context.addIssue({ code: "custom", path: ["warnings"], message: "done-with-warnings permits only non-load-bearing uncertainty" });
     }
-    if (unresolvedMandatoryFact || unresolvedMandatoryVerification) {
+    if (unresolved) {
       context.addIssue({ code: "custom", path: ["verification"], message: "done-with-warnings forbids unresolved mandatory evidence" });
     }
   }
+}).superRefine((receipt, context) => {
   if (receipt.result === "failed" && receipt.failure.state !== "present") {
     context.addIssue({ code: "custom", path: ["failure"], message: "failed receipts require a failure id" });
   }
@@ -202,11 +193,7 @@ export const OperatorReceiptProjectionSchema = z.strictObject({
 });
 export type OperatorReceiptProjection = z.infer<typeof OperatorReceiptProjectionSchema>;
 
-/** Serve the authenticated current receipt to the local operator. */
 export function projectReceiptForOperator(receiptInput: unknown): OperatorReceiptProjection {
   const receipt = RunEvidenceReceiptSchema.parse(receiptInput);
-  return Object.freeze(OperatorReceiptProjectionSchema.parse({
-    state: "available",
-    value: receipt,
-  }));
+  return Object.freeze(OperatorReceiptProjectionSchema.parse({ state: "available", value: receipt }));
 }

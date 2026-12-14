@@ -3,7 +3,9 @@ import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-lo
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { testRunLifecycle, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { WRITE_FIXTURE_RUN_ID, absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_RUN_ID, absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { fixtureDuoCeremonyGates } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import assert from "node:assert/strict";

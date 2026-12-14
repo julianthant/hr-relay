@@ -35,7 +35,8 @@ import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER 
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture, unregisterBoundProfile } from "../../../support/helpers/admission-fixture.js";
 import { childCrashWriteModules, childCrashWriteRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
-import { createWriteFixtureWorld, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { createWriteFixtureWorld } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { terminalEvidenceResult } from "../../../../src/models/run/result.js";

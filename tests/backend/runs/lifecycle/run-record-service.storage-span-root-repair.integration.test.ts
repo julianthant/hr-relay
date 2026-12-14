@@ -37,7 +37,7 @@ import {
 QUEUED_RUN,
 sequentialIdFactory,
 } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { writeFixtureParallelDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureParallelDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 const cleanups: Array<() => void | Promise<void>> = [];
 
 afterEach(async () => {

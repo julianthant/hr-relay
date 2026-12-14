@@ -8,7 +8,7 @@ import { upgradeProfileAtStartup } from "../../../../src/backend/storage/mainten
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock, systemClock } from "../../../../src/rules/time/clock.js";
-import { restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { seedRegisteredBrowserProfiles } from "../../../support/helpers/browser/browser-roots.js";
 

@@ -6,7 +6,7 @@ import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { UUID_1, UUID_2, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
 
 const { harness, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();
 

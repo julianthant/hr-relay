@@ -22,7 +22,6 @@ import { runQueuedSpanEvent } from "../../../src/backend/runs/commands/run-queue
 import { ActorIdSchema } from "../../../src/rules/identity/ids.js";
 import { FIXTURE_DESCRIPTOR_HASH } from "./dashboard/fixture-identity.js";
 
-/** Setup and launch share one real authority, detector set and retained admission report. */
 export function installRunOperationsRoutes(app: DashboardApp, setup: Awaited<ReturnType<typeof servedPreflightRuntime>>) {
   const { database, clock, runtime, identity } = setup;
   const ids = sequentialIdFactory("c");
@@ -56,13 +55,7 @@ export function installRunOperationsRoutes(app: DashboardApp, setup: Awaited<Ret
     return projection.buildDashboardDayWire(day);
   } } });
   app.get("/api/v1/dashboard", c => queueApp.fetch(c.req.raw));
-  const history = createItemAttemptHistoryQuery({ database, reader: lifecycle, descriptors: { resolve: () => ({}) } });
-  app.get("/api/v1/runs/:runId/attempt-history", c => {
-    const limit = c.req.query("limit"); const cursor = c.req.query("cursor");
-    return c.json(history.read(c.req.param("runId"), ItemAttemptHistoryRequestSchema.parse({
-      ...(limit === undefined ? {} : { limit: Number(limit) }), ...(cursor === undefined ? {} : { cursor }),
-    })));
-  });
+  registerHistory(app, database, lifecycle);
   for (const path of ["/api/v1/start-plans", "/api/v1/rerun-warnings", "/api/v1/commands"]) app.use(path, operatorMutationIngressGuard);
   app.post("/api/v1/start-plans", c => queueApp.fetch(c.req.raw));
   app.post("/api/v1/rerun-warnings", c => queueApp.fetch(c.req.raw));
@@ -78,4 +71,14 @@ export function installRunOperationsRoutes(app: DashboardApp, setup: Awaited<Ret
     repair() { setup.fixture.setProtected(populatedProtectedRecord()); },
     fault() { setup.fixture.setProtected(populatedProtectedRecord("ucpathPassword")); },
   };
+}
+
+function registerHistory(app: DashboardApp, database: Awaited<ReturnType<typeof servedPreflightRuntime>>["database"], lifecycle: RunRecordService) {
+  const history = createItemAttemptHistoryQuery({ database, reader: lifecycle, descriptors: { resolve: () => ({}) } });
+  app.get("/api/v1/runs/:runId/attempt-history", c => {
+    const limit = c.req.query("limit"); const cursor = c.req.query("cursor");
+    return c.json(history.read(c.req.param("runId"), ItemAttemptHistoryRequestSchema.parse({
+      ...(limit === undefined ? {} : { limit: Number(limit) }), ...(cursor === undefined ? {} : { cursor }),
+    })));
+  });
 }

@@ -2,6 +2,5 @@
   "src/backend/storage/sqlite/authority-repositories.ts": "Repository contracts covered through the command kernel in tests/backend/runs/commands/command-kernel.single-path.integration.test.ts.",
   "src/backend/storage/sqlite/authority-run-evidence.ts": "Covered through write recovery in tests/backend/runtime/execution/durable-child-executor.write-recovery.integration.test.ts.",
   "src/backend/storage/sqlite/authority-stored-rows.ts": "Covered through the authority database in tests/backend/storage/sqlite/authority-database.baseline-contracts.integration.test.ts.",
-  "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts.",
-  "src/models/trust/evidence-classification/separations.ts": "Covered through the classification registry in tests/models/trust/evidence-classification.rows.test.ts."
+  "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts."
 }

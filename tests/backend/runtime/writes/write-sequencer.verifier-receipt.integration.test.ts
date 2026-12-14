@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { afterEach, it } from "vitest";
 import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
 import { UcpathSaveEmergencyContact } from "../../../../src/models/systems/ucpath/save-emergency-contact.js";
@@ -54,7 +55,7 @@ it("publishes the verifier's later observation of the same cleared pending set",
       }
       return now();
     };
-    const context = compositionContext(run, claim, SWEEP_NODE, false, rows);
+    const context = compositionContext(run, claim, SWEEP_NODE, { pendingRows: rows });
     const result = await h.bound(() => h.sequencer.executeTransaction(context));
     const outcome = z.object({ disposition: z.literal("committed"), proof: UcpathPendingSweepSettlementProofSchema,
       output: z.object({ cleared: UcpathPendingSweepSettlementProofSchema }) }).parse(result);

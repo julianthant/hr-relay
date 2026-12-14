@@ -9,7 +9,10 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { withStoppedProfileMaintenanceSync, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-import { WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_IMPL_FINGERPRINT, WriteFixtureProofSchema, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_IMPL_FINGERPRINT, WriteFixtureProofSchema,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
@@ -50,7 +53,6 @@ import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { atomicWriteCheckpoint, releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { z } from "zod";
 import { assertAuditRetry } from "./storage-compose.audit-retry.js";
-
 const settingsWorld = createSettingsAuthorityTestWorld();
 
 describe("SQLite settings authority", () => {

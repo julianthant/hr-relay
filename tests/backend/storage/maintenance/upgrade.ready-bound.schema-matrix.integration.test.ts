@@ -1,5 +1,6 @@
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
-import { assertUpgradedRunSettlementRows, restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { assertUpgradedRunSettlementRows } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prePreferencesSettingsRow } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
 import { insertMalformedLegacyOcrExtraction, historicalOcrExtractions } from "../../../support/fixtures/storage/ocr-extractions.js";

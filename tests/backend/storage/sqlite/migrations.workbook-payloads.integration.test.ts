@@ -13,7 +13,8 @@ import { encodeSavedWorkbook, type SavedWorkbook } from "../../../../src/models/
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { restoreSchema36QueryIndexes, restoreSchema37WorkbookPayloads } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema37WorkbookPayloads } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const CAPTURE = { now: "2026-11-17T00:00:00.000Z", captureFile: () => { throw new Error("no capture expected"); } };

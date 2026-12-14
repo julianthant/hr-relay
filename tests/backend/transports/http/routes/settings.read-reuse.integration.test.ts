@@ -16,7 +16,8 @@ import { registerSettingsRoutes } from "../../../../../src/backend/transports/ht
 import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { seedInitialSettingsRuntimeConfig } from "../../../../support/fixtures/operator-command-fixtures.js";
-import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, NOW, UUID_1, UUID_3 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../../support/fixtures/phase1c-command-fixtures.js";
+import { CONFIG_SNAPSHOT, NOW, UUID_1, UUID_3 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
 import { createCredentialStore } from "../../../../support/helpers/synthetic-storage-admission.js";
 

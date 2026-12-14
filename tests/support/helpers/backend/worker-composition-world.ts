@@ -1,14 +1,10 @@
-import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { testProcessImport } from "../../compiled-process.js";
+import { runConcurrentWorkers } from "./worker-composition-children.js";
+import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { vi } from "vitest";
 import * as workerLoops from "../../../../src/backend/runtime/workers/worker-loop.js";
 import type { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
-import { WorkerPreflightRefusalSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { once } from "node:events";
-import { spawn, type ChildProcess } from "node:child_process";
-import { statSync } from "node:fs";
-import { z } from "zod";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
@@ -18,13 +14,10 @@ import { createBoundProfileFixture, boundProfileCredentials } from "../admission
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityDatabase as FixtureDatabase } from "../synthetic-database-admission.js";
 import { bindFixtureLogQueue } from "../storage/captured-logs.js";
-import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
-import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
-import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import type { SlowOperationHook } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -38,17 +31,15 @@ import { admitFixtureSlot } from "../../fixtures/run-lifecycle-fixtures.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, type SessionFactoryHarness } from "../phase1f-executor-harness.js";
 
+function spawnWorker(repoRoot: string, index: number, clock: TestClock, port: number) {
+  return spawn(process.execPath, ["--import", testProcessImport(), join(process.cwd(), "tests/support/processes/worker-composition-child.ts"),
+    repoRoot, String(index), clock.now().toISOString(), String(port)], { cwd: process.cwd(), stdio: ["ignore", "ignore", "ignore", "ipc"] });
+}
 
-
-export function createWorkerCompositionTestWorld() {
+function workerProfiles() {
   const profiles = new Map<string, Awaited<ReturnType<typeof createBoundProfileFixture>>>();
 
   const openDatabases: AuthorityDatabase[] = [];
-
-  const NOW = "2026-08-03T09:00:00.000Z";
-
-  const POOL_INDEX_1 = PositiveIntSchema.parse(1);
-
   function owner(root: string) {
     const fixture = profiles.get(root) ?? [...profiles.values()].find(value => value.stateRoot === root);
     if (fixture === undefined) throw new Error("worker fixture owner not issued");
@@ -82,7 +73,18 @@ export function createWorkerCompositionTestWorld() {
     return result.stdout.split("\n").filter(line => [path, path + "-wal", path + "-shm"].some(file => line === "n" + file));
   }
   function closeDatabases() { for (const database of openDatabases.splice(0)) database.close(); }
+  function reopen(stateRoot: string, clock: TestClock): AuthorityDatabase {
+    const database = open(stateRoot, clock);
+    openDatabases.push(database);
+    return database;
+  }
+  return { profiles, openDatabases, owner, repoRootWithState, open, resolvedSettings, stateRootFor,
+    profileAdmission, databaseDescriptors, closeDatabases, reopen };
+}
 
+type Profiles = ReturnType<typeof workerProfiles>;
+
+function queueFixture({ open, resolvedSettings }: Profiles) {
   function seedQueuedRun(
     stateRoot: string,
     clock: TestClock,
@@ -121,13 +123,10 @@ export function createWorkerCompositionTestWorld() {
       database.close();
     }
   }
+  return seedQueuedRun;
+}
 
-  function reopen(stateRoot: string, clock: TestClock): AuthorityDatabase {
-    const database = open(stateRoot, clock);
-    openDatabases.push(database);
-    return database;
-  }
-
+function baselineConfig({ owner, open }: Profiles) {
   function ensureBaselineRuntimeConfig(repoRoot: string, clock: TestClock): void {
     const fixture = owner(repoRoot);
     const database = open(repoRoot, clock);
@@ -150,7 +149,10 @@ export function createWorkerCompositionTestWorld() {
       database.close();
     }
   }
+  return ensureBaselineRuntimeConfig;
+}
 
+function workerInput({ owner, open, reopen }: Profiles, ensureBaselineRuntimeConfig: ReturnType<typeof baselineConfig>) {
   function composeInput(options: Readonly<{
     repoRoot: string;
     clock: TestClock;
@@ -186,6 +188,10 @@ export function createWorkerCompositionTestWorld() {
       },
     } as const;
   }
+  return composeInput;
+}
+
+function syntheticClosure({ owner, databaseDescriptors, closeDatabases }: Profiles) {
   function captureSyntheticClosure(repoRoot: string, clock: TestClock, createStore: typeof createCredentialStore) {
     const fixture = owner(repoRoot);
     const lifetimeLock = fixture.lifetime;
@@ -230,83 +236,22 @@ export function createWorkerCompositionTestWorld() {
       restore() { loopSpy.mockRestore(); },
     };
   }
+  return captureSyntheticClosure;
+}
+
+export function createWorkerCompositionTestWorld() {
+  const NOW = "2026-08-03T09:00:00.000Z";
+
+  const POOL_INDEX_1 = PositiveIntSchema.parse(1);
+  const state = workerProfiles();
+  const { profiles, openDatabases, owner, repoRootWithState, open, resolvedSettings, stateRootFor,
+    profileAdmission, databaseDescriptors, closeDatabases, reopen } = state;
+  const seedQueuedRun = queueFixture(state);
+  const ensureBaselineRuntimeConfig = baselineConfig(state);
+  const composeInput = workerInput(state, ensureBaselineRuntimeConfig);
+  const captureSyntheticClosure = syntheticClosure(state);
   async function concurrentWorkers(repoRoot: string, clock: TestClock) {
-    const children: ChildProcess[] = [], exits: Promise<unknown[]>[] = [], closes: Promise<unknown[]>[] = [];
-    const replies: Promise<{ state: "ready" | "report" | "failed"; detail: string }>[] = [];
-    const diagnosticCodes: Set<string>[] = [];
-    const message = z.strictObject({ state: z.enum(["ready", "report", "failed"]), detail: z.string() });
-    const fixture = owner(repoRoot), expected = statSync(fixture.path), database = open(repoRoot, clock);
-    using _controllerDatabase = { [Symbol.dispose]: () => database.close() };
-    const active = database.authority.runtimeConfig.get(); assert.ok(active);
-    const settingsRevision = readSettings(database.authority).revision;
-    database.withAuthorityTransaction(repositories => { for (const index of [1, 2, 3]) admitFixtureSlot(repositories, WORKFLOW_ID, index, clock.now().toISOString()); });
-    assert.ok(statSync(fixture.path + "-wal").size > 32);
-    const report = z.strictObject({ pid: z.number().int().positive(), profileId: z.uuid(), databaseIdentity: z.string(),
-      device: z.number(), inode: z.number(), configFingerprint: z.string(), settingsRevision: z.number().int().positive(),
-      workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.string(),
-      loadedParsers: z.array(z.string()), preflightFailure: WorkerPreflightRefusalSchema.pick({ code: true, reason: true }).extend({ phase: z.enum(["boot", "claim"]) }).optional() });
-    let failure: unknown;
-    let reports: z.infer<typeof report>[] = [];
-    const logWriter = startLogWriter({ statePath: fixture.path, root: fixture.stateRoot, onFault: error => { failure ??= error; } });
-    try {
-      await logWriter.ready;
-      const lifetimeLock = fixture.lifetime;
-      for (const index of [1, 2, 3]) {
-        const child = spawn(process.execPath, ["--import", testProcessImport(), join(process.cwd(), "tests/support/processes/worker-composition-child.ts"),
-          repoRoot, String(index), clock.now().toISOString(), String(lifetimeLock.port)], { cwd: process.cwd(), stdio: ["ignore", "ignore", "ignore", "ipc"] });
-        children.push(child);
-        const codes = new Set<string>();
-        diagnosticCodes.push(codes);
-        closes.push(once(child, "close"));
-        const exited = once(child, "exit"); exits.push(exited);
-        const awaitingReady = Promise.race([once(child, "message"), exited.then(() => { throw new Error("worker fixture exited before ready"); })]);
-        await lifetimeLock.share(child);
-        const ready = message.parse((await awaitingReady)[0]);
-        assert.equal(ready.state, "ready");
-        assert.equal(z.strictObject({ pid: z.number().int().positive() }).parse(JSON.parse(ready.detail)).pid, child.pid);
-        const result = Promise.withResolvers<z.infer<typeof message>>();
-        const receiver = createWorkerLogReceiver(logWriter, reply => { if (child.connected) child.send(reply); }, result.reject);
-        child.on("message", (raw: unknown) => {
-          if (typeof raw === "object" && raw !== null && "kind" in raw && raw.kind === "worker-ready") child.send({ kind: "worker-log-enabled" });
-          const log = WorkerLogMessageSchema.safeParse(raw);
-          if (log.success) {
-            if (log.data.kind === "worker-log-append" && log.data.record.payload.kind === "debug") {
-              const { code } = log.data.record.payload.event;
-              if (code !== undefined) codes.add(code);
-            }
-            receiver.receive(log.data);
-          }
-          const terminal = message.safeParse(raw);
-          if (terminal.success) result.resolve(terminal.data);
-        });
-        replies.push(Promise.race([result.promise, exited.then(() => { throw new Error("worker fixture exited before report"); })]));
-      }
-      for (const child of children) child.send("run");
-      reports = await Promise.all(replies.map(async (reply, index) => {
-        const result = await reply; assert.equal(result.state, "report", result.detail);
-        const value = report.parse(JSON.parse(result.detail));
-        const codes = [...diagnosticCodes[index] ?? []].join(", ");
-        assert.equal(value.stopped, "idle", `Worker ${index + 1} stopped as ${value.stopped} with diagnostics ${codes}: ${JSON.stringify(value.preflightFailure)}`);
-        assert.equal(value.pid, children[index]?.pid); assert.equal(value.profileId, fixture.admission.profileBinding.profileId);
-        assert.equal(value.databaseIdentity, AuthorityDatabase.stopped.sourceDatabaseIdentity(fixture.admission.upgrade.authorityBackupExpectedSource()));
-        assert.equal(value.device, expected.dev); assert.equal(value.inode, expected.ino);
-        assert.equal(value.configFingerprint, active.configFingerprint); assert.equal(value.settingsRevision, settingsRevision);
-        return value;
-      }));
-      assert.equal(new Set(reports.map(value => value.pid)).size, 3);
-      for (const exit of exits) assert.deepEqual(await exit, [0, null]);
-      for (const close of closes) assert.deepEqual(await close, [0, null]);
-    } catch (error) { failure = error; }
-    const cleanupFailures: unknown[] = [];
-    for (const [index, child] of children.entries()) {
-      try {
-        if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await exits[index]; }
-        await closes[index];
-      } catch (error) { cleanupFailures.push(error); }
-    }
-    try { await logWriter.close(); } catch (error) { cleanupFailures.push(error); }
-    if (failure !== undefined || cleanupFailures.length > 0) throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupFailures], "worker fixture children failed");
-    return reports;
+    return runConcurrentWorkers(repoRoot, clock, owner(repoRoot), { open, spawnWorker });
   }
   const cleanup = async () => {
     closeDatabases();

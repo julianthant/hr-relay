@@ -17,8 +17,9 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_IMPORT_BARRIER_SUFFIX, LANE_LAZY_ENTRY } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
 import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX, LANE_STARTUP_READ_SUFFIX } from "../../../support/fixtures/backend/dashboard-lane-load-order.js";
 import { LANE_READS_ENTRY, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
-import { commitFixtureHealthObservation, notificationRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { commitFixtureHealthObservation, notificationRecordOf, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
 
 const cleanups: (() => unknown)[] = [];
@@ -181,12 +182,21 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
 it.each([
   { phase: "targets", stopAt: 2 },
   { phase: "rows", stopAt: 5 },
-])("closes during notification-list $phase without publishing a partial frame", async ({ stopAt }) => {
+  { phase: "assembly", stopAt: 397 },
+])("closes during notification-list $phase without publishing a partial frame", async ({ phase, stopAt }) => {
   const fixture = await openBoundDatabaseFixture("model-close");
   cleanups.push(() => fixture.close());
-  for (const seed of [1, 2, 3]) {
-    fixture.database.authority.notifications.create(notificationRecordOf({ seed, title: "Synthetic notice", lastSeenAt: systemClock.now().toISOString() }));
-  }
+  const large = phase === "assembly";
+  if (large) fixture.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const lastSeenAt = systemClock.now().toISOString();
+  fixture.database.withAuthorityTransaction(repositories => {
+    for (let seed = 1; seed <= (large ? 202 : 3); seed++) {
+      if (large) repositories.runs.enqueue(runRecordOf({ seed }));
+      if (seed <= 198) repositories.notifications.create({
+        ...notificationRecordOf({ seed, title: "Synthetic notice", lastSeenAt }), dedupeFingerprint: String(seed).padStart(64, "0"),
+      });
+    }
+  });
   const { port1, port2 } = new MessageChannel();
   cleanups.push(() => port1.close(), () => port2.close());
   const activity = createLaneActivity();
@@ -196,6 +206,7 @@ it.each([
   const worker = { postMessage: (message: unknown) => port1.postMessage(message), terminate: async () => { throw new Error("unexpected forced close"); } };
   const frames: unknown[] = [];
   const forced: Error[] = [];
+  let interrupted = "";
   let checks = 0;
   let started = 0;
   let closing: Promise<void> | undefined;
@@ -209,22 +220,31 @@ it.each([
     ...notificationView,
     render(entities, native, history, read) {
       if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
-      return notificationView.render(entities, native, history, { ...read, checkClosing() {
-        if (++checks === stopAt) {
+      return notificationView.render(entities, native, history, {
+        ...read,
+        phase(name) {
+          read.phase(name);
+          if (checks !== stopAt - 1 || closing) return;
+          interrupted = readLaneActivity(activity);
           started = performance.now();
           closing = closeReadLane({ name: "model", worker, ready: true, exited, activity }, error => { forced.push(error); });
-        }
-        read.checkClosing();
-      } });
+        },
+        checkClosing() {
+          checks++;
+          read.checkClosing();
+        },
+      });
     },
   });
   await exited;
-  assert.equal(frames.length, 1);
+  assert.equal(frames.length, 1, interrupted);
+  if (large) assert.match(interrupted, /198 notices, 202 runs/u);
   assert.ok(closing);
   await closing;
   assert.ok(performance.now() - started < 2_000);
   assert.deepEqual(forced, []);
   assert.equal(checks, stopAt);
+  assert.match(interrupted, new RegExp(`notification-list ${phase} [0-9]+ ms ${stopAt - 1} checks`, "u"));
   assert.equal(Atomics.load(gate, 1 + lanes.indexOf("model")), 0);
   assert.equal(readLaneActivity(activity), "closed");
 });

@@ -16,49 +16,51 @@ import { boundProfileCredentials, createBoundProfileFixture, withOfflineMaintena
 
 import type { Clock } from "../../../../src/rules/time/clock.js";
 
-export function createBackupFixtures(cleanups: (() => void | Promise<void>)[], CLOCK: Clock) {
-  async function openCurrentWorld(options?: Parameters<typeof createBoundProfileFixture>[0]) {
-    const profile = await createBoundProfileFixture(options);
-    let database: AuthorityDatabase | undefined = undefined;
-    let openingFailure: AuthoritySourceClosureUnprovedError | undefined = undefined;
-    let cleanupFailure: { error: unknown } | undefined = undefined;
-    let closure: { state: "closed" } | { state: "failed"; error: unknown } | undefined = undefined;
-    const closeDatabase = () => {
-      if (openingFailure !== undefined) throw openingFailure;
-      if (closure?.state === "closed") return;
-      if (closure?.state === "failed") throw closure.error;
-      try { database?.close(); closure = { state: "closed" }; }
-      catch (error) { closure = { state: "failed", error }; throw error; }
-    };
-    cleanups.push(async () => {
-      if (openingFailure !== undefined) throw openingFailure;
-      if (cleanupFailure !== undefined) throw cleanupFailure.error;
-      try { closeDatabase(); await profile.close(); }
-      catch (error) { cleanupFailure = { error }; throw error; }
-    });
-    const admission = profile.admission, credentials = boundProfileCredentials(admission);
-    try {
-      database = AuthorityDatabase.open(admission, {
-      path: profile.path,
-      busyTimeoutMs: 250,
-      migrationOwner: "backup-test",
-      }, CLOCK, undefined, undefined, undefined, credentials);
-    } catch (error) {
-      if (error instanceof AuthoritySourceClosureUnprovedError) openingFailure = error;
-      throw error;
-    }
-    return {
-      workspace: profile.workspace,
-      machine: profile.machine,
-      admission,
-      credentials,
-      stateRoot: profile.stateRoot,
-      authorityPath: profile.path,
-      database,
-      closeDatabase,
-      backupDirectory: join(profile.stateRoot, "backups", "authority"),
-    };
+async function openWorld(cleanups: (() => void | Promise<void>)[], CLOCK: Clock, options?: Parameters<typeof createBoundProfileFixture>[0]) {
+  const profile = await createBoundProfileFixture(options);
+  let database: AuthorityDatabase | undefined = undefined;
+  let openingFailure: AuthoritySourceClosureUnprovedError | undefined = undefined;
+  let cleanupFailure: { error: unknown } | undefined = undefined;
+  let closure: { state: "closed" } | { state: "failed"; error: unknown } | undefined = undefined;
+  const closeDatabase = () => {
+    if (openingFailure !== undefined) throw openingFailure;
+    if (closure?.state === "closed") return;
+    if (closure?.state === "failed") throw closure.error;
+    try { database?.close(); closure = { state: "closed" }; }
+    catch (error) { closure = { state: "failed", error }; throw error; }
+  };
+  cleanups.push(async () => {
+    if (openingFailure !== undefined) throw openingFailure;
+    if (cleanupFailure !== undefined) throw cleanupFailure.error;
+    try { closeDatabase(); await profile.close(); }
+    catch (error) { cleanupFailure = { error }; throw error; }
+  });
+  const admission = profile.admission, credentials = boundProfileCredentials(admission);
+  try {
+    database = AuthorityDatabase.open(admission, {
+    path: profile.path,
+    busyTimeoutMs: 250,
+    migrationOwner: "backup-test",
+    }, CLOCK, undefined, undefined, undefined, credentials);
+  } catch (error) {
+    if (error instanceof AuthoritySourceClosureUnprovedError) openingFailure = error;
+    throw error;
   }
+  return {
+    workspace: profile.workspace,
+    machine: profile.machine,
+    admission,
+    credentials,
+    stateRoot: profile.stateRoot,
+    authorityPath: profile.path,
+    database,
+    closeDatabase,
+    backupDirectory: join(profile.stateRoot, "backups", "authority"),
+  };
+}
+
+export function createBackupFixtures(cleanups: (() => void | Promise<void>)[], CLOCK: Clock) {
+  const openCurrentWorld = (options?: Parameters<typeof createBoundProfileFixture>[0]) => openWorld(cleanups, CLOCK, options);
 
   async function takeBackup(world: Awaited<ReturnType<typeof openCurrentWorld>>) {
     const service = new AuthorityBackupService(world.admission, world.database.backup, { directory: world.backupDirectory }, CLOCK);

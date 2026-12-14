@@ -26,11 +26,11 @@ import { buildTerminalAuthorization } from "../../../../src/backend/runs/lifecyc
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_OBSERVATION } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_OBSERVATION } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 import { checkpointsDeps, createRerunValuesTestFixtures, failed, failedLaunch, firstCheckpoint, mappedReadWithFinishDescriptor as mappedReadDescriptor, request, rerunValuesDeps, snapshot, transactionDescriptor, valueShapeHarness } from "../../../support/fixtures/rerun-values-fixtures.js";
 const { disposers, profiles, launchHarness, harness } = createRerunValuesTestFixtures();
-
 describe("source-bound Rerun value read", () => {
   it.each(["fingerprint", "version", "steps"] as const)("offers earlier %s source values without treating them as current authority", async change => {
     const h = await harness(); const run = await failed(h); const before = snapshot(h, run);

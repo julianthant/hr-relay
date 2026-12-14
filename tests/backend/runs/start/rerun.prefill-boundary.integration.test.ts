@@ -1,5 +1,5 @@
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
-import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildRerunPlan } from "../../../../src/backend/runs/start/rerun.js";
 import { RerunSourceSchema } from "../../../../src/models/run/rerun.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
