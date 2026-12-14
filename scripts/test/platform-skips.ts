@@ -28,68 +28,116 @@ export function readSkipList(root: string): SkipList {
   return list;
 }
 
-type Declaration = { suite: boolean; each: boolean };
+type Declaration = { suite: boolean; rows: ts.Expression | undefined };
 
 function declarationOf(call: ts.CallExpression): Declaration | undefined {
   let callee: ts.Expression = call.expression;
   if (ts.isPropertyAccessExpression(callee) && modifierNames.has(callee.name.text)) return undefined;
-  let each = false;
+  let rows: ts.Expression | undefined;
   if (ts.isCallExpression(callee)) {
     const modifier = callee.expression;
     if (!ts.isPropertyAccessExpression(modifier) || !modifierNames.has(modifier.name.text)) return undefined;
-    each = modifier.name.text === "each" || modifier.name.text === "for";
+    if (modifier.name.text === "each" || modifier.name.text === "for") {
+      rows = callee.arguments[0];
+      if (!rows) return undefined;
+    }
     callee = modifier.expression;
   }
   while (ts.isPropertyAccessExpression(callee)) callee = callee.expression;
   if (!ts.isIdentifier(callee)) return undefined;
-  if (suiteNames.has(callee.text)) return { suite: true, each };
-  return testNames.has(callee.text) ? { suite: false, each } : undefined;
+  if (suiteNames.has(callee.text)) return { suite: true, rows };
+  return testNames.has(callee.text) ? { suite: false, rows } : undefined;
 }
 
-function escaped(text: string, each: boolean): string {
-  const literal = text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  return each ? literal.replace(/%[sdifjoOc#]|\\\$[\w.]+/gu, ".+") : literal;
-}
+type Value = string | boolean;
+type Bindings = ReadonlyMap<string, Value>;
 
-function titlePattern(title: ts.Expression | undefined, each: boolean): string {
-  if (title && ts.isStringLiteralLike(title)) return escaped(title.text, each);
-  if (title && ts.isTemplateExpression(title)) {
-    return escaped(title.head.text, each) + title.templateSpans.map(span => `.+${escaped(span.literal.text, each)}`).join("");
+function valueOf(node: ts.Expression, bindings: Bindings): Value | undefined {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (ts.isIdentifier(node)) return bindings.get(node.text);
+  if (ts.isConditionalExpression(node)) {
+    const condition = valueOf(node.condition, bindings);
+    if (condition !== undefined) return valueOf(condition ? node.whenTrue : node.whenFalse, bindings);
   }
-  return ".+";
-}
-
-function suitePrefix(node: ts.Node): string {
-  for (let parent = node.parent; parent; parent = parent.parent) {
-    if (!ts.isCallExpression(parent)) continue;
-    const declaration = declarationOf(parent);
-    if (declaration?.suite) return `${suitePrefix(parent)}${titlePattern(parent.arguments[0], declaration.each)} > `;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+    const left = valueOf(node.left, bindings);
+    if (left !== undefined) return left || valueOf(node.right, bindings);
   }
-  return "";
+  return undefined;
 }
 
-function collectedTitles(file: string, source: string): RegExp[] {
-  const patterns: RegExp[] = [];
-  function visit(node: ts.Node): void {
-    const declaration = ts.isCallExpression(node) ? declarationOf(node) : undefined;
-    if (ts.isCallExpression(node) && declaration && !declaration.suite) {
-      patterns.push(new RegExp(`^${suitePrefix(node)}${titlePattern(node.arguments[0], declaration.each)}$`, "u"));
+function titleOf(node: ts.Expression, bindings: Bindings): string | undefined {
+  if (!ts.isTemplateExpression(node)) {
+    const value = valueOf(node, bindings);
+    return typeof value === "string" ? value : undefined;
+  }
+  let title = node.head.text;
+  for (const span of node.templateSpans) {
+    const value = valueOf(span.expression, bindings);
+    if (value === undefined) return undefined;
+    title += String(value) + span.literal.text;
+  }
+  return title;
+}
+
+function declaredTitles(call: ts.CallExpression, declaration: Declaration, bindings: Bindings): string[] {
+  const title = call.arguments[0] && titleOf(call.arguments[0], bindings);
+  if (title === undefined) return [];
+  if (!declaration.rows) return [title];
+  if (!ts.isArrayLiteralExpression(declaration.rows) || !/^[^%$]*%s[^%$]*$/u.test(title)) return [];
+  return declaration.rows.elements.flatMap(row => {
+    const value = valueOf(row, bindings);
+    return value === undefined ? [] : [title.replace("%s", () => String(value))];
+  });
+}
+
+function* loopBindings(node: ts.ForOfStatement, bindings: Bindings): Generator<Bindings> {
+  if (!ts.isVariableDeclarationList(node.initializer) || !ts.isArrayLiteralExpression(node.expression)) return;
+  const name = node.initializer.declarations[0]?.name;
+  if (!name || !ts.isIdentifier(name)) return;
+  for (const element of node.expression.elements) {
+    const value = valueOf(element, bindings);
+    if (value !== undefined) yield new Map(bindings).set(name.text, value);
+  }
+}
+
+function collectedTitles(file: string, source: string): Set<string> {
+  const titles = new Set<string>();
+  function visit(node: ts.Node, prefix: string, bindings: Bindings): void {
+    if (ts.isForOfStatement(node)) {
+      for (const row of loopBindings(node, bindings)) visit(node.statement, prefix, row);
+      return;
     }
-    ts.forEachChild(node, visit);
+    if (ts.isSourceFile(node) || ts.isBlock(node)) {
+      for (const statement of node.statements) visit(statement, prefix, bindings);
+      return;
+    }
+    const call = ts.isExpressionStatement(node) ? node.expression : node;
+    if (!ts.isCallExpression(call)) return;
+    const declaration = declarationOf(call);
+    if (!declaration) return;
+    const body = call.arguments.find(argument => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
+    for (const title of declaredTitles(call, declaration, bindings)) {
+      if (!declaration.suite) titles.add(prefix + title);
+      else if (body) visit(body.body, prefix + title + " > ", bindings);
+    }
   }
-  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
-  return patterns;
+  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, kind), "", new Map());
+  return titles;
 }
 
 export function unmatchedSkips(entries: readonly SkipEntry[], read: (file: string) => string | undefined): string[] {
-  const titles = new Map<string, RegExp[] | undefined>();
+  const titles = new Map<string, Set<string> | undefined>();
   return entries.flatMap(({ file, title }) => {
     if (!titles.has(file)) {
       const source = read(file);
       titles.set(file, source === undefined ? undefined : collectedTitles(file, source));
     }
-    const patterns = titles.get(file);
-    if (!patterns) return [`${file}: file not found`];
-    return patterns.some(pattern => pattern.test(title)) ? [] : [`${file}: ${title}: matches no test`];
+    const declared = titles.get(file);
+    if (!declared) return [`${file}: file not found`];
+    return declared.has(title) ? [] : [`${file}: ${title}: matches no test`];
   });
 }
