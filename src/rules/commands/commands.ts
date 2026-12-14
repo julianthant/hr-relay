@@ -1,3 +1,4 @@
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
 import { z } from "zod";
 import { RunDisplayNameSchema } from "../../models/run/display-name.js";
 import { markProtectedSettingsPatch } from "../../models/config/protected-settings.js";
@@ -64,10 +65,9 @@ export const AssistantCommandAttributionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("assistant"), requestedBy: ActorIdSchema, profileId: z.uuid(), conversationId: z.uuid(), acceptedMessageId: z.uuid(), binding: AssistantActionBindingSchema }),
 ]);
 
-export class CommandIdReusedError extends Error {
-  readonly code = "COMMAND_ID_REUSED";
+export class CommandIdReusedError extends CatalogedError<"COMMAND_ID_REUSED"> {
   constructor(commandId: string) {
-    super(`command id ${commandId} was reused with different content`);
+    super("COMMAND_ID_REUSED", { disposition: "invalid", retryable: false, wireText: "catalog" }, `command id ${commandId} was reused with different content`);
     this.name = "CommandIdReusedError";
   }
 }
