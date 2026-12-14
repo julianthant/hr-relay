@@ -21,17 +21,12 @@ export const FlatStartCleanIntentSchema = z.strictObject({
 export type FlatStartCleanIntent = z.infer<typeof FlatStartCleanIntentSchema>;
 export type FlatStartCleanEvent = Readonly<{ type: "begin-member" | "member-deleted" | "all-deleted" } | { type: "published"; registryDigest: string }>;
 
-/** The cursor never passes the plan, a finished cursor has no pending member, and only erasing stops before the end. */
 const flatStartCleanCursorValid = (intent: FlatStartCleanIntent, planLength: number): boolean =>
   intent.cursor <= planLength && !(intent.cursor === planLength && intent.pending) && (intent.phase === "erasing" || intent.cursor === planLength);
 
 type FlatStartCleanProgress = "erasing" | "erasing-pending" | "erased" | "publishing" | "complete";
 type FlatStartCleanStep = "mark-pending" | "advance-cursor" | "publish" | "complete" | "unchanged";
 
-/**
- * Erasing deletes one plan member at a time (marked pending first), then publishing records the registry digest.
- * Replay resumes forward from any progress and never rolls back; a missing cell is refused.
- */
 const FLAT_START_CLEAN_TRANSITIONS = deepFreeze({
   erasing: { "begin-member": "mark-pending" },
   "erasing-pending": { "begin-member": "unchanged", "member-deleted": "advance-cursor" },
@@ -43,7 +38,6 @@ const FLAT_START_CLEAN_TRANSITIONS = deepFreeze({
 const flatStartCleanProgress = (intent: FlatStartCleanIntent, planLength: number): FlatStartCleanProgress =>
   intent.phase !== "erasing" ? intent.phase : intent.pending ? "erasing-pending" : intent.cursor < planLength ? "erasing" : "erased";
 
-/** The journal after one writer step. */
 export function flatStartCleanAfter(intent: FlatStartCleanIntent, event: FlatStartCleanEvent, planLength: number): FlatStartCleanIntent {
   if (!flatStartCleanCursorValid(intent, planLength)) throw new Error("flat-start-clean-cursor-invalid");
   if (event.type === "published" && intent.result !== undefined && intent.result.registryDigest !== event.registryDigest) throw new Error("flat-start-clean-result-changed");
@@ -103,6 +97,39 @@ export function readFlatStartCleanSource(workspace: string, installationId: stri
   return source;
 }
 
+function checkProfileMember(source: FlatArchiveSource, member: Exclude<FlatArchiveSource["members"][number], { kind: "absent" }>) {
+  const path = join(source.sourceStateRoot, ...member.path.split("/").slice(1)), info = lstatSync(path);
+  if ((info.mode & 0o7777) !== member.mode || info.isDirectory() !== (member.kind === "directory")) throw new Error("flat-start-clean-source-changed");
+  if (member.kind === "file") {
+    const current = file(path, member.disposition === "copy" ? "managed data" : "lock").bytes;
+    if (current.byteLength !== member.size || hash(current) !== member.digest) throw new Error("flat-start-clean-source-changed");
+  }
+}
+
+function checkControlMembership(source: FlatArchiveSource, intent: FlatStartCleanIntent, known: ReadonlySet<string>) {
+  const control = join(dirname(dirname(source.sourceStateRoot)), ".tracker", "control");
+  for (const name of readdirSync(control)) {
+    if (["storage-backups", ".installation-mutation.lock", "flat-start-clean.json", `.flat-start-clean-${intent.operationId}.pepper`].includes(name)) continue;
+    if (intent.phase !== "erasing" && name === "profile-registry.json") continue;
+    for (const member of unpublishedDraftAbortMembership(join(control, name))) {
+      const path = member.path === "" ? `control/${name}` : `control/${name}/${member.path}`;
+      if (!known.has(path)) throw new Error("flat-start-clean-membership-changed");
+    }
+  }
+}
+
+function checkControlCopies(source: FlatArchiveSource) {
+  for (const member of source.members) {
+    if (member.kind === "absent" || member.disposition !== "copy" || !(member.path === "control" || member.path.startsWith("control/"))) continue;
+    const path = join(dirname(dirname(source.sourceStateRoot)), ".tracker", ...member.path.split("/")), info = lstatSync(path, { throwIfNoEntry: false });
+    if (info === undefined || info.isDirectory() !== (member.kind === "directory") || (info.mode & 0o7777) !== member.mode) throw new Error("flat-start-clean-control-changed");
+    if (member.kind === "file") {
+      const current = file(path).bytes;
+      if (current.byteLength !== member.size || hash(current) !== member.digest) throw new Error("flat-start-clean-control-changed");
+    }
+  }
+}
+
 export function assertFlatStartCleanFiles(source: FlatArchiveSource, intent: FlatStartCleanIntent): void {
   const plan = flatStartCleanPlan(source), removed = new Set(plan.slice(0, intent.cursor).map(member => member.path));
   const next = intent.pending ? plan[intent.cursor]?.path : undefined;
@@ -117,14 +144,16 @@ export function assertFlatStartCleanFiles(source: FlatArchiveSource, intent: Fla
     }
     if (!present && member.path === next) continue;
     if (!present) throw new Error("flat-start-clean-source-changed");
-    const path = join(source.sourceStateRoot, ...member.path.split("/").slice(1)), info = lstatSync(path);
-    if ((info.mode & 0o7777) !== member.mode || info.isDirectory() !== (member.kind === "directory")) throw new Error("flat-start-clean-source-changed");
-    if (member.kind === "file") {
-      const current = file(path, member.disposition === "copy" ? "managed data" : "lock").bytes;
-      if (current.byteLength !== member.size || hash(current) !== member.digest) throw new Error("flat-start-clean-source-changed");
-    }
+    checkProfileMember(source, member);
   }
   const known = new Set(source.members.filter(member => member.kind !== "absent").map(member => member.path));
+  checkPublication(paths, entries, known, intent);
+  checkControlMembership(source, intent, known);
+  checkControlCopies(source);
+}
+
+function checkPublication(paths: ReadonlySet<string>, entries: ReadonlyMap<string, ReturnType<typeof unpublishedDraftAbortMembership>[number]>,
+  known: ReadonlySet<string>, intent: FlatStartCleanIntent) {
   const publication = new Set(["profile/machine", ...["browser-roots.json", "profile-registry-version.json", "profiles.json", "profile-verifiers.json", "profile-pepper"].map(name => `profile/machine/${name}`)]);
   for (const path of paths) {
     if (intent.phase !== "erasing" && publication.has(path)) {
@@ -134,23 +163,5 @@ export function assertFlatStartCleanFiles(source: FlatArchiveSource, intent: Fla
       continue;
     }
     if (!known.has(path)) throw new Error("flat-start-clean-membership-changed");
-  }
-  const control = join(dirname(dirname(source.sourceStateRoot)), ".tracker", "control");
-  for (const name of readdirSync(control)) {
-    if (["storage-backups", ".installation-mutation.lock", "flat-start-clean.json", `.flat-start-clean-${intent.operationId}.pepper`].includes(name)) continue;
-    if (intent.phase !== "erasing" && name === "profile-registry.json") continue;
-    for (const member of unpublishedDraftAbortMembership(join(control, name))) {
-      const path = member.path === "" ? `control/${name}` : `control/${name}/${member.path}`;
-      if (!known.has(path)) throw new Error("flat-start-clean-membership-changed");
-    }
-  }
-  for (const member of source.members) {
-    if (member.kind === "absent" || member.disposition !== "copy" || !(member.path === "control" || member.path.startsWith("control/"))) continue;
-    const path = join(dirname(dirname(source.sourceStateRoot)), ".tracker", ...member.path.split("/")), info = lstatSync(path, { throwIfNoEntry: false });
-    if (info === undefined || info.isDirectory() !== (member.kind === "directory") || (info.mode & 0o7777) !== member.mode) throw new Error("flat-start-clean-control-changed");
-    if (member.kind === "file") {
-      const current = file(path).bytes;
-      if (current.byteLength !== member.size || hash(current) !== member.digest) throw new Error("flat-start-clean-control-changed");
-    }
   }
 }

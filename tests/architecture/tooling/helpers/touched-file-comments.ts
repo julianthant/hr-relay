@@ -24,6 +24,8 @@ type KeptComment = z.infer<typeof keptCommentLedger>[number];
 export { changedTypeScriptFiles, readChangedSources } from "../../../../scripts/ci/names-check-obligations.js";
 
 export function auditChanges(readGit: typeof git, base: string, kept: readonly KeptComment[]): string[] {
+  const sources = ["src", "scripts", "tests", "electron"].flatMap(root => [root + "/*.ts", root + "/*.tsx"]);
+  readGit(["diff", "--numstat", "--no-renames", "--diff-filter=MDT", base, "HEAD", "--", ...sources, ".oxlintrc.json", ".oxlintrc.shape.json"]);
   const files = readChangedSources(readGit, base);
   const candidates = changedProofs(files);
   return files.flatMap(file => auditTouchedFile(file, kept, candidates));

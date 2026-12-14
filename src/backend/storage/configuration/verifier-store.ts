@@ -43,7 +43,7 @@ export function assertPreparedProfileVerifierInput(witness: PreparedProfileVerif
 
 type ResumeBinding = Readonly<{ installationId: string; profileId: string; epoch: number; origin: string }>;
 
-export function createProfileVerifiers(machineRoot: string) {
+function verifierFiles(machineRoot: string) {
   const directory = join(machineRoot, "machine");
   const pepperPath = join(directory, "profile-pepper");
   const documentPath = join(directory, "profile-verifiers.json");
@@ -75,12 +75,6 @@ export function createProfileVerifiers(machineRoot: string) {
     return file;
   }
 
-  function resumeMac(binding: ResumeBinding, nonce: string): Buffer {
-    return createHmac("sha256", pepper().bytes).update(JSON.stringify([
-      "relay-profile-resume-v1", binding.installationId, binding.profileId, binding.epoch, binding.origin, nonce,
-    ])).digest();
-  }
-
   function documentFile() {
     const file = readVerifierFile(documentPath, MAX_VERIFIER_BYTES);
     if (file === undefined) throw new Error("profile verifier document is missing");
@@ -95,12 +89,12 @@ export function createProfileVerifiers(machineRoot: string) {
     writeBytes(documentPath, encodePrivate(ProfileVerifierDocumentSchema.parse(document)));
   }
 
-  function row(profileId: string): z.infer<typeof ProfileVerifierDocumentSchema>["profiles"][number] {
-    const found = read().profiles.find((entry) => entry.profileId === profileId);
-    if (found === undefined) throw new Error("profile verifier is missing");
-    return found;
-  }
+  return { pepper, documentFile, read, write, readVerifierFile, documentPath, pepperPath };
+}
 
+type VerifierFiles = ReturnType<typeof verifierFiles>;
+function verifierPreparation(machineRoot: string, files: VerifierFiles) {
+  const { pepper, documentFile, readVerifierFile, documentPath, pepperPath } = files;
   function prepareVerifier(profileId: string, derive: (pepper: Buffer) => SyntheticVerifier): PreparedProfileVerifier {
     const sourcePepper = pepper();
     const document = documentFile();
@@ -121,15 +115,13 @@ export function createProfileVerifiers(machineRoot: string) {
     assertCurrent(); return witness;
   }
 
-  return Object.freeze({
-    issueResumeProof(binding: ResumeBinding, verifiedPredecessor?: string): string {
-      const nonce = verifiedPredecessor === undefined ? randomBytes(32).toString("hex") : verifiedPredecessor.slice(0, 64);
-      return nonce + "." + resumeMac(binding, nonce).toString("hex");
-    },
-    verifyResumeProof(binding: ResumeBinding, proof: string | null): boolean {
-      if (proof === null || proof.length !== 129 || !/^[a-f0-9]{64}\.[a-f0-9]{64}$/u.test(proof)) return false;
-      return timingSafeEqual(resumeMac(binding, proof.slice(0, 64)), Buffer.from(proof.slice(65), "hex"));
-    },
+  return prepareVerifier;
+}
+
+function verifierAccess(files: VerifierFiles, prepareVerifier: ReturnType<typeof verifierPreparation>) {
+  const { pepper, read, write } = files;
+  return {
+    ...resumeProofs(pepper),
     identify(email: string): "unknown" | { readonly profileId: string } {
       return emailMatch(read().profiles, pepper().bytes, email);
     },
@@ -162,10 +154,20 @@ export function createProfileVerifiers(machineRoot: string) {
         }],
       });
     },
-    /** Derive a profile's replacement login row now. `swap` replaces only that row and clears its failures; `landed` reads back whether the swap took effect. */
+  };
+}
+
+function loginChanges({ pepper, read, write }: VerifierFiles) {
+  function row(profileId: string): z.infer<typeof ProfileVerifierDocumentSchema>["profiles"][number] {
+    const found = read().profiles.find((entry) => entry.profileId === profileId);
+    if (found === undefined) throw new Error("profile verifier is missing");
+    return found;
+  }
+
+  return {
     prepareLoginChange(profileId: string, email: string, password: string, kind: "username" | "password"): { swap(): void; landed(): boolean } {
       const created = createSyntheticVerifier(pepper().bytes, email, password);
-      // A failed display update can leave the registry email stale. A password change preserves the verifier's own key.
+
       const replacementKey = kind === "password" ? row(profileId).emailKey : created.emailKey;
       return Object.freeze({
         swap() {
@@ -190,6 +192,17 @@ export function createProfileVerifiers(machineRoot: string) {
       };
       return passwordMatches(password, verifier);
     },
+    row,
+  };
+}
+
+export function createProfileVerifiers(machineRoot: string) {
+  const files = verifierFiles(machineRoot);
+  const { read, write } = files;
+  const { row, ...changes } = loginChanges(files);
+  return Object.freeze({
+    ...verifierAccess(files, verifierPreparation(machineRoot, files)),
+    ...changes,
     locked(profileId: string, nowMs: number): boolean {
       const until = row(profileId).lockedUntilMs;
       return until !== undefined && nowMs < until;
@@ -219,4 +232,23 @@ export function createProfileVerifiers(machineRoot: string) {
       });
     },
   });
+}
+
+function resumeProofs(pepper: VerifierFiles["pepper"]) {
+  function resumeMac(binding: ResumeBinding, nonce: string): Buffer {
+    return createHmac("sha256", pepper().bytes).update(JSON.stringify([
+      "relay-profile-resume-v1", binding.installationId, binding.profileId, binding.epoch, binding.origin, nonce,
+    ])).digest();
+  }
+
+  return {
+    issueResumeProof(binding: ResumeBinding, verifiedPredecessor?: string): string {
+      const nonce = verifiedPredecessor === undefined ? randomBytes(32).toString("hex") : verifiedPredecessor.slice(0, 64);
+      return nonce + "." + resumeMac(binding, nonce).toString("hex");
+    },
+    verifyResumeProof(binding: ResumeBinding, proof: string | null): boolean {
+      if (proof === null || proof.length !== 129 || !/^[a-f0-9]{64}\.[a-f0-9]{64}$/u.test(proof)) return false;
+      return timingSafeEqual(resumeMac(binding, proof.slice(0, 64)), Buffer.from(proof.slice(65), "hex"));
+    },
+  };
 }

@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $authorized = $false
@@ -26,7 +27,6 @@ try {
   if ([Console]::ReadLine() -cne 'AUTHORIZE') { throw 'NATIVE_PICKER_BINDING_NOT_AUTHORIZED' }
   $authorized = $true
   if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_AUTHORIZED_ENUMERATION' }
-  $watch = [Diagnostics.Stopwatch]::StartNew()
   $scope = [System.Windows.Automation.TreeScope]::Descendants
   $pidCondition = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $targetPid)
@@ -60,10 +60,14 @@ try {
   $nativeOpen = $null
   $dialogHandle = [IntPtr]::Zero
   $ready = $false
+  $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+  [Console]::WriteLine('DRIVER_READY')
+  [Console]::Out.Flush()
+  $watch = [Diagnostics.Stopwatch]::StartNew()
   while (-not $ready) {
     Check-Deadline
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_DIALOG_READY' }
-    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+    $windows = $desktop.FindAll(
       [System.Windows.Automation.TreeScope]::Children, $condition)
     if ($windows.Count -gt 1) { throw 'NATIVE_PICKER_AMBIGUOUS_DIALOG' }
     if ($windows.Count -eq 1) {

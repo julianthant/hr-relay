@@ -48,13 +48,18 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
   let authorizationRefused = false;
   let stdout = "";
   let stderr = "";
-  let deadlineReached = false;
+  let driverReady = false;
+  let deadlineError: Error | undefined;
   const stopOwnedProcesses = () => {
     controller.abort();
     if (driver !== undefined && driver.exitCode === null && driver.signalCode === null) driver.kill("SIGKILL");
     for (const { child } of launched) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   };
-  const timer = setTimeout(() => { deadlineReached = true; stopOwnedProcesses(); }, 20_000);
+  const timer = setTimeout(() => {
+    deadlineError = new Error(driverReady ? "native picker UI proof exceeded its bounded condition wait"
+      : "NATIVE_PICKER_DRIVER_READY_DEADLINE");
+    stopOwnedProcesses();
+  }, 20_000);
   const pending = createNativePathPicker().pick(request, controller.signal).finally(() => { requestPending = false; });
   try {
     assert.equal(launched.length, 1, "Windows picker must launch the native helper");
@@ -76,7 +81,8 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
         bound = true;
         authorizationRefused = !authorizeNativePickerDriver(child, driving.stdin, controller.signal, requestPending);
       }
-      if (!ready && protocol.startsWith("BOUND\nREADY\n")) {
+      driverReady = protocol.startsWith("BOUND\nDRIVER_READY\n");
+      if (!ready && protocol.startsWith("BOUND\nDRIVER_READY\nREADY\n")) {
         ready = true;
         if (action === "abort") controller.abort();
       }
@@ -89,7 +95,8 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
       let driverError: Error | undefined;
       driving.once("error", error => { driverError = error; });
       driving.once("close", code => {
-        if (authorizationRefused) reject(new Error("NATIVE_PICKER_ORIGINAL_NOT_AUTHORIZABLE_AT_BINDING"));
+        if (deadlineError !== undefined) reject(deadlineError);
+        else if (authorizationRefused) reject(new Error("NATIVE_PICKER_ORIGINAL_NOT_AUTHORIZABLE_AT_BINDING"));
         else if (driverError !== undefined) reject(driverError);
         else if (code === 0) resolve();
         else reject(new Error(`Native picker UI driver failed (${String(code)}): ${stderr.slice(0, 8192)}`));
@@ -99,15 +106,16 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
     driving.stdin.write(`${JSON.stringify({ pid, executable: child.spawnfile,
       kind: request.field === "paths.i9CheckTrackerPath" ? "file" : "folder", action, path, shim: shimPath })}\n`);
     const [result] = await Promise.all([pending, driverClosed]);
+    assert.doesNotMatch(stderr, /#< CLIXML|<Obj S="progress"/iu);
     for (const line of stderr.split(/\r?\n/u)) {
       if (line.startsWith('{"nativeButton":') || line.startsWith('{"nativeCommand":')) process.stderr.write(`${line}\n`);
     }
-    assert.equal(deadlineReached, false, "native picker UI proof exceeded its bounded condition wait");
+    if (deadlineError !== undefined) throw deadlineError;
     assert.equal(bound, true, "the driver must bind a process handle before UI enumeration");
     assert.equal(authorizationRefused, false);
     assert.equal(ready, true, "the exact owned dialog and controls must be ready before acting");
     assert.equal(controller.signal.aborted, action === "abort");
-    assert.equal(stdout.replace(/\r\n/gu, "\n"), "BOUND\nREADY\nDONE\n");
+    assert.equal(stdout.replace(/\r\n/gu, "\n"), "BOUND\nDRIVER_READY\nREADY\nDONE\n");
     assert.ok(child.exitCode !== null || child.signalCode !== null, "helper must exit before picker settles");
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
     return result;
@@ -154,6 +162,27 @@ async function compileDialogShim(): Promise<void> {
 describe.runIf(process.platform === "win32")("Windows native picker dialogs", () => {
   beforeAll(compileDialogShim);
   afterAll(() => { if (shimRoot !== undefined) rmSync(shimRoot, { recursive: true, force: true }); });
+  it("starts the UI clock at driver readiness after loading the assemblies", () => {
+    const signal = driverScript.indexOf("[Console]::WriteLine('DRIVER_READY')");
+    const lastLoad = driverScript.lastIndexOf("Add-Type");
+    assert.ok(lastLoad >= 0 && lastLoad < signal);
+    assert.match(driverScript.slice(signal), /^\[Console\]::WriteLine\('DRIVER_READY'\)\s+\[Console\]::Out\.Flush\(\)\s+\$watch = \[Diagnostics\.Stopwatch\]::StartNew\(\)/u);
+    assert.equal(driverScript.indexOf("[Diagnostics.Stopwatch]::StartNew()") > signal, true);
+  });
+
+  it("stops a driver that never signals readiness at the original total deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = exercise({ field: "paths.reportsDir" }, "cancel");
+      vi.advanceTimersByTime(19_999);
+      assert.equal(launched[0]?.child.killed, false);
+      vi.advanceTimersByTime(1);
+      await assert.rejects(pending, /NATIVE_PICKER_DRIVER_READY_DEADLINE/u);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("selects the hinted Unicode and quoted folder through the actual OK control", async () => {
     const p = paths();
     assert.deepEqual(await exercise({ field: "paths.reportsDir", initialPath: p.folder }, "select"),

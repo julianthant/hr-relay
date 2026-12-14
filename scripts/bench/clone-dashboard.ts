@@ -1,10 +1,11 @@
 import { CloneDashboardReadySchema, startBenchApplication } from "./profile-launch.js";
-import { realpathSync } from "node:fs";
+import { realpathSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
 import type { SecureEnvironmentBootstrapDependencies } from "../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import type { ShutdownBackup } from "../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { dashboardFailureCauses } from "./clone-dashboard-diagnostics.js";
 import { refuseBenchKeychainWrites } from "./profile-clone.js";
 import { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
 
@@ -26,10 +27,19 @@ export async function serveCloneDashboard(workspace: string, options: { shutdown
   const bound = seeded ? disposableProfileWorkspace === undefined && copySigninFixtureWorkspace() === workspace : disposableProfileWorkspace === workspace;
   if (!bound) throw new Error("bench-dashboard-clone-binding-unproved");
   await refuseBenchKeychainWrites();
+  const run = cloneDashboardCli(send, options.shutdownBackup);
   try {
     await runSecureEnvironmentBootstrap(["cli", "dashboard", "--prod"], {
       acquireLifetimeLock: () => RuntimeLifetimeLock.acquire(lockPort),
-      runCli: cloneDashboardCli(send, options.shutdownBackup),
+      async runCli(...args) {
+        try { await run(...args); }
+        catch (error) {
+          if (seeded) {
+            for (const cause of dashboardFailureCauses(error)) writeSync(process.stderr.fd, `Error: seeded dashboard ${JSON.stringify(cause)}\n`);
+          }
+          throw error;
+        }
+      },
     });
   } finally { if (process.connected) process.disconnect?.(); }
 }
