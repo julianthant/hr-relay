@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { CanonicalCredentialError, CredentialMaintenanceHold } from "../../../../src/backend/storage/configuration/canonical-credential-errors.js";
+import { CanonicalCredentialError, CredentialMaintenanceHold } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 import { CatalogedError } from "../../../../src/models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
