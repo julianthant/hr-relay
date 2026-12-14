@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -21,9 +21,27 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
-async function waitForGroup(pid: number, ms: number) {
-  const deadline = performance.now() + ms;
-  while (signalGroup(pid, 0)) {
+function discoverGroups(groups: Set<number>, deadline: number) {
+  const table = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+    encoding: "utf8",
+    timeout: Math.max(1, Math.ceil(deadline - performance.now())),
+    killSignal: "SIGKILL",
+  });
+  const rows = table.trim().split("\n").map(row => row.trim().split(/\s+/u).map(Number));
+  const owned = new Set<number>();
+  let previous = -1;
+  while (previous !== owned.size) {
+    previous = owned.size;
+    for (const [pid, parent, group] of rows) {
+      if (!groups.has(group) && !owned.has(parent)) continue;
+      owned.add(pid);
+      if (pid === group) groups.add(group);
+    }
+  }
+}
+
+async function waitForGroups(groups: number[], deadline: number) {
+  while (groups.some(group => signalGroup(group, 0))) {
     const remaining = deadline - performance.now();
     if (remaining <= 0) return false;
     await delay(Math.min(10, Math.ceil(remaining)));
@@ -31,11 +49,28 @@ async function waitForGroup(pid: number, ms: number) {
   return true;
 }
 
-async function terminate(pid: number, stopMs: number) {
-  if (!signalGroup(pid, "SIGTERM") || await waitForGroup(pid, stopMs)) return;
+async function terminate(pid: number, stopMs: number, cleanup: unknown[]) {
+  const deadline = performance.now() + stopMs;
+  const killDeadline = deadline + 2000;
+  const groups = new Set([pid]);
+  try {
+    discoverGroups(groups, deadline);
+  } catch (error) {
+    cleanup.push(error);
+  }
+  for (const group of groups) signalGroup(group, "SIGTERM");
+  if (await waitForGroups([...groups], deadline)) return;
+  try {
+    discoverGroups(groups, killDeadline);
+  } catch (error) {
+    cleanup.push(error);
+  }
+  const descendants = [...groups].slice(1).reverse();
+  for (const group of descendants) signalGroup(group, "SIGKILL");
+  await waitForGroups(descendants, Math.min(performance.now() + 100, killDeadline));
   signalGroup(pid, "SIGKILL");
-  if (!await waitForGroup(pid, 2000)) {
-    throw new Error(`Child process group ${pid} survived SIGKILL`);
+  if (!await waitForGroups([...groups], killDeadline)) {
+    throw new Error(`Child process tree ${pid} survived SIGKILL`);
   }
 }
 
@@ -121,7 +156,7 @@ export async function startOwnedChild(options: StartOptions) {
     const running = child.exitCode === null && child.signalCode === null;
     const cleanup: unknown[] = [];
     try {
-      if (child.pid !== undefined) await terminate(child.pid, options.stopMs);
+      if (child.pid !== undefined) await terminate(child.pid, options.stopMs, cleanup);
     } catch (error) {
       cleanup.push(error);
     }
