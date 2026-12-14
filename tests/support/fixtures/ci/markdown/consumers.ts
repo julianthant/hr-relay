@@ -1,0 +1,58 @@
+import { explanation, invalidDrafts, MAP_PAGE } from "../../docs-existence.js";
+
+export const implied = "src/implied.ts";
+const closing = "Closes #2706";
+const reason = "Reason: Update the import.";
+const draft = [closing, implied, reason].join("\n");
+const missing = "expected only Closes #2706";
+const absent = "missing " + implied;
+const unexplained = "missing reason for " + implied;
+const prefix = "Docs unaffected: " + MAP_PAGE + " — ";
+
+function names(label: string, body: string, ...errors: string[]) {
+  return { cli: "names", label, body, errors };
+}
+
+function docs(label: string, body: string) {
+  return { cli: "docs", label, body, errors: ["Invalid Docs unaffected declaration on line"] };
+}
+
+export const cases = [
+  names("plain declarations", draft),
+  names("false opener", "    ~~~\n" + draft),
+  names("comment opener in code", "Use `<!--`.\n\n" + draft),
+  names("decoded filename", draft.replace("/", "&#47;")),
+  names("fenced example", "```md\n" + draft + "\n```", missing, absent),
+  names("false closer", "~~~\n    ~~~\n" + draft + "\n~~~", missing, absent),
+  names("ordered list fence", "1. ~~~text\n   " + implied + "\n   ~~~\n\n" + closing, absent),
+  names("multiline span", "Example: `\n" + draft + "\n`", missing, absent),
+  names("single span", draft.replace(implied, "`" + implied + "`"), absent),
+  names("split closing", draft.replace("2706", "27`x`06"), missing),
+  names("split filename", draft.replace("/", "/`x`"), absent),
+  names("HTML comment", "<!--\n" + draft + "\n-->", missing, absent),
+  names("pre block", "<pre>\n" + draft + "\n</pre>", missing, absent),
+  names("heading", "# " + closing + "\n" + implied + "\n" + reason, missing),
+  names("setext", draft + "\n---", missing, absent),
+  names("quote continuation", "> Example\n" + draft, missing, absent),
+  names("bullet continuation", "- Example\n" + draft, missing, absent),
+  names("ordered continuation", "1. Example\n" + draft, missing, absent),
+  names("reference destination", "[id]:\n" + implied + "\n\n" + closing, absent),
+  names("reference title", '[id]: /url "Title\n' + draft + '\n"', missing, absent),
+  names("unrelated prose", draft.replace(reason, "**Checks passed**"), unexplained),
+  names("stale row", draft.replace(reason, "docs/guard-inventory.json removed stale"), unexplained),
+  names("code reason", draft.replace(reason, "Reason: `not prose`"), unexplained),
+  names("inline HTML reason", draft.replace(reason, "Reason: <code>hidden</code>"), unexplained),
+  ...["[link]", "![image]"].flatMap(label => [
+    names(label + " attributes", label + '(\n' + implied + '\n"Title\n' + closing + '\n")', missing, absent),
+    names(label + " title reason", closing + "\n" + implied + "\n" + label + '(/url "Title\n' + implied + "\n" + reason + '\n")', unexplained),
+  ]),
+  ...invalidDrafts.map(({ label, body }) => docs(label, body)),
+  docs("multiline code", "Example `\n" + explanation + "\n`"),
+  docs("setext", explanation + "\n==="),
+  docs("reference title", '[id]: /url "Title\n' + explanation + '\n"'),
+  docs("link title", '[label](/url "Title\n' + explanation + '\n")'),
+  docs("link words", prefix + '[one](/url "two three four")'),
+  docs("HTML words", prefix + "<span>one two three</span>"),
+  docs("code words", prefix + "one `two three`"),
+  { cli: "docs", label: "visible reason", body: explanation, errors: [] },
+];
