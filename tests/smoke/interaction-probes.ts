@@ -36,10 +36,16 @@ export function recordMoves(page: Page) {
       const held = toast.getAnimations().map(animation => ({ animation, time: animation.currentTime, duration: Number(animation.effect?.getComputedTiming().duration ?? 0) }));
       const bottoms: number[] = [];
       for (let point = 0; point <= 10; point += 1) {
-        for (const { animation, duration } of held) { animation.pause(); animation.currentTime = duration * Math.min(point / 10, 0.999); }
+        for (const { animation, duration } of held) {
+          animation.pause();
+          animation.currentTime = duration * Math.min(point / 10, 0.999);
+        }
         bottoms.push(toast.getBoundingClientRect().bottom);
       }
-      for (const { animation, time } of held) { animation.currentTime = time; animation.play(); }
+      for (const { animation, time } of held) {
+        animation.currentTime = time;
+        animation.play();
+      }
       const rest = (leaving ? bottoms[0] : bottoms.at(-1)) ?? Number.NaN;
       recorded.push({ phase: leaving ? "exit" : "enter", below: Math.max(...bottoms) - rest, above: rest - Math.min(...bottoms), overPanel: Math.max(...bottoms) > panel.getBoundingClientRect().top });
     });

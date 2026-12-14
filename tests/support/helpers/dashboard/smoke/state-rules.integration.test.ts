@@ -40,8 +40,14 @@ it("primes only the warm Settings opening and closes it before measurement", asy
   await page.evaluate(() => {
     const section = document.querySelector("section");
     if (!section) throw new Error("missing Settings");
-    document.querySelector("#open")?.addEventListener("click", () => { section.hidden = false; document.title += "open"; });
-    section.querySelector("button")?.addEventListener("click", () => { section.hidden = true; document.title += "close"; });
+    document.querySelector("#open")?.addEventListener("click", () => {
+      section.hidden = false;
+      document.title += "open";
+    });
+    section.querySelector("button")?.addEventListener("click", () => {
+      section.hidden = true;
+      document.title += "close";
+    });
   });
   const open = page.locator("#open"), content = page.locator("section");
   await primeSettings("first Settings", page, open, content);
@@ -160,7 +166,10 @@ it("resets focus after dialog dismissal restores its trigger", async () => {
     trigger.onclick = () => { dialog.hidden = false; };
     confirm.onclick = () => {
       dialog.hidden = true;
-      window.setTimeout(() => { trigger.focus(); document.title = "restored"; }, 30);
+      window.setTimeout(() => {
+        trigger.focus();
+        document.title = "restored";
+      }, 30);
     };
   });
   const story = storyOf(SIGN_IN_STORIES, "sign-in/action/cancelling");
