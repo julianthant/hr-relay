@@ -124,15 +124,30 @@ export function changedProofs(files: readonly Change[]): Proof[] {
   });
 }
 
+function citations(rule: Obligation, rules: readonly Obligation[], lines: readonly string[]): string[] | string {
+  const located = `Obligation: ${rule.location} | `;
+  const shared = rules.filter(other => other.location === rule.location);
+  const references: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith(`${located}${rule.text} | `)) references.push(line.slice(located.length + rule.text.length + 3));
+    else if (line.startsWith(located) && /^(?:test|type|lint) /u.test(line.slice(located.length))
+      && !shared.some(other => line.startsWith(`${located}${other.text} | `))) {
+      if (shared.length > 1) return `location names ${shared.length} deleted obligations; cite the sentence`;
+      references.push(line.slice(located.length));
+    }
+  }
+  return references;
+}
+
 export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: string): string[] {
   const lines = draft?.split(/\r?\n/u);
   const references = new Set(candidates.map(proof => proof.reference));
   return rules.flatMap(rule => {
     if (!lines) return references.size ? [] : [rule.message];
-    const prefix = `Obligation: ${rule.location} | ${rule.text} | `;
-    const matches = lines.filter(line => line.startsWith(prefix));
+    const matches = citations(rule, rules, lines);
+    if (typeof matches === "string") return [`${rule.message} (${matches})`];
     if (matches.length > 1) return [`${rule.message} (multiple enforcement references)`];
-    const reference = matches[0]?.slice(prefix.length);
+    const reference = matches[0];
     if (!reference?.trim()) return [`${rule.message} (missing enforcement reference)`];
     return references.has(reference) ? [] : [`${rule.message} (unresolved or unchanged enforcement reference: ${reference})`];
   });
