@@ -27,6 +27,17 @@ const plants = [
   { name: "quoted", text: 'class XError extends Error { readonly "code" = "DASHBOARD_READ_FAILED"; }' },
   { name: "computed", text: 'class XError extends Error { readonly ["code"] = "DASHBOARD_READ_FAILED"; }' },
   { name: "widened", text: 'class XError extends Error { code: string = "DASHBOARD_READ_FAILED"; }' },
+  { name: "widened getter", text: 'class XError extends Error { get code(): string { return "DASHBOARD_READ_FAILED"; } }' },
+  { name: "constructor", text: `class XError extends Error {
+    readonly code: string;
+    constructor() { super(); this.code = "DASHBOARD_READ_FAILED"; }
+  }` },
+  { name: "inherited assignment", text: `declare const Parent: new () => Error & { code: string };
+    class XError extends Parent { constructor() { super(); this.code = "noncatalog"; } }` },
+  { name: "element assignment", text: `declare const Parent: new () => Error & { code: string };
+    class XError extends Parent { constructor() { super(); this["code"] = "other"; } }` },
+  { name: "structural", text: 'class XError { name = "X"; message = "failure"; code = 1; }' },
+  { name: "noncatalog", text: 'class XError extends Error { readonly code = "target-not-found"; }' },
   { name: "computed alias", text: 'const key = "code"; class XError extends Error { [key] = "DASHBOARD_READ_FAILED"; }' },
   { name: "catalog", text: `import type { ErrorCatalogCode } from "./models/failures/error-catalog.js";
     class XError extends Error { constructor(readonly code: ErrorCatalogCode) { super(code); } }` },
@@ -61,7 +72,10 @@ const plantPath = (name: string) => resolve(REPO_ROOT, `src/planted-${name}.ts`)
 function buildScan() {
   const files = gitVisibleFiles(["src"]).filter(path => /\.tsx?$/u.test(path));
   const virtual = new Map(plants.map(({ name, text }) => [plantPath(name), text]));
-  virtual.set(plantPath("unrelated"), 'class XError extends Error { readonly code = "target-not-found"; }');
+  virtual.set(plantPath("unrelated"), `class Other { code = "DASHBOARD_READ_FAILED"; }
+    class StaticOnly extends Error { static code = "DASHBOARD_READ_FAILED"; }
+    declare const Parent: new () => Error & { code: string };
+    class Inherited extends Parent { constructor() { super(); void this.code; } }`);
   virtual.set(plantPath("catalogued"), `import { CatalogedError as Base } from "./models/failures/cataloged-error.js";
     class Middle extends Base {}
     class XError extends Middle { override readonly code = "DASHBOARD_READ_FAILED"; }`);
@@ -165,18 +179,18 @@ function scanSource(): Map<string, number> {
 }
 
 describe("catalogued errors", () => {
-  it("keeps every catalog-coded Error class on CatalogedError or in the exact baseline", () => {
+  it("keeps every Error with its own code on CatalogedError or in the exact baseline", () => {
     const baseline = BaselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, "utf8")));
     assert.deepEqual(auditPlainErrors(scanSource(), baseline), []);
   });
 
-  it.each(plants)("refuses the planted catalog-coded class $name", ({ name }) => {
+  it.each(plants)("refuses the planted coded class $name", ({ name }) => {
     assert.deepEqual(catalogCodedPlainErrors(plantPath(name)), ["XError"]);
     const [message] = auditPlainErrors(new Map([["src/planted.ts", 1]]), {});
     assert.match(String(message), /CatalogedError/u);
   });
 
-  it("ignores Error classes whose code is not a catalog code", () => {
+  it("ignores non-errors, static codes and inherited reads", () => {
     assert.deepEqual(catalogCodedPlainErrors(plantPath("unrelated")), []);
   });
 
