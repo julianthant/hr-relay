@@ -9,7 +9,7 @@ interface StartOptions {
   stopMs: number;
   signal?: AbortSignal;
   ready(child: ChildProcessWithoutNullStreams, signal: AbortSignal): Promise<void>;
-  release?: () => Promise<void> | void;
+  release?: (signal: AbortSignal) => Promise<void> | void;
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
@@ -39,9 +39,27 @@ async function terminate(pid: number, stopMs: number) {
   }
 }
 
-async function finish(errors: unknown[], release: StartOptions["release"]) {
+async function releaseFolder({ release, stopMs }: StartOptions) {
+  if (!release) return;
+  const controller = new AbortController();
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    const error = Object.assign(new Error(`Child folder release timed out after ${stopMs} ms`), {
+      name: "ChildReleaseTimeoutError",
+    });
+    timeout.reject(error);
+    controller.abort(error);
+  }, stopMs);
   try {
-    await release?.();
+    await Promise.race([release(controller.signal), timeout.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function finish(errors: unknown[], options: StartOptions) {
+  try {
+    await releaseFolder(options);
   } catch (error) {
     errors.push(error);
   }
@@ -94,7 +112,7 @@ export async function startOwnedChild(options: StartOptions) {
     options.signal?.throwIfAborted();
     child = spawn(options.command, options.args, { detached: true });
   } catch (error) {
-    await finish([error], options.release);
+    await finish([error], options);
     throw error;
   }
   child.on("error", error => errors.push(error));
@@ -113,7 +131,7 @@ export async function startOwnedChild(options: StartOptions) {
         errors.push(exitError(child));
       }
     }
-    await finish([...errors, ...cleanup], options.release);
+    await finish([...errors, ...cleanup], options);
   }
   function stop() {
     return stopping ??= shutdown();
