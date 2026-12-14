@@ -610,8 +610,10 @@ the Task PR body. Use the original block's starting line. Cite each deleted sent
 Unknown locations, mismatched sentences, malformed lines and duplicate citations fail.
 
 When several sentences share a location, use `Obligation:` for each one. Include the exact
-deleted sentence with whitespace collapsed. When a location identifies one sentence, the
-compact form `Proof:` can omit the sentence. Both forms accept test, type, lint and `none`
+deleted sentence with whitespace collapsed. Cite repeated copies of the same sentence at
+that location once. If several sentences match the start of a citation, exactly one must
+leave a valid reference. The compact form `Proof:` can omit the sentence only when the
+location has a single occurrence. Both forms accept test, type, lint and `none`
 references. The prefix determines the form even when a sentence or test title contains a
 vertical bar or the word `none`.
 
