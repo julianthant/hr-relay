@@ -379,8 +379,17 @@ case, missing result and uncollected file. Trailer errors name the commit and po
 test file or, when no file is available, the proof script. A successful proof emits no error
 annotations. An empty plan succeeds.
 
-Record one Git trailer for each exception. Match the file and case title exactly as the planner
-prints them and give a nonempty reason. Use `all` for a ticket that changes no behavior.
+Before every push, run the planner on the committed branch.
+
+```sh
+node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD
+```
+
+Each line shows the file, case title and either `trailer: <reason>` or `needs red on base`.
+The command checks trailers without running tests. Add a Git trailer for each listed case you
+did not write to fail first, including moves, splits, renames and harness-only changes.
+Match the file and case title exactly and give a nonempty reason. Use `all` only when the
+whole ticket changes no behavior. Run the command again after committing trailers.
 
 ```text
 Red-On-Base-Exception: {"file":"tests/path.test.ts","case":"case title","reason":"Explains why the case can already pass"}

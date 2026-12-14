@@ -32,23 +32,31 @@ function fixture() {
   }
   return { root, git, write, commit };
 }
-const runCommand = (root: string, base: string, head: string) =>
-  spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), command, base, head], { cwd: root, encoding: "utf8" });
+const runCommand = (root: string, ...args: string[]) =>
+  spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), command, ...args], { cwd: root, encoding: "utf8" });
 describe("red-on-base plan", () => {
-  it("lists new and changed declarations and preserves parameterized titles", () => {
+  it.each([
+    { source: redOnBaseCases.after, cases: ["changed", "variant %i", "added"] },
+    { source: redOnBaseCases.dynamic, cases: ["String(input)", "rejects ${problem} output"] },
+  ])("lists changed declarations and trailer coverage for $cases", ({ source, cases }) => {
     const { root, write, commit } = fixture();
-    write(changedFile, redOnBaseCases.before);
+    if (source === redOnBaseCases.after) write(changedFile, redOnBaseCases.before);
     const base = commit();
-    write(changedFile, redOnBaseCases.after);
-    write(newFile, redOnBaseCases.newCase);
-    const head = commit(), expected = { run: [
-      { file: changedFile, cases: ["changed", "variant %i", "added"] },
-      { file: newFile, cases: ["new file"] },
-    ], excluded: [] };
+    write(changedFile, source);
+    write(newFile, `import { writeFileSync } from "node:fs"; writeFileSync(".loaded", "yes");\n${redOnBaseCases.newCase}`);
+    commit(JSON.stringify({ file: newFile, case: "new file", reason: "move" }));
+    const head = commit(), expected = { run: [{ file: changedFile, cases }, { file: newFile, cases: ["new file"] }], excluded: [] };
     expect(planRedOnBase(root, base, head)).toEqual(expected);
     const result = runCommand(root, base, head);
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(expected);
+    const plan = runCommand(root, "--trailers", base, head);
+    expect(plan.status, plan.stderr).toBe(0);
+    expect(existsSync(join(root, ".loaded"))).toBe(false);
+    expect(plan.stdout).toBe([
+      ...cases.map(title => `"${changedFile}" · "${title}": needs red on base`),
+      `"${newFile}" · "new file": trailer: move`, "",
+    ].join("\n"));
   });
   it("reports the CI exclusion reason for each changed excluded file", () => {
     const { root, write, commit } = fixture();
@@ -84,22 +92,6 @@ describe("red-on-base plan", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("RedOnBaseRefError");
     expect(result.stderr).toContain(`missing-${invalid}`);
-  });
-  it("preserves dynamic titles in the command plan", () => {
-    const { root, write, commit } = fixture();
-    const base = commit();
-    write(changedFile, redOnBaseCases.dynamic);
-    write(newFile, redOnBaseCases.newCase);
-    const head = commit();
-    const result = runCommand(root, base, head);
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({
-      run: [
-        { file: changedFile, cases: ["String(input)", "rejects ${problem} output"] },
-        { file: newFile, cases: ["new file"] },
-      ],
-      excluded: [],
-    });
   });
   it("names the file with a syntax error from the command", () => {
     const { root, write, commit } = fixture();
@@ -244,6 +236,9 @@ describe("red-on-base workflow proof", () => {
     const result = runProof(repo.root);
     expect(result.status, result.stderr).toBe(0);
     expect(result.summary).toContain("all cases: test-only move");
+    const plan = runCommand(repo.root, "--trailers", "origin/development", "HEAD");
+    expect(plan.status, plan.stderr).toBe(0);
+    expect(plan.stdout).toBe(`"${newFile}" · "already green": trailer: all cases: test-only move\n`);
     expect(result.summary).toContain(`"${excluded}": excluded (NATIVE_FILES)`);
   });
   it("finds a case exception in a branch commit when HEAD is a development merge", () => {
@@ -396,5 +391,8 @@ it("red", async () => {
       ? "::error file=scripts/test/red-on-base-proof.ts::Red-On-Base-Exception: Malformed"
       : "::error file=tests/typo.test.ts::typo: Exception");
     expect(result.annotations[0]).toContain(sha);
+    const plan = runCommand(repo.root, "--trailers", "origin/development", sha);
+    expect(plan.status).toBe(1);
+    expect(plan.stdout).toBe(result.annotations[0] + "\n");
   });
 });
