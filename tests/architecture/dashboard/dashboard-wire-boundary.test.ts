@@ -149,6 +149,9 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
   const files = walkFiles(DASHBOARD_ROOT);
 
   it("scans a non-vacuous dashboard tree", () => {
+    const file = "types-fixture.ts";
+    const source = parseContent(file, 'import type { A } from "a"; import { type B } from "b"; export type { C } from "c"; import "runtime";');
+    expect(bundledSpecifiers(file, source)).toEqual(["runtime"]);
     expect(files.length).toBeGreaterThan(0);
   });
 
@@ -173,6 +176,8 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
 
   it("reaches no Node built-in from ANY dashboard bundle entry", () => {
     const entries = dashboardEntries();
+    const alias = parseContent("alias.ts", 'import "@/app/dashboard-app.js";');
+    expect(bundledSpecifiers("alias.ts", alias)).toEqual(["src/dashboard/app/dashboard-app.js"]);
 
     expect(dashboardHtmlFiles()).toContain("index.html");
     expect(dashboardHtmlFiles()).toContain("kit.html");
@@ -182,6 +187,14 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
     for (const file of dashboardHtmlFiles()) {
       const key = file.replace(/\.html$/, "");
       const escapedFile = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const config = parseContent("vite.dashboard.config.ts", viteConfig);
+      const inputs: string[] = [];
+      visit(config, node => {
+        if (ts.isPropertyAssignment(node) && node.name.getText(config) === key && ts.isCallExpression(node.initializer)) {
+          inputs.push(node.initializer.getText(config));
+        }
+      });
+      expect(inputs).toContain(`resolve(import.meta.dirname, "src/dashboard/${file}")`);
       const inputPattern = new RegExp(
         `\\b${key}\\s*:\\s*resolve\\(\\s*import\\.meta\\.dirname\\s*,\\s*"src/dashboard/${escapedFile}"\\s*\\)`,
       );
@@ -230,6 +243,8 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
     expect(violations, "the specimen bundle may not reach an operator module").toEqual([]);
 
     const operator = bundleClosure("src/dashboard/app/main.tsx");
+    expect([...operator].filter(file => file.startsWith("src/dashboard/app/") && file !== "src/dashboard/app/main.tsx"))
+      .toContain("src/dashboard/app/dashboard-app.tsx");
     for (const root of forbidden) {
       if (root === "src/dashboard/app/") {
         expect(operator, root).toContain("src/dashboard/app/dashboard-app.tsx");

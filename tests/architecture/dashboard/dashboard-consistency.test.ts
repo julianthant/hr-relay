@@ -40,6 +40,9 @@ describe("dashboard consistency", () => {
   it("passes the clean fixture and fails the violating one", () => {
     assert.deepEqual(consistencyViolations("good.tsx", GOOD), []);
     assert.equal(consistencyViolations("bad.tsx", BAD).length, 5);
+    const worker = "src/dashboard/app/loaded-app.tsx";
+    assert.deepEqual(consistencyViolations(worker, '<Notice tone={busy ? "warning" : "info"} />'), []);
+    assert.match(consistencyViolations(worker, '<Notice tone={busy ? "warning" : "danger"} />')[0], /FailureNotice/u);
   });
   it("shows errors with FailureNotice, keeps tones literal and dialogs at sm, md or lg widths", () => {
     const files = dashboardFiles(DASHBOARD_ROOTS, [".tsx"]);
