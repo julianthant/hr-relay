@@ -58,3 +58,19 @@ describe("docs existence: codebase map", () => {
     expect(problems[0]).toContain(path);
   });
 });
+
+describe("Markdown nodes in documentation", () => {
+  it("resolves an index reference with a title and fragment", () => {
+    expect(check({ "docs/decisions/README.md": '[Page][p]\n\n[p]: dashboard-startup-speed.md#top "Title"' })).toEqual([]);
+  });
+
+  it("rejects a link example as the only index entry", () => {
+    expect(check({ "docs/decisions/README.md": "`[Page](dashboard-startup-speed.md)`" })).toEqual([
+      "docs/decisions/dashboard-startup-speed.md: no row in docs/README.md or its folder's README.md",
+    ]);
+  });
+
+  it("ignores paths in a comment and script examples in link titles", () => {
+    expect(check({ [MAP_PAGE]: '<!-- `gone.ts` -->\n\n[Page](/page "npm run absent")' })).toEqual([]);
+  });
+});
