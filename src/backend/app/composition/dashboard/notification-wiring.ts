@@ -117,7 +117,7 @@ export function composeModelPublications(input: Pick<DashboardRuntimeResources, 
     const workflowId = "workflowId" in event ? event.workflowId : undefined;
     const summary = readStoredNotificationSummary(record.summary, notificationDescriptors.resolve, workflowId, context);
     const source = notificationSourceEventOf(record, { actorId, notificationId, adopted: false, event });
-    const notification = notificationWireOf({ ...record, summary }, input.clock.nowMs(), context, source, undefined, standing);
+    const notification = notificationWireOf({ ...record, summary }, input.clock.nowMs(), { context, sourceEvent: source, standing });
     return { publication: { sourceId: FingerprintSchema.parse(sourceId), actorId, durable, notification }, listed, target };
   } };
 }
