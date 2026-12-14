@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
+import { testProcessImport } from "../compiled-process.js";
 import { startOwnedChild } from "./owned-child.js";
 
 const probePath = fileURLToPath(new URL("../processes/owned-child-probe.ts", import.meta.url));
@@ -44,8 +45,24 @@ it("aborts readiness and reaps the whole group before releasing a timed-out star
 });
 
 it("escalates an ignored graceful stop once within the fixed kill grace", async () => {
-  const release = vi.fn();
-  const owned = await probe("ignore", release);
+  let descendant = 0;
+  const release = vi.fn(async () => {
+    expect(descendant).toBeGreaterThan(0);
+    expect(() => process.kill(descendant, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  });
+  const owned = await startOwnedChild({
+    command: process.execPath,
+    args: ["--import", testProcessImport(), probePath, "ignore"],
+    readyMs: 5000,
+    stopMs: 200,
+    async ready(child, signal) {
+      const message: unknown = (await once(child.stdout, "data", { signal }))[0];
+      expect(String(message)).toMatch(/^ready [1-9]\d*$/u);
+      descendant = Number(String(message).split(" ")[1]);
+      expect(process.kill(descendant, 0)).toBe(true);
+    },
+    release,
+  });
   const ignored = once(owned.child.stdout, "data");
   const start = performance.now();
   await Promise.all([owned.stop(), owned.stop()]);
