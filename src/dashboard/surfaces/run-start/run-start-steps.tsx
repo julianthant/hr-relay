@@ -1,7 +1,8 @@
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Badge, Switch } from "../../ds/ui.js";
-import * as launchDraft from "./run-launch-draft-model.js";
+import type * as launchDraft from "./run-launch-draft-model.js";
+import * as launchRows from "./run-launch-draft-rows.js";
 import { StepOmissionFactsForm } from "./run-start-kit.js";
 import { forcedStepOmissions, type StepOmissionFactDraft } from "./run-start-omission-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
@@ -81,7 +82,7 @@ function rowCheck(row: StepRow, facts: RowFacts, scope: StepsScope) {
   return {
     checked,
     disabled: retained === undefined ? rowSwitchDisabled(row, facts, scope) : scope.sending || retained.length === 0 || retained.some(step => !step.repeatable),
-    onChange: (next: boolean) => scope.update(current => launchDraft.toggleRow(current, scope.workflow, scope.view.snapshot, row, next)),
+    onChange: (next: boolean) => scope.update(current => launchRows.toggleRow(current, { workflow: scope.workflow, snapshot: scope.view.snapshot }, row, next)),
   };
 }
 
@@ -101,7 +102,7 @@ function stepOmissionBelow(row: StepRow, { view, sending, update }: StepsScope) 
   const open = view.openRows.find(candidate => candidate.row.key === row.key);
   if (open === undefined) return undefined;
   const failure = view.stepsFailure !== null && view.stepsFailure.rowKey === row.key ? { [view.stepsFailure.fieldKey]: view.stepsFailure.text } : {};
-  const onChange = (field: string, next: StepOmissionFactDraft) => update(current => launchDraft.changeFact(current, view.snapshot, row, open.form, field, next));
+  const onChange = (field: string, next: StepOmissionFactDraft) => update(current => launchRows.changeFact(current, view.snapshot, row, { form: open.form, field, next }));
   return <StepOmissionFactsForm step={row.label} form={open.form} draft={open.draft} errors={failure} copied={copiedFields(row, view)} onChange={onChange} disabled={sending} />;
 }
 
@@ -109,7 +110,7 @@ function ManualSwitch({ row, scope }: { row: StepRow; scope: StepsScope }) {
   const { view: { manualRows, multiSubject, snapshot }, sending, update } = scope;
   const manual = manualRows.includes(row.key);
   return <Switch label={<>Enter manually<span className="sr-only"> for {row.label}</span></>} checked={manual} disabled={sending || multiSubject && !manual}
-    onCheckedChange={next => update(current => launchDraft.toggleManual(current, snapshot, row, next))} className="!min-h-0 !w-auto !py-0" />;
+    onCheckedChange={next => update(current => launchRows.toggleManual(current, snapshot, row, next))} className="!min-h-0 !w-auto !py-0" />;
 }
 
 function StepListRow({ row, scope }: { row: StepRow; scope: StepsScope }) {
