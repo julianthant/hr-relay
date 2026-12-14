@@ -119,6 +119,7 @@ function flushQuartet(quartet: Buffer, ref: ArtifactRef, emit: (byte: number) =>
 
 function payloadOutput(ref: ArtifactRef, prepared: FileHandle | undefined, { injectFault, observeIo }: PayloadObservers) {
   const digest = createHash("sha256");
+  const quartet = Buffer.allocUnsafe(4);
   let outputOffset = 0;
   let persistedOffset = 0;
   const outputBuffer = Buffer.allocUnsafe(IO_CHUNK_BYTES - 1);
@@ -145,7 +146,7 @@ function payloadOutput(ref: ArtifactRef, prepared: FileHandle | undefined, { inj
     if (outputOffset !== ref.bytes) throw new Error(`artifact ${ref.id} byte length does not match stored content`);
     if (digest.digest("hex") !== ref.sha256) throw new Error(`artifact ${ref.id} content digest does not match ${ref.sha256}`);
   };
-  return { emit, flushOutput, full: () => bufferedBytes === outputBuffer.byteLength, finish };
+  return { quartet, emit, flushOutput, full: () => bufferedBytes === outputBuffer.byteLength, finish };
 }
 
 async function verifyOrPreparePayload(
@@ -154,8 +155,7 @@ async function verifyOrPreparePayload(
   ref: ArtifactRef,
   { prepared, signal, observeIo, injectFault }: PayloadOptions,
 ): Promise<void> {
-  const { emit, flushOutput, full, finish } = payloadOutput(ref, prepared, { injectFault, observeIo });
-  const quartet = Buffer.allocUnsafe(4);
+  const { quartet, emit, flushOutput, full, finish } = payloadOutput(ref, prepared, { injectFault, observeIo });
   let quartetLength = 0;
   let sawPadding = false;
   await decodeStringSpan(snapshot, span, signal, async (characters) => {
