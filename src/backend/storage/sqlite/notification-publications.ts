@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { TransactionState } from "./authority-database/transaction-scope.js";
 import type { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
 import { z } from "zod";
@@ -96,7 +95,7 @@ function notificationOwners(database: DatabaseSync) {
 
 type MetadataDependencies = {
   database: DatabaseSync;
-  state: Pick<TransactionState, "mode" | "commitCallbacks" | "savepointRollbacks">;
+  state: { readonly mode: string | undefined; readonly commitCallbacks: (() => void)[]; readonly savepointRollbacks: number };
   changeLogHighWater: typeof changeLogHighWater;
   readAuthorityChanges: typeof readAuthorityChanges;
   mutate<T>(table: "notifications" | "notification_states", work: () => { result: T; changes: number }): T;

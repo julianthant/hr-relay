@@ -15,7 +15,6 @@ import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admi
 import { DebugTimelineAppendSchema } from "../../../../src/backend/storage/events/log-mutations.js";
 import { activeLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { profileGaps } from "./profile-gaps.js";
 
 async function exercise(workspace: string, lock: Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>) {
   const admission = benchAdmission(workspace, "exclusive", lock);
@@ -52,8 +51,22 @@ async function exercise(workspace: string, lock: Awaited<ReturnType<typeof acqui
 async function run(workspace: string) {
   await bindSeededWorkspace(workspace);
   const lock = await acquireRuntimeLifetimeLock(0);
-  try { await profileGaps(() => exercise(workspace, lock)); }
-  finally { await lock.close(); }
+  let last = systemClock.monotonicMs();
+  let longest = 0;
+  const tick = () => {
+    const now = systemClock.monotonicMs();
+    longest = Math.max(longest, now - last);
+    last = now;
+  };
+  const timer = setInterval(tick, 50);
+  try {
+    await exercise(workspace, lock);
+    tick();
+    assert.ok(longest < 15_000, `Main thread stalled for ${longest} ms`);
+  } finally {
+    clearInterval(timer);
+    await lock.close();
+  }
 }
 
 if (isDirectExecution(import.meta.url)) {

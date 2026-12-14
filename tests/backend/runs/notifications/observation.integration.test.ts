@@ -1,6 +1,8 @@
 import { describe,expect,it } from "vitest";
 import { createNotificationObserver } from "../../../../src/backend/runs/notifications/observation.js";
 import { AuthoritySnapshotChangedError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+
 describe("canonical notification producers", () => {
   it("schedules another source scan after snapshot churn without marking source health failed", async () => {
     let reads = 0;
@@ -43,7 +45,7 @@ it("gives pending I/O a turn during a burst of independent publication failures 
     const identity = index.toString(16).padStart(64, "0");
     return {
       source: { identity, occurredAt: "2026-09-14T12:00:00.000Z" },
-      event: { kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: identity } as const,
+      event: { kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: FingerprintSchema.parse(identity) } as const,
     };
   });
   const attempted: string[] = [];
