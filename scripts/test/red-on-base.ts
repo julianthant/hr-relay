@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import ts from "typescript";
-import { proveRedOnBase } from "./red-on-base-proof.js";
+import { printTrailerPlan, proveRedOnBase } from "./red-on-base-proof.js";
 import type { ProofCase, ProofFile } from "./red-on-base-proof.js";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
@@ -177,10 +177,16 @@ export function planRedOnBase(root: string, base: string, head: string): RedOnBa
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [base, head, ...extra] = process.argv.slice(2);
+  const trailers = process.argv[2] === "--trailers";
+  const [base, head, ...extra] = process.argv.slice(trailers ? 3 : 2);
   const root = process.cwd();
-  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base <base-ref> <head-ref> | --prove <summary-path>");
-  if (base === "--prove") {
+  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base [--trailers] <base-ref> <head-ref> | --prove <summary-path>");
+  if (trailers) {
+    const git = gitAt(root);
+    const before = resolveCommit(git, base);
+    const after = resolveCommit(git, head);
+    printTrailerPlan({ git, before, after, ...proofPlan(git, before, after) });
+  } else if (base === "--prove") {
     const git = gitAt(root);
     const after = resolveCommit(git, "HEAD");
     const before = git("merge-base", "origin/development", after).trim();

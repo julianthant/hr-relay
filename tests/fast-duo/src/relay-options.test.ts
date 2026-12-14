@@ -19,6 +19,14 @@ it("renders the approved extension states and keeps card selection, guards and f
   } } });
   const cards = () => [...document.querySelectorAll<HTMLButtonElement>(".relay-method-card")];
   const title = () => document.getElementById("editorTitle")?.textContent;
+  function checkRecovery(state: string) {
+    if (state === "unknown" || state === "unavailable") {
+      assert.match(cards()[0].textContent ?? "", state === "unknown" ? /Not confirmed/ : /Unavailable/);
+      cards()[0].click();
+      assert.equal(title(), state === "unknown" ? "Check Security key in Duo" : "Security key unavailable");
+      assert.match(document.getElementById("instruction")?.textContent ?? "", state === "unknown" ? /remove any device you do not recognize, then start over/ : /Return to Relay to check setup/);
+    }
+  }
   try {
     await mountRelayOptions(profile);
     assert.deepEqual(cards().map(card => card.querySelector("strong")?.textContent), ["Security key"]);
@@ -50,12 +58,7 @@ it("renders the approved extension states and keeps card selection, guards and f
       assert.equal(document.getElementById("accountCount")?.textContent, `${state === "complete" ? 1 : 0} of 1 completed`);
       assert.ok(cards().every(card => !card.disabled));
       assert.equal(cards()[0].querySelectorAll("svg").length, 2);
-      if (state === "unknown" || state === "unavailable") {
-        assert.match(cards()[0].textContent ?? "", state === "unknown" ? /Not confirmed/ : /Unavailable/);
-        cards()[0].click();
-        assert.equal(title(), state === "unknown" ? "Check Security key in Duo" : "Security key unavailable");
-        assert.match(document.getElementById("instruction")?.textContent ?? "", state === "unknown" ? /remove any device you do not recognize, then start over/ : /Return to Relay to check setup/);
-      }
+      checkRecovery(state);
     }
     assert.ok(calls.includes("STATE"));
     assert.equal(document.querySelector(".relay-method-sync") === null, true);

@@ -58,13 +58,7 @@ function recordedCheckpoint(stored: Stored, authority: RunRecord, readEvent: Rea
   const currentExecution = stored.runId === runId && stored.attempt === authority.envelope.attempt
     && Number(stored.claimGeneration) === Number(authority.claimGeneration);
   const eventId = currentExecution
-    ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(
-      stored.workflowId,
-      stored.itemId,
-      stored.nodeId,
-      stored.attempt,
-      stored.claimGeneration,
-    ))
+    ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(stored))
     : lifecycleCommandId("timeline-checkpoint-replayed", {
       runId,
       nodeId: stored.nodeId,

@@ -29,9 +29,9 @@ import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/wo
 import { registration as separations } from "../../../../src/workflows/separations/index.js";
 import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import {
-  absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID,
-  WriteFixturePrepare, WriteFixtureSaveCommit, WriteFixtureVerify, writeFixtureSessions,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  absentProbeEvidence, WRITE_FIXTURE_EID, WriteFixturePrepare, WriteFixtureSaveCommit, WriteFixtureVerify,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";

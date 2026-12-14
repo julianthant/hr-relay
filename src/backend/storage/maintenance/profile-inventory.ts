@@ -71,7 +71,7 @@ function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: Offl
 }
 
 export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowserClosure, admission: RuntimeAdmission,
-  operation: OfflineMaintenanceOperation, ...[clock, processLockRoot]: [clock: Clock, processLockRoot: string]): Promise<StoppedBackupClosure> {
+  operation: OfflineMaintenanceOperation, { clock, processLockRoot }: Readonly<{ clock: Clock; processLockRoot: string }>): Promise<StoppedBackupClosure> {
   const held = () => {
     admission.machine.assertOfflineMaintenance(operation);
     assertOfflineMaintenanceForProcessRoot(operation, processLockRoot);
@@ -83,7 +83,7 @@ export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowser
     const capture = () => withOperationProof(() => stoppedBackupBrowserCensus(admission, operation, { clock, processLockRoot, layout }));
     const before = capture();
     const flatSource = admission.checks.isFlatBackup() ? { operation, capture } : undefined;
-    await browserClosure.probeClosed(before.profiles, before.timing, clock, new AbortController().signal, admission, flatSource);
+    await browserClosure.probeClosed({ profiles: before.profiles, timing: before.timing, clock, signal: new AbortController().signal, owner: admission, flatSource });
     held();
     const after = capture();
     if (before.identity !== after.identity) throw new StorageBackupClosureUnprovedError();

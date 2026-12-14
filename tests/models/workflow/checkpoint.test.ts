@@ -1,3 +1,4 @@
+import { applyCheckpointPatches } from "../../../src/backend/runtime/checkpoints/checkpoint-patch.js";
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { z } from "zod";
@@ -5,7 +6,7 @@ import type { FreshnessPolicy } from "../../../src/models/task/task-contract.js"
 import { ContractFieldPathSchema } from "../../../src/models/task/task-contract.js";
 import type { FactProvenance,RunCheckpointRecord } from "../../../src/models/workflow/checkpoint.js";
 import {
-CheckpointExpectationSchema,
+CheckpointExpectationSchema, CheckpointPatchSchema, reachableCommits,
 FactProvenanceSchema,
 FreshnessOverrideSchema,
 RunCheckpointRecordSchema,
@@ -31,7 +32,6 @@ const EXPECTATION = CheckpointExpectationSchema.parse({
   outputSchemaHash: HASH_C,
 });
 
-/** Overrides are plain values; the schema does the branding, as storage would. */
 function checkpoint(overrides: Readonly<Record<string, unknown>> = {}): RunCheckpointRecord {
   return RunCheckpointRecordSchema.parse({
     workflowId: "fixture-graph",
@@ -86,7 +86,6 @@ describe("run checkpoints", () => {
     const missing = loadCheckpoint(undefined, EXPECTATION, OUTPUT);
     assert.equal(missing.found, false);
     assert.equal(missing.found === false && missing.reason, "no-checkpoint");
-    // There is no shape here a `?? {}` could produce.
     assert.equal(Object.hasOwn(missing, "output"), false);
   });
 
@@ -155,8 +154,8 @@ describe("run checkpoints", () => {
   });
 
   it("passes trivially when no commit is scheduled in this run", () => {
-    // person-lookup's own case: a stale read is safe-but-refusable only where a
-    // write can consume it, so a run with no commit sink has no freshness sink.
+    const stale = walkInput({ scheduled: [] });
+    assert.doesNotThrow(() => assertCheckpointFreshness({ ...stale, now: new Date("2026-08-10T17:59:00.000Z") }));
     assert.deepEqual(auditCheckpointFreshness(walkInput({
       scheduled: [],
       replayed: [{
@@ -172,7 +171,6 @@ describe("run checkpoints", () => {
     const derived = FactProvenanceSchema.parse({
       path: ContractFieldPathSchema.parse("eid"),
       source: "derived",
-      // Re-derived a minute ago, but from a fact captured yesterday.
       observedAt: "2026-08-01T17:59:00.000Z",
       originalObservedAt: "2026-07-31T17:00:00.000Z",
     });
@@ -185,6 +183,8 @@ describe("run checkpoints", () => {
       }],
     }));
     assert.equal(violations.length, 1, "a pure transform cannot refresh its own inputs");
+    assert.match(violations[0], /age 25h00m/u);
+    assert.ok(violations[0].includes(derived.originalObservedAt));
   });
 
   it("honours an audited override for this attempt and refuses a forbidden one", () => {
@@ -203,17 +203,18 @@ describe("run checkpoints", () => {
       validForAttempt: 2,
     });
     assert.deepEqual(auditCheckpointFreshness(walkInput({ replayed, overrides: [override] })), []);
-    // Single-resume scope: an override minted for attempt 2 does not carry.
     assert.equal(
       auditCheckpointFreshness(walkInput({ replayed, overrides: [override], attempt: 3 })).length,
       1,
     );
-    // Identity and proof fields are forbidden and cannot be confirmed away.
+    const otherField = FreshnessOverrideSchema.parse({ ...override, fieldPaths: ["present"] });
+    assert.equal(auditCheckpointFreshness(walkInput({ replayed, overrides: [otherField] })).length, 1);
     const forbidden = auditCheckpointFreshness(walkInput({
       replayed: [{ ...replayed[0], freshness: FRESHNESS }],
       overrides: [override],
     }));
     assert.match(forbidden.join("\n"), /override:"forbidden" and must be re-read/);
+    assert.match(forbidden.join("\n"), /eid/u);
   });
 
   it("keys a checkpoint row by the logical item, node, attempt, and execution", () => {
@@ -229,8 +230,49 @@ describe("run checkpoints", () => {
     );
   });
 
+  it("accepts nested operation sources and reports observation errors before source errors", () => {
+    const record = checkpoint({ output: { schemaHash: HASH_C, value: { result: { present: false, count: 1 } } } });
+    const identity = {
+      runId: record.runId,
+      definitionFingerprint: record.contractFingerprint,
+      nodeId: record.nodeId,
+      taskId: "workflow:fixture/read",
+      attempt: record.attempt,
+      claimGeneration: record.claimGeneration,
+      taskAttempt: 1,
+      invocationId: "probe",
+      occurrencePath: ["probe"],
+      logicalActionId: "read",
+      occurrence: 1,
+      logicalSessionId: "session",
+      state: "completed",
+    };
+    const source = { path: "result.present", identity };
+    const valid = RunCheckpointRecordSchema.parse({ ...record, operationSources: [source] });
+    assert.deepEqual(valid.operationSources, [source]);
 
-
+    const origin = {
+      runId: record.runId, attempt: record.attempt, nodeId: record.nodeId,
+      taskId: identity.taskId, spanPath: "probe", field: "result", path: ["present"],
+    };
+    const invalid = RunCheckpointRecordSchema.safeParse({
+      ...record,
+      observationOrigins: [{ path: ["missing"], origin }],
+      operationSources: [
+        source,
+        { path: "result.missing", identity },
+        { path: "result.count", identity: { ...identity, claimGeneration: 2 } },
+        { path: source.path, identity: { ...identity, occurrence: 2 } },
+      ],
+    });
+    assert.equal(invalid.success, false);
+    assert.deepEqual(invalid.error.issues.map(issue => issue.path), [
+      ["observationOrigins"],
+      ["operationSources", 1, "path"],
+      ["operationSources", 2],
+      ["operationSources", 3],
+    ]);
+  });
 });
 
 it("rejects duplicate, out-of-output and mistyped observation addresses while preserving original-run replay origins", () => {
@@ -242,4 +284,61 @@ it("rejects duplicate, out-of-output and mistyped observation addresses while pr
     assert.throws(()=>checkpoint({output,observationOrigins:origins}));
   }
   assert.equal(checkpoint({output}).observationOrigins,undefined);
+});
+
+it("keeps original capture time through replay", () => {
+  const fact = { ...provenance("2026-07-31T17:00:00.000Z", "derived"), observedAt: NOW.toISOString() };
+  const replay = loadCheckpoint(checkpoint({ provenance: [fact] }), EXPECTATION, OUTPUT);
+  assert.ok(replay.found);
+  assert.deepEqual(replay.provenance, [fact]);
+  assert.notEqual(replay.provenance[0].originalObservedAt, replay.provenance[0].observedAt);
+});
+
+it("marks only the corrected field with correction time", () => {
+  const live = provenance("2026-08-01T17:00:00.000Z");
+  const untouched = FactProvenanceSchema.parse({ ...live, path: "present" });
+  const replayed = checkpoint({ provenance: [live, untouched] });
+  const correctedAt = NOW.toISOString();
+  const patches = [CheckpointPatchSchema.parse({ nodeId: "probe", fieldPath: "eid", value: "10800001", correctedAt, reason: "verified" })];
+  const { record } = applyCheckpointPatches({ replayed, patches, outputSchema: OUTPUT, attempt: 2, claimGeneration: 2,
+    runId: replayed.runId, writtenAt: correctedAt });
+  assert.deepEqual(record.provenance, [{ ...live, source: "operator", correctedAt, observedAt: correctedAt, supersedes: live.observedAt }, untouched]);
+  assert.equal("correctedAt" in replayed.provenance[0], false);
+});
+
+it("keeps the run id for audit outside the logical key", () => {
+  const row = checkpoint({ runId: "44444444-4444-4444-8444-444444444444" });
+  assert.equal(checkpointRecordKey(row), checkpointRecordKey(checkpoint()));
+  const replay = loadCheckpoint(row, EXPECTATION, OUTPUT);
+  assert.ok(replay.found);
+  assert.equal(replay.runId, row.runId);
+  assert.notEqual(checkpointRecordKey(row), checkpointRecordKey(checkpoint({ itemId: row.runId })));
+});
+
+it("walks every static path to scheduled commits", () => {
+  const { nodes } = walkInput();
+  const start = NodeIdSchema.parse("probe");
+  const commits = reachableCommits(nodes, start, new Set(["submit"]));
+  assert.deepEqual(commits.map(commit => commit.nodeId), ["submit"]);
+  assert.equal(commits[0].path[0], start);
+  assert.equal(commits[0].path.at(-1), "submit");
+  assert.deepEqual(reachableCommits(nodes, start, new Set()), []);
+});
+
+it("reports each expired field at a scheduled sink", () => {
+  const stale = provenance("2026-07-31T17:00:00.000Z");
+  const replayed = [{ ...walkInput().replayed[0], provenance: [stale, FactProvenanceSchema.parse({ ...stale, path: "present" })] }];
+  const messages = auditCheckpointFreshness(walkInput({ replayed }));
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /field "eid"/u);
+  assert.match(messages[1], /field "present"/u);
+  assert.deepEqual(auditCheckpointFreshness(walkInput({ replayed, scheduled: [] })), []);
+});
+
+it("separates attempt and generation in checkpoint keys", () => {
+  const a = checkpointRecordKey(checkpoint({ attempt: 1, claimGeneration: 23 }));
+  const b = checkpointRecordKey(checkpoint({ attempt: 12, claimGeneration: 3 }));
+  assert.notEqual(a, b);
+  assert.deepEqual(a.split("\u0000").slice(-2), ["1", "23"]);
+  assert.deepEqual(b.split("\u0000").slice(-2), ["12", "3"]);
 });

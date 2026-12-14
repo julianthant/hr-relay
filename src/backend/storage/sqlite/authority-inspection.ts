@@ -242,7 +242,7 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
   const meta = inspectStoredData(() => readMetaRow(database));
   if (meta.schema_version !== schemaVersion) throw authorityIntegrityError(`authority schema metadata ${String(meta.schema_version)} disagrees with user_version ${String(schemaVersion)}`);
   inspectStoredData(() => {
-    const full = (observer?: ReadinessFingerprint) => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, workbookPayloads, observer);
+    const full = (observer?: ReadinessFingerprint) => validateAuthorityRecordSchemas(database, !missingRunSearch, expectedSchemaVersion, { workbookPayloads, fingerprint: observer });
     const scan = (observer: ReadinessFingerprint) => authorityContentFingerprint(database, undefined, observer);
     if (fingerprint !== undefined && validateReadinessRows(database, fingerprint, { full, scan, workbookPayloads })) return;
     full(fingerprint);

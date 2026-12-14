@@ -22,7 +22,6 @@ async function stoppedLayout() {
   const machine = acquireEntrypointAdmission(source, "exclusive", lifetime);
   const installationId = machine.locator.installationId;
   machine.release();
-  // Stub the macOS process census so the real publication and lifetime paths run in Ubuntu CI.
   const census = vi.spyOn(processClosure, "proveProfileRootsUnused").mockImplementation(() => {});
   onTestFinished(() => { census.mockRestore(); });
   return { source, target, sourceTracker, targetTracker, lifetime, installationId };
@@ -32,7 +31,7 @@ it("consumes the startup publication once on the original listener", async () =>
   const { source, target, lifetime } = await stoppedLayout();
   const transfer = vi.spyOn(lifetime, "transferFixedLayout");
   try {
-    await prepareApplicationDataWorkspace(source, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(source, target, lifetime, { hostFacts });
     const [call] = transfer.mock.calls;
     assert.ok(call);
     assert.equal(transfer.mock.calls.length, 1);
@@ -62,7 +61,7 @@ it("refuses a different live listener before consuming the startup publication",
     await originalTransfer(proof);
   });
   try {
-    await prepareApplicationDataWorkspace(source, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(source, target, lifetime, { hostFacts });
     assert.equal(transfer.mock.calls.length, 1);
     lifetime.assertWorkspace(target);
     assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
@@ -79,7 +78,7 @@ it("recovers after the data rename and fences the former source against fresh ad
   });
   syncBuiltinESMExports();
   try {
-    await assert.rejects(prepareApplicationDataWorkspace(source, target, lifetime, hostFacts), /fixture interrupted after fixed-layout data rename/u);
+    await assert.rejects(prepareApplicationDataWorkspace(source, target, lifetime, { hostFacts }), /fixture interrupted after fixed-layout data rename/u);
   } finally { interrupt.mockRestore(); syncBuiltinESMExports(); }
   const pending = readFixedLayoutIntent(target);
   assert.ok(pending);
@@ -93,7 +92,7 @@ it("recovers after the data rename and fences the former source against fresh ad
 
   const restarted = await RuntimeLifetimeLock.acquire(lifetime.port);
   try {
-    await prepareApplicationDataWorkspace(source, target, restarted, hostFacts);
+    await prepareApplicationDataWorkspace(source, target, restarted, { hostFacts });
     restarted.assertWorkspace(target);
     await assertRuntimeLifetimeHeld(restarted);
     const completed = readFixedLayoutIntent(target);

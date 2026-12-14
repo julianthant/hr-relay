@@ -315,7 +315,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       return answerChain(ports, attempt, { signal, check }, approveStep);
     },
     runChainStep(proposalId: string, stepId: string, signal: AbortSignal,
-      ...[check, waitForRun]: [assertCurrent: () => void, waitForRun: (runId: string) => Promise<void>]) {
+      { check, waitForRun }: { check: () => void, waitForRun: (runId: string) => Promise<void> }) {
       return runChainStep(custody, proposalId, stepId, { signal, check, waitForRun });
     },
     answer(attempt: AssistantM1Attempt, signal: AbortSignal, assertCurrent: () => void) {

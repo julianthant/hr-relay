@@ -85,11 +85,11 @@ describe("worker browser sessions", () => {
       descriptorFingerprint: RUN_FINGERPRINT,
     });
 
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "ok");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "ok" });
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => {
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => {
         throw new Error("task failure after page use");
-      }),
+      } }),
       /task failure after page use/,
     );
 

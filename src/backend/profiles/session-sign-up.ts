@@ -193,14 +193,16 @@ export async function startOnboardingDuo(ctx: SessionContext, token: string, ope
   return onboardingState(ctx, requireOnboarding(ctx, token, operationId));
 }
 
-export function confirmOnboardingDuo(ctx: SessionContext, ...[token, operationId, method, attemptId]: [token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string]): ProfileOnboardingState {
+export function confirmOnboardingDuo(ctx: SessionContext, { token, operationId, method, attemptId }: {
+  token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string }): ProfileOnboardingState {
   requireOnboardingSession(ctx, token, operationId);
   withProfileLock(ctx.machineRoot, () => requireOnboarding(ctx, token, operationId));
   ctx.onboarding.confirm(operationId, method, attemptId);
   return onboardingState(ctx, requireOnboarding(ctx, token, operationId));
 }
 
-export async function cancelOnboardingDuo(ctx: SessionContext, ...[token, operationId, method, attemptId]: [token: string, operationId: string, method: ProfileOnboardingMethod, attemptId: string]): Promise<ProfileOnboardingState> {
+export async function cancelOnboardingDuo(ctx: SessionContext, { token, operationId, method, attemptId }: { token: string,
+  operationId: string, method: ProfileOnboardingMethod, attemptId: string }): Promise<ProfileOnboardingState> {
   requireOnboardingSession(ctx, token, operationId);
   withProfileLock(ctx.machineRoot, () => requireOnboarding(ctx, token, operationId));
   await ctx.onboarding.cancelAttempt(operationId, method, attemptId).catch(retainOnboardingBrowserFailure);

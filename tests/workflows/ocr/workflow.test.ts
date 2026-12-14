@@ -77,7 +77,6 @@ async function reviewFixture(pageCount = 3) {
   return { ...fixture, source, review, seed, outcomes, recorded: recorded.recorded };
 }
 
-/** Bytes of the data.observed timeline record for one recorded batch, with one origin per scalar leaf as task provenance assigns them. */
 function observedEventBytes(nodeId: string, points: readonly unknown[]) {
   const node = nodes.find(entry => entry.id === nodeId);
   assert.ok(node?.kind === "task");
@@ -136,7 +135,7 @@ describe("child-only OCR document graph", () => {
   it.each(["emergency-contact", "oath", "i9"] as const)("emits only the %s form's declared lookup and retains its typed outcome", formType => {
     const source = sourceFixture(2, formType);
     const pages = source.inputs.map(input => donePage(input));
-    const review = buildOcrReviewSeed({ roster: null, accounting: accountOcrPages(source.manifest, READING_ID, pages, formType) });
+    const review = buildOcrReviewSeed({ roster: null, accounting: accountOcrPages(source.manifest, READING_ID, pages, { formType }) });
     const outputs = { "build-review": compactOcrReviewSeed(review), "read-pages": pages, "read-roster-choice": noRosterChoice };
     const person = ocrPersonLookupRequests(review), signer = ocrSignerLookupRequests(review);
     assert.equal(OCR_FORMS[formType].lookup, formType === "i9" ? "i9-lookup" : "person-lookup");

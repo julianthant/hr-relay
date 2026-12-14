@@ -346,6 +346,7 @@ describe("executor step omission", () => {
     const failureId = run.lifecycle.state === "terminal" ? run.lifecycle.failureId : undefined;
     assert.ok(failureId !== undefined);
     const failure = database.authority.failures.get(failureId);
+    assert.deepEqual(database.authority.runCheckpoints.listByAttempt(lyingDescriptor.id, QUEUED_RUN.envelope.itemId, "read", 1), []);
     assert.equal(failure?.nodeId, "read");
     assert.match(failure?.summary ?? "", /producer for node "read" returned a value the node's output schema refuses at: disposition, providerState/u);
   });
@@ -389,6 +390,9 @@ describe("executor step omission", () => {
     const firstOutcome = await executeClaimedRun(harness.deps, { ...first, signal: SIGNAL });
     assert.deepEqual(firstOutcome, { state: "done", runId: RUN_ID });
 
+    const rows = database.authority.runCheckpoints.listByAttempt(honestDescriptor.id, QUEUED_RUN.envelope.itemId, "read", 1);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.assertion?.step, "reading");
     database.authority.runs.enqueue(secondRunFor(honestDescriptor, "fold"));
     const second = claim(database, honestDescriptor);
     const outcome = await executeClaimedRun(harness.deps, { ...second, signal: SIGNAL });

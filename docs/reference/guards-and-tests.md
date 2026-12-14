@@ -86,6 +86,35 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Pass the readiness signal to pending waits and await `stop()` before the next case.
+Set `env` to supply the full child environment. Standard streams use pipes. With
+`stdio: "ipc"`, the readiness callback can also wait for a child message. Shutdown sends
+`"stop"` over the connected channel before group signals, within the same stop budget.
+Set `reportForcedStop: true` when the harness requires a graceful exit. A forced TERM or
+KILL then counts as a child exit failure even during startup.
+With `skipTerm: true`, the child gets the whole IPC stop window before KILL. Without
+IPC this option sends KILL immediately. Use `expectedExit` for an exit code or signal
+that the test itself asserts. Use `ownedChildFailures` to unpack only aggregates created
+by the helper. For workers that the production spawner starts in the parent group,
+register `ownWorkerChild` at spawn and await its direct-child stop after pool shutdown
+and before closing the database or releasing the profile.
+Elapsed time determines readiness and release timeouts, including late rejections.
+A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
+`errors[0]` hold the original failure, followed by the other failures in `errors`.
+Shutdown waits for the direct child's `close` event before releasing files. On Windows it
+force-stops a remaining child directly. On POSIX the helper also owns the process group.
+It sends TERM, then KILL at the stop deadline if needed, and requires `ESRCH` from a group
+existence check. Descendants that leave the group or start a new session are outside its
+scope. Missing closure proof or an expired deadline prevents release and fails shutdown.
+Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
+`stopMs` from the remaining time. In `release(signal, assertActive)`, pass the signal to
+cancellable operations and call `assertActive()` after waits before changing files. It checks
+elapsed time even when the abort timer has yet to run. Keep folders unique to each case.
+The [import guard](../../tests/architecture/tooling/child-process-imports.test.ts) caps direct
+`child_process` imports at the recorded count for each existing importer and zero for new files.
+Lower the baseline when removing imports and delete entries when their last import disappears.
+
 Shared reusable fixtures, helpers, and executable child entrypoints live under
 `tests/support/{fixtures,helpers,processes}/`. Architecture fixtures and helpers may sit beside
 their guard owner. `tests/architecture/tooling/test-data-ownership.test.ts` checks shared-data
@@ -108,7 +137,7 @@ answers remain independent of the producer under test. Tests never rewrite track
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
-Only the operator runs `npm run speed:profile` under Fleet custody of `timing-window-mac2`.
+Only the operator runs `npm run speed:profile` on the main Mac under Fleet custody of `timing-window`.
 The [speed profile](../../scripts/bench/README.md#operator-speed-profile) reports each target
 on a private clone or seeded store. The `operator-speed-profile` architecture guard keeps the
 command out of workflows, tests, hooks, Fleet configuration and other npm scripts. Task CI
@@ -235,7 +264,7 @@ npm run test:pc -- --sha <full-sha>
 npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `scripts/test/test-settings.json`, refuses to run when either key is missing, and keeps test temp in `/dev/shm`. The CI test jobs load the same file into their environment through `scripts/test/test-settings.ts`, so the runner and CI cannot disagree. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
 The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
 
@@ -251,7 +280,10 @@ missing results and files with no collected cases. A skipped or unstarted case c
 skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
 and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
 named by file and title, and so is a listed case that is not collected or that runs on another host.
-Add each new platform-gated case to the list with the one platform it runs on. The skip summary and
+Add each new platform-gated case to the list with the one platform it runs on. A unit test
+over [the skip-list loader](../../scripts/test/platform-skips.ts) fails task CI when an entry names
+a missing file or a title that no declared test in that file produces, so a rename or removal
+updates the list in the same PR. The skip summary and
 every error print even when a file fails. Errors only in red files keep the red receipt; any other
 error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
 Failed files retain the first diagnostic, including nested suite and hook failures.
@@ -276,16 +308,16 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
-On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares Windows
-inputs with `development`. Changes to the launcher, storage, native picker, Windows fixtures or runner
-inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
+Windows inputs with the development commit pinned by `package-paths`. Changes to the launcher,
+storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
 `NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
 registration or a registered proof is missing from Vitest. The gate requires success for matching
 changes and a skipped job otherwise.
 
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
-hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5`; `tests/support/time-scale.ts` multiplies the
+hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5` from `scripts/test/test-settings.json`; `tests/support/time-scale.ts` multiplies the
 Vitest test and hook limits, test wait helpers and the browser deadlines tests pass to product code by it.
 Local runs use 1. Product defaults are unchanged. Remaining steps run after a failed serial proof
 unless the workflow is cancelled, preserving failure visibility, and any shard failure fails its suite.
@@ -324,9 +356,9 @@ serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on
 explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
 and syntax errors fail planning. The command emits the plan without running any tests.
 
-On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
-`origin/development`, overlays only the listed test files from the pushed tree and runs the
-listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
+On `task/**` pushes, the fast plan's `red-on-base` job uses the development commit pinned by
+`package-paths` as its base. It overlays only the listed test files from the merged tree onto that
+commit and runs the listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
 classifies every changed test path, including a path with no case change, with
 `project.matchesTestGlob`. A path that no base project matches fails the job with
 `not collected by any Vitest project`. It builds exactly one specification per listed file with the
@@ -347,8 +379,17 @@ case, missing result and uncollected file. Trailer errors name the commit and po
 test file or, when no file is available, the proof script. A successful proof emits no error
 annotations. An empty plan succeeds.
 
-Record one Git trailer for each exception. Match the file and case title exactly as the planner
-prints them and give a nonempty reason. Use `all` for a ticket that changes no behavior.
+Before every push, run the planner on the committed branch.
+
+```sh
+node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD
+```
+
+Each line shows the file, case title and either `trailer: <reason>` or `needs red on base`.
+The command checks trailers without running tests. Add a Git trailer for each listed case you
+did not write to fail first, including moves, splits, renames and harness-only changes.
+Match the file and case title exactly and give a nonempty reason. Use `all` only when the
+whole ticket changes no behavior. Run the command again after committing trailers.
 
 ```text
 Red-On-Base-Exception: {"file":"tests/path.test.ts","case":"case title","reason":"Explains why the case can already pass"}
@@ -563,8 +604,9 @@ executable enforcement.
 The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
 and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
 and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
-when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
-Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
+when removing uses. Read Markdown through [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Use `markdownBlocks` for CommonMark and GFM nodes, `draftLines` for top-level PR prose and
+`markdownPage` for documentation links, table cells and source lines.
 
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
 child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
@@ -605,16 +647,34 @@ verify the linked evidence and approval. CI checks URL format offline.
 The same scan checks removed requirements, including deleted files, block comments and
 consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
-the Task PR body. Give the original block's starting line, the sentence with whitespace
-collapsed and one reference. Repeat the reference on each line if it covers several requirements.
+the Task PR body. Use the original block's starting line. Cite each deleted sentence once.
+Unknown locations, mismatched sentences, malformed lines and duplicate citations fail.
+
+When several sentences share a location, use `Obligation:` for each one. Include the exact
+deleted sentence with whitespace collapsed. Cite repeated copies of the same sentence at
+that location once. If several sentences match the start of a citation, exactly one must
+leave a valid reference. The compact form `Proof:` can omit the sentence only when the
+location has a single occurrence. Both forms accept test, type, lint and `none`
+references. The prefix determines the form even when a sentence or test title contains a
+vertical bar or the word `none`.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
-Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
+Proof: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
+Proof: src/report.ts:5 | none | Records the reviewer's clearance.
+Obligation: src/list.ts:7 | Alias only. | none | Names an alias for the same registration.
+Obligation: src/list.ts:7 | Example only. | none | Describes sample data.
 ```
 
-Use the exact literal case title from the test registration, the type alias or interface name,
+If the scanner flags a note that states no behaviour, use `none | <reason>` as the reference.
+Give a nonblank reason of at most 200 characters on one line. Draft and closing-line checks
+list these declarations under “No-behaviour declarations for review”.
+
+**Reviewer checklist** — Read each deleted note and its reason. Accept each `none` or raise
+FIX. Always raise FIX if the deleted text states required behaviour.
+
+For enforcement references, use the exact literal case title from the test registration, the type alias or interface name,
 or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
 use the title template. The case, declaration or rule setting must exist at the topic head and
 change against the development merge base. Moving it within the file does not count.
@@ -645,6 +705,20 @@ the check only when its test file appears in the diff against the base. Follow t
 as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
 names one declaration, its literal set and the reason it must stay independent or protected.
+
+`cataloged-errors` checks every class under `src/` whose instances are assignable to `Error`.
+A class that declares its own `code` or assigns `this.code` in its constructor must extend
+`CatalogedError` or `CatalogedAggregateError`. The rule applies regardless of the code's type or value.
+An inherited member alone does not count. The base requires a disposition, retry flag and wire text
+source. The table in `failure-http.ts` maps each disposition to an HTTP status. Typecheck rejects a
+missing disposition.
+Classes that predate the rule are pinned at exact counts in
+[`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
+The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
+failures that carry no catalog code and the read model error.
+`CredentialMaintenanceHold` uses the refused disposition. `CanonicalCredentialError` uses the failed
+disposition. Both use catalog text and set the retry flag to false. The mapper preserves the retryable
+503 for `DashboardReadModelError` with code `DASHBOARD_READ_MODEL_UNAVAILABLE`.
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
@@ -689,7 +763,8 @@ directory when its suffix is unique. Moving or removing the directory flags its 
 Editing a file inside the directory keeps the directory reference valid.
 The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
 `scripts/ci/names-check.ts`. A change to any other file named in the same passage still
-flags it. Update each reported passage.
+flags it. A link identifies its destination. A filename in a code block counts on the line
+where it appears. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for
@@ -781,8 +856,10 @@ The other prefixes carry no scope rule.
 
 ### 5.1 Required source scanners
 
-`tests/architecture/tooling/helpers/ratchet-arms.ts` owns the nine scanners named in
-`rebuildRatchetActivation.requiredGuardNames`. `guard-manifest.test.ts` runs each over the real tree
+`tests/architecture/tooling/helpers/ratchet-arms.ts` dispatches the nine scanners named in
+`rebuildRatchetActivation.requiredGuardNames`. In the same folder, `ratchet-specs.ts` selects files
+and supplies fixtures. `ratchet-imports.ts` checks cycles and layering, and `ratchet-source.ts`
+parses source files. `guard-manifest.test.ts` runs each scanner over the real tree
 and its own violating scratch fixture. The scanners are not separate inventory guard files.
 
 | Scanner | Current scope | Refusal |
@@ -930,10 +1007,9 @@ not silent passes.
 
 Workflow execution uses the signed-in dashboard Run surface and its canonical start-plan,
 command and worker composition. `src/models/trust/dry-run-scenario.ts` owns rehearsal
-declarations; `tests/support/helpers/dry-run-scenario-fixtures.ts` owns verification-only evidence
-assertions and orchestration. Its injected operations use current canonical owners; it grants no
-runtime authority. `src/backend/app/dry-run/manifests.ts` retains manifests used to validate
-committed test-target inputs.
+declarations. Under `tests/support/helpers/`, `dry-run-evidence.ts` checks the evidence and
+`dry-run-runner.ts` coordinates the injected operations. The runner grants no runtime authority.
+`src/backend/app/dry-run/manifests.ts` retains manifests used to validate committed test-target inputs.
 
 The `dry-run-preview` arm requires a transaction graph with preparation-only support for every transaction.
 Full preview evidence accounts for every declared node and retains the ordered previewed transaction IDs.

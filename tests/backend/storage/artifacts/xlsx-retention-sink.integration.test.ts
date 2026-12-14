@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -119,4 +119,28 @@ it("writes an empty string table cell as a blank cell", async () => {
     const sheets = await readXlsxFile(readFileSync(`${path}.pending-${id(2)}.xlsx`));
     assert.deepEqual(sheets.find(sheet => sheet.sheet === "Results")?.data, [["Employee ID", "Name"], [null, "kept"]]);
   }, view);
+});
+
+it("reports a missing workbook separately from an unreadable destination", async () => {
+  await withWorkbook([header, journalRow], async ({ path, project, prepared }) => {
+    rmSync(path);
+    await assert.rejects(project(), /no workbook exists/u);
+    mkdirSync(path);
+    await assert.rejects(project(), { code: "EISDIR" });
+    assert.deepEqual(prepared, []);
+  });
+});
+
+it("reports the hash conflict before parsing a truncated workbook", async () => {
+  await withWorkbook([header, journalRow], async ({ path, project, prepared }) => {
+    const truncated = Buffer.from("PK");
+    writeFileSync(path, truncated);
+    await assert.rejects(project(), (error: unknown) => {
+      assert.ok(error instanceof ArtifactSinkConflictError);
+      assert.equal(error.actualSha256, createHash("sha256").update(truncated).digest("hex"));
+      return true;
+    });
+    assert.deepEqual(readFileSync(path), truncated);
+    assert.deepEqual(prepared, []);
+  });
 });

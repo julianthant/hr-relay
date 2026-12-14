@@ -38,7 +38,7 @@ export async function prepareLayout(repoRoot: string, workspace: string, rootLif
   const { sweepLeakedReadonlyAuthorityCopies } = await import("../../storage/sqlite/readonly-authority-snapshot.js");
   sweepLeakedReadonlyAuthorityCopies();
   const { prepareApplicationDataWorkspace } = await import("../composition/startup-person-stores.js");
-  try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), await hostFacts()); }
+  try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), { hostFacts: await hostFacts() }); }
   catch (error) {
     if (error instanceof RegisteredPersonUpgradeRefusedError || error instanceof AutomaticPersonRepairRefusedError) throw error;
     throw new FixedLayoutRefusedError(error);

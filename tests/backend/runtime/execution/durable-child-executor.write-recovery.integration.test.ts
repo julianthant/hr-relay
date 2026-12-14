@@ -24,8 +24,9 @@ import { createWriteSequencer } from "../../../../src/backend/runtime/writes/wri
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/settings.js";
 import { testRunLifecycle, testWorkerLifetime, testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureDescriptor,
-  writeFixtureSessions, WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKER_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKER_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { AuthorityDatabase, createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
@@ -258,7 +259,8 @@ it("runs nested read-only delegated children with dryRun true and consumes their
     if (run.envelope.runId === nested.envelope.runId) assert.equal(reads.length, 2);
     for (const read of reads) {
       const address = read.checkpoint;
-      const checkpoint = f.database.authority.runCheckpoints.get(address.workflowId, address.itemId, read.nodeId, address.attempt, address.claimGeneration);
+      const checkpoint = f.database.authority.runCheckpoints.get({ workflowId: address.workflowId,
+        itemId: address.itemId, nodeId: read.nodeId, attempt: address.attempt, claimGeneration: address.claimGeneration });
       assert.ok(checkpoint);
       assert.equal(checkpoint.runId, run.envelope.runId);
       assert.equal(deriveCheckpointOutputDigest(checkpoint.output), read.outputDigest);

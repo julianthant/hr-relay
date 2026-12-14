@@ -18,6 +18,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 
 | Module | Concept |
 | --- | --- |
+| `helpers/owned-child.ts` | Owns the direct child and its POSIX group. Descendants that leave the group or start a new session are outside its scope. Release requires proof the group is gone and time left on the deadline. |
+| `processes/owned-child-probe.ts` | Exercises readiness and shutdown failures in the owned child integration tests. |
 | `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
@@ -38,6 +40,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/assistant-scenario-runtime.ts` | scenario stores, tools and command effects |
 | `helpers/assistant-session-claims.ts` | in-memory session claims with the durable once-only rules, and the real session owner over fake plan, submit and run ports |
 | `helpers/assistant-typed-proposals.ts` | the typed-proposal owner over the real M2 store with fake plan, submit and run ports |
+| `fixtures/dry-run-gate-evidence.ts` | Scenario manifests and gate evidence for dry-run execution and evidence tests. |
+| `fixtures/person-task-contracts.ts` | Synthetic read, prepare and commit contracts for task model tests. |
 | `fixtures/person-lookup-presentation.ts` | fictional served Person Lookup presentation evidence |
 | `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
@@ -91,7 +95,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
 | `fixtures/named-file-output-workflow.ts` | shared named file output contract and descriptor for native publication and receipt coverage |
 | `fixtures/operator-command-fixtures.ts` | operator command fixtures |
-| `fixtures/phase1c-contract-fixtures.ts` | phase1c contract fixtures |
+| `fixtures/phase1c-command-fixtures.ts` | Command examples |
+| `fixtures/phase1c-contract-fixtures.ts` | Shared identifiers and contract fixtures |
 | `fixtures/phase1f-run-fixtures.ts` | phase1f run fixtures |
 | `fixtures/plan1-browser-operation.ts` | plan1 browser operation |
 | `fixtures/plan1-operation-workflows.ts` | plan1 operation workflows |
@@ -118,6 +123,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
 | `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
+| `fixtures/write-sequencer-contracts.ts` | Write task contracts and probe outcomes |
+| `fixtures/write-sequencer-descriptors.ts` | Write workflow variants and queued runs |
 | `fixtures/write-sequencer-fixtures.ts` | write sequencer fixtures |
 | `fixtures/write-sequencer-protected-document-fixtures.ts` | write sequencer fixtures keyed by a protected document number |
 | `fixtures/workbook-reference-choice.ts` | captured roster candidates, exact command target and retained native Logs states |
@@ -218,8 +225,11 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/onboarding-native-orphan-owner.ts` | canonical Chromium orphan after owner SIGKILL; child PID from owned IPC is a bounded test-only exit observation; unproved exit retains the contained run |
 | `helpers/geocode/nominatim-parent.ts` | parent-owned geocode queue and IPC disconnect |
 | `helpers/integration/storage-recovery-fixture.ts` | storage recovery fixture |
+| `helpers/kuali-finalization-data.ts` | Kuali finalization inputs and queued runs |
+| `helpers/kuali-finalization-harness.ts` | Kuali finalization setup, claims and cleanup |
 | `helpers/kuali-finalization-fixtures.ts` | kuali finalization fixtures |
 | `helpers/native-path-picker-driver.ts` | owned native picker dialog driver and process readiness |
+| `helpers/executor-sessions.ts` | manual scheduler, drivers and session factory |
 | `helpers/phase1f-executor-harness.ts` | phase1f executor harness |
 | `helpers/protected-secret-source.ts` | protected secret source |
 | `helpers/registered-workflows.ts` | registered workflows |
@@ -228,6 +238,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/seeded-dashboard-world.ts` | run records, queued events and dashboard seed builders |
 | `helpers/separation-identity-packet-fixture.ts` | synthetic separation identity approval packet |
 | `helpers/separation-task-fixtures.ts` | separation task inputs, context and refusal fixtures |
+| `helpers/separations-composition-data.ts` | separation inputs, pending rows and scope outputs |
 | `helpers/separations-composition-fixtures.ts` | separations composition fixtures |
 | `helpers/settings-storage-doctor-fixtures.ts` | settings storage reports and resize observer fixture |
 | `helpers/storage/transaction-history-fixture.ts` | transaction history fixture |
@@ -251,7 +262,12 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/test-target-registry-fixtures.ts` | registry subjects and recording public inputs |
 | `helpers/backend/note-scope-fixtures.ts` | note and terminal event fixture inputs |
 | `helpers/backend/owned-vite-probe-fixtures.ts` | owned local Vite probe server |
-| `helpers/dry-run-scenario-fixtures.ts` | fresh rehearsal manifest, evidence assertions and verification-only orchestration |
+| `helpers/dry-run-scenario-fixtures.ts` | fresh rehearsal manifest and scenario exports |
+| `helpers/dry-run-evidence.ts` | assertions for observed dry-run evidence |
+| `helpers/dry-run-runner.ts` | verification-only orchestration and result persistence |
+| `helpers/dashboard/smoke/control-rules.ts` | button and disabled-control checks |
+| `helpers/dashboard/smoke/focus-rule.ts` | keyboard focus walk and browser probes |
+| `helpers/dashboard/smoke/viewport-rule.ts` | viewport and text clipping checks |
 
 | `helpers/dashboard/search-page-fixtures.ts` | fresh authored zero-match search page |
 

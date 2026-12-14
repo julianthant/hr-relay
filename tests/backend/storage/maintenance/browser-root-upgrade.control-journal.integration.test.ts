@@ -46,7 +46,8 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
   }); syncBuiltinESMExports();
   try {
     stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-    await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe));
+    await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } },
+      { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: probe }));
     fault.mockRestore(); syncBuiltinESMExports(); assert.equal(fired, true);
     stopped.release(); stopped = undefined;
     const captured = read(intent), current = BrowserRootsSchema.parse(captured.browsers);
@@ -66,7 +67,8 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
     await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
     stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     assert.equal(await stopped.stopped.upgradeBrowserRoots(probe, systemClock), "deferred");
-    const result = await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe);
+    const result = await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } },
+      { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: probe });
     assert.equal(result.state, "upgraded"); assert.equal(result.profileCount, 0); assert.equal(existsSync(intent), false);
     assert.equal(BrowserRootsSchema.safeParse(read(browsers)).success, false);
     assert.equal(StoppedBrowserRootsV1Schema.parse(read(browsers)).schemaVersion, 1);

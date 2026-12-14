@@ -9,7 +9,7 @@ import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import {
-applyStartStepSelection,
+applyStartStepSelection, applyStepOmissionInputs,
 projectStartRows,
 projectStartSteps,
 resolveStartStepOmissions,
@@ -18,6 +18,7 @@ StartStepOmissionRefusedError,
 import {
 omissionAssertingDescriptor,
 omissionBlockedDescriptor,
+omissionDescriptor,
 omissionCascadingDescriptor,
 READING_FORM,
 } from "../../../support/fixtures/start-step-omission-fixtures.js";
@@ -67,7 +68,6 @@ describe("start step selection", () => {
         ["kuali-finalization", "omittable", []],
       ],
     );
-    // The reference check has no row of its own, so leaving it out still refuses by name.
     assert.throws(
       () => applyStartStepSelection(
         separationsDescriptor,
@@ -93,11 +93,7 @@ describe("start step omission projection", () => {
     );
     const reading = steps[0]?.control;
     assert.ok(reading?.state === "omittable");
-    // The step folder's own form travels verbatim — the screen draws it, and a
-    // restated vocabulary is how a wire and a planner drift.
     assert.deepEqual(reading.form, READING_FORM);
-    // `read` is rebuilt from the typed facts, so `fold` still reads a value
-    // and nothing is dragged out with the choice.
     assert.deepEqual(reading.forces, []);
   });
 
@@ -105,7 +101,6 @@ describe("start step omission projection", () => {
     const reading = projectStartSteps(omissionCascadingDescriptor)[0]?.control;
     assert.ok(reading?.state === "omittable");
     assert.deepEqual(reading.forces, ["folding"]);
-    // The forced step is itself omittable and forces nothing further.
     const folding = projectStartSteps(omissionCascadingDescriptor)[1]?.control;
     assert.ok(folding?.state === "omittable");
     assert.deepEqual(folding.forces, []);
@@ -142,7 +137,38 @@ function refusal(run: () => unknown): StartStepOmissionRefusedError {
 }
 
 describe("resolveStartStepOmissions", () => {
+  it("checks cross-field rules after parsing facts", () => {
+    const checked: unknown[] = [];
+    const descriptor = omissionDescriptor("cross-field-fixture", "cff", {
+      form: READING_FORM, produces: { read: ({ facts }) => ({ eid: facts.eid, present: true }) },
+      refine: facts => {
+        checked.push(facts);
+        return [{ field: "eid", message: "inconsistent date" }];
+      },
+    });
+    const resolve = (facts: typeof READING_FACTS) => resolveStartStepOmissions(descriptor, ["folding", "auditing"], [{ step: "reading", facts }]);
+    assert.throws(() => resolve({ ...READING_FACTS, eid: "bad" }), /invalid at: eid/u);
+    assert.deepEqual(checked, []);
+    assert.throws(() => resolve(READING_FACTS), /invalid at: eid/u);
+    assert.deepEqual(checked, [READING_FACTS]);
+  });
+
+  it("binds validated local facts into the admitted input", () => {
+    const descriptor = omissionDescriptor("bound-input-fixture", "bif", {
+      form: READING_FORM, produces: { read: ({ facts }) => ({ eid: facts.eid, present: true }) },
+      bindInput: (_input, facts) => ({ eid: facts.eid }),
+    });
+    const entries = [{ step: "reading", facts: READING_FACTS }];
+    assert.deepEqual(applyStepOmissionInputs(descriptor, {}, entries), { eid: READING_FACTS.eid });
+    assert.deepEqual(applyStepOmissionInputs(descriptor, {}, [{ ...entries[0], workflow: "child" }]), {});
+    assert.throws(() => applyStepOmissionInputs(descriptor, {}, [{ step: "reading", facts: {} }]), /cannot bind/u);
+  });
+
   it("returns the omitted steps in timeline order, whatever order they were submitted in", () => {
+    const selected = ["folding"];
+    const entries = [{ step: "reading", facts: READING_FACTS }, { step: "auditing", facts: AUDITING_FACTS }];
+    assert.deepEqual(resolveStartStepOmissions(omissionAssertingDescriptor, selected, entries),
+      resolveStartStepOmissions(omissionAssertingDescriptor, selected, [...entries].reverse()));
     assert.deepEqual(
       resolveStartStepOmissions(
         omissionAssertingDescriptor,
@@ -244,8 +270,6 @@ describe("resolveStartStepOmissions", () => {
     ));
     assert.equal(error.code, "facts-invalid");
     assert.match(error.message, /omission facts are invalid at: effectiveDate$/u);
-    // The typed facts are operator input about a real person; a refusal that
-    // echoed them would put them in a wire body and a log line at once.
     assert.ok(!error.message.includes("2026-01-02"));
     assert.ok(!error.message.includes("10873698"));
   });

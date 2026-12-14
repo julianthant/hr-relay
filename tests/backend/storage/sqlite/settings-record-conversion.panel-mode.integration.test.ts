@@ -14,7 +14,7 @@ import { CommandAuditRecordSchema, SettingsCommandRequestSchema, deriveSettingsC
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { restorePrePanelModeRetirementSettingsRows } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
-import { restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { createSettingsAuthorityTestWorld } from "../../../support/helpers/backend/settings-authority-world.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
@@ -33,6 +33,16 @@ function save(expectedRevision: number, patch: Record<string, unknown>) {
 
 function readJson(input: unknown) {
   return ObjectSchema.parse(JSON.parse(z.string().parse(input)));
+}
+
+function upgradeSettings(raw: DatabaseSync) {
+  raw.exec("BEGIN EXCLUSIVE");
+  try {
+    applyAuthorityMigrationsAfter(raw, 41, { now: "2026-11-24T00:00:00.000Z", captureFile: () => { throw new Error("artifact-unexpected"); } });
+    raw.exec(`UPDATE database_states SET schema_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}; PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
+    assert.equal(inspectNormalAuthority(raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
+    raw.exec("COMMIT");
+  } catch (error) { raw.exec("ROLLBACK"); throw error; }
 }
 
 it.each([false, true])("upgrades a private schema-41 store with a settled panel-mode change (also changes theme: %s)", async changeTheme => {
@@ -79,28 +89,29 @@ it.each([false, true])("upgrades a private schema-41 store with a settled panel-
     assert.deepEqual(stopped?.saved?.settings, current.saved.settings);
     assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, 41);
 
-    raw.exec("BEGIN EXCLUSIVE");
-    try {
-      applyAuthorityMigrationsAfter(raw, 41, { now: "2026-11-24T00:00:00.000Z", captureFile: () => { throw new Error("artifact-unexpected"); } });
-      raw.exec(`UPDATE database_states SET schema_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}; PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
-      assert.equal(inspectNormalAuthority(raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
-      raw.exec("COMMIT");
-    } catch (error) { raw.exec("ROLLBACK"); throw error; }
+    upgradeSettings(raw);
 
+    function checkMigratedCommand() {
+      const migrated = commandQuery.get(command.commandId);
+      assert.deepEqual(commandFromRow(migrated), prior);
+      assert.equal(migrated?.request_digest, sha256Hex(request));
+      assert.equal(migrated?.outcome_json, auditQuery.get(command.commandId)?.payload_json);
+      const { result } = CommandAuditRecordSchema.parse(readJson(migrated?.outcome_json));
+      assert.ok(result.state === "applied");
+      return result;
+    }
     assert.deepEqual(readAppSettings(raw), stopped);
     assert.equal(stopped?.active?.settingsFingerprint, current.saved.settingsFingerprint);
-    const migrated = commandQuery.get(command.commandId);
-    assert.deepEqual(commandFromRow(migrated), prior);
-    assert.equal(migrated?.request_digest, sha256Hex(request));
-    assert.equal(migrated?.outcome_json, auditQuery.get(command.commandId)?.payload_json);
-    const { result } = CommandAuditRecordSchema.parse(readJson(migrated?.outcome_json));
-    assert.ok(result.state === "applied");
+    const result = checkMigratedCommand();
     assert.equal(result.settingsFingerprint, current.saved.settingsFingerprint);
     assert.throws(() => raw.exec("UPDATE command_audits SET code='changed'"), /retained-evidence-immutable/u);
   } finally { raw.close(); }
 
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, f.clock);
-  world.databases.push(reopened);
-  assert.equal(f.execute(save(2, { "preferences.animations": { set: false } }), reopened).state, "applied");
-  assert.deepEqual(reopened.authority.settingsCurrent.get()?.settings, { preferences: { ...(changeTheme ? { theme: "light" } : {}), animations: false } });
+  function checkReopenedSettings() {
+    const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, f.clock);
+    world.databases.push(reopened);
+    assert.equal(f.execute(save(2, { "preferences.animations": { set: false } }), reopened).state, "applied");
+    assert.deepEqual(reopened.authority.settingsCurrent.get()?.settings, { preferences: { ...(changeTheme ? { theme: "light" } : {}), animations: false } });
+  }
+  checkReopenedSettings();
 });

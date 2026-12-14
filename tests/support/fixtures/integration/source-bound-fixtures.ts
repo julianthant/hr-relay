@@ -30,8 +30,9 @@ import { NOW } from "../phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../phase1f-run-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../helpers/phase1f-executor-harness.js";
 import { seedSyntheticRuntimeConfig, singleAppliedRunId } from "../operator-command-fixtures.js";
-import { writeFixtureDescriptor, createWriteFixtureWorld, buildWriteFixtureRegistry, writeFixtureSessions,
-  writeFixtureSessionManager, WRITE_FIXTURE_EID } from "../write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../write-sequencer-descriptors.js";
+import { createWriteFixtureWorld, buildWriteFixtureRegistry, writeFixtureSessions, writeFixtureSessionManager } from "../write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID } from "../write-sequencer-contracts.js";
 
 const retainedSourceBoundFixtureOwners = new Set<object>();
 
@@ -121,12 +122,12 @@ async function executionContext(context: HarnessContext, customStores: ((world: 
   const world = createWriteFixtureWorld();
   const stores = customStores === undefined ? buildWriteFixtureRegistry(world) : customStores(world);
   const sessions = writeFixtureSessions(world);
-  const manager = await writeFixtureSessionManager(sessions, stores, clock, duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)));
+  const manager = await writeFixtureSessionManager(sessions, stores, clock, { duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)) });
   const executionOwners = new Map([[descriptor.id, { slot, manager }]]);
   for (const child of childDescriptors) {
     const owner = testAdmittedWorker(database, clock, { path: profile.path, workflow: child.id, poolIndex: 1,
       browserSystems: workflowProjections(child).systems });
-    const childManager = await writeFixtureSessionManager(sessions, stores, clock, duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)));
+    const childManager = await writeFixtureSessionManager(sessions, stores, clock, { duoCeremony: duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)) });
     childManager.configureExecution(child.id, stores);
     executionOwners.set(child.id, { slot: owner.member, manager: childManager });
   }
@@ -208,5 +209,5 @@ async function executeRun(context: HarnessContext, resources: ExecutionContext, 
   const executing = descriptors.resolve(claimed.envelope.workflow); assert.ok(executing);
   return withBoundRunConfigFingerprint(manager, claimed.envelope.configFingerprint, () => executeClaimedRun({ ...common, sessions: manager, descriptor: executing, writeSequencer: sequencer }, {
     run: claimed, claim: { workerId: WorkerIdSchema.parse(slot.workerId), claimGeneration: claimed.claimGeneration }, signal: new AbortController().signal,
-  }), claimed.envelope.browserMode, { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint });
+  }), { browserMode: claimed.envelope.browserMode, screenshotContext: { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint } });
 }

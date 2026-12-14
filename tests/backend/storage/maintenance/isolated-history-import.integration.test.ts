@@ -44,7 +44,8 @@ import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { dropRunSearchFts, restoreSchema36QueryIndexes, restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { dropRunSearchFts, restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
+import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { preAssistantFullAccessSnapshot, prePanelModeRetirementSnapshot } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
 import { DESCRIPTOR_SET_HASH, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -55,7 +56,6 @@ import { sessionFactoryHarness, healthyUcpathDriver } from "../../../support/hel
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 import { historyWorld } from "../../../support/helpers/storage/transaction-history-fixture.js";
-
 const clock = manualClock(new Date("2026-11-23T12:00:00.000Z"));
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { try { for (const close of cleanups.splice(0).reverse()) await close(); } finally { vi.unstubAllGlobals(); } });

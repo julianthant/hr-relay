@@ -1,105 +1,27 @@
-import { FileIdentitySchema } from "../../../models/storage/file-identity.js";
-import { CredentialMaintenanceHold, inspectStoppedCurrentCanonicalCredentials, inspectStoppedCanonicalConversionCopy, inspectStoppedCanonicalConversion, prepareStoppedCanonicalCredentials, type CanonicalCredentialConversionPlan } from "./canonical-credential-store.js";
+import { CredentialMaintenanceHold, inspectStoppedCurrentCanonicalCredentials, inspectStoppedCanonicalConversionCopy,
+  inspectStoppedCanonicalConversion, prepareStoppedCanonicalCredentials, type CanonicalCredentialConversionPlan } from "./canonical-credential-store.js";
 import { z } from "zod";
 import { DuoCredentialFileSchema } from "../../../models/config/duo-credential.js";
-import { DuoEnrollmentScopeSchema } from "../../../models/config/duo-credential-store.js";
 import { createDecipheriv, createHash } from "node:crypto";
 import { join } from "node:path";
 import { sameDirectory, fileIdentityObservation, readPrivateFile, withOperationProof } from "./credential-safe-file.js";
 import { credentialKeyCustody, CredentialKeyCustodyError } from "./credential-key-custody.js";
 import { inspectProtectedSettingsSource } from "./protected-settings-upgrade.js";
-type CredentialDocument = ReturnType<typeof inspectProtectedSettingsSource>;
 import { ChatGptCredentialRecordSchema } from "./chatgpt-credential-repository.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { encodePrivate } from "../../../rules/validation/private-equal.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { StoppedControlProfileInventory } from "../admission/installation.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
+import { StoppedDuoStoredCredentialSchema, StoppedDuoSignReservationSchema, StoppedDuoCredentialDocumentSchema,
+  PhysicalWitnessSchema, StoppedDuoDocumentEnvelopeSchema, stoppedDuoConversionRecord } from "./stopped-duo-document.js";
 
-const RevisionSchema = z.number().int().safe().positive();
-const CountSchema = z.number().int().min(0).max(0xffff_ffff);
-const Base64Schema = z.string().min(4).max(16_384).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u);
-const CredentialIdSchema = z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+$/u);
-const TimestampSchema = z.iso.datetime();
-
-const CredentialFields = {
-  credentialId: CredentialIdSchema, scope: DuoEnrollmentScopeSchema,
-  privateKeyPkcs8: Base64Schema, publicKeySpki: Base64Schema,
-  createdAt: TimestampSchema, highWater: CountSchema,
-  authenticator: z.strictObject({ userHandle: z.string().optional(), transport: z.literal("usb"), isResidentCredential: z.boolean() }).optional(),
-};
-export const StoppedDuoStoredCredentialSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("pending"), ...CredentialFields }),
-  z.strictObject({ state: z.literal("ready"), ...CredentialFields, confirmedAt: TimestampSchema }),
-]);
+type CredentialDocument = ReturnType<typeof inspectProtectedSettingsSource>;
 export type StoppedDuoStoredCredential = z.infer<typeof StoppedDuoStoredCredentialSchema>;
-
-export const StoppedDuoSignReservationSchema = z.strictObject({
-  attemptId: z.uuid(), credentialId: CredentialIdSchema, count: CountSchema,
-  reservedAt: TimestampSchema,
-});
 export type StoppedDuoSignReservation = z.infer<typeof StoppedDuoSignReservationSchema>;
-
-export const StoppedDuoCredentialDocumentSchema = z.strictObject({
-  schemaVersion: z.literal(1), installationId: z.uuid(), profileId: z.uuid(), revision: RevisionSchema,
-  credentials: z.array(StoppedDuoStoredCredentialSchema).max(1000),
-  retired: z.array(z.strictObject({ credentialId: CredentialIdSchema, highWater: CountSchema })).max(100_000),
-  reservations: z.array(StoppedDuoSignReservationSchema).max(100_000),
-}).superRefine((value, context) => {
-  const ids = [...value.credentials, ...value.retired].map(row => row.credentialId);
-  if (new Set(ids).size !== ids.length) context.addIssue({ code: "custom", message: "duo-credential-membership-invalid" });
-  if (new Set(value.reservations.map(row => row.attemptId)).size !== value.reservations.length) context.addIssue({ code: "custom", message: "duo-attempt-reused" });
-  const counts = new Set<string>();
-  const previous = new Map<string, number>();
-  for (const reservation of value.reservations) {
-    const owner = [...value.credentials, ...value.retired].find(row => row.credentialId === reservation.credentialId);
-    const key = `${reservation.credentialId}:${String(reservation.count)}`;
-    if (owner === undefined || reservation.count === 0 || reservation.count > owner.highWater || counts.has(key)
-      || reservation.count <= (previous.get(reservation.credentialId) ?? 0)) context.addIssue({ code: "custom", message: "duo-reservation-lineage-invalid" });
-    counts.add(key); previous.set(reservation.credentialId, reservation.count);
-  }
-  for (const owner of [...value.credentials, ...value.retired]) {
-    if (owner.highWater !== (previous.get(owner.credentialId) ?? 0)) context.addIssue({ code: "custom", message: "duo-reservation-head-mismatch" });
-  }
-  for (const credential of value.credentials) {
-    if (Date.parse(credential.createdAt) < Date.parse(credential.scope.armedAt)
-      || Date.parse(credential.createdAt) >= Date.parse(credential.scope.expiresAt)
-      || credential.state === "pending" && credential.highWater !== 0
-      || credential.state === "ready" && (Date.parse(credential.confirmedAt) < Date.parse(credential.createdAt)
-        || Date.parse(credential.confirmedAt) >= Date.parse(credential.scope.expiresAt))) context.addIssue({ code: "custom", message: "duo-credential-event-order-invalid" });
-  }
-});
 export type StoppedDuoCredentialDocument = z.infer<typeof StoppedDuoCredentialDocumentSchema>;
-
-const PhysicalWitnessSchema = FileIdentitySchema.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/u) });
-export const StoppedDuoContinuityRowSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("never-initialized"), profileId: z.uuid(), revision: z.literal(0) }),
-  z.strictObject({ state: z.literal("registered"), profileId: z.uuid(), revision: RevisionSchema, document: PhysicalWitnessSchema }),
-  z.strictObject({ state: z.literal("erased"), profileId: z.uuid(), revision: RevisionSchema, document: PhysicalWitnessSchema }),
-]);
-export type StoppedDuoContinuityRow = z.infer<typeof StoppedDuoContinuityRowSchema>;
-export const StoppedDuoDocumentEnvelopeSchema = z.strictObject({
-  schemaVersion: z.literal(1), purpose: z.literal("relay:duo-credential:v1"), algorithm: z.literal("aes-256-gcm"),
-  installationId: z.uuid(), profileId: z.uuid(), keyId: z.uuid(), revision: RevisionSchema,
-  nonce: z.string().length(16).regex(/^[A-Za-z0-9+/]{16}$/u),
-  tag: z.string().length(24).regex(/^[A-Za-z0-9+/]{22}==$/u), ciphertext: z.string().min(4).max(Math.ceil(16 * 1024 * 1024 / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/u),
-});
-
-export function stoppedDuoConversionRecord(binding: Readonly<{ installationId: string; profileId: string }>,
-  input: StoppedDuoContinuityRow, source: unknown) {
-  const row = StoppedDuoContinuityRowSchema.parse(input);
-  if (row.profileId !== binding.profileId) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-  if (row.state === "never-initialized") {
-    if (source !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-    return { record: { revision: 0, value: null }, retired: [] as string[] };
-  }
-  const document = StoppedDuoCredentialDocumentSchema.parse(source);
-  if (document.installationId !== binding.installationId || document.profileId !== binding.profileId || document.revision !== row.revision
-    || row.state === "erased" && document.credentials.length !== 0) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-  // Predecessor session signers did not durably close their maximum counter.
-  if (document.credentials.length !== 0) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_COUNTER_UNPROVED");
-  return { record: { revision: document.revision, value: { credentials: [] } }, retired: document.retired.map(credential => credential.credentialId) };
-}
+export { StoppedDuoStoredCredentialSchema, StoppedDuoSignReservationSchema, StoppedDuoCredentialDocumentSchema, StoppedDuoContinuityRowSchema, type StoppedDuoContinuityRow,
+  StoppedDuoDocumentEnvelopeSchema, stoppedDuoConversionRecord } from "./stopped-duo-document.js";
 
 export const StoppedCredentialKeyWitnessSchema = z.strictObject({ keyId: z.uuid(),
   binding: z.strictObject({ installationId: z.uuid(), profileId: z.uuid() }), file: PhysicalWitnessSchema });
@@ -140,9 +62,27 @@ function decryptSource(metadata: Readonly<{ nonce: string; tag: string; cipherte
   return decodeSource(Buffer.concat([decipher.update(ciphertext), decipher.final()]));
 }
 
-function readStoppedCredentialKey(source: Extract<ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>, { credentialFormat: "legacy" }>) {
+type LegacySource = Extract<ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>, { credentialFormat: "legacy" }>;
+
+function verifyInlineKey(source: LegacySource, keyId: string, key: Buffer) {
+  try { credentialKeyCustody.read({ schemaVersion: 2, ...source.binding, keyId, keyDigest: sourceHash(key) }); }
+  catch (error) { if (!(error instanceof CredentialKeyCustodyError) || error.code !== "CREDENTIAL_KEYCHAIN_MISSING") throw error; }
+}
+
+function readStoppedCredentialKey(source: LegacySource) {
   const keyPath = join(source.machineRoot, "machine", "credential-keys", `${source.binding.profileId}.json`);
   const keyFile = sourceFile(keyPath, undefined, 4096), raw = decodeSource(keyFile.bytes);
+  const { identity, keyDocument, inline, metadata } = stoppedKeyDocument(source, raw);
+  const key = Buffer.from(keyDocument.key, "base64");
+  if (key.length !== 32 || key.toString("base64") !== keyDocument.key) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
+  if (inline.success) verifyInlineKey(source, identity.keyId, key);
+  const witnessedDigest = metadata.success && metadata.data.legacyWitness === true ? sourceHash(encodePrivate(keyDocument)) : sourceHash(keyFile.bytes);
+  if (!sameDirectory(keyFile.identity, source.key.file)
+    || witnessedDigest !== source.key.file.digest) throw new Error("profile-control-upgrade-credential-source-changed");
+  return { key, identity, keyDocument };
+}
+
+function stoppedKeyDocument(source: LegacySource, raw: unknown) {
   const inline = StoppedInlineKey.safeParse(raw), metadata = StoppedNativeKey.safeParse(raw);
   const identity = inline.success ? inline.data : metadata.success ? metadata.data : undefined;
   if (identity === undefined || identity.installationId !== source.binding.installationId || identity.profileId !== source.binding.profileId
@@ -150,16 +90,7 @@ function readStoppedCredentialKey(source: Extract<ReturnType<RuntimeAdmission["s
   const keyDocument = inline.success ? inline.data : metadata.success ? credentialKeyCustody.read({ schemaVersion: 2,
     installationId: metadata.data.installationId, profileId: metadata.data.profileId, keyId: metadata.data.keyId, keyDigest: metadata.data.keyDigest }) : undefined;
   if (keyDocument === undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-  const key = Buffer.from(keyDocument.key, "base64");
-  if (key.length !== 32 || key.toString("base64") !== keyDocument.key) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-  if (inline.success) {
-    try { credentialKeyCustody.read({ schemaVersion: 2, ...source.binding, keyId: identity.keyId, keyDigest: sourceHash(key) }); }
-    catch (error) { if (!(error instanceof CredentialKeyCustodyError) || error.code !== "CREDENTIAL_KEYCHAIN_MISSING") throw error; }
-  }
-  const witnessedDigest = metadata.success && metadata.data.legacyWitness === true ? sourceHash(encodePrivate(keyDocument)) : sourceHash(keyFile.bytes);
-  if (!sameDirectory(keyFile.identity, source.key.file)
-    || witnessedDigest !== source.key.file.digest) throw new Error("profile-control-upgrade-credential-source-changed");
-  return { key, identity, keyDocument };
+  return { identity, keyDocument, inline, metadata };
 }
 
 export function assertStoppedCredentialSourceFormat(admission: RuntimeAdmission, claim: StoppedControlProfileInventory): void {
@@ -169,6 +100,39 @@ export function assertStoppedCredentialSourceFormat(admission: RuntimeAdmission,
   try { ProtectedEnvelope.parse(decodeSource(sourceFile(join(source.stateRoot, "credentials", "protected.json")).bytes)); }
   catch (error) { throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED", { cause: error }); }
   readStoppedCredentialKey(source);
+}
+
+function readErasureHistory(source: LegacySource, claim: StoppedControlProfileInventory) {
+  const journalPath = join(source.machineRoot, "machine", "erasures", `${claim.profileId}.json`);
+  let erased: string[] = [], retired: string[] = [];
+  if (source.head.state === "never-erased") {
+    if (readPrivateFile(journalPath, { label: "lock", maxBytes: 64_000 }) !== undefined
+      || readPrivateFile(`${journalPath}.authority`, { label: "lock", maxBytes: 4096 }) !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
+  } else {
+    const journalFile = sourceFile(journalPath, source.head.journal, 64_000), anchorFile = sourceFile(`${journalPath}.authority`, source.head.anchor, 4096);
+    const journal = StoppedErasureJournal.parse(decodeSource(journalFile.bytes)), anchor = StoppedErasureAnchor.parse(decodeSource(anchorFile.bytes));
+    if (journal.epoch !== source.head.epoch || anchor.epoch !== journal.epoch || !sameDirectory(anchor, journalFile.identity)
+      || journal.pending !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
+    erased = journal.erasedValueIds; retired = journal.retiredCommandIds;
+  }
+  return { erased, retired };
+}
+
+function readPriorDuo(source: LegacySource, claim: StoppedControlProfileInventory, { identity, key }: ReturnType<typeof readStoppedCredentialKey>) {
+  const duoRow = source.duo, duoPath = join(source.machineRoot, "machine", "duo-credentials", `${claim.profileId}.json`);
+  const duoFile = readPrivateFile(duoPath, { label: "protected.json", maxBytes: maxSourceBytes });
+  let duoDocument: unknown;
+  if (duoRow.state !== "never-initialized") {
+    if (duoFile === undefined
+      || canonicalJsonStringify({ ...fileIdentityObservation(duoFile.identity, { preserveSafeNumbers: true }), digest: sourceHash(duoFile.bytes) })
+        !== canonicalJsonStringify(duoRow.document)) throw new Error("duo-document-custody-changed");
+    const sealed = StoppedDuoDocumentEnvelopeSchema.parse(decodeSource(duoFile.bytes));
+    if (sealed.installationId !== source.binding.installationId || sealed.profileId !== source.binding.profileId || sealed.keyId !== identity.keyId
+      || sealed.revision !== duoRow.revision) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
+    const { tag: _tag, ciphertext: _ciphertext, ...aad } = sealed;
+    duoDocument = decryptSource(sealed, key, Buffer.from(canonicalJsonStringify(aad)));
+  } else if (duoFile !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
+  return stoppedDuoConversionRecord(source.binding, duoRow, duoDocument);
 }
 
 export function inspectStoppedCredentialSource(admission: RuntimeAdmission, claim: StoppedControlProfileInventory) {
@@ -182,38 +146,17 @@ export function inspectStoppedCredentialSource(admission: RuntimeAdmission, clai
       throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_COUNTER_UNPROVED");
     }
     const { key, identity, keyDocument } = readStoppedCredentialKey(source);
-    const journalPath = join(source.machineRoot, "machine", "erasures", `${claim.profileId}.json`);
-    let erased: string[] = [], retired: string[] = [];
-    if (source.head.state === "never-erased") {
-      if (readPrivateFile(journalPath, { label: "lock", maxBytes: 64_000 }) !== undefined
-        || readPrivateFile(`${journalPath}.authority`, { label: "lock", maxBytes: 4096 }) !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-    } else {
-      const journalFile = sourceFile(journalPath, source.head.journal, 64_000), anchorFile = sourceFile(`${journalPath}.authority`, source.head.anchor, 4096);
-      const journal = StoppedErasureJournal.parse(decodeSource(journalFile.bytes)), anchor = StoppedErasureAnchor.parse(decodeSource(anchorFile.bytes));
-      if (journal.epoch !== source.head.epoch || anchor.epoch !== journal.epoch || !sameDirectory(anchor, journalFile.identity) || journal.pending !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-      erased = journal.erasedValueIds; retired = journal.retiredCommandIds;
-    }
+    const { erased, retired } = readErasureHistory(source, claim);
     const protectedFile = sourceFile(join(source.stateRoot, "credentials", "protected.json")), envelope = ProtectedEnvelope.parse(decodeSource(protectedFile.bytes));
     if (envelope.installationId !== source.binding.installationId || envelope.profileId !== source.binding.profileId || envelope.keyId !== identity.keyId) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
     const parsed = inspectProtectedSettingsSource(decryptSource(envelope, key, Buffer.from(canonicalJsonStringify({ domain: "relay:protected-current:v4", schemaVersion: 4,
       algorithm: "aes-256-gcm", ...source.binding, keyId: identity.keyId }))));
     const document = inspectProtectedSettingsSource({ ...parsed, retiredLegacy: { ...parsed.retiredLegacy,
       commandIds: [...new Set([...parsed.retiredLegacy.commandIds, ...retired])], valueIds: [...new Set([...parsed.retiredLegacy.valueIds, ...erased])] } });
-    const duoRow = source.duo, duoPath = join(source.machineRoot, "machine", "duo-credentials", `${claim.profileId}.json`);
-    const duoFile = readPrivateFile(duoPath, { label: "protected.json", maxBytes: maxSourceBytes });
-    let duoDocument: unknown;
-    if (duoRow.state !== "never-initialized") {
-      if (duoFile === undefined || canonicalJsonStringify({ ...fileIdentityObservation(duoFile.identity, { preserveSafeNumbers: true }), digest: sourceHash(duoFile.bytes) }) !== canonicalJsonStringify(duoRow.document)) throw new Error("duo-document-custody-changed");
-      const sealed = StoppedDuoDocumentEnvelopeSchema.parse(decodeSource(duoFile.bytes));
-      if (sealed.installationId !== source.binding.installationId || sealed.profileId !== source.binding.profileId || sealed.keyId !== identity.keyId
-        || sealed.revision !== duoRow.revision) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-      const { tag: _tag, ciphertext: _ciphertext, ...aad } = sealed;
-      duoDocument = decryptSource(sealed, key, Buffer.from(canonicalJsonStringify(aad)));
-    } else if (duoFile !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-    const duo = stoppedDuoConversionRecord(source.binding, duoRow, duoDocument);
+    const duo = readPriorDuo(source, claim, { identity, key, keyDocument });
     const chatgptFile = readPrivateFile(join(source.stateRoot, "credentials", "chatgpt-account.json"), { label: "protected.json", maxBytes: 64_000 });
     const chatgpt = chatgptFile === undefined ? undefined : ChatGptCredentialRecordSchema.parse(decodeSource(chatgptFile.bytes));
-    const copies = copyInspection(source, document, chatgpt, keyDocument, bytes => {
+    const copies = copyInspection(source, { document, chatgpt, keyDocument }, bytes => {
       const sealed = ProtectedEnvelope.parse(decodeSource(bytes));
       if (sealed.installationId !== source.binding.installationId || sealed.profileId !== source.binding.profileId || sealed.keyId !== identity.keyId) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
       return inspectProtectedSettingsSource(decryptSource(sealed, key, Buffer.from(canonicalJsonStringify({ domain: "relay:protected-current:v4", schemaVersion: 4,
@@ -230,8 +173,8 @@ export function inspectStoppedCredentialSource(admission: RuntimeAdmission, clai
 }
 
 function copyInspection(source: ReturnType<RuntimeAdmission["stopped"]["readStoppedControlCredentialInventorySource"]>,
-  document: CredentialDocument, chatgpt: z.infer<typeof ChatGptCredentialRecordSchema> | undefined,
-  keyDocument: ReturnType<typeof credentialKeyCustody.read>, decryptProtected: (bytes: Buffer) => CredentialDocument) {
+  { document, chatgpt, keyDocument }: { document: CredentialDocument; chatgpt: z.infer<typeof ChatGptCredentialRecordSchema> | undefined,
+  keyDocument: ReturnType<typeof credentialKeyCustody.read> }, decryptProtected: (bytes: Buffer) => CredentialDocument) {
   const capturedSecrets = [document.record.entries.ucpathUserId?.value, document.record.entries.ucpathPassword?.value,
     chatgpt?.session?.accessToken, chatgpt?.session?.refreshToken, chatgpt?.session?.idToken].filter((value): value is string => typeof value === "string");
   const little = Buffer.from(keyDocument.key, "utf16le"), patterns = [Buffer.from(keyDocument.key, "base64"), Buffer.from(keyDocument.key), little, Buffer.from(little).swap16(), Buffer.from(encodePrivate(keyDocument))];
@@ -257,7 +200,7 @@ function inspectResumedCredentialSource(admission: RuntimeAdmission, claim: Stop
   const keyDocument = inline.success ? inline.data : credentialKeyCustody.read(metadata), key = Buffer.from(keyDocument.key, "base64");
   if (keyDocument.installationId !== source.binding.installationId || keyDocument.profileId !== source.binding.profileId
     || keyDocument.keyId !== metadata.keyId || sourceHash(key) !== metadata.keyDigest) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
-  return { records, retired: plan.operation.head.retired, copies: copyInspection(source, document, chatgpt, keyDocument, bytes => {
+  return { records, retired: plan.operation.head.retired, copies: copyInspection(source, { document, chatgpt, keyDocument }, bytes => {
     const value = decodeSource(bytes);
     if (ProtectedEnvelope.safeParse(value).success) {
       const sealed = ProtectedEnvelope.parse(value);
@@ -265,7 +208,7 @@ function inspectResumedCredentialSource(admission: RuntimeAdmission, claim: Stop
       return inspectProtectedSettingsSource(decryptSource(sealed, key, Buffer.from(canonicalJsonStringify({ domain: "relay:protected-current:v4", schemaVersion: 4,
         algorithm: "aes-256-gcm", ...source.binding, keyId: metadata.keyId }))));
     }
-    const record = inspectStoppedCanonicalConversionCopy(admission, claim, plan, "protected", bytes);
+    const record = inspectStoppedCanonicalConversionCopy(admission, claim, plan, { kind: "protected", bytes });
     if (record === undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
     return inspectProtectedSettingsSource(record.value);
   }) };
@@ -273,8 +216,9 @@ function inspectResumedCredentialSource(admission: RuntimeAdmission, claim: Stop
 
 function inspectCurrentCredentialSource(admission: RuntimeAdmission, claim: StoppedControlProfileInventory) {
   const source = admission.stopped.readStoppedControlCredentialInventorySource(claim), captured = inspectStoppedCurrentCanonicalCredentials(admission, claim);
-  const document = inspectProtectedSettingsSource(captured.records.protected.value), chatgpt = captured.records.chatgpt.value === null ? undefined : ChatGptCredentialRecordSchema.parse(captured.records.chatgpt.value);
-  return { records: captured.records, retired: captured.retired, copies: copyInspection(source, document, chatgpt, captured.keyDocument,
+  const document = inspectProtectedSettingsSource(captured.records.protected.value);
+  const chatgpt = captured.records.chatgpt.value === null ? undefined : ChatGptCredentialRecordSchema.parse(captured.records.chatgpt.value);
+  return { records: captured.records, retired: captured.retired, copies: copyInspection(source, { document, chatgpt, keyDocument: captured.keyDocument },
     bytes => {
       const record = captured.decryptProtected(bytes);
       if (record === undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
@@ -300,7 +244,7 @@ export function prepareStoppedCredentialConversion(admission: RuntimeAdmission, 
       const inventory = assess(captured.copies);
       inventory.revalidateBeforeKeyIntent(); inventory.revalidate()();
       const plan = source.credentialFormat === "canonical" ? undefined
-        : pending ?? prepareStoppedCanonicalCredentials(admission, claim, source.conversionOperationId, captured.records, captured.retired);
+        : pending ?? prepareStoppedCanonicalCredentials(admission, claim, source.conversionOperationId, { records: captured.records, retired: captured.retired });
       const proof = Object.freeze({ profileId: claim.profileId });
       conversionInventories.set(proof, { claim, admission, plan, revalidate() {
         withOperationProof(() => {

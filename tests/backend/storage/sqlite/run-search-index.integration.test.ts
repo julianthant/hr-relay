@@ -6,7 +6,7 @@ import { it } from "vitest";
 import { z } from "zod";
 import { CommandAuditRecordSchema } from "../../../../src/rules/commands/commands.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
-import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
 const retainedCorruptionOwners = new Set<object>();

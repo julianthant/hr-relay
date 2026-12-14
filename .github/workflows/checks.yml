@@ -7,6 +7,9 @@ on:
         description: Calling workflow, fast, portable or release.
         required: true
         type: string
+      development:
+        description: Development commit pinned by the task push
+        type: string
     outputs:
       plan:
         description: Selected check plan.
@@ -20,10 +23,6 @@ permissions:
   actions: read
   pull-requests: read
 
-env:
-  RELAY_TEST_RAM_MB: "2048"
-  RELAY_TEST_TIME_SCALE: "2.5"
-
 jobs:
   changes:
     runs-on: ubuntu-slim
@@ -33,9 +32,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The fast plan diffs against development history; blobs past the checkout load on demand.
           fetch-depth: ${{ inputs.kind != 'fast' && 1 || 0 }}
-          filter: ${{ inputs.kind == 'fast' && 'blob:none' || '' }}
+          filter: ${{ inputs.kind == 'fast' && github.event_name != 'push' && 'blob:none' || '' }}
+      - &task-merge
+        name: Check out the task merged with development
+        id: merge
+        if: inputs.kind == 'fast' && github.event_name == 'push' && startsWith(github.ref_name, 'task/')
+        env:
+          DEVELOPMENT: ${{ inputs.development }}
+        run: bash scripts/ci/task-merge.sh
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -127,11 +132,12 @@ jobs:
             }
             appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(scheduled)}\n`);
           '
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         if: github.event_name != 'workflow_dispatch'
         with:
-          base: ${{ github.event_name == 'push' && 'development' || '' }}
+          base: ${{ steps.merge.outputs.development }}
+          ref: ${{ steps.merge.outputs.merged }}
           predicate-quantifier: every
           filters: |
             shared:
@@ -180,6 +186,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -200,12 +209,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || github.event_name == 'push' && '0' || '1' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - &test-settings
+        name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Check added workflow files
         if: github.event_name == 'pull_request' && inputs.kind != 'fast'
         env:
@@ -227,6 +241,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -235,6 +252,7 @@ jobs:
       - run: npm run privacy:check
 
   red-on-base:
+    needs: changes
     name: red-on-base
     if: ${{ inputs.kind == 'fast' && github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-latest
@@ -243,13 +261,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - name: Prove the changed cases fail on the base
         run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
 
@@ -268,8 +287,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && '0' || '1' }}
-          filter: ${{ matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && 'blob:none' || '' }}
+          fetch-depth: ${{ (github.event_name == 'push' || (matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development')) && '0' || '1' }}
+          filter: ${{ github.event_name != 'push' && matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && 'blob:none' || '' }}
+      - *task-merge
       - name: Select the source-size baseline
         if: matrix.suite == 'architecture'
         run: git config --local relay.sizeCeilingsBase "$SIZE_CEILINGS_BASE"
@@ -278,6 +298,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
@@ -287,7 +308,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
-      # ubuntu-24.04 already has Chromium's libraries. --with-deps only apt-installs extra fonts, and azure.archive.ubuntu.com stalls those debs.
       - name: Install Chromium
         if: matrix.suite == 'integration'
         run: npx playwright install chromium
@@ -350,7 +370,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.plan).macos }}
     steps:
-      # Spotlight indexing competes with the tests for the runner's three CPUs.
       - name: Disable Spotlight indexing
         continue-on-error: true
         run: sudo mdutil -a -i off
@@ -360,6 +379,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
@@ -392,7 +412,6 @@ jobs:
         if: ${{ !cancelled() && matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).integration }}
         env:
           SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        # Samples machine state every 5s so a stalled proof shows whether memory, CPU or the RAM disk ran out.
         run: |
           ( while true; do
               echo "[machine] $(date -u +%T) load=$(sysctl -n vm.loadavg) $(memory_pressure | tail -1) tmp-free=$(df -m "$TMPDIR" | awk 'NR==2{print $4}')MB"
@@ -553,6 +572,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
@@ -577,11 +597,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - run: npm run build:observer-policy
       - uses: actions/cache@v6
         with:

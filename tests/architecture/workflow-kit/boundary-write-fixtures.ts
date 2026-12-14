@@ -7,7 +7,12 @@ import { NotificationRecordSchema } from "../../../src/models/notifications/noti
 import { NegativeSettlementDecisionSchema, NegativeSettlementEvaluationInputSchema, RecoveryProbeVerdictSchema } from "../../../src/rules/write-safety/negative-settlement.js";
 import { NegativeSettlementPolicySchema, SubjectEvidenceSchema, SubjectProofSchema, TransactionOutcomeSchema, WriteAttemptRecordSchema, WriteBindingProofSchema, WriteIntentRecordSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, WriteFenceInputSchema } from "../../../src/backend/storage/sqlite/index.js";
-import { ABSENCE_1, ABSENCE_2, ATOMIC_WRITE_COMMIT, COMMAND_FIXTURES, COMMITTED_OUTCOME, GATE_RESULT, IDEMPOTENCY_KEY, IDEMPOTENCY_KEY_DIGEST, LEDGER_OUTBOX_RECORD, LEDGER_PAYLOAD, NOTIFICATION, SPAN_OUTBOX_PAYLOAD, SPAN_OUTBOX_RECORD, SUBJECT_EVIDENCE, SUBJECT_PROOF, UNSCOPED_PROOF, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import {
+  ABSENCE_1, ABSENCE_2, ATOMIC_WRITE_COMMIT, COMMITTED_OUTCOME, GATE_RESULT, IDEMPOTENCY_KEY,
+  IDEMPOTENCY_KEY_DIGEST, LEDGER_OUTBOX_RECORD, LEDGER_PAYLOAD, NOTIFICATION, SPAN_OUTBOX_PAYLOAD,
+  SPAN_OUTBOX_RECORD, SUBJECT_EVIDENCE, SUBJECT_PROOF, UNSCOPED_PROOF, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING,
+} from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-command-fixtures.js";
 import { UUID_1, UUID_2, UUID_3, HASH_A, HASH_B, NOW } from "./boundary-run-fixtures.js";
 import type { BoundarySchemaFixture } from "./boundary-schema-fixtures.js";
 

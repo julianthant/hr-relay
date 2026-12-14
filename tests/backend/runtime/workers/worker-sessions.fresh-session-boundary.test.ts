@@ -1,4 +1,3 @@
-// Session replacement is authored or identity-forced and requires proven closure before opening.
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -27,7 +26,7 @@ describe("fresh session boundary", () => {
       (event) => events.push(event),
     );
     for (let lease = 0; lease < 3; lease += 1) {
-      await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => lease);
+      await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => lease });
     }
     assert.equal(harness.opens("ucpath"), 1, "reuse must not reopen");
     assert.deepEqual(harness.closeReasons(), [], "reuse must not close");
@@ -46,8 +45,8 @@ describe("fresh session boundary", () => {
       manualClock(new Date("2026-08-03T09:00:00.000Z")),
       (event) => events.push(event),
     );
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "first");
-    await sessions.withDriver({ ...UCPATH_REUSE, session: "fresh" }, "prod", SIGNAL, async () => "second");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "first" });
+    await sessions.withDriver({ ...UCPATH_REUSE, session: "fresh" }, "prod", SIGNAL, { operation: async () => "second" });
 
     assert.deepEqual(
       harness.trace().map((entry) => entry.kind),
@@ -56,6 +55,7 @@ describe("fresh session boundary", () => {
     );
     assert.deepEqual(harness.closeReasons(), ["fresh-boundary"]);
     const [firstOpen, close, secondOpen] = harness.trace();
+    assert.deepEqual(harness.trace().map(event => event.system), ["ucpath", "ucpath", "ucpath"]);
     assert.equal(close?.kind === "close" ? close.sessionId : undefined, firstOpen?.sessionId);
     assert.notEqual(secondOpen?.sessionId, firstOpen?.sessionId);
 
@@ -75,11 +75,11 @@ describe("fresh session boundary", () => {
       manualClock(new Date("2026-08-03T09:00:00.000Z")),
       (event) => events.push(event),
     );
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "first-run");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "first-run" });
     assert.equal(RUN_FINGERPRINT === OTHER_FINGERPRINT, false);
     sessions.releaseRunConfigFingerprint();
     sessions.bindRunConfigFingerprint(OTHER_FINGERPRINT);
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "second-run");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "second-run" });
 
     assert.deepEqual(harness.trace().map((entry) => entry.kind), ["open", "close", "open"]);
     assert.deepEqual(harness.closeReasons(), ["fresh-boundary"]);

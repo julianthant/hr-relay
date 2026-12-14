@@ -8,15 +8,16 @@ import {
 } from "../../../models/dashboard/activity.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
+import type { ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { finishActivityRead } from "./activity-summaries.js";
 
 export const ACTIVITY_SNAPSHOT_LIFETIME_MS = 15 * 60_000;
 
 export const ActivityRangeSchema = z.strictObject({ from: z.iso.date(), to: z.iso.date() }).refine(range => range.from <= range.to, { message: "activity range ends before it starts" });
-export class ActivitySnapshotError extends Error {
-  constructor(readonly code: Extract<ErrorCatalogCode, `ACTIVITY_SNAPSHOT_${string}`>) {
-    super(ERROR_CATALOG[code].text);
+export class ActivitySnapshotError extends CatalogedError<Extract<ErrorCatalogCode, `ACTIVITY_SNAPSHOT_${string}`>> {
+  constructor(code: Extract<ErrorCatalogCode, `ACTIVITY_SNAPSHOT_${string}`>) {
+    super(code, { disposition: "refused", retryable: false, wireText: "message" });
     this.name = "ActivitySnapshotError";
   }
 }
