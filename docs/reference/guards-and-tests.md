@@ -643,7 +643,9 @@ names one declaration, its literal set and the reason it must stay independent o
 `cataloged-errors` requires a class under `src/` that declares an error-catalog `code` to extend
 `CatalogedError` or `CatalogedAggregateError` and declare its disposition, retry flag and wire text source.
 The table in `failure-http.ts` maps each disposition to an HTTP status. Typecheck rejects a missing
-disposition. Classes that predate the rule are pinned at exact counts in
+disposition. The guard follows the base class chain and resolves imported types and schema-inferred
+unions. A declared code counts if any union member is a catalog code, even when the field is optional.
+Classes that predate the rule are pinned at exact counts in
 [`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
 The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
 failures that carry no catalog code and to `CredentialMaintenanceHold`, which uses the refused disposition.
