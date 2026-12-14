@@ -2,7 +2,8 @@ import { useState, type ComponentPropsWithoutRef } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
-import { BareButton, Chip, dsBorder, dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/ui.js";
+import { BareButton, Chip } from "../../ds/ui.js";
+import { dsBorder, dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { useServedView } from "../../state/served-clock.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
@@ -53,9 +54,7 @@ export function HeaderChips({
       <QueueStatusBadge
         surface={surface}
         nowIso={nowIso}
-        {...badge}
-        outcome={outcome}
-        presentation="queue"
+        badge={{ ...badge, outcome, presentation: "queue" }}
       />
       {surface.surfaceKind === "operation" && (() => {
         const counts = rollup ?? surface.memberRollup;
@@ -190,7 +189,7 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
   </DropdownMenu>;
 }
 
-function QueueStatusBadge({ surface, nowIso, ...props }: ComponentPropsWithoutRef<typeof StatusBadge> & { surface: QueueSurfaceWire; nowIso: string }) {
+function QueueStatusBadge({ surface, nowIso, badge }: Readonly<{ surface: QueueSurfaceWire; nowIso: string; badge: ComponentPropsWithoutRef<typeof StatusBadge> }>) {
   const age = useServedView(nowIso, now => queueGateAge(surface, now));
-  return <StatusBadge {...props} {...(age === undefined ? {} : { age })} />;
+  return <StatusBadge {...badge} {...(age === undefined ? {} : { age })} />;
 }

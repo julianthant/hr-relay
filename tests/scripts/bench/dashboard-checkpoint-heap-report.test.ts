@@ -1,17 +1,18 @@
 import { expect, it } from "vitest";
-import { heapAttribution, heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { hasOnlyMissingNodeSamples, heapAttribution, HeapProfileSchema, heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { heapProfileWithMissingNodeSample, heapProfileWithUnsampledNode } from "../../support/fixtures/bench/v8-heap-sampling-profile.js";
 
 const checkout = "/checkout";
 const MiB = 1024 * 1024;
 const frame = (functionName: string, url = "") => ({ functionName, url, lineNumber: 9, columnNumber: 4 });
-const heapProfile = { head: { callFrame: frame("(root)"), selfSize: 0, children: [
-  { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
-    { callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
-      { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
+const heapProfile = { head: { id: 0, callFrame: frame("(root)"), selfSize: 0, children: [
+  { id: 1, callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
+    { id: 2, callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
+      { id: 3, callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
     ] },
   ] },
-  { callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
-] } };
+  { id: 4, callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
+] }, samples: [1, 6, 2, 3].map((size, index) => ({ size: size * MiB, ordinal: index, nodeId: index + 1 })) };
 
 it("credits live heap bytes once to each own function on the allocation stack and to the allocating function", () => {
   expect(heapSites(heapProfile, checkout)).toEqual({
@@ -27,4 +28,22 @@ it("titles each heap profile with its moment, thread and sampled size", () => {
   expect(text.split("\n").slice(0, 3)).toEqual([
     "**Live heap at ready, main: 12.0 MiB sampled**", "Own code, inclusive:", "- 9.0 MiB `load (src/backend/store.ts:10:5)`",
   ]);
+});
+
+it("accepts a V8 heap profile whose node keeps its size after its samples were collected", () => {
+  expect(heapSites(heapProfileWithUnsampledNode, checkout).totalBytes).toBe(820_760);
+});
+
+it("refuses a V8 heap profile whose sample names a node missing from the tree and leaves it to the re-read", () => {
+  expect(() => HeapProfileSchema.parse(heapProfileWithMissingNodeSample)).toThrow("invalid heap sample 32894");
+  expect(hasOnlyMissingNodeSamples(heapProfileWithMissingNodeSample)).toBe(true);
+});
+
+it.each([
+  ["duplicate node", { ...heapProfile, head: { ...heapProfile.head, children: [...heapProfile.head.children, { ...heapProfile.head.children[1] }] } }, "duplicate heap node 4"],
+  ["duplicate ordinal", { ...heapProfile, samples: [...heapProfile.samples, heapProfile.samples[0]] }, "invalid heap sample 0"],
+  ["empty sample list", { ...heapProfile, samples: [] }, "samples"],
+  ["negative sample node", { ...heapProfileWithUnsampledNode, samples: [{ ...heapProfileWithUnsampledNode.samples[0], nodeId: -1 }] }, "nodeId"],
+] as const)("refuses a structurally broken heap profile with a %s", (_reason, profile, error) => {
+  expect(() => HeapProfileSchema.parse(profile)).toThrow(error);
 });

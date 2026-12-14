@@ -5,7 +5,8 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
-import { Badge, Button, Panel, PanelBody, Checkbox, Field, IconButton, Input, Select, Skeleton, Textarea, dsFocus, Notice, FailureNotice } from "../../../ds/ui.js";
+import { Badge, Button, Panel, PanelBody, Checkbox, Field, IconButton, Input, Select, Skeleton, Textarea, Notice, FailureNotice } from "../../../ds/ui.js";
+import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton, LoadingRegion } from "../../shared/loading/loading.js";
 import { cn } from "../../../lib/class-names.js";
 import { useAuthenticatedImage } from "../../shared/authenticated-image.js";

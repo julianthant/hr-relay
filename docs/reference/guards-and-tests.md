@@ -276,6 +276,13 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares Windows
+inputs with `development`. Changes to the launcher, storage, native picker, Windows fixtures or runner
+inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+`NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
+registration or a registered proof is missing from Vitest. The gate requires success for matching
+changes and a skipped job otherwise.
+
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
 hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5`; `tests/support/time-scale.ts` multiplies the
@@ -373,8 +380,10 @@ successful histories together and uses the newest retained artifact. Valid no-hi
 no-retained-artifact cases use the committed seed. API and download errors fail CI.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
-integration and architecture with the union of the exact CI selections. `tests/scripts/test/ci-files.test.ts`
-proves the selections give each file to exactly one job, so selected paths need no Vitest sharding.
+integration and architecture with the union of the exact CI selections.
+`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan without
+further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
+and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
 admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
@@ -436,12 +445,15 @@ The run's retained result and receipt are distinct from emitted progress events.
 
 ### 3.15 Local values and egress checks
 
-`tests/architecture/logs/redaction-surface-scan.test.ts` audits declared surface origins.
+`tests/architecture/logs/redaction-surface-scan.test.ts` checks the declared origins of each surface.
+It uses `redaction-custody.ts` for settings and workbook boundaries, `redaction-egress.ts` for
+display and provider checks, and `notification-trigger-events.ts` for event fixtures.
 Canary tests for the receipt, provenance collector, and workbook library mirror their backend modules.
 `tests/architecture/logs/no-secret-values-in-logs.test.ts` checks secret
 interpolation and diagnostic boundaries. Complete local operator evidence retains supplied values;
 provider prompts and OS notifications have separate egress restrictions. The source owners are
-`src/rules/redaction/redaction.ts`, the receipt producers under `src/backend/runs/provenance/`,
+`src/rules/redaction/redaction.ts` and its schemas in `src/rules/redaction/redaction-schemas.ts`,
+the receipt producers under `src/backend/runs/provenance/`,
 and notification producers under `src/backend/runs/notifications/`.
 
 `tests/architecture/logs/redaction-surface-scan.workbook.test.ts` pins the exact 55
@@ -548,11 +560,18 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
+and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
+and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
+when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
+
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
-child process imports, listeners, temporary directories and clone setup for the
-[clone lifecycle](../../scripts/bench/profile-clone.ts) and its
-[launcher](../../scripts/bench/profile-launch.ts). It rejects fixed local ports elsewhere in
-benchmark scripts. The lifecycle rebases settings before the callback runs. The launcher
+child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
+fixed local ports. The [clone lifecycle](../../scripts/bench/profile-clone.ts) owns preparation.
+[Store access](../../scripts/bench/bench-store.ts) and [SQLite opens](../../scripts/bench/bench-sqlite.ts)
+require a path in the active clone. The [result schema](../../scripts/bench/bench-result.ts)
+checks each benchmark’s declared trials before it grades the samples. The lifecycle rebases settings before the callback runs. The launcher
 filters the child environment and obtains the port from child readiness or the bound server.
 
 [Clone lifecycle tests](../../tests/scripts/bench/profile-clone.lifecycle.test.ts) exercise the
@@ -582,6 +601,32 @@ an HTTPS `source` URL for the fact and the Relay issue-comment URL for the opera
 The guard checks new and retained entries, including unchanged files. Each entry must be unique
 and match exactly one comment token. Remove the entry when the comment goes away. Reviewers
 verify the linked evidence and approval. CI checks URL format offline.
+
+The same scan checks removed requirements, including deleted files, block comments and
+consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
+order, ordering and at module initialization. For each removed requirement, put one line in
+the Task PR body. Give the original block's starting line, the sentence with whitespace
+collapsed and one reference. Repeat the reference on each line if it covers several requirements.
+
+```text
+Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
+Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
+Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
+```
+
+Use the exact literal case title from the test registration, the type alias or interface name,
+or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
+use the title template. The case, declaration or rule setting must exist at the topic head and
+change against the development merge base. Moving it within the file does not count.
+Disabled tests and suites do not count. Reviewers judge whether the cited change enforces the requirement.
+
+The architecture check looks for changed candidates on push. The Task metadata check verifies
+each reference against those candidates. Draft mode (`npm run names:check -- --draft pr-body.md`)
+runs the same check against the merge base of `HEAD` with `origin/development`, so a passing draft
+gets the same verdict from the Task metadata check. `npm run names:check -- --closing-line < pr-body.md`
+also requires the closing line. When passing a branch name locally, check out that
+branch first. In a shallow PR merge checkout the command fetches the parents’ history first.
+Historical prose and descriptive table legends can use “before” or “after” without requiring enforcement.
 
 `loosened-assertions` compares changed TypeScript test files against the development ratchet base.
 It matches literal test titles within their suites and reports the original file, line and test title
@@ -634,7 +679,7 @@ The approved paths under `.github/workflows/` are `checks.yml`, `development.yml
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
-Run `npm run names:check -- --draft pr-body.md` before review with the path to the ticket draft.
+Before every `fleet done --pushed` or `fleet done --prepare-metadata`, run the [draft metadata check](../../AGENTS.md#setup-commands) on the exact head you hand off.
 The `docs-impact` check compares committed changes since the merge base with `origin/development`
 to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
 including references to deleted files and both names of a renamed file. Each reference resolves to

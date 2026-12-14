@@ -44,7 +44,11 @@ function documentationTables(): Pick<Registrations, typeof CLOCK_REFERENCE | typ
 }
 
 function accountingTables(): string[] {
-  const mutationFiles = [ACCOUNTING_TEST, "tests/support/helpers/backend/authority-accounting-world.ts"];
+  const mutationFiles = [
+    ACCOUNTING_TEST,
+    "tests/support/helpers/backend/authority-accounting-mutations.ts",
+    "tests/support/helpers/backend/authority-accounting-assistant.ts",
+  ];
   const mutations = mutationFiles.flatMap(path =>
     Array.from(readFileSync(path, "utf8").matchAll(/^\s*(?:\{\s*)?table: "([a-z_][a-z_0-9]*)",/gmu), match => match[1]));
   return ["database_states", "database_upgrades", ...UNCOMPOSED_AUTHORITY_TABLES, ...mutations];

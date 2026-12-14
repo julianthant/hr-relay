@@ -1,3 +1,4 @@
+import { measurement, runBench } from "./bench-result.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ const CaptureSchema = z.strictObject({
   name: z.string().min(1),
   role: z.string().min(1),
   rssBytes: z.int().nonnegative().nullable(),
-  kind: z.enum(["file", "worker profile", "heap read", "worker statistics", "read lanes", "trace chunk"]),
+  kind: z.enum(["file", "worker profile", "heap read", "worker statistics", "read lanes"]),
   state: z.enum(["pending", "measured", "rejected", "worker exited before sampling", "lane never started"]),
   data: z.unknown().optional(),
 }).refine(entry => entry.state !== "worker exited before sampling" || entry.kind === "worker statistics")
@@ -62,6 +63,11 @@ function incompleteReason(entry: Capture, output?: string): string | undefined {
 }
 
 export function requireCaptures(ledger: Ledger, output?: string): void {
+  const captures = measurement((observed: Ledger) => validateCaptures(observed, output));
+  runBench("checkpoint", { captures }, { captures: ledger });
+}
+
+function validateCaptures(ledger: Ledger, output?: string): void {
   const ids = new Set<string>();
   const missing = ledger.entries.flatMap(entry => {
     if (entry.runId !== ledger.runId || ids.has(entry.id)) throw new Error(`checkpoint-capture-identity-invalid: ${entry.id}`);

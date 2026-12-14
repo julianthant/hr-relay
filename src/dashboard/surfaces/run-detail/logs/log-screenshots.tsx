@@ -55,7 +55,7 @@ function ImagePane({ capture, mode, zoom, rotation, onScale }: { capture: LogScr
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const geometry = captureGeometry(capture, size, mode, zoom, rotation);
+  const geometry = captureGeometry(capture, size, { mode, zoom, rotation });
   useEffect(() => { onScale?.(geometry.scale); }, [geometry.scale, onScale]);
   useEffect(() => { viewport.current?.scrollTo({ top: 0, left: 0 }); }, [capture.src, mode]);
   return <div ref={viewport} className="log-image-viewport" role="region" aria-label={`${capture.system ?? "Capture"} screenshot image`} tabIndex={0}>

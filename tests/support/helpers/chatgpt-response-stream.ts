@@ -1,3 +1,13 @@
+function appendTextEvents(events: unknown[], content: readonly unknown[], output_index: number, item_id: unknown) {
+  for (const [content_index, part] of content.entries()) {
+    if (typeof part !== "object" || part === null || !("type" in part) || part.type !== "output_text" || !("text" in part)) continue;
+    events.push({ type: "response.content_part.added", output_index, item_id, content_index, part: { type: "output_text", text: "" } },
+      { type: "response.output_text.delta", output_index, item_id, content_index, delta: part.text },
+      { type: "response.output_text.done", output_index, item_id, content_index, text: part.text },
+      { type: "response.content_part.done", output_index, item_id, content_index, part });
+  }
+}
+
 export function completedResponseStream(output: readonly unknown[], model = "gpt-6.1-sol", responseId = "resp_synthetic", usage?: unknown): string {
   const items = output.map((item, index) => typeof item === "object" && item !== null ? { id: `item_synthetic_${String(index)}`, ...item } : item);
   const events: unknown[] = [];
@@ -7,13 +17,7 @@ export function completedResponseStream(output: readonly unknown[], model = "gpt
     const identity = Object.fromEntries(Object.entries(value).filter(([key]) => ["id", "type", "role", "call_id", "namespace", "name"].includes(key)));
     events.push({ type: "response.output_item.added", output_index, item: { ...identity, id: item_id, type, status: "in_progress" } });
     if (type === "message" && "content" in value && Array.isArray(value.content)) {
-      for (const [content_index, part] of (value.content as unknown[]).entries()) {
-        if (typeof part !== "object" || part === null || !("type" in part) || part.type !== "output_text" || !("text" in part)) continue;
-        events.push({ type: "response.content_part.added", output_index, item_id, content_index, part: { type: "output_text", text: "" } },
-          { type: "response.output_text.delta", output_index, item_id, content_index, delta: part.text },
-          { type: "response.output_text.done", output_index, item_id, content_index, text: part.text },
-          { type: "response.content_part.done", output_index, item_id, content_index, part });
-      }
+      appendTextEvents(events, value.content, output_index, item_id);
     }
     if (type === "function_call" && "arguments" in value) events.push(
       { type: "response.function_call_arguments.delta", output_index, item_id, delta: value.arguments },

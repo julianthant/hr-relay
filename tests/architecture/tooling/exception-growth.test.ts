@@ -7,6 +7,7 @@ import { z } from "zod";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
+import { fixedExceptionDelta } from "./helpers/exception-delta-fixture.js";
 import { exceptionDelta, survivingTargets } from "./helpers/exception-delta.js";
 import { auditCatchGrowth, auditGrowth, auditInventory, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
@@ -52,12 +53,10 @@ describe("exception growth", () => {
     ]);
     assert.deepEqual(auditGrowth(sql, before, sqlSource({ run_search: 1, commands: 1 }), []), []);
   });
-
   it("compares counts even when the total decreases", () => {
     assert.equal(auditGrowth(sql, sqlSource({ a: 3, b: 1 }), sqlSource({ b: 2 }), []).length, 1);
     assert.deepEqual(auditGrowth(sql, sqlSource({ a: 3, b: 1 }), sqlSource({ a: 2 }), []), []);
   });
-
   it("requires an exact new entry ruling and never permits raising a baseline", () => {
     const before = '{"rule":{"old":3}}';
     const after = '{"rule":{"new":1}}';
@@ -80,7 +79,13 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(helpers + file, before, after, []).length, 1);
     assert.deepEqual(auditGrowth(helpers + file, after, empty, []), []);
   });
-
+  it("preserves ordered findings across a fixed merge-base delta", () => {
+    assert.deepEqual(fixedExceptionDelta(), [
+      "src/added.ts: joined statements third(); fourth();",
+      "src/changed.ts: joined statements first(); second();",
+      shape + ': ["rule","file"] 1 -> 2 exceeds an absolute ceiling',
+    ]);
+  });
   it("matches deleted shape findings once across the merge-base delta", () => {
     const before = "first(); second();\nconst sum = " + "other + ".repeat(30) + "last;";
     const path = "src/moved.ts";
@@ -96,12 +101,10 @@ describe("exception growth", () => {
       "src/copy.ts: joined statements first(); second();",
     ]);
   });
-
   it("rejects long code even when a string appears on the same line", () => {
     const source = 'const value = "a" + ' + "other + ".repeat(30) + "last;";
     assert.equal(auditShapeChanges("src/example.ts", "", source).length, 1);
   });
-
   it("reads the migrated register with the same audit as the historical case", () => {
     const source = read(sql);
     const grown = source.replace("{", '{"added.ts":{"tables":{"extra":1}},');
@@ -121,7 +124,6 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(helpers + file, one, other, []).length, 1);
     assert.deepEqual(auditGrowth(helpers + file, both, one, []), []);
   });
-
   it("tracks canonical selector bindings across additions, swaps and reductions", () => {
     const file = "tests/architecture/systems/fixtures/selector-evidence-bindings.json";
     const bindings = (...ids: string[]) => JSON.stringify({ entries: [{
@@ -132,7 +134,6 @@ describe("exception growth", () => {
     assert.equal(auditGrowth(file, bindings("a"), bindings("b"), []).length, 1);
     assert.deepEqual(auditGrowth(file, bindings("a", "b"), bindings("a"), []), []);
   });
-
   it("reads the checked-in catch register as structured data", () => {
     const file = helpers + "reviewed-catch-defaults.ts";
     const source = read(file);
@@ -141,7 +142,6 @@ describe("exception growth", () => {
     assert.deepEqual(auditGrowth(file, source, data, []), []);
     assert.deepEqual(auditGrowth(file, data, source, []), []);
   });
-
   it("compares statement calls by fingerprint and count without evaluating source", () => {
     const file = helpers + "reviewed-catch-defaults.ts";
     const source = (entry: string) =>

@@ -68,6 +68,15 @@ it("groups five source-proven storage problems by concern with exact control mem
   ]) assert.equal(NotificationWireSchema.safeParse(invalid).success, false);
 });
 
+it("omits cleared notifications without removing their durable rows", async () => {
+  const w = await world();
+  const record = recordOf({ kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "a".repeat(64) }, 1);
+  const cleared = { ...record, clearedAt: record.updatedAt };
+  w.authority.notifications.push(cleared);
+  assert.deepEqual(project(w), []);
+  assert.deepEqual(w.authority.notifications, [cleared]);
+});
+
 it("leaves source-unavailable storage rows separate with explicitly unavailable context", async () => {
   const w = await world();
   const event = { kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "a".repeat(64) } as const;

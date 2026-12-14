@@ -49,7 +49,14 @@ npm run profile -- task/dashboard-speed/startup-phases --remove
 
 The first command copies the stopped development data and prints the branch, folder and four
 ports. Repeat it to see the same values without refreshing the copy. The command leaves Git
-worktrees alone. Stop the branch dashboard before removal. Removal permanently deletes the
+worktrees alone. In the matching checkout, run `npm run dashboard` or start `npm run backend`
+and then `npm run web`. Each dashboard uses its registered folder and ports, so other branches
+and the development copy can stay open. To resume the copied session, run
+`npx tsx scripts/profiles/copy-signin.ts` instead. Use the printed attach command, whose
+session name is `relay-` followed by the registered branch folder. Approve any Duo prompt
+on your phone. The clone cannot sign it.
+
+Stop the branch dashboard before removal. Removal permanently deletes the
 branch's local changes and frees its ports. Retry `--remove` if cleanup fails.
 A pending removal keeps its ports. The installed profiles cannot be removed this way.
 
@@ -69,10 +76,8 @@ refuses keychain changes and Duo signing.
 ## Sign in
 
 From the copy checkout, run `npx tsx scripts/profiles/copy-signin.ts`. The checkout branch
-selects the profile. A positional that names the other profile is refused. From a checkout on
-any other branch, such as a task worktree, name the profile:
-`npx tsx scripts/profiles/copy-signin.ts development`. Without a name that launch stops with
-`copy-signin-checkout-refused`. Stop any running copy dashboard before using this launcher.
+selects the profile. A positional that names the other profile is refused. Stop any running copy
+dashboard before using this launcher.
 The command opens a dashboard window and keeps the copy running until you close the window
 or press Ctrl+C. Use the same command to resume that window's session when you haven't
 signed out.

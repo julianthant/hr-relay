@@ -9,7 +9,8 @@ Installation admission owns the active storage roots. None of these authorities 
 | Contract | Enforcing module |
 | --- | --- |
 | Wall time, monotonic elapsed time, local dates, and fiscal years | `src/rules/time/clock.ts` |
-| Closed configuration grammar and route keys | `src/models/config/schema.ts` |
+| Configuration grammar and defaults | `src/models/config/schema.ts` |
+| Route keys, endpoint schemas and path fields | `src/models/config/config-fields.ts` |
 | Settings membership and source classification | `src/models/config/catalog.ts` |
 | Settings resolution, provenance, and fingerprint | `src/backend/app/config/resolve.ts` |
 | Filesystem defaults | `src/backend/app/config/runtime-paths.ts` |
@@ -17,7 +18,7 @@ Installation admission owns the active storage roots. None of these authorities 
 | Settings initialization and activation | `src/backend/storage/sqlite/settings-activation.ts` |
 | New-run and retained-run snapshot selection | `src/backend/runs/settings/run-settings.ts` |
 | Protected names, value schemas, and marked patches | `src/models/config/protected-settings.ts` |
-| Credential access | `src/models/config/secrets.ts` |
+| Credential access | `src/models/config/secrets.ts` checks availability and reads protected values through `src/models/config/secret-source.ts`. |
 | Private credential persistence | `src/backend/storage/configuration/credential-store.ts` |
 | Shared credential file safety | `src/backend/storage/configuration/credential-safe-file.ts` |
 | Installation identity, current locator, ownership witnesses, and forward layout journal | `src/backend/storage/admission/installation.ts` |
@@ -105,7 +106,7 @@ editor rows report `new-runs`, or `next-idle` for daemon cadence.
 
 ### Config keys and defaults
 
-The following keys are the current grammar in `src/models/config/schema.ts`. Numeric values are
+`src/models/config/schema.ts` assembles these keys from the schemas in `config-fields.ts`. Numeric values are
 positive integers unless a row says otherwise.
 
 | Group | Keys and contract defaults |
@@ -545,15 +546,14 @@ migrated names without reading their values. It reports retired canary names wit
 and `HRAUTO_ACTIVITY_PERSON_PSEUDONYM_KEY_GENERATION` receive the exact retired protected-setting
 refusal with removal as the remedy. Other migrated names receive the Settings remedy.
 
-`workerBootstrapEnvironment` copies only `HRAUTO_HOST_PRIMARY_DISPLAY` and
+`workerBootstrapEnvironment` preserves launch bindings and copies `HRAUTO_HOST_PRIMARY_DISPLAY` and
 `WORKER_PROCESS_MECHANIC_KEYS`: `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`, `SystemRoot`, `WINDIR`,
 `COMSPEC`, `PATHEXT`, `LANG`, `LC_ALL`, and `TZ`. `NODE_OPTIONS` and arbitrary parent bindings are
 excluded. Development worker launches add `RELAY_DEV_DEBUG_MIRROR=1` explicitly after filtering;
 production worker launches omit it even when the parent has it. Workers read operational credentials from the store themselves.
 The `secrets-single-source` architecture guard owns registered credential and environment access.
 `windowsLocalApplicationData()` in `secrets.ts` alone reads `LOCALAPPDATA`, registered as a
-direct-identifier `host-storage` authority. It is read only by Windows host selection and is excluded
-from worker bootstrap keys; workers receive the admitted workspace over genuine IPC. Config paths
+direct-identifier `host-storage` authority. It is read only by Windows host selection and reaches workers only for disposable or branch launches. Workers receive the admitted workspace over genuine IPC. Config paths
 supplied with an admitted state/artifact pair are derived from that pair without resolving host
 workspace authority again; source asset paths remain repository-owned.
 
@@ -596,6 +596,12 @@ lock, launcher lock and frontend. Folder names start with `branch-` and use up t
 lowercase ASCII letters, digits, underscores and hyphens. Colliding names are refused. An
 exclusive directory lock serializes changes. A rename publishes the validated registry in one
 step. Unreadable, invalid or unknown versions stop the command.
+
+The dashboard launcher sets `RELAY_RUNTIME_PROFILE` to `branch:<branch>` and sends the
+registered ID and binding together in `RELAY_BRANCH_BINDING`. Backend, worker and Vite startup
+check the branch, ID, folder and all four ports against the registry, require both ownership
+and disposable markers, and refuse pending removal. The runtime class stays `development`.
+Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
 installation and owner records. The disposable clone marker stays in place. The copy retains
@@ -931,8 +937,8 @@ cannot authorize schema migration; manual upgrade and credential-copy admissions
 retirement and copy refusals. Unsupported source layouts, unknown members, unsafe links, unresolved
 atomic publication prefixes and conflicting installations refuse.
 
-`maintenance/fixed-layout.ts` owns strict journal schemas, tree membership, exact binding-prefix
-classification, and bounded person activation claims. The external `.tracker/fixed-layout.json`
+`maintenance/fixed-layout-plan.ts` defines the strict journal schemas and checks tree membership.
+`maintenance/fixed-layout.ts` checks binding order and issues bounded person activation claims. The external `.tracker/fixed-layout.json`
 records source/target/install identities, file and directory identities, four binding rewrites, and
 verified per-person backup/configuration plans. The private `fixed-layout-publication.ts` moves
 the data directory, publishes the permanent source fence, moves control, then replaces only the
@@ -1045,9 +1051,9 @@ The browser consumes these projections and does not read SQLite or reconstruct s
 The current-year annual date editor serves only `annualDates.FY<year>.jobEndDate`, selected through
 the injected clock, without an invented default or clear action.
 
-`createPreflightAuthority` in `src/models/preflight/preflight.ts` selects registry checks and requires
-exact runner membership. It enforces deadlines through the injected monotonic scheduler, aborts
-expired detectors, and awaits actual settlement. Non-cooperative work stays owned until it settles;
+`createPreflightAuthority` in `src/models/preflight/preflight.ts` selects checks from the registry
+and requires an exact match between checks and runners. `src/models/preflight/runner-execution.ts` uses the injected monotonic
+scheduler to enforce deadlines, aborts expired detectors and awaits settlement. Non-cooperative work stays owned until it settles;
 late results do not become passes. Reports bind config and descriptor fingerprints.
 `dashboard-runners.ts`, `runtime-runners.ts`, `workflow-runners.ts`, and `worker-admission.ts` compose
 the registered dashboard, workflow, and worker checks. Missing operational credentials and stale

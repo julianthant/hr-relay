@@ -56,8 +56,8 @@ it.each(["older head", "missing ref"])("refuses a recorded branch with %s", refS
 });
 
 it.each(["main", "task/example/branch"])("lets a named profile select the copy on %s but not on a profile or detached checkout", branch => {
-  expect(resolveCheckoutProfile(checkout(branch), "development")).toBe("development");
-  expect(resolveCheckoutProfile(checkout("staging"), "development")).toBe("staging");
+  expect(resolveCheckoutProfile(checkout(branch), "development")).toEqual({ profile: "development" });
+  expect(resolveCheckoutProfile(checkout("staging"), "development")).toEqual({ profile: "staging" });
   const detached = checkout("development");
   gitInCheckout(detached, ["checkout", "--detach"]);
   expect(() => resolveCheckoutProfile(detached, "development")).toThrow(`Checkout ${detached} is detached`);

@@ -1,10 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { CHECKPOINT_SCREENS, checkpointSteps, checkpointTraceFile, RUN_DETAIL_READY, saveCheckpointTrace, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CHECKPOINT_SCREENS, checkpointSteps, checkpointProfileFile, RUN_DETAIL_READY, timeScreenOpen, watchFirstDayStream } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 
 const targets = {
   data: "copy" as const,
@@ -50,7 +47,7 @@ it.each(["copy", "seeded"] as const)("opens every %s screen once per pass and en
   expect(steps.map(entry => entry.screen).toSorted()).toEqual([...CHECKPOINT_SCREENS].toSorted());
   expect(steps.at(-1)).toMatchObject({ screen: "Queue", step: { open: { url: "/" } } });
   expect(steps[2]?.step.open).toEqual({ url: "/?day=2026-01-08&run=22222222-2222-4222-8222-222222222222&section=review" });
-  expect(checkpointTraceFile("Run Detail with Logs")).toBe("trace-run-detail-with-logs.json");
+  expect(checkpointProfileFile("Run Detail with Logs")).toBe("run-detail-with-logs.cpuprofile");
 });
 
 it.each([
@@ -114,20 +111,4 @@ it("leaves stream windows unmeasured when the first response arrives after Queue
   emit("request", first, 100);
   emit("response", first, 351);
   expect(timing(350)).toBeUndefined();
-});
-
-it("saves usable trace samples only after a loss-free completion", () => {
-  const directory = mkdtempSync(join(tmpdir(), "checkpoint-trace-"));
-  const path = join(directory, "trace.json");
-  const events = [{ name: "ProfileChunk", args: { data: {
-    cpuProfile: { nodes: [{ id: 1, callFrame: { functionName: "render" } }], samples: [1] }, timeDeltas: [100],
-  } } }];
-  try {
-    expect(() => saveCheckpointTrace(path, events, { dataLossOccurred: true })).toThrow("checkpoint-trace-data-loss");
-    expect(existsSync(path)).toBe(false);
-    saveCheckpointTrace(path, events, { dataLossOccurred: false });
-    expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ traceEvents: events }));
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
 });
