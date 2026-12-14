@@ -2,7 +2,7 @@ import { mkdirSync, rmdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { BrowserContext } from 'playwright';
 import { z } from 'zod';
-import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
+import { CatalogedAggregateError, CatalogedError } from '../../../models/failures/cataloged-error.js';
 import { requireSecret } from '../../../models/config/secrets.js';
 import { FingerprintSchema } from '../../../rules/identity/ids.js';
 import type { Clock } from '../../../rules/time/clock.js';
@@ -22,14 +22,13 @@ import { stageFastDuoExtension } from './fast-duo-extension.js';
 import type { createParentLoginMutex } from './parent-login-mutex.js';
 import { provisionWorkflowDuo } from './workflow-duo-provider.js';
 
-export class CommandBrowserError extends Error {
-  constructor(readonly code: 'COMMAND_BROWSER_BUSY' | 'COMMAND_BROWSER_CANCELLED' | 'COMMAND_BROWSER_UNAVAILABLE', options?: ErrorOptions) {
-    super(ERROR_CATALOG[code].text, options); this.name = 'CommandBrowserError';
+export class CommandBrowserError extends CatalogedError<'COMMAND_BROWSER_BUSY' | 'COMMAND_BROWSER_CANCELLED' | 'COMMAND_BROWSER_UNAVAILABLE'> {
+  constructor(code: 'COMMAND_BROWSER_BUSY' | 'COMMAND_BROWSER_CANCELLED' | 'COMMAND_BROWSER_UNAVAILABLE', options?: ErrorOptions) {
+    super(code, undefined, options); this.name = 'CommandBrowserError';
   }
 }
-export class CommandBrowserClosureError extends AggregateError {
-  readonly code = 'COMMAND_BROWSER_CLOSURE_UNPROVED';
-  constructor(errors: readonly unknown[]) { super(errors, ERROR_CATALOG.COMMAND_BROWSER_CLOSURE_UNPROVED.text); this.name = 'CommandBrowserClosureError'; }
+export class CommandBrowserClosureError extends CatalogedAggregateError<'COMMAND_BROWSER_CLOSURE_UNPROVED'> {
+  constructor(errors: readonly unknown[]) { super('COMMAND_BROWSER_CLOSURE_UNPROVED', errors); this.name = 'CommandBrowserClosureError'; }
 }
 type NativeLaunchOutcome = Readonly<{ state: 'opened'; context: BrowserContext }>
   | Readonly<{ state: 'profile-in-use'; error: unknown }>

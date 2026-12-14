@@ -2,16 +2,16 @@ import type { SharePointBrowserTransferResult, SharePointBrowserTransport } from
 import type { JSHandle } from "playwright";
 import { z } from "zod";
 import { resolveSystemLoginUrl } from "../../../../models/config/instance.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../../models/failures/cataloged-error.js";
 import { assertDuoCeremonyLeaseToken } from "../../../../workflow-kit/duo-ceremony-lease.js";
 import { defineVerifiedLoginRecipe } from "../../browser-shared/authenticated-application.js";
 import { BrowserLoginError, type AuthenticationProbe, type SystemLoginContext } from "../../browser-shared/login-contract.js";
 import { submitPinnedUcsdSsoCredentials, waitForAuthenticatedLanding, waitForSsoForm } from "../../browser-shared/ucsd-sso.js";
 
 type DownloadCode = "SHAREPOINT_LINK_UNSUPPORTED" | "SHAREPOINT_DOWNLOAD_FAILED" | "SHAREPOINT_DOWNLOAD_TOO_LARGE";
-export class SharePointDownloadError extends Error {
-  constructor(readonly code: DownloadCode) {
-    super(ERROR_CATALOG[code].text);
+export class SharePointDownloadError extends CatalogedError<DownloadCode> {
+  constructor(code: DownloadCode) {
+    super(code);
     this.name = "SharePointDownloadError";
   }
 }

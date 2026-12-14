@@ -1,3 +1,4 @@
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { channel } from "node:diagnostics_channel";
 import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
@@ -135,9 +136,8 @@ export const ReplySchema = z.discriminatedUnion("kind", [
 ]);
 export type LaneReply = z.infer<typeof ReplySchema>;
 
-export class ReadSupersededError extends Error {
-  readonly code = "READ_SUPERSEDED";
-  constructor() { super("read-superseded"); this.name = "ReadSupersededError"; }
+export class ReadSupersededError extends CatalogedError<"READ_SUPERSEDED"> {
+  constructor() { super("READ_SUPERSEDED", "read-superseded"); this.name = "ReadSupersededError"; }
 }
 export class ReadLaneStartError extends Error {
   constructor(cause: unknown, readonly exited: Promise<void>) {
@@ -146,9 +146,8 @@ export class ReadLaneStartError extends Error {
   }
 }
 
-export class ReadLaneRestartedError extends Error {
-  readonly code = "READ_LANE_RESTARTED";
-  constructor(cause?: unknown) { super("read-lane-restarted", { cause }); this.name = "ReadLaneRestartedError"; }
+export class ReadLaneRestartedError extends CatalogedError<"READ_LANE_RESTARTED"> {
+  constructor(cause?: unknown) { super("READ_LANE_RESTARTED", "read-lane-restarted", { cause }); this.name = "ReadLaneRestartedError"; }
 }
 export class ReadLaneClosedError extends Error {
   readonly code = "read-lane-closed";

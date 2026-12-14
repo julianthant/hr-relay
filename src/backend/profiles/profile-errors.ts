@@ -1,15 +1,15 @@
-import { operatorFailureSentence, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
+import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 
-export class ProfileRuntimeStartFailedError extends Error {
-  readonly code = "PROFILE_RUNTIME_START_FAILED";
-  constructor(options: ErrorOptions) { super(operatorFailureSentence("PROFILE_RUNTIME_START_FAILED"), options); this.name = "ProfileRuntimeStartFailedError"; }
+export class ProfileRuntimeStartFailedError extends CatalogedError<"PROFILE_RUNTIME_START_FAILED"> {
+  constructor(options: ErrorOptions) { super("PROFILE_RUNTIME_START_FAILED", undefined, options); this.name = "ProfileRuntimeStartFailedError"; }
 }
 
-export class ProfileSessionRefusedError extends Error {
+export class ProfileSessionRefusedError extends CatalogedError {
   readonly busyCounts: ProfileBusyCounts | undefined;
-  constructor(readonly code: ErrorCatalogCode, options?: ErrorOptions & { readonly busyCounts?: ProfileBusyCounts | undefined }) {
-    super(operatorFailureSentence(code), options);
+  constructor(code: ErrorCatalogCode, options?: ErrorOptions & { readonly busyCounts?: ProfileBusyCounts | undefined }) {
+    super(code, undefined, options);
     this.name = "ProfileSessionRefusedError";
     this.busyCounts = options?.busyCounts;
   }

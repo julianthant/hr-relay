@@ -1,3 +1,4 @@
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import type { Page } from "playwright";
 import type { DuoCeremonyGate, DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
@@ -32,9 +33,8 @@ export function ucpathMaintenanceFailureCode(observedUrl: string): "UCPATH_MAINT
   return "UCPATH_MAINTENANCE";
 }
 
-export class BrowserLoginError extends Error {
+export class BrowserLoginError extends CatalogedError<BrowserLoginFailureCode> {
   readonly observedUrl: string;
-  readonly code: BrowserLoginFailureCode;
   readonly check?: SignInCheck | undefined;
 
   constructor(
@@ -45,9 +45,8 @@ export class BrowserLoginError extends Error {
       observedUrl: string; options?: ErrorOptions | undefined; code?: BrowserLoginFailureCode; check?: SignInCheck | undefined;
     },
   ) {
-    super(ERROR_CATALOG[code].text, options);
+    super(code, undefined, options);
     this.observedUrl = observedUrl;
-    this.code = code;
     this.check = check;
     this.name = "BrowserLoginError";
   }

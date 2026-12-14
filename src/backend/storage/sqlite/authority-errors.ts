@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { isNativeRecordIntegrityFailure } from "./native-record-row.js";
 
@@ -13,26 +13,24 @@ export class AuthoritySchemaVersionError extends Error {
 }
 bindErrorOrigin(AuthoritySchemaVersionError, error => error.schemaVersion > CURRENT_AUTHORITY_SCHEMA_VERSION ? "profile-newer" : "unknown-error");
 
-export class AuthorityFormatUnsupportedError extends Error {
-  constructor(readonly code: "STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED", options?: ErrorOptions) {
-    super(ERROR_CATALOG[code].text, options);
+export class AuthorityFormatUnsupportedError extends CatalogedError<"STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED"> {
+  constructor(code: "STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED", options?: ErrorOptions) {
+    super(code, undefined, options);
     this.name = "AuthorityFormatUnsupportedError";
   }
 }
 bindErrorOrigin(AuthorityFormatUnsupportedError, error => error.code === "STORAGE_PROFILE_NEWER_VERSION" ? "profile-newer" : "profile-format-unsupported");
 
-export class AuthorityWriterBusyError extends Error {
-  readonly code = "DATABASE_WRITER_UNAVAILABLE";
+export class AuthorityWriterBusyError extends CatalogedError<"DATABASE_WRITER_UNAVAILABLE"> {
   constructor(options: ErrorOptions) {
-    super("authority-writer-busy: database is locked", options);
+    super("DATABASE_WRITER_UNAVAILABLE", "authority-writer-busy: database is locked", options);
     this.name = "AuthorityWriterBusyError";
   }
 }
 
-export class AuthoritySnapshotChangedError extends Error {
-  readonly code = "STORAGE_SNAPSHOT_CHANGED";
+export class AuthoritySnapshotChangedError extends CatalogedError<"STORAGE_SNAPSHOT_CHANGED"> {
   constructor() {
-    super("isolated-history-snapshot-changed");
+    super("STORAGE_SNAPSHOT_CHANGED", "isolated-history-snapshot-changed");
     this.name = "AuthoritySnapshotChangedError";
   }
 }
@@ -143,10 +141,9 @@ export function inspectStoredData<T>(inspect: () => T): T {
   }
 }
 
-export class CredentialContextRequiredError extends Error {
-  readonly code = "CREDENTIAL_CONTEXT_REQUIRED";
+export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_CONTEXT_REQUIRED"> {
   constructor() {
-    super(ERROR_CATALOG.CREDENTIAL_CONTEXT_REQUIRED.text);
+    super("CREDENTIAL_CONTEXT_REQUIRED");
     this.name = "CredentialContextRequiredError";
   }
 }

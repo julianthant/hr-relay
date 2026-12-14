@@ -1,3 +1,4 @@
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import type { z } from "zod";
 import type { OcrApprovalReadRequestSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import type { ReadApprovedOcrRecord } from "../../../models/processing/ocr/read-approved-record.js";
@@ -10,7 +11,6 @@ export interface ApprovedOcrRecordReader {
   readSources(input: z.output<typeof ReadApprovedOcrRecords.input>): z.output<typeof ReadApprovedOcrRecords.output>;
 }
 
-export class OcrReviewRefusedError extends Error {
-  readonly code = "OCR_REVIEW_REFUSED";
-  constructor(options?: ErrorOptions) { super("OCR_REVIEW_REFUSED", options); this.name = "OcrReviewRefusedError"; }
+export class OcrReviewRefusedError extends CatalogedError<"OCR_REVIEW_REFUSED"> {
+  constructor(options?: ErrorOptions) { super("OCR_REVIEW_REFUSED", "OCR_REVIEW_REFUSED", options); this.name = "OcrReviewRefusedError"; }
 }

@@ -6,7 +6,7 @@ import { dirname,join } from "node:path";
 import { z } from "zod";
 import { nextSignCount } from "../../../../fast-duo/src/sign-count.js";
 import { DuoCredentialRecordSchema, DuoEnrollmentScopeSchema, DuoKeyChangeReceiptSchema, DuoKeyChangeSchema, DuoKeyNameSchema, DuoReenrolCommitIntentSchema, DuoStoredCredentialSchema, type DuoCredentialRecord, type DuoEnrollmentScope, type DuoKeyChange, type DuoReenrolCommitIntent, type DuoStoredCredential } from "../../../models/config/duo-credential-store.js";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import type { SignUpOperation } from "../../../models/profiles/profile.js";
 import { credentialHeadStateOf, credentialHeadTransition, type CredentialHeadInconsistency, type CredentialHeadRefusal, type CredentialOperationFile } from "../../../rules/storage/credential-head.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -26,15 +26,15 @@ import { validateDuoKeyPair } from "./duo-signing.js";
 export type CanonicalCredentialKind = "protected" | "duo" | "chatgpt";
 export type CanonicalCredentialRecord = Readonly<{ revision: number; value: unknown }>;
 type CredentialCode = "CREDENTIAL_BUSY" | "CREDENTIAL_CONFLICT" | "CREDENTIAL_UNCERTAIN" | "CREDENTIAL_UNAVAILABLE";
-export class CanonicalCredentialError extends Error {
-  constructor(readonly code: CredentialCode, options?: ErrorOptions) {
-    super(ERROR_CATALOG[code].text, options); this.name = "CanonicalCredentialError";
+export class CanonicalCredentialError extends CatalogedError<CredentialCode> {
+  constructor(code: CredentialCode, options?: ErrorOptions) {
+    super(code, undefined, options); this.name = "CanonicalCredentialError";
   }
 }
 type HoldCode = "CREDENTIAL_ABANDONED_SIGNUP_HELD" | "CREDENTIAL_CONVERSION_COUNTER_UNPROVED" | "CREDENTIAL_CONVERSION_REQUIRED" | "CREDENTIAL_CONVERSION_UNSUPPORTED" | "CREDENTIAL_CREATE_KEY_MISSING" | "CREDENTIAL_OPERATION_PENDING";
-export class CredentialMaintenanceHold extends Error {
-  constructor(readonly code: HoldCode, options?: ErrorOptions) {
-    super(ERROR_CATALOG[code].text, options); this.name = "CredentialMaintenanceHold";
+export class CredentialMaintenanceHold extends CatalogedError<HoldCode> {
+  constructor(code: HoldCode, options?: ErrorOptions) {
+    super(code, undefined, options); this.name = "CredentialMaintenanceHold";
   }
 }
 
@@ -46,11 +46,9 @@ export const CanonicalCredentialPublicationSourceSchema = z.strictObject({ head:
 export type CanonicalCredentialPublicationSource = z.infer<typeof CanonicalCredentialPublicationSourceSchema>;
 const Binding = z.strictObject({ installationId: z.uuid(), profileId: z.uuid() });
 const NativeKey = Binding.extend({ schemaVersion: z.literal(2), keyId: z.uuid(), keyDigest: Digest });
-/** The Duo record as written before security-key-only; only readStoredDuoRecord reads it. */
 const StoppedPlatformDuoRecordSchema = z.strictObject({ credentials: z.array(z.looseObject({ credentialId: z.string().min(1),
   authenticator: z.looseObject({ transport: z.enum(["internal", "usb"]) }).optional() })).max(1000),
   keyChanges: z.array(DuoKeyChangeReceiptSchema).optional() });
-/** Validates a stored Duo record that may still hold platform rows: the current shape apart from transport "internal", membership included. */
 function readStoredDuoRecord(value: unknown): Readonly<{ record: z.infer<typeof DuoCredentialRecordSchema>; platformIds: readonly string[] }> {
   const prior = StoppedPlatformDuoRecordSchema.parse(value);
   const record = DuoCredentialRecordSchema.parse({ ...prior, credentials: prior.credentials.map(row => row.authenticator?.transport === "internal"
@@ -158,7 +156,6 @@ export const CanonicalCredentialOperationSchema = z.discriminatedUnion("kind", [
 function headRefusal(code: CredentialHeadRefusal): CanonicalCredentialError | CredentialMaintenanceHold {
   return code === "CREDENTIAL_CONVERSION_REQUIRED" || code === "CREDENTIAL_ABANDONED_SIGNUP_HELD" ? new CredentialMaintenanceHold(code) : new CanonicalCredentialError(code);
 }
-/** The head narrowed to its derived state: `credentialHeadStateOf` decides, and the discriminant only narrows the type. */
 export function canonicalCredentialHeadReading(head: CanonicalCredentialHead | "absent" | "unparseable", operation: CredentialOperationFile):
   Readonly<{ state: "active"; head: Head }> | Readonly<{ state: "erased"; head: z.infer<typeof ErasedHead> }>
   | Readonly<{ state: "absent" | "creating" | "erasing" }> | CredentialHeadInconsistency {
@@ -168,7 +165,6 @@ export function canonicalCredentialHeadReading(head: CanonicalCredentialHead | "
   if (typeof head === "string" || head.state !== state) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
   return head.state === "active" ? { state: "active", head } : { state: "erased", head };
 }
-/** A head this reader requires active; any other head fails the strict active parse with the same error as before. */
 function activeHeadOf(value: unknown, operation: CredentialOperationFile): Head {
   const parsed = CanonicalCredentialHeadSchema.safeParse(value), reading = canonicalCredentialHeadReading(parsed.success ? parsed.data : "unparseable", operation);
   if ("head" in reading && reading.state === "active") return reading.head;
@@ -325,7 +321,6 @@ function publishCreate(paths: ReturnType<typeof canonicalPaths>, operation: z.in
 }
 
 type ReenrolTarget = "head" | "duo";
-/** Stage owner of the security-key-only migration; no account uses it. */
 const PLATFORM_DUO_MIGRATION_OWNER = "00000000-0000-4000-8000-0000000000d0";
 function reenrolStagePath(paths: ReturnType<typeof canonicalPaths>, owner: string, target: ReenrolTarget): string {
   return join(target === "head" ? paths.directory : dirname(paths.records.duo), `.${paths.binding.profileId}.${z.uuid().parse(owner)}.reenrol-${target}.canonical.tmp`);
@@ -348,7 +343,6 @@ function inspectCanonicalNamespace(paths: ReturnType<typeof canonicalPaths>, hea
   function writerLockPresent(): boolean {
     assertCurrent(); const lock = readPrivateFile(writerLockPath, { label: "nonce lock", maxBytes: 4096 });
     if (lock === undefined) return false;
-    // A safely read writer lock may still be publishing its nonce; refuse without trusting it.
     validatePrivateLock(lock.bytes); return true;
   }
   for (const directory of [dirname(paths.records.protected), dirname(paths.records.duo), paths.directory]) {
@@ -1129,12 +1123,10 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
   type ReadHeadProof = { head: Head; file: HeadFile };
   function authenticateReadHead(file: HeadFile, prior?: ReadHeadProof) {
     if (file !== undefined && prior?.file !== undefined && sameDirectory(file.identity, prior.file.identity) && file.bytes.equals(prior.file.bytes)) {
-      // Exact head bytes retain their MAC proof. Native key custody can change independently.
       return { head: prior.head, key: keyBytes(prior.head) };
     }
     const parsed = file === undefined ? undefined : CanonicalCredentialHeadSchema.safeParse(parse(file.bytes));
     const reading = canonicalCredentialHeadReading(parsed === undefined ? "absent" : parsed.success ? parsed.data : "unparseable", "absent");
-    // An unparseable head is a person that still needs conversion, as an absent one does.
     if ("inconsistent" in reading) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
     if ("head" in reading && (reading.head.installationId !== binding.installationId || reading.head.profileId !== binding.profileId)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     const access = credentialHeadTransition(reading.state, "read");
@@ -1209,7 +1201,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
       translate(error);
     } finally { ownedStages.delete(stage); }
   }
-  /** Removes every unrenamed re-enrolment stage of this profile: none ever became authority, and each operation rolls forward without it. */
   function clearReenrolStages(): void {
     for (const stageDirectory of [directory, dirname(paths.duo)]) {
       if (!noSymlinkAncestry(stageDirectory, ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
@@ -1221,7 +1212,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
       }
     }
   }
-  /** A re-enrolment body clears its stages first and does its own reads, so a failed read can be classified rather than thrown. */
   function locked<T>(body: () => T, reenrol = false): T {
     if (reenrol) { assertRead(); assertAccess(); } else assertCurrent();
     const before = publicationEpoch;
@@ -1252,7 +1242,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
       if (canonicalJsonStringify(next.keyChanges ?? []) !== canonicalJsonStringify(prior.keyChanges ?? [])) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
       const priorRows = new Map(prior.credentials.map(row => [row.credentialId, canonicalJsonStringify(row)]));
       const nextRows = new Map(next.credentials.map(row => [row.credentialId, canonicalJsonStringify(row)]));
-      // Re-enrolment rows enter, change and leave only through the bounded re-enrolment operations.
       if ([...prior.credentials, ...next.credentials].some(row => (row.state === "staged" || row.state === "pending" && row.reenrol === true)
         && priorRows.get(row.credentialId) !== nextRows.get(row.credentialId))) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
     }
@@ -1270,7 +1259,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
     if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
     return { revision: frame.revision, record: DuoCredentialRecordSchema.parse(frame.value) };
   }
-  /** A registered profile can re-enrol from empty only after removing its last key. */
   function assertReenrolAccount(record: DuoCredentialRecord, accountId: string): void {
     const ready = record.credentials.filter(row => row.state === "ready");
     if (ready.some(row => row.scope.accountId === accountId)
@@ -1288,13 +1276,11 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
     publishHead(head, key, { retired: [...head.retired, ...ids.filter(id => !head.retired.includes(id))],
       counters: head.counters.filter(counter => !ids.includes(counter.credentialId)) }, stage);
   }
-  /** Whether a re-enrolment record write passes against this head, checked before any head write it follows; corrupt rows throw. */
   function publishable(head: Head, value: DuoCredentialRecord): boolean {
     const next = DuoCredentialRecordSchema.parse(value);
     for (const credential of next.credentials) validateDuoKeyPair(credential.privateKeyPkcs8, credential.publicKeySpki);
     return !next.credentials.some(credential => head.retired.includes(credential.credentialId));
   }
-  /** Writes a Duo record after its caller proves exact membership and retirement. */
   function publishDuo(expectedRevision: number, value: DuoCredentialRecord, stage?: string): number {
     if (read("duo")?.revision !== expectedRevision) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
     const { head, key } = readHead(), next = DuoCredentialRecordSchema.parse(value);
@@ -1334,7 +1320,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
   }
   type CommitBody = Omit<DuoReenrolCommitIntent, "mac">;
   type Classification = "applied" | "not-applied" | "unprovable";
-  /** The record a commit publishes from its exact source: the ready set removed, this account's staged rows ready, other rows untouched. */
   function committedRecord(record: DuoCredentialRecord, intent: CommitBody): DuoCredentialRecord | undefined {
     const account = record.credentials.filter(row => row.scope.accountId === intent.accountId);
     const ready = record.credentials.filter(row => row.state === "ready");
@@ -1356,7 +1341,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
   function retainClosure(error: unknown): void {
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
   }
-  /** Classifies the head and the record against a published commit intent; a failed read is unprovable, never assumed. */
   function classifyCommit(intent: DuoReenrolCommitIntent): Readonly<{ head: Classification; record: Classification;
     source?: Readonly<{ head: Head; key: Buffer; next?: DuoCredentialRecord }>; cause?: unknown }> {
     let head: Head, key: Buffer;
@@ -1448,10 +1432,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
         return locked(() => replace(kind, expectedRevision, value));
       } catch (error) { translate(error); }
     },
-    /**
-     * Forward migration to security-key-only Duo: rows with transport "internal" (platform) are retired in the head with their
-     * counters, then dropped from the record; the security key stays. A record without such rows is left as it is.
-     */
     dropPlatformDuoCredentials(): void {
       try { locked(() => {
         finishDuoRemoval(readHead().head);
@@ -1462,7 +1442,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
         const { head, key } = readHead();
         const next = DuoCredentialRecordSchema.parse({ ...record, credentials: record.credentials.filter(row => !ids.includes(row.credentialId)) });
         if (!publishable({ ...head, retired: [...head.retired, ...ids] }, next)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
-        // Re-enrolment-named stages: boot and the next run clear an unrenamed one, and a rerun converges from either publication.
         retireHead(head, key, ids, reenrolStagePath(canonical, PLATFORM_DUO_MIGRATION_OWNER, "head"));
         publishDuo(frame.revision, next, reenrolStagePath(canonical, PLATFORM_DUO_MIGRATION_OWNER, "duo"));
       }, true); } catch (error) { translate(error); }
@@ -1526,7 +1505,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
           reenrolStagePath(canonical, scope.accountId, "duo"));
       }, true); } catch (error) { translate(error); }
     },
-    /** Enrols a re-enrolment row pending; its stages are re-enrolment stages, so discard and boot can clear them. */
     enrollReenrolDuoCredential(input: DuoStoredCredential): Readonly<{ revision: number }> {
       try { return locked(() => {
         const credential = DuoStoredCredentialSchema.parse(input), { revision, record } = readDuo();
@@ -1546,7 +1524,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
         return reserveCounter(credential, requestId, undefined, at);
       }); } catch (error) { translate(error); }
     },
-    /** Counts a portal verification signed by a staged row; only its exact enrolment scope may reserve. */
     reserveStagedDuoCounter(credentialId: string, requestId: string, scope: DuoEnrollmentScope): Readonly<{ count: number; revision: number }> {
       try { return locked(() => {
         if (requestId.length === 0) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
@@ -1568,17 +1545,14 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
         return { revision: publishDuo(revision, { ...record, credentials }, reenrolStagePath(canonical, parsed.accountId, "duo")) };
       }, true); } catch (error) { translate(error); }
     },
-    /** Removes an abandoned re-enrolment's rows: retire their ids and counters in the head, then drop them from the record. */
     discardDuoDraft(accountId: string): void {
       try {
         const owner = z.uuid().parse(accountId);
         locked(() => {
           const frame = read("duo");
           if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
-          // A record written before security-key-only drops its platform rows with the draft, under the same re-enrolment stages.
           const { revision } = frame, { record, platformIds } = readStoredDuoRecord(frame.value), { head, key } = readHead();
           assertReenrolAccount(record, owner);
-          // A platform row an interrupted discard already retired resumes here; a retired ready security key still refuses.
           if (record.credentials.some(row => row.state === "ready" && !platformIds.includes(row.credentialId) && head.retired.includes(row.credentialId))) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
           const draft = [...new Set([...record.credentials.filter(row => row.scope.accountId === owner).map(row => row.credentialId), ...platformIds])];
           const kept = { ...record, credentials: record.credentials.filter(row => !draft.includes(row.credentialId)) };
@@ -1589,7 +1563,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
         }, true);
       } catch (error) { translate(error); }
     },
-    /** Reads the staged set an account would commit; the caller publishes the returned intent before calling commitDuoReenrol. */
     prepareDuoReenrolCommit(accountId: string): DuoReenrolCommitIntent {
       try {
         const owner = z.uuid().parse(accountId);
@@ -1612,7 +1585,6 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
         return locked(() => { const { head, record } = classifyCommit(intent); return { head, record }; }, true);
       } catch (error) { translate(error); }
     },
-    /** Rolls a published intent forward from any crash point: head, then record. An unprovable state gets no credential write. */
     commitDuoReenrol(input: DuoReenrolCommitIntent): Readonly<{ revision: number }> {
       try {
         const intent = DuoReenrolCommitIntentSchema.parse(input);

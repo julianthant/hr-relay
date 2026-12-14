@@ -10,13 +10,13 @@ import { capturedInstantClock, type Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { hasStartupResume, requireLifecycleApplied, RunRecordService } from "./run-record-service.js";
 
-export class StartupCrashRecoveryRefusedError extends Error {
-  readonly code = "STARTUP_CRASH_RECOVERY_REFUSED";
-  constructor(cause: unknown) { super(ERROR_CATALOG.STARTUP_CRASH_RECOVERY_REFUSED.text, { cause }); }
+export class StartupCrashRecoveryRefusedError extends CatalogedError<"STARTUP_CRASH_RECOVERY_REFUSED"> {
+  constructor(cause: unknown) { super("STARTUP_CRASH_RECOVERY_REFUSED", undefined, { cause }); }
 }
 
 type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_SIGN_IN_HOLD_CANCELLED";

@@ -1,8 +1,9 @@
-import { ERROR_CATALOG, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
+import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 
-export class WorkbookLibraryError extends Error {
-  constructor(readonly code: Extract<ErrorCatalogCode, `WORKBOOK_${string}`>, options?: ErrorOptions) {
-    super(ERROR_CATALOG[code].text, options);
+export class WorkbookLibraryError extends CatalogedError<Extract<ErrorCatalogCode, `WORKBOOK_${string}`>> {
+  constructor(code: Extract<ErrorCatalogCode, `WORKBOOK_${string}`>, options?: ErrorOptions) {
+    super(code, undefined, options);
     this.name = "WorkbookLibraryError";
   }
 }

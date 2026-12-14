@@ -1,23 +1,19 @@
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 
-/** A copy's sample run: nothing runs, so every action on it, a rerun from it and its Start plan are refused. */
-export class SampleRunRefusedError extends Error {
-  readonly code = "SAMPLE_RUN_REFUSED";
+export class SampleRunRefusedError extends CatalogedError<"SAMPLE_RUN_REFUSED"> {
   constructor() {
-    super(ERROR_CATALOG.SAMPLE_RUN_REFUSED.text);
+    super("SAMPLE_RUN_REFUSED");
     this.name = "SampleRunRefusedError";
   }
 }
 
-export class LogDisplayRefusedError extends Error {
-  readonly code = "RUN_LOG_DISPLAY_VALUE_UNMAPPED";
+export class LogDisplayRefusedError extends CatalogedError<"RUN_LOG_DISPLAY_VALUE_UNMAPPED"> {
   constructor() {
-    super(ERROR_CATALOG.RUN_LOG_DISPLAY_VALUE_UNMAPPED.text);
+    super("RUN_LOG_DISPLAY_VALUE_UNMAPPED");
     this.name = "LogDisplayRefusedError";
   }
 }
-
 
 export class TargetNotFoundError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -26,14 +22,12 @@ export class TargetNotFoundError extends Error {
   }
 }
 
-// An existing but unservable section is conflict, distinct from a missing target.
 export class SectionUnavailableError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "SectionUnavailableError";
   }
 }
-
 
 export class RequestIdentityRefusedError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -42,14 +36,12 @@ export class RequestIdentityRefusedError extends Error {
   }
 }
 
-// Projection degradation is retryable after a guarded rebuild; it never permits an untrusted read.
 export class ProjectionDegradedError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "ProjectionDegradedError";
   }
 }
-
 
 export class DiagnosticBundleCorruptError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -58,7 +50,6 @@ export class DiagnosticBundleCorruptError extends Error {
   }
 }
 
-
 export class DiagnosticBundleBytesMissingError extends DiagnosticBundleCorruptError {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -66,26 +57,23 @@ export class DiagnosticBundleBytesMissingError extends DiagnosticBundleCorruptEr
   }
 }
 
-export class LogIdentityRefusedError extends Error {
-  readonly code = "LOGS_IDENTITY_REFUSED";
+export class LogIdentityRefusedError extends CatalogedError<"LOGS_IDENTITY_REFUSED"> {
   constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
+    super("LOGS_IDENTITY_REFUSED", message, options);
     this.name = "LogIdentityRefusedError";
   }
 }
 
-/** A fresh stream handoff whose every snapshot read was overtaken; the client asks again after its reconnect delay. */
-export class DashboardSnapshotOvertakenError extends Error {
-  readonly code = "DASHBOARD_SNAPSHOT_OVERTAKEN";
+export class DashboardSnapshotOvertakenError extends CatalogedError<"DASHBOARD_SNAPSHOT_OVERTAKEN"> {
   constructor() {
-    super("dashboard-snapshot-overtaken");
+    super("DASHBOARD_SNAPSHOT_OVERTAKEN", "dashboard-snapshot-overtaken");
     this.name = "DashboardSnapshotOvertakenError";
   }
 }
 
-export class DashboardReadFailedError extends Error {
+export class DashboardReadFailedError extends CatalogedError<"DASHBOARD_READ_FAILED"> {
   constructor(cause: unknown) {
-    super("dashboard-read-failed", { cause });
+    super("DASHBOARD_READ_FAILED", "dashboard-read-failed", { cause });
     this.name = "DashboardReadFailedError";
   }
 }
