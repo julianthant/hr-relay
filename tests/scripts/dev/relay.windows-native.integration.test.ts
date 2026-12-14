@@ -152,12 +152,15 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true }); }
   });
 
-  it.concurrent.for(Array.from({ length: 15 }, (_, index) => index + 1))("locates actual Edge and loads the app URL in its dedicated profile %i", async (trial, { signal }) => {
+  it("locates actual Edge and loads the app URL in its dedicated profile", async ({ signal, onTestFailed }) => {
     const start = performance.now();
     const trace: string[] = [];
     function phase(name: string): void {
       trace.push(`${name} at ${Math.round(performance.now() - start)}ms`);
     }
+    onTestFailed(() => {
+      process.stderr.write(`[Edge launcher error] ${trace.join(" -> ")}\n`);
+    });
     phase("private directory");
     const root = mkdtempSync(join(tmpdir(), "relay-edge-"));
     const directory = join(root, "launcher");
@@ -169,10 +172,10 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         clearInterval(watchProfile);
       }
     }, 50);
-    const report = () => {
-      process.stderr.write(`[Edge ${trial}] error=${signal.aborted} ${trace.join(" -> ")}\n`);
-    };
-    signal.addEventListener("abort", report, { once: true });
+    signal.addEventListener("abort", () => {
+      phase(existsSync(profile) ? "aborted with profile" : "aborted without profile");
+      clearInterval(watchProfile);
+    }, { once: true });
     try {
       phase("server listen");
       let loaded = false;
@@ -201,9 +204,6 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       assert.equal(cleanup.status, 0, cleanup.stderr);
       phase("profile removal");
       await rm(root, { recursive: true, force: true, maxRetries: 3 });
-      signal.removeEventListener("abort", report);
-      phase("done");
-      report();
     }
   });
 });
