@@ -274,7 +274,10 @@ missing results and files with no collected cases. A skipped or unstarted case c
 skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
 and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
 named by file and title, and so is a listed case that is not collected or that runs on another host.
-Add each new platform-gated case to the list with the one platform it runs on. The skip summary and
+Add each new platform-gated case to the list with the one platform it runs on. A unit test
+over [the skip-list loader](../../scripts/test/platform-skips.ts) fails task CI when an entry names
+a missing file or a title that no declared test in that file produces, so a rename or removal
+updates the list in the same PR. The skip summary and
 every error print even when a file fails. Errors only in red files keep the red receipt; any other
 error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
 Failed files retain the first diagnostic, including nested suite and hook failures.
