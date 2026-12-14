@@ -1,3 +1,4 @@
+import { traceWriter } from "./log-writer-trace.js";
 import { resolve } from "node:path";
 import type { Worker } from "node:worker_threads";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -80,7 +81,7 @@ function writerDeadlines(state: State) {
   const { input, maxWaitMs, ready, faulted, pending, samples, waiters, exited } = state;
   const fail = (error: Error) => {
     if (state.failure !== undefined) return;
-    state.failure = error;
+    state.failure = error; traceWriter(error.message, state.sent, pending.size);
     clearTimeout(state.replyDeadline);
     state.stop?.(error);
     faulted.resolve();
@@ -117,7 +118,7 @@ function acknowledge(state: State, deadlines: Deadlines, epoch: number, reply: A
   }
   if (reply.through <= state.through || reply.through > state.sent) throw new Error("log-writer-acknowledgment-invalid");
   const batch = matchReceipts(pending, reply.through, reply.rows);
-  state.through = reply.through;
+  state.through = reply.through; traceWriter("receive", state.through, pending.size);
   state.retried = false;
   for (const [sequence] of batch.committed) pending.delete(sequence);
   watchReplies("commit");
@@ -172,7 +173,7 @@ function writerQueue(state: State, { watchReplies }: Deadlines) {
   const { pending, input } = state;
   const enqueue = (entry: Pending) => {
     state.sent = entry.request.sequence;
-    pending.set(state.sent, entry);
+    pending.set(state.sent, entry); traceWriter(entry.request.kind, state.sent, pending.size);
     if (state.pausedThrough !== undefined && state.sent > state.pausedThrough) return;
     if (state.post !== undefined && pending.size === 1) watchReplies("commit");
     state.post?.(entry.request);
