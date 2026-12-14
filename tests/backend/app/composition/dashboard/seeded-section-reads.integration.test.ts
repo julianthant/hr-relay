@@ -150,6 +150,18 @@ async function startSeeded(directory: string, cleanups: Cleanup[], options: Seed
   throw thrown(last);
 }
 
+it("reads the complete notification event when its status spans chunks", async () => {
+  const start = 'data: {"model":"notification-status",';
+  const end = '"value":{"state":"available","value":{"state":"ready","pending":0}}}\n\n';
+  const events = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of [start, end]) controller.enqueue(new TextEncoder().encode(chunk));
+      controller.close();
+    },
+  });
+  assert.equal(await readEventStream(events.getReader()), start + end);
+});
+
 async function readEventStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
   let stream = "";
