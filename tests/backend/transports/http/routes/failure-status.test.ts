@@ -285,7 +285,15 @@ it("returns the defined crash cleanup refusal without disclosing its private pro
   });
 });
 
-const catalogedCases: readonly { name: string; code: ErrorCatalogCode; error: CatalogedError | CatalogedAggregateError | CanonicalCredentialError | CredentialMaintenanceHold; status: number; retryable: boolean }[] = [
+type CatalogedCase = {
+  name: string;
+  code: ErrorCatalogCode;
+  error: CatalogedError | CatalogedAggregateError | CanonicalCredentialError | CredentialMaintenanceHold;
+  status: number;
+  retryable: boolean;
+};
+
+const catalogedCases: readonly CatalogedCase[] = [
   { name: "credential hold", error: new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING"), code: "CREDENTIAL_OPERATION_PENDING", status: 409, retryable: false },
   { name: "busy credential store", error: new CanonicalCredentialError("CREDENTIAL_BUSY"),
     code: "CREDENTIAL_BUSY", status: 500, retryable: false },
