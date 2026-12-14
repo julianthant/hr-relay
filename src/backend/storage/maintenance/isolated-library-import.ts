@@ -1,44 +1,28 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { applicationDataWorkspace } from "../../app/config/runtime-isolation.js";
-import { isUpgradeableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
 import { runtimeProfiles } from "../../../models/config/define-runtime-isolation.js";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
-import { encodeSavedWorkbook, type SavedWorkbook, type WorkbookOperation, type WorkbookType } from "../../../models/dashboard/workbooks.js";
+import { encodeSavedWorkbook, type WorkbookOperation } from "../../../models/dashboard/workbooks.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { withStagedHistory } from "./isolated-history-import.js";
-import { type RuntimeAdmission } from "../admission/admission.js";
+import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
-import { type AuthorityDatabase } from "../sqlite/authority-database.js";
-import { isolatedBackupScratchRoot, withUpgradedBackupCopy } from "../sqlite/backup-inspection.js";
-import { readVerifiedBackupManifestAtPath } from "../sqlite/backup-service.js";
-import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
+import type { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { assertExistingLogPair } from "../sqlite/profile-local-databases.js";
-import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
-import { createWorkbookLibraryRepository } from "../sqlite/workbook-library-repository.js";
 import { INITIAL_WORKBOOK_TYPE } from "../sqlite/workbook-migrations.js";
 
-export const IsolatedLibraryImportRequestSchema = z.strictObject({
+import { IsolatedLibraryImportRefusedError, readVerifiedSourceLibrary } from "./isolated-library-source.js";
+export { IsolatedLibraryImportRefusedError, parseIsolatedImportBackupManifest } from "./isolated-library-source.js";
+const IsolatedLibraryImportRequestSchema = z.strictObject({
   source: z.strictObject({ manifestPath: z.string().min(1), binding: ProfileDatabaseBindingSchema }),
   destination: ProfileDatabaseBindingSchema,
 });
 
 const IMPORT_OPERATION_PREFIX = "relay-isolated-import:";
-
-const newerVersion = z.int().gt(CURRENT_AUTHORITY_SCHEMA_VERSION);
-const NewerBackupManifestSchema = z.strictObject({ ...AuthorityBackupManifestSchema.shape, schemaVersion: newerVersion,
-  verification: AuthorityBackupManifestSchema.shape.verification.extend({ schemaVersion: newerVersion }),
-}).refine(manifest => manifest.schemaVersion === manifest.verification.schemaVersion);
-const ImportBackupManifestSchema = AuthorityBackupManifestSchema.or(NewerBackupManifestSchema);
-
-export function parseIsolatedImportBackupManifest(manifestPath: string) {
-  return ImportBackupManifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
-}
 
 export type IsolatedLibraryImportReport = Readonly<{
   created: number;
@@ -50,19 +34,6 @@ export type IsolatedLibraryImportReport = Readonly<{
   sourceBackup: Readonly<{ backupFileName: string; sha256: string; authorityGeneration: number }>;
 }>;
 
-export class IsolatedLibraryImportRefusedError extends Error {
-  readonly code = "ISOLATED_LIBRARY_IMPORT_REFUSED";
-  constructor(readonly reason: string, options?: ErrorOptions) {
-    super(`isolated-library-import-refused: ${reason}`, options);
-    this.name = "IsolatedLibraryImportRefusedError";
-  }
-}
-
-type SourceLibrary = Readonly<{
-  types: readonly WorkbookType[];
-  workbooks: readonly Readonly<{ record: SavedWorkbook; typeId: string }>[];
-  skippedWorkflowOutputs: number;
-}>;
 
 const sameBinding = (left: ProfileDatabaseBinding, right: ProfileDatabaseBinding) =>
   left.installationId === right.installationId && left.profileId === right.profileId;
@@ -86,58 +57,46 @@ function assertIsolatedDestination(admission: RuntimeAdmission, database: Author
 
 type StageHistory = Parameters<Parameters<typeof withStagedHistory>[1]>[0];
 
-function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: string, expected: ProfileDatabaseBinding, clock: Clock, stage?: StageHistory) {
-  const manifest = parseIsolatedImportBackupManifest(manifestPath);
-  if (manifest.installationId !== expected.installationId || manifest.profileId !== expected.profileId
-    || manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity({ kind: "profile", binding: expected })) {
-    throw new IsolatedLibraryImportRefusedError("source-binding-mismatch");
-  }
-  const version = manifest.schemaVersion;
-  if (version > CURRENT_AUTHORITY_SCHEMA_VERSION) throw new IsolatedLibraryImportRefusedError("source-schema-newer");
-  if (version !== CURRENT_AUTHORITY_SCHEMA_VERSION && !isUpgradeableAuthoritySchemaVersion(version)) {
-    throw new IsolatedLibraryImportRefusedError("source-schema-upgrade-unsupported");
-  }
-  isolatedBackupScratchRoot(admission, manifestPath);
-  const verified = readVerifiedBackupManifestAtPath(admission, manifestPath, { kind: "profile", binding: expected }, (database, observed, verifiedTimeline): SourceLibrary => {
-    if (canonicalJsonStringify(observed) !== canonicalJsonStringify(manifest) || database.prepare("PRAGMA user_version").get()?.user_version !== version) {
-      throw new IsolatedLibraryImportRefusedError("source-backup-changed");
+type Library = ReturnType<typeof readVerifiedSourceLibrary>["library"];
+function copyWorkbooks(target: AuthorityDatabase["authority"]["workbooks"], library: Library, issued: (id: string) => string, at: string) {
+  const write = (libraryId: string, change: WorkbookOperation["change"]) => {
+    const receipt = target.operation(libraryId, { operationId: `${IMPORT_OPERATION_PREFIX}${randomUUID()}`, source: { kind: "operator" }, at, change });
+    if (receipt.state !== "applied") throw new Error(`isolated-library-import-write-${receipt.state}`);
+  };
+  const counts = { created: 0, refreshed: 0, unchanged: 0, keptLocal: 0 };
+  for (const { record, typeId } of library.workbooks) {
+    const libraryId = issued(record.libraryId), workbook = { ...record.workbook, libraryId };
+    if (target.creation(libraryId) === undefined) {
+      target.create({ libraryId, version: 1, createdAt: record.createdAt, savedAt: record.savedAt, workbook });
+      if (typeId !== INITIAL_WORKBOOK_TYPE.id) write(libraryId, { kind: "metadata", expectedVersion: 1, metadata: { typeId, sharePoint: null } });
+      counts.created++;
+      continue;
     }
-    const read = (source: typeof database, adoptedTimelineLog?: string): SourceLibrary => {
-      if (stage !== undefined) {
-        const timelineLog = verifiedTimeline ?? adoptedTimelineLog;
-        if (timelineLog === undefined) throw new IsolatedLibraryImportRefusedError("source-timeline-unavailable");
-        stage(source, observed.createdAt, timelineLog);
-      }
-      const repository = createWorkbookLibraryRepository({ database: source, read: work => work(),
-        mutate: () => { throw new Error("isolated-library-import-source-read-only"); } });
-      const entries = repository.catalog();
-      const local = entries.filter(entry => entry.state.origin.kind === "local");
-      return {
-        types: repository.types().filter(type => type.id !== INITIAL_WORKBOOK_TYPE.id),
-        workbooks: local.map(entry => {
-          const record = repository.read(entry.libraryId);
-          if (record === undefined) throw new IsolatedLibraryImportRefusedError("source-library-entry-missing");
-          return { record, typeId: entry.metadata.typeId };
-        }),
-        skippedWorkflowOutputs: entries.length - local.length,
-      };
-    };
-    return version === CURRENT_AUTHORITY_SCHEMA_VERSION ? read(database)
-      : withUpgradedBackupCopy(admission, database, version, expected, clock.now().toISOString(), read);
-  });
-  return { manifest: verified.manifest, library: verified.value };
+    const current = target.read(libraryId);
+    const journal = target.journal(libraryId);
+    if (current === undefined || target.hasQueuedOperation(libraryId) || journal.some(receipt => !receipt.operationId.startsWith(IMPORT_OPERATION_PREFIX))
+      || target.libraryState(libraryId).revision !== 1 + journal.filter(receipt => receipt.state === "applied").length) { counts.keptLocal++; continue; }
+    const content = encodeSavedWorkbook({ ...current, workbook }).workbook;
+    const changed = canonicalJsonStringify(encodeSavedWorkbook(current).workbook) !== canonicalJsonStringify(content);
+    if (changed) write(libraryId, { kind: "save", expectedVersion: current.version, workbook: content });
+    const version = current.version + (changed ? 1 : 0);
+    const typed = target.metadata(libraryId).typeId !== typeId;
+    if (typed) write(libraryId, { kind: "metadata", expectedVersion: version, metadata: { typeId, sharePoint: null } });
+    counts[changed || typed ? "refreshed" : "unchanged"]++;
+  }
+  return counts;
 }
 
 export async function importIsolatedWorkbookLibrary(admissionInput: RuntimeAdmission, database: AuthorityDatabase, requestInput: unknown,
   clock: Clock = systemClock): Promise<IsolatedLibraryImportReport> {
-  return importLibrary(admissionInput, database, requestInput, clock);
+  return importLibrary(admissionInput, database, requestInput, { clock });
 }
 
 export async function importIsolatedProfileData(admission: RuntimeAdmission, database: AuthorityDatabase, request: unknown, clock: Clock = systemClock) {
-  return withStagedHistory(admission, stage => importLibrary(admission, database, request, clock, stage));
+  return withStagedHistory(admission, stage => importLibrary(admission, database, request, { clock, stage }));
 }
 
-async function importLibrary(admissionInput: RuntimeAdmission, database: AuthorityDatabase, requestInput: unknown, clock: Clock, stage?: StageHistory) {
+async function importLibrary(admissionInput: RuntimeAdmission, database: AuthorityDatabase, requestInput: unknown, { clock, stage }: { clock: Clock; stage?: StageHistory }) {
   const admission = requireRuntimeAdmission(admissionInput);
   const request = IsolatedLibraryImportRequestSchema.parse(requestInput);
   admission.assertProfileRuntime();
@@ -150,14 +109,10 @@ async function importLibrary(admissionInput: RuntimeAdmission, database: Authori
   if (inside(admission.stateRoot, manifestPath)) throw new IsolatedLibraryImportRefusedError("source-inside-destination");
   if (stage !== undefined) assertExistingLogPair(admission.stateRoot, request.destination);
 
-  const { manifest, library } = readVerifiedSourceLibrary(admission, manifestPath, request.source.binding, clock, stage);
+  const { manifest, library } = readVerifiedSourceLibrary(admission, manifestPath, request.source.binding, { clock, stage });
   const target = database.authority.workbooks;
   const at = clock.now().toISOString();
   const issued = (sourceLibraryId: string) => importedLibraryId(request.source.binding, request.destination, sourceLibraryId);
-  const write = (libraryId: string, change: WorkbookOperation["change"]) => {
-    const receipt = target.operation(libraryId, { operationId: `${IMPORT_OPERATION_PREFIX}${randomUUID()}`, source: { kind: "operator" }, at, change });
-    if (receipt.state !== "applied") throw new Error(`isolated-library-import-write-${receipt.state}`);
-  };
   const outcome = target.atomically(() => {
     assertIsolatedDestination(admission, database);
     const types = new Map(target.types().map(type => [type.id, type]));
@@ -168,27 +123,7 @@ async function importLibrary(admissionInput: RuntimeAdmission, database: Authori
     if (diverged !== undefined) return "destination-type-diverged";
     const createdTypes = library.types.filter(type => !types.has(type.id));
     for (const type of createdTypes) target.putType({ ...type, defaultWorkbookId: null });
-    const counts = { created: 0, refreshed: 0, unchanged: 0, keptLocal: 0 };
-    for (const { record, typeId } of library.workbooks) {
-      const libraryId = issued(record.libraryId), workbook = { ...record.workbook, libraryId };
-      if (target.creation(libraryId) === undefined) {
-        target.create({ libraryId, version: 1, createdAt: record.createdAt, savedAt: record.savedAt, workbook });
-        if (typeId !== INITIAL_WORKBOOK_TYPE.id) write(libraryId, { kind: "metadata", expectedVersion: 1, metadata: { typeId, sharePoint: null } });
-        counts.created++;
-        continue;
-      }
-      const current = target.read(libraryId);
-      const journal = target.journal(libraryId);
-      if (current === undefined || target.hasQueuedOperation(libraryId) || journal.some(receipt => !receipt.operationId.startsWith(IMPORT_OPERATION_PREFIX))
-        || target.libraryState(libraryId).revision !== 1 + journal.filter(receipt => receipt.state === "applied").length) { counts.keptLocal++; continue; }
-      const content = encodeSavedWorkbook({ ...current, workbook }).workbook;
-      const changed = canonicalJsonStringify(encodeSavedWorkbook(current).workbook) !== canonicalJsonStringify(content);
-      if (changed) write(libraryId, { kind: "save", expectedVersion: current.version, workbook: content });
-      const version = current.version + (changed ? 1 : 0);
-      const typed = target.metadata(libraryId).typeId !== typeId;
-      if (typed) write(libraryId, { kind: "metadata", expectedVersion: version, metadata: { typeId, sharePoint: null } });
-      counts[changed || typed ? "refreshed" : "unchanged"]++;
-    }
+    const counts = copyWorkbooks(target, library, issued, at);
     for (const type of createdTypes) {
       const defaultWorkbookId = type.defaultWorkbookId === null ? undefined : issued(type.defaultWorkbookId);
       if (defaultWorkbookId !== undefined && target.creation(defaultWorkbookId) !== undefined) target.putType({ ...type, defaultWorkbookId });

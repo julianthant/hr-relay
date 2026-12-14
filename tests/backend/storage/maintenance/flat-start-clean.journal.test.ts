@@ -45,8 +45,21 @@ it("flat start-clean: every progress and event pair erases one member at a time,
       assert.equal(after, expected[state][name], `${state} + ${name}`);
     }
   }
-  for (const event of Object.values(events)) {
-    assert.equal(message(() => flatStartCleanAfter(flat({ phase: "erasing", cursor: 3, pending: false }), event, planLength)), "flat-start-clean-cursor-invalid");
+});
+
+it("flat start-clean: a cursor past the plan, a pending finished cursor or a non-erasing cursor short of the end is invalid", () => {
+  const planLength = 2;
+  const invalid = [
+    flat({ phase: "erasing", cursor: 3, pending: false }),
+    flat({ phase: "erasing", cursor: 2, pending: true }),
+    flat({ phase: "publishing", cursor: 1, pending: false }),
+    flat({ phase: "complete", cursor: 1, pending: false, result: digest("d") }),
+  ];
+  const events: FlatStartCleanEvent[] = [{ type: "begin-member" }, { type: "member-deleted" }, { type: "all-deleted" }, { type: "published", registryDigest: digest("d") }];
+  for (const intent of invalid) {
+    for (const event of events) {
+      assert.equal(message(() => flatStartCleanAfter(intent, event, planLength)), "flat-start-clean-cursor-invalid", `${summary(intent)} + ${event.type}`);
+    }
   }
 });
 
