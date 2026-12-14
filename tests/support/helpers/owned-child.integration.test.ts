@@ -6,7 +6,7 @@ import { startOwnedChild } from "./owned-child.js";
 const probePath = fileURLToPath(new URL("../processes/owned-child-probe.ts", import.meta.url));
 const launch = { command: process.execPath, prefixArgs: [probePath] };
 
-function probe(mode: string, release = async () => {}) {
+function probe(mode: string, release?: (signal: AbortSignal) => Promise<void>) {
   return startOwnedChild({
     command: launch.command,
     args: [...launch.prefixArgs, mode],
@@ -94,4 +94,34 @@ it("keeps a frozen readiness error as the cause when release also fails", async 
   await expect(start).rejects.toBeInstanceOf(AggregateError);
   await expect(start).rejects.toHaveProperty("cause", failure);
   await expect(start).rejects.toHaveProperty("errors", [failure, cleanup]);
+});
+
+it.each(["start", "stop"])("cancels stalled release after a failed %s without losing the failure", async phase => {
+  const pending = Promise.withResolvers<void>();
+  const removed = vi.fn();
+  const failure = new Error("readiness failed");
+  let cancelled = false;
+  const release = async (signal: AbortSignal) => {
+    signal.addEventListener("abort", () => { cancelled = true; });
+    await pending.promise;
+    signal.throwIfAborted();
+    removed();
+  };
+  const result = phase === "start" ? startOwnedChild({
+    command: process.execPath,
+    args: [probePath, "silent"],
+    readyMs: 5000,
+    stopMs: 200,
+    ready: async () => { throw failure; },
+    release,
+  }) : (await probe("fail", release)).stop();
+  await expect(result).rejects.toMatchObject({
+    cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
+  });
+  if (phase === "start") await expect(result).rejects.toBe(failure);
+  else await expect(result).rejects.toMatchObject({ name: "ChildExitError", exitCode: 23 });
+  expect(cancelled).toBe(true);
+  pending.resolve();
+  await pending.promise;
+  expect(removed).not.toHaveBeenCalled();
 });
