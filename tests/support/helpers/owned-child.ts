@@ -105,10 +105,22 @@ async function finish(errors: unknown[], options: StartOptions, deadline: number
   if (!errors.length) return;
   const [primary, ...cleanup] = errors;
   if (!cleanup.length) throw primary;
-  if (primary instanceof Error && Reflect.defineProperty(primary, "cause", {
-    configurable: true,
-    value: new AggregateError(cleanup, "Child cleanup failed", { cause: primary.cause }),
-  })) throw primary;
+  let attached = false;
+  try {
+    if (primary instanceof Error) {
+      const cause = Reflect.getOwnPropertyDescriptor(primary, "cause");
+      if (!("cause" in primary) || (cause && "value" in cause)) {
+        const previous: unknown = cause?.value;
+        attached = Reflect.defineProperty(primary, "cause", {
+          configurable: true,
+          value: new AggregateError(cleanup, "Child cleanup failed", { cause: previous }),
+        });
+      }
+    }
+  } catch (error) {
+    errors.push(error);
+  }
+  if (attached) throw primary;
   throw new AggregateError(errors, "Child failed", { cause: primary });
 }
 
@@ -119,12 +131,17 @@ function exitError(child: ChildProcessWithoutNullStreams) {
   });
 }
 
-async function waitForReady(child: ChildProcessWithoutNullStreams, options: StartOptions) {
+async function waitForReady(child: ChildProcessWithoutNullStreams, options: StartOptions, deadline: number) {
   const controller = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-  const timeout = setTimeout(() => controller.abort(Object.assign(
-    new Error(`Child readiness timed out after ${options.readyMs} ms`), { name: "ChildReadinessTimeoutError" },
-  )), options.readyMs);
+  const expired = Object.assign(new Error(`Child readiness timed out after ${options.readyMs} ms`), {
+    name: "ChildReadinessTimeoutError",
+  });
+  function assertReadyTime() {
+    if (performance.now() >= deadline) controller.abort(expired);
+    signal.throwIfAborted();
+  }
+  const timeout = setTimeout(() => controller.abort(expired), Math.max(0, Math.ceil(deadline - performance.now())));
   const failed = Promise.withResolvers<never>();
   const onAbort = () => failed.reject(signal.reason);
   const onExit = () => failed.reject(exitError(child));
@@ -134,7 +151,9 @@ async function waitForReady(child: ChildProcessWithoutNullStreams, options: Star
   try {
     signal.throwIfAborted();
     await Promise.race([failed.promise, once(child, "spawn", { signal })]);
+    assertReadyTime();
     await Promise.race([failed.promise, options.ready(child, signal)]);
+    assertReadyTime();
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", onAbort);
@@ -146,6 +165,7 @@ async function waitForReady(child: ChildProcessWithoutNullStreams, options: Star
 
 export async function startOwnedChild(options: StartOptions) {
   const errors: unknown[] = [];
+  const readyDeadline = performance.now() + options.readyMs;
   let child: ChildProcessWithoutNullStreams;
   try {
     options.signal?.throwIfAborted();
@@ -173,7 +193,7 @@ export async function startOwnedChild(options: StartOptions) {
     return stopping ??= shutdown();
   }
   try {
-    await waitForReady(child, options);
+    await waitForReady(child, options, readyDeadline);
     return { child, stop };
   } catch (error) {
     if (!errors.includes(error)) errors.unshift(error);
