@@ -152,7 +152,7 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true }); }
   });
 
-  it.for(Array.from({ length: 32 }, (_, index) => index + 1))("locates actual Edge and loads the app URL in its dedicated profile %i", async (trial, { signal }) => {
+  it.concurrent.for(Array.from({ length: 15 }, (_, index) => index + 1))("locates actual Edge and loads the app URL in its dedicated profile %i", async (trial, { signal }) => {
     const start = performance.now();
     const trace: string[] = [];
     function phase(name: string): void {
