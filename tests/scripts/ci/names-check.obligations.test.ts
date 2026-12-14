@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
-import { missingProofs } from "../../../scripts/ci/names-check-obligations.js";
+import { draftProblems, missingProofs } from "../../../scripts/ci/names-check-obligations.js";
 import { git, initRepo } from "../../support/helpers/names-check-cases.js";
 
 const saveRule = { location: "src/a.ts:4", text: "Save before loading.", message: "src/a.ts:4: deleted obligation: Save before loading." };
@@ -21,11 +21,12 @@ it.each([
     draft: "Obligation: src/a.ts:4 | Save before loading. | test tests/a.test.ts | saves first\nObligation: src/a.ts:4 | Never load twice. | test tests/a.test.ts | saves first",
     problems: [],
   },
-  {
-    label: "compact line at an unknown location",
-    rules: [onlyRule], draft: "Obligation: src/b.ts:3 | type src/b.ts | Profile",
-    problems: [`${onlyRule.message} (missing enforcement reference)`],
-  },
+  ...["test setup must finish.", "type narrowing must happen first.", "lint rules must apply."].map(sentence => ({
+    label: `stale sentence starting with ${sentence}`,
+    rules: [onlyRule],
+    draft: `Obligation: src/b.ts:2 | ${onlyRule.text} | ${profile.reference}\nObligation: src/b.ts:2 | ${sentence} | ${profile.reference}`,
+    problems: [],
+  })),
   {
     label: "stale full line beside the cited one",
     rules: [onlyRule],
@@ -38,6 +39,17 @@ it.each([
 
 it.each([
   { label: "compact line for a unique location", rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.ts | Profile", problems: [] },
+  {
+    label: "compact line at an unknown location",
+    rules: [onlyRule], draft: "Obligation: src/b.ts:3 | type src/b.ts | Profile",
+    problems: [`${onlyRule.message} (missing enforcement reference)`, "src/b.ts:3: unknown deleted obligation location"],
+  },
+  {
+    label: "compact line at an unknown location after a valid full citation",
+    rules: [onlyRule],
+    draft: `Obligation: src/b.ts:2 | ${onlyRule.text} | ${profile.reference}\nObligation: src/b.ts:3 | ${profile.reference}`,
+    problems: ["src/b.ts:3: unknown deleted obligation location"],
+  },
   {
     label: "compact line with an unresolved reference",
     rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.ts | Profiles",
@@ -56,6 +68,11 @@ it.each([
   },
 ])("checks a $label", ({ rules, draft, problems }) => {
   expect(missingProofs(rules, [saves, profile], draft)).toEqual(problems);
+});
+
+it("rejects a compact location when the diff has no deleted obligations", () => {
+  const draft = "Obligation: src/b.ts:3 | lint .oxlintrc.json | no-debugger";
+  expect(draftProblems(() => Buffer.alloc(0), "base", draft, "head")).toEqual(["src/b.ts:3: unknown deleted obligation location"]);
 });
 
 it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and accepts the corrected draft", () => {
