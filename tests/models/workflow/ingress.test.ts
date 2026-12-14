@@ -6,7 +6,7 @@ import { describe, it } from "vitest";
 import * as ingress from "../../../src/models/workflow/ingress.js";
 import {
   ENTRY_PATTERNS, ENTRY_PATTERN_NOUNS,
-  InputParserSpecSchema, type InputRunExample, InputRunSurfaceSchema, UploadRunSurfaceSchema,
+  InputParserSpecSchema, type InputRunExample, InputRunSurfaceSchema, SurfaceValueSchema, UploadRunSurfaceSchema,
   inputRunParserLabel, inputRunSeparatorLabel, inputRunValueNoun,
   parseInputRunText, parseTypedDate, renderTextTemplate, toRawSubmission,
 } from "../../../src/models/workflow/ingress.js";
@@ -37,7 +37,7 @@ describe("run-surface ingress", () => {
   );
   it("retains a declared workbook row source for a parser-emitted field", () => {
     const surface = { placeholder: "Employee IDs", parser: PARSER };
-    assert.equal(ingress.SurfaceValueSchema.safeParse({ kind: "boolean", value: false, runtime: true }).success, false);
+    assert.equal(SurfaceValueSchema.safeParse({ kind: "boolean", value: false, runtime: true }).success, false);
     const workbookRows = { typeId: "employee-roster", inputField: "emplId" };
     assert.deepEqual(InputRunSurfaceSchema.parse({ ...surface, workbookRows }), { ...surface, workbookRows });
     assert.deepEqual(InputRunSurfaceSchema.parse(surface), surface);
@@ -387,5 +387,7 @@ it("derives input preview support from registered graphs", () => {
 
 it("projects the upload preview boundary", () => {
   const descriptor = emergencyContactModule.descriptor;
-  assert.equal(descriptor.surfaces.uploadRun?.supportsDryRun, workflowDryRunSupport(descriptor).state === "supported");
+  const support = workflowDryRunSupport(descriptor);
+  assert.equal(descriptor.surfaces.uploadRun?.supportsDryRun, false);
+  assert.ok(support.state === "supported" && "firstDelegationNodeId" in support);
 });

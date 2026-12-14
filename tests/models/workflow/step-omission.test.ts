@@ -215,7 +215,7 @@ it("scopes ordering exceptions to the omitted dependency", () => {
 
 it("classifies all nodes without mutating the request", () => {
   const view = graph();
-  const entries = [{ step: "reading", facts: { value: "typed" } }, { step: "writing", facts: { transactionNumber: "T1" } }];
+  const entries = StepOmissionsSchema.parse([{ step: "reading", facts: { value: "typed" } }, { step: "writing", facts: { transactionNumber: "T1" } }]);
   const original = structuredClone(entries);
   const plan = planStepOmissions(view, entries);
   assert.deepEqual(plan.refusals, []);
@@ -225,7 +225,7 @@ it("classifies all nodes without mutating the request", () => {
 });
 
 it("refuses a reader of a skipped gate", () => {
-  const deciding = { step: "deciding", form: { fields: [] }, produces: {}, skips: ["gate"], skipsGatesAndTransactions: true };
+  const deciding: StepOmissionSpec = { step: "deciding", form: { fields: [] }, produces: {}, skips: ["gate"], skipsGatesAndTransactions: true };
   const plan = planStepOmissions(graph({ stepOmissions: [deciding] }), [{ step: "deciding", facts: {} }]);
   assert.equal(plan.asserted.has("gate"), false);
   assert.equal(plan.omitted.get("gate"), "deciding");

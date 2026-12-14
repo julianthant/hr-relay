@@ -93,8 +93,9 @@ function capability(remaining = 500) {
 
 it("restricts commits to submission and sweep controls", async () => {
   const driver = commitFixture();
+  const runtime: { click(id: string): Promise<unknown> } = driver;
   for (const id of [UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON]) {
-    await assert.rejects(() => Reflect.apply(driver.click, driver, [id]), /no registered non-commit click/u);
+    await assert.rejects(() => runtime.click(id), /no registered non-commit click/u);
     assert.deepEqual(await driver.commit(id, capability()), { elementId: id, effect: "external-commit", performed: true });
   }
   await assert.rejects(driver.commit(UCPATH_SMART_HR_CONTINUE_BUTTON, capability()), /no commit element/u);

@@ -70,7 +70,7 @@ try {
     const selected = other.withAuthorityTransaction((repos) => selectActiveRunSettings(repos));
     const next = f.create(); assert.notEqual(selected.configSnapshotId, old.envelope.configSnapshotId);
     assert.equal(next.envelope.configSnapshotId, selected.configSnapshotId);
-    other.withAuthorityTransaction(() => {}); // Valid positive control after lock release.
+    assert.doesNotThrow(() => other.withAuthorityTransaction(() => {}));
   } finally { other.close(); }
 
 } finally {

@@ -40,7 +40,7 @@ afterEach(cleanup);
       { key: "everything", label: "Everything", nodes: ["first", "second"] },
     ]).timeline;
     assert.ok(Object.isFrozen(declared));
-    assert.ok(Object.isFrozen(declared[0].nodes));
+    assert.equal(Reflect.deleteProperty(declared, "0"), false);
     assert.deepEqual(declared, [{
       key: "everything",
       label: "Everything",

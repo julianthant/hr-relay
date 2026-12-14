@@ -67,7 +67,7 @@ it("records the declared pre-click page fact in the commit observations", async 
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   h.world.commitRecordsBeforeClick = true;
   await h.execute(contextFor(run, claim));
-  const fields = h.emitter.events().flatMap(event => event.t === "data.observed" ? event.points.map(point => point.field) : []);
+  const fields: string[] = h.emitter.events().flatMap(event => event.t === "data.observed" ? event.points.map(point => point.field) : []);
   assert.ok(fields.includes("preClickPageState"));
   assert.ok(fields.indexOf("preClickPageState") < fields.indexOf("transactionId"));
 });

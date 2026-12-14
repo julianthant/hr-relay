@@ -198,7 +198,7 @@ describe("browser dispatch of a fenced click", () => {
         element.addEventListener("pointerdown", () => {
           element.textContent = "pressed";
           const resume = performance.now() + 700;
-          while (performance.now() < resume) { /* Hold this event turn across the cutoff. */ }
+          while (performance.now() < resume) continue;
         });
         element.addEventListener("click", () => { element.textContent = "clicked"; });
       });

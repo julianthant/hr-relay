@@ -195,8 +195,9 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.equal(subject.state, "subject-match");
     if (subject.state !== "subject-match") throw new Error("unreachable");
     for (const displaySuffix of ["1", "1".repeat(33), "12/34"]) {
-      const invalid = { ...subject, evidence: { ...subject.evidence, displaySuffix } };
-      assert.equal(ParkedWriteDetailWireSchema.safeParse({ ...parkedSection(w), subject: invalid }).success, false);
+      assert.equal(ParkedWriteDetailWireSchema.safeParse({
+        ...parkedSection(w), subject: { ...subject, evidence: { ...subject.evidence, displaySuffix } },
+      }).success, false);
     }
     assert.equal(subject.proofId, SUBJECT_PROOF.proofId);
     assert.equal(subject.observedAt, NOW);

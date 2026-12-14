@@ -7,10 +7,10 @@ import {
 const space = "a".repeat(24);
 const actionId = "b".repeat(24);
 const href = `/build/space/${space}/actions/${actionId}`;
-const observed = {
+const observed = KualiActionListObservationSchema.parse({
   pageStateId: KUALI_ACTION_LIST_READY, space, requestedDocumentNumber: "1234",
   matchedLinks: [{ name: "1234", href }], listedDocumentNumbers: ["2345", "1234", "2345"], observedAt: "2026-08-01T18:00:00.000Z",
-};
+});
 
 it("resolves the action from the row link alone", () => {
   const snapshot = structuredClone(observed);
