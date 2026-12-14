@@ -19,14 +19,25 @@ function moduleName(node: ts.Node) {
 }
 
 function audit(path: string, text: string, limits: Readonly<Record<string, number>>) {
-  if (path === helper || !text.includes("child_process") && !text.includes("\\")) return [];
+  if (path === helper) return [];
+  const limit = limits[path] ?? 0;
+  if (!limit && !text.includes("child_process") && !text.includes("\\")) return [];
   let count = 0;
   walkSource(ts.createSourceFile(path, text, ts.ScriptTarget.Latest), node => {
     const name = moduleName(node);
     if (name && ts.isStringLiteralLike(name) && /^(?:node:)?child_process$/u.test(name.text)) count++;
   });
-  const limit = limits[path] ?? 0;
+  if (count < limit) return [`${path}: lower the child process import count from ${limit} to ${count}.`];
   return count > limit ? [`${path}: child process import count ${count} exceeds ${limit}. Use ${helper}.`] : [];
+}
+
+function auditFiles(files: string[], limits: Readonly<Record<string, number>>) {
+  const present = new Set(files);
+  const missing = Object.keys(limits).filter(path => !present.has(path));
+  return [
+    ...missing.map(path => `${path}: remove the deleted file from the child process baseline.`),
+    ...files.flatMap(path => audit(path, readFileSync(path, "utf8"), limits)),
+  ];
 }
 
 it.each([
@@ -57,5 +68,5 @@ it("requires the exact reduced count and rejects reintroduction", () => {
 it("limits direct child process imports in each test file", () => {
   const files = gitVisibleFiles(["tests"]).filter(path => /\.[cm]?[jt]sx?$/u.test(path));
   expect(files).toContain(helper);
-  expect(files.flatMap(path => audit(path, readFileSync(path, "utf8"), baseline))).toEqual([]);
+  expect(auditFiles(files, baseline)).toEqual([]);
 });
