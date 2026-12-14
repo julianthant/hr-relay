@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { realpathSync } from "node:fs";
 import { it } from "vitest";
+import { createAdmissionChildFixtures } from "../../../support/helpers/storage/admission-child-fixtures.js";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 
 it("keeps the worker's listener reserved after abnormal controller shutdown until worker exit", async () => {
   const lock = await RuntimeLifetimeLock.acquire(0);
   let abandoned = false;
   try {
-    lock.initializeWorkspace(realpathSync("."), () => {});
-    const child = spawn(process.execPath, ["--eval", `
+    const root = realpathSync(".");
+    lock.initializeWorkspace(root, () => {});
+    const { child } = createAdmissionChildFixtures([]).launch(`
       process.once("message", (_, listener) => {
         process.on("message", () => process.exit(0));
         process.send(listener.listening);
       });
-    `], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    `, root);
     const closed = once(child, "close");
     try {
       const ready = once(child, "message");
