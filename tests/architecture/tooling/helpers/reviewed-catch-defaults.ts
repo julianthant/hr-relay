@@ -71,12 +71,18 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     path: "src/backend/storage/artifacts/content-addressed-artifact-writer.ts",
-    reason: "Only ENOENT denotes no diagnostic stage directory (empty inventory, zero reclaimed stages or bytes), an already absent captured file, or a stage a concurrent capture disposed after its bundle settled, which is no longer pending; all other errors rethrow. EEXIST verifies exact winner bytes; custody and cleanup failures throw or aggregate.",
+    reason: "Only ENOENT denotes no diagnostic stage directory (empty inventory, zero reclaimed stages or bytes), an already absent captured file, or a stage a concurrent capture disposed after its bundle settled, which is no longer pending; all other errors rethrow.",
     statements: [
       statement("try", "51f359b7eab4fbc82b3ecadfb4a367a33ac34d2ad6cc0f4484f85a993638f504", 1),
       statement("try", "456840c0df9943a924b575468bdfb1eddb126aad11da7299659a65ce12b6e8fb", 1),
-      statement("try", "561d6c2837ad01ac131c22b623f6114c6b60c107301eb624574080c9ba7cd4ef", 1),
       statement("try", "8bacb3f2ccc0f1cfd35a669053ab410b6db5ed13ef3944b88e2662f363184006", 1)
+    ]
+  },
+  {
+    path: "src/backend/storage/artifacts/diagnostic-stage.ts",
+    reason: "EEXIST verifies exact winner bytes; custody and cleanup failures throw or aggregate.",
+    statements: [
+      statement("try", "623b6556402ad175dda6aae5c681780e2b6cf7b5353da81d338c857fca7ad69e", 1)
     ]
   },
   {

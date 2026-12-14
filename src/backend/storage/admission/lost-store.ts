@@ -9,12 +9,8 @@ import { isSqliteDamage } from "../sqlite/authority-errors.js";
 import { assertProfileRestoreDatabaseBinding } from "../sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "./admission.js";
 import type { OfflineMaintenanceOperation } from "./lifetime-lock.js";
-import { requireStoreWitness, StoreWitnessRefused, StoreWitnessSchema, storeOwner } from "./stopped-store-witness.js";
+import { requireStoreWitness, StoreWitnessRefused, LostStoreSchema, storeOwner } from "./stopped-store-witness.js";
 
-export const LostStoreSchema = z.strictObject({
-  witness: StoreWitnessSchema,
-  file: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/u), byteSize: z.number().int().nonnegative() }).nullable(),
-});
 type LostStore = z.infer<typeof LostStoreSchema>;
 const losses = new WeakMap<OfflineMaintenanceOperation, LostStore>();
 

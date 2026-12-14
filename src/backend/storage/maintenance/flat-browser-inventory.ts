@@ -19,7 +19,7 @@ export async function probeFlatBrowserInventoryClosed(owner: InstallationLease, 
   ...[clock, browserClosure]: [clock: Clock, browserClosure: ProfileBrowserClosure]) {
   const capture = () => flatBackupBrowserCensus(root, operation, clock);
   const census = capture();
-  await browserClosure.probeClosed(census.profiles, census.timing, clock, new AbortController().signal, owner, { operation, capture });
+  await browserClosure.probeClosed({ profiles: census.profiles, timing: census.timing, clock, signal: new AbortController().signal, owner, flatSource: { operation, capture } });
 }
 
 export class StorageBackupClosureUnprovedError extends Error {

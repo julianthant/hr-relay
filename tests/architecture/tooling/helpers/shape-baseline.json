@@ -1,15 +1,5 @@
 {
   "eslint/complexity": {
-    "src/backend/storage/admission/admission.ts": 2,
-    "src/backend/storage/admission/flat-worker-custody.ts": 1,
-    "src/backend/storage/admission/installation.ts": 1,
-    "src/backend/storage/admission/process-identity.ts": 1,
-    "src/backend/storage/admission/process-root.ts": 1,
-    "src/backend/storage/artifacts/artifact-sink-projector.ts": 1,
-    "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 2,
-    "src/backend/storage/artifacts/named-file-output-sink.ts": 1,
-    "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 7,
-    "src/backend/storage/artifacts/xlsx-retention-sink.ts": 1,
     "src/backend/storage/sqlite/assistant-chains.ts": 1,
     "src/backend/storage/sqlite/assistant-grant-retirement.ts": 1,
     "src/backend/storage/sqlite/assistant-history.ts": 1,
@@ -89,9 +79,6 @@
     "tests/backend/storage/sqlite/workbook-library-repository.operation-state.integration.test.ts": 1
   },
   "eslint/max-depth": {
-    "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 1,
-    "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 9,
-    "src/backend/storage/artifacts/xlsx-retention-sink.ts": 1,
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,
     "src/backend/storage/sqlite/authority-inspection.ts": 2,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 3,
@@ -147,15 +134,6 @@
     "tests/backend/storage/sqlite/storage-doctor.integration.test.ts": 3
   },
   "eslint/max-lines-per-function": {
-    "src/backend/storage/admission/copy-verifier.ts": 1,
-    "src/backend/storage/admission/process-identity.ts": 1,
-    "src/backend/storage/artifacts/artifact-sink-projector.ts": 2,
-    "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 3,
-    "src/backend/storage/artifacts/named-file-output-sink.ts": 2,
-    "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 12,
-    "src/backend/storage/artifacts/xlsx-retention-sink.ts": 2,
-    "src/backend/storage/configuration/credential-key-custody.ts": 1,
-    "src/backend/storage/events/log-writer-thread.ts": 1,
     "src/backend/storage/sqlite/assistant-authorization.ts": 1,
     "src/backend/storage/sqlite/assistant-chains.ts": 1,
     "src/backend/storage/sqlite/assistant-history.ts": 2,
@@ -214,11 +192,6 @@
     "src/models/dashboard/workbook-library.ts": 3
   },
   "eslint/max-params": {
-    "src/backend/storage/admission/admission.ts": 1,
-    "src/backend/storage/admission/copy-verifier.ts": 1,
-    "src/backend/storage/admission/installation.ts": 2,
-    "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 5,
-    "src/backend/storage/browser-root-closure.ts": 1,
     "src/backend/storage/sqlite/assistant-attachments.ts": 1,
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,
     "src/backend/storage/sqlite/authority-health-runner.ts": 1,
@@ -246,13 +219,11 @@
     "src/models/fields/workbook-fields.ts": 1,
     "src/models/run/start-plan.ts": 1,
     "tests/backend/storage/admission/installation.control-upgrade-steps.test.ts": 2,
-    "tests/backend/storage/browser-roots.flat-census.integration.test.ts": 1,
     "tests/backend/storage/sqlite/migrations.change-log.integration.test.ts": 1,
     "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 1,
     "tests/backend/storage/sqlite/worker-custody-migration.test.ts": 1
   },
   "import/max-dependencies": {
-    "src/backend/storage/admission/installation.ts": 1,
     "src/backend/storage/sqlite/authority-inspection.ts": 1,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 1,
     "src/backend/storage/sqlite/authority-stopped-reads.ts": 1,
@@ -422,7 +393,6 @@
     "src/dashboard/surfaces/shell/onboarding-session-model.ts": 1
   },
   "shape/value-exports": {
-    "src/backend/storage/admission/installation.ts": 7,
     "src/backend/storage/sqlite/authority-change-log.ts": 3,
     "src/backend/storage/sqlite/authority-connection.ts": 4,
     "src/backend/storage/sqlite/authority-inspection.ts": 7,

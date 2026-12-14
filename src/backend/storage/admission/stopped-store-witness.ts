@@ -14,10 +14,14 @@ import { captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js
 import type { RuntimeAdmission } from "./admission.js";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
-export const StoreWitnessSchema = z.strictObject({
+const StoreWitnessSchema = z.strictObject({
   version: z.literal(1), installationId: z.uuid(), profileId: z.uuid(), sourceDatabaseIdentity: digest,
   schemaVersion: z.number().int().positive(), generation: z.number().int().nonnegative(),
   epoch: z.uuid(), publication: z.uuid(), fences: digest,
+});
+export const LostStoreSchema = z.strictObject({
+  witness: StoreWitnessSchema,
+  file: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/u), byteSize: z.number().int().nonnegative() }).nullable(),
 });
 type StoreWitness = z.infer<typeof StoreWitnessSchema>;
 const UpgradeSource = z.strictObject({
