@@ -93,8 +93,9 @@ group or start a new session are outside its scope. Shutdown sends TERM, then KI
 stop deadline if needed. It requires `ESRCH` from a group existence check before releasing
 files. An unconfirmed group or an expired deadline prevents release and fails shutdown.
 Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
-`stopMs` from the remaining time. Pass its abort signal to cancellable operations and
-call `signal.throwIfAborted()` after waits before changing files. Keep folders unique to each case.
+`stopMs` from the remaining time. In `release(signal, assertActive)`, pass the signal to
+cancellable operations and call `assertActive()` after waits before changing files. It checks
+elapsed time even when the abort timer has yet to run. Keep folders unique to each case.
 The [import guard](../../tests/architecture/tooling/child-process-imports.test.ts) caps direct
 `child_process` imports at the recorded count for each existing importer and zero for new files.
 Lower the baseline when removing imports and delete entries when their last import disappears.

@@ -9,7 +9,7 @@ interface StartOptions {
   stopMs: number;
   signal?: AbortSignal;
   ready(child: ChildProcessWithoutNullStreams, signal: AbortSignal): Promise<void>;
-  release?: (signal: AbortSignal) => Promise<void> | void;
+  release?: (signal: AbortSignal, assertActive: () => void) => Promise<void> | void;
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
@@ -53,6 +53,12 @@ async function terminate(pid: number, deadline: number, cleanup: unknown[]) {
     }
     try {
       await waitForGroup(pid, signal === "SIGTERM" ? deadline - killGraceMs : deadline);
+      if (performance.now() >= deadline) {
+        cleanup.push(Object.assign(new Error(`Child group ${pid} exit confirmed too late`), {
+          name: "ChildStopTimeoutError",
+        }));
+        return false;
+      }
       return true;
     } catch (error) {
       if (signal === "SIGKILL") cleanup.unshift(error);
@@ -64,7 +70,9 @@ async function terminate(pid: number, deadline: number, cleanup: unknown[]) {
 async function releaseFolder({ release, stopMs }: StartOptions, deadline: number) {
   if (!release) return;
   const controller = new AbortController();
-  const remaining = Math.max(0, Math.min(stopMs, Math.floor(deadline - performance.now() - cancellationMarginMs)));
+  const start = performance.now();
+  const releaseDeadline = Math.min(start + stopMs, deadline - cancellationMarginMs);
+  const remaining = Math.max(0, Math.floor(releaseDeadline - start));
   const timeout = Promise.withResolvers<never>();
   const error = Object.assign(new Error(`Child folder release timed out after ${remaining} ms`), {
     name: "ChildReleaseTimeoutError",
@@ -74,9 +82,15 @@ async function releaseFolder({ release, stopMs }: StartOptions, deadline: number
     timeout.reject(error);
     controller.abort(error);
   }
+  function assertActive() {
+    if (performance.now() >= releaseDeadline) controller.abort(error);
+    controller.signal.throwIfAborted();
+  }
   const timer = setTimeout(cancel, remaining);
   try {
-    await Promise.race([timeout.promise, release(controller.signal)]);
+    assertActive();
+    await Promise.race([timeout.promise, release(controller.signal, assertActive)]);
+    assertActive();
   } finally {
     clearTimeout(timer);
   }

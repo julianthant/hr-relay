@@ -206,7 +206,7 @@ it("never starts a synchronous release after its budget expires", async () => {
   const closed = once(owned.child, "close");
   owned.child.kill("SIGTERM");
   await closed;
-  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(2190);
+  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(3000);
   try {
     await expect(owned.stop()).rejects.toMatchObject({
       cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
