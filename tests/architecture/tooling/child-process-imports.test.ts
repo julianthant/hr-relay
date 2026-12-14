@@ -19,7 +19,7 @@ function moduleName(node: ts.Node) {
 }
 
 function audit(path: string, text: string, limits: Readonly<Record<string, number>>) {
-  if (path === helper || !text.includes("child_process")) return [];
+  if (path === helper || !text.includes("child_process") && !text.includes("\\")) return [];
   let count = 0;
   walkSource(ts.createSourceFile(path, text, ts.ScriptTarget.Latest), node => {
     const name = moduleName(node);
