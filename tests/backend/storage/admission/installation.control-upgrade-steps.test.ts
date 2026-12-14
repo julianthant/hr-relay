@@ -9,6 +9,7 @@ import { z } from "zod";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireStoppedProfileControlUpgrade, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "../../../../src/backend/storage/admission/installation.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { publishStoppedCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
@@ -315,6 +316,33 @@ describe("stopped control-upgrade receipt refusals", () => {
       write(stopped.intent, { ...stopped.receipt, [field]: { ...stopped.receipt[field], digest: sha256(Buffer.from(bytes)) } });
       refuses(stopped, error => error instanceof z.ZodError);
     });
+
+  it("requires the durable conversion plan and verified backup before stopped credential publication", async () => {
+    const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
+    cleanups.push(() => f.close());
+    writeStoppedProfileControlPredecessor(f, 1);
+    new FakeKeyringEntry("Relay", f.nativeKeyAccount).deletePassword();
+    const intent = join(f.workspace, ".tracker", "control", "profile-control-upgrade.json");
+    await stopAfterReceipt(f.workspace, f.lifetime, intent, "backing-up", createNativeBrowserProbe);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    try {
+      const control = stopped.machine.beginStoppedMachineControlUpgrade(stopped.machine.maintenanceOperation());
+      try {
+        const claim = control.profileInventory(f.profileId);
+        const inventory = RuntimeAdmission.issue.forStoppedControlInventory(claim);
+        try {
+          const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
+          const plan = source.pendingPlan();
+          assert.ok(plan);
+          source.assertCanonicalConversion(source.conversionOperationId, plan.digest);
+          const operation = { ...plan.operation, head: { ...plan.operation.head, mac: "0".repeat(64) } };
+          const changed = { operation, digest: sha256(Buffer.from(canonicalJsonStringify(operation))) };
+          assert.throws(() => publishStoppedCanonicalCredentials(inventory, claim, changed), /profile-control-upgrade-conversion-owner-mismatch/u);
+          assert.throws(() => publishStoppedCanonicalCredentials(inventory, claim, plan), /profile-control-upgrade-verified-backup-required/u);
+        } finally { inventory.release(); }
+      } finally { control.release(); }
+    } finally { stopped.release(); }
+  });
 
   it("admits an untampered publishing receipt with a verified backup", async () => {
     const stopped = await profileStoppedAtPublishing();

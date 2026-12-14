@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { plantOldBuildArtifact } from "../../../support/helpers/storage/old-build-artifact.js";
+import { acquireSharedRuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { runOfflineQueuedRunCancellation } from "../../../../src/backend/storage/maintenance/cancel-queued-runs.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { readNative6RunRecord, updateNative6RunFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -58,7 +59,21 @@ it("plans without source writes, binds the exact capture, cancels with lifecycle
     assert.deepEqual(readdirSync(f.processLockRoot), lockNames); assert.deepEqual(readdirSync(join(f.workspace, ".tracker/control")), controlNames);
     await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", "0".repeat(64), "--apply"], { lifetime: f.lifetime }), /capture-changed/u);
     assert.deepEqual(readFileSync(f.databasePath), before[0]);
-    const applied = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", plan.report.captureDigest, "--apply", "--json"], { lifetime: f.lifetime });
+    let checked = false;
+    const closure: typeof profileBrowserClosure = {
+      ...profileBrowserClosure,
+      probeClosed(profiles, timing, options) {
+        assert.ok(options.flatSource);
+        options.flatSource.operation.assertHeld();
+        assert.throws(() => acquireSharedRuntimeAdmission(f.workspace, f.lifetime),
+          { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE", reason: "offline-maintenance-unissued" });
+        checked = true;
+        return profileBrowserClosure.probeClosed(profiles, timing, options);
+      },
+    };
+    const applied = await runOfflineQueuedRunCancellation(closure, f.workspace, ["--capture", plan.report.captureDigest, "--apply", "--json"], { lifetime: f.lifetime });
+    assert.equal(checked, true);
+    f.lifetime.assertRuntimeAvailable();
     assert.equal(applied.report.state, "cancelled");
     const raw = new DatabaseSync(f.databasePath, { readOnly: true });
     try {
