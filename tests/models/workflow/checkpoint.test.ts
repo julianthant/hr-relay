@@ -154,6 +154,8 @@ describe("run checkpoints", () => {
   });
 
   it("passes trivially when no commit is scheduled in this run", () => {
+    const stale = walkInput({ scheduled: [] });
+    assert.doesNotThrow(() => assertCheckpointFreshness({ ...stale, now: new Date("2026-08-10T17:59:00.000Z") }));
     assert.deepEqual(auditCheckpointFreshness(walkInput({
       scheduled: [],
       replayed: [{
@@ -212,6 +214,7 @@ describe("run checkpoints", () => {
       overrides: [override],
     }));
     assert.match(forbidden.join("\n"), /override:"forbidden" and must be re-read/);
+    assert.match(forbidden.join("\n"), /eid/u);
   });
 
   it("keys a checkpoint row by the logical item, node, attempt, and execution", () => {

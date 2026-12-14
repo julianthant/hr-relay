@@ -175,6 +175,8 @@ it("durably creates, corrects and approves an operator-added record through nati
   assertAddedRecordPreview(f, manual.recordId);
   assert.equal(filing.imports(), 0, "a dry run never clicks Import");
   assert.ok(contactPages[0]?.actions.includes("fill-fields:1"));
+  assert.equal(new Set(contactPages).size, contactPages.length);
+  assert.equal(new Set(contactPages.map(page => page.actions)).size, contactPages.length);
   const snapshot = repositories.ocrReviews.snapshots(runId)[0]; assert.ok(snapshot);
   await f.harness.manager.closeAll("worker-stop"); f.database.close();
   const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-add-record-restart" }, f.clock,

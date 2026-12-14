@@ -178,6 +178,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.equal(payload.parkedAt, NOW);
     assert.equal(payload.parkedCode, "unknown");
     assert.equal(payload.decision?.type, "write-unknown");
+    assert.doesNotMatch(JSON.stringify(payload.decision), /retry/iu);
     assert.deepEqual(payload.decision?.options.map(({ id, send, recommended, input }) => [id, send, recommended, input]), [
       ["saved", { via: "action", actionKey: "recheck-write" }, true, undefined],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }, undefined, undefined],
@@ -193,6 +194,10 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     const subject = parkedSection(w).subject;
     assert.equal(subject.state, "subject-match");
     if (subject.state !== "subject-match") throw new Error("unreachable");
+    for (const displaySuffix of ["1", "1".repeat(33), "12/34"]) {
+      const invalid = { ...subject, evidence: { ...subject.evidence, displaySuffix } };
+      assert.equal(ParkedWriteDetailWireSchema.safeParse({ ...parkedSection(w), subject: invalid }).success, false);
+    }
     assert.equal(subject.proofId, SUBJECT_PROOF.proofId);
     assert.equal(subject.observedAt, NOW);
     assert.deepEqual(subject.evidence, {
@@ -217,6 +222,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     const serialized = JSON.stringify(parkedSection(w));
 
     assert.ok(!serialized.includes(IDEMPOTENCY_KEY));
+    assert.ok(serialized.includes(IDEMPOTENCY_KEY_DIGEST));
     assert.ok(!serialized.includes("10101010"));
     assert.ok(serialized.includes('"displaySuffix":"1234"'));
     assert.ok(!serialized.includes("ucpathPassword"));
@@ -375,6 +381,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
   it("refuses loudly when the park names an intent authority does not hold", async () => {
     const w = await world();
     seed(w, { intent: null });
+    assert.throws(() => buildRunSection(depsOf(w), RUN_ID, "parked-write"), /authority does not hold/u);
     assert.throws(
       () => parkedSection(w),
       new RegExp(`run ${RUN_ID} is parked on write intent ${INTENT_ID}, which authority does not hold`),

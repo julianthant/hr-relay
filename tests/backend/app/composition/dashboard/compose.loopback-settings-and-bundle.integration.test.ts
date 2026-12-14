@@ -363,6 +363,7 @@ settingsSchemaHash: SETTINGS_SCHEMA_HASH,
         mtimeNs: source.mtimeNs, ctimeNs: source.ctimeNs };
     });
     const authoritySource = nativeSources();
+    assert.ok(authoritySource[0].exists, "require an existing profile database before refusing the missing bundle");
 
     await assert.rejects(
       composeDashboardRuntime({ lifetimeLock: profile.lifetime,

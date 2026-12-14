@@ -276,6 +276,8 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     putCheckpoint(noCanonical, checkpointOf(packetOf()));
     const noAuthority = gateSection(noCanonical, depsOf(noCanonical, GATE_NODES, { includeCanonical: false }));
     assert.equal(noAuthority.state, "missing");
+    assert.equal(JSON.stringify(noAuthority).includes(EID), false);
+    assert.equal(gateSection(noCanonical).state, "available");
     assert.equal(noAuthority.state === "missing" ? noAuthority.reason : "", IDENTITY_REVIEW_TEXT.unavailable);
 
     const wrongGate = await world();

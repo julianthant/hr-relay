@@ -211,6 +211,8 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
       const secondIntent = h.database.authority.writeIntents.findByPermanentKey(
         "ucpath", `${otherEid}|fixture-termination`);
       assert.ok(secondIntent && secondIntent.status === "committed");
+      assert.equal(secondIntent.idempotencyKeyDigest, otherEvidence.evidence.idempotencyKeyDigest);
+      assert.notEqual(first.idempotencyKeyDigest, secondIntent.idempotencyKeyDigest);
       assert.ok(first.status === "committed" && secondIntent.status === "committed");
       assert.notEqual(
         first.bindingProof.kind === "subject-match" ? first.bindingProof.expected.bindingDigest : undefined,

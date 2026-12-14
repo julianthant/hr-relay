@@ -137,6 +137,12 @@ afterEach(cleanup);
       assert.equal(native.order, stored.cursor);
       assert.equal(event.categoryKey, "extraction");
     }
+    ranFor(w, "comparison", 1_000);
+    ranFor(w, "timecard", 2_000);
+    ranFor(w, "timecard", 3_000, { attempt: 2 });
+    const history = detailOf(w, CATEGORIES).timeline;
+    assert.equal(history.steps?.length, 3);
+    assert.equal(new Set(history.events.map(event => event.native?.eventId)).size, 5);
   });
 
   it("sums the measured member durations into the category's own number", async () => {
@@ -256,6 +262,7 @@ afterEach(cleanup);
 
     const kronos = detailOf(w, CATEGORIES).timeline.steps?.find((step) => step.label === "Kronos timecard");
     assert.equal(kronos?.state, "replayed");
+    assert.equal(kronos?.members[0].durationSec, undefined);
     assert.equal(kronos?.durationSec, undefined);
     assert.deepEqual(kronos?.members, [{
       nodeId: "timecard", categoryKey: "timecard", label: "Timecard",
@@ -294,6 +301,7 @@ afterEach(cleanup);
     ranFor(w, "comparison", 3_000, { outcome: "failed" });
     checkpointOf(w, { nodeId: "timecard", runSeed: 2 });
     terminal(w, "failed");
+    assert.equal(detailOf(w, CATEGORIES).timeline.steps?.some(step => step.state === "replayed"), false);
 
     const kronos = detailOf(w, CATEGORIES).timeline.steps?.find((step) => step.label === "Kronos timecard");
     assert.equal(kronos?.state, "pending");
@@ -345,6 +353,7 @@ afterEach(cleanup);
     const identity = detailOf(w, CATEGORIES).timeline.steps?.find((step) => step.label === "Identity check");
     assert.equal(identity?.state, "done");
     assert.deepEqual(identity?.members.map((member) => member.state), ["done", "done"]);
+    assert.ok(identity?.members.every(member => member.replayedFrom === undefined));
   });
 });
 }
@@ -487,6 +496,7 @@ afterEach(cleanup);
     const w = await world();
     seedRun(w);
     w.writer.emit({ ...spanBase(1, "cross-verify"), t: "span.ended", ts: w.clock.now().toISOString(), outcome: "done" });
+    assert.equal(detailOf(w).timeline.events.length, 1);
 
     const event = detailOf(w).timeline.events.find((candidate) => candidate.label === "cross-verify");
     const measured = timelineEventDuration({ durationMs: event?.durationMs });
@@ -503,6 +513,7 @@ afterEach(cleanup);
 
     const event = detailOf(w).timeline.events.find((candidate) => candidate.label === "cross-verify");
     assert.deepEqual(timelineEventDuration({ durationMs: event?.durationMs }), { state: "present", ms: 0 });
+    assert.equal(timelineEventDuration({}).state, "absent");
   });
 
   it("serves the leaf on EVERY event the live query builds", async () => {
@@ -516,6 +527,7 @@ afterEach(cleanup);
 
     const events = detailOf(w).timeline.events;
     assert.equal(events.length > 0, true);
+    assert.deepEqual(events.map(event => timelineEventDuration(event).state), ["present", "absent"]);
     for (const event of events) {
       assert.notEqual(event.durationMs, undefined, `${event.label} carries no duration leaf`);
     }
@@ -539,6 +551,7 @@ afterEach(cleanup);
     const detail = buildRunDetail({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection,
       authority: w.authority, descriptors: { resolve: () => personLookupDescriptor } }, uuidOf(1));
     const event = detail.timeline.events.find((candidate) => candidate.label === "gate:identity-approval");
+    assert.deepEqual(detailOf(w).timeline.events.map(entry => entry.label), ["Gate opened"]);
     const measured = timelineEventDuration({ durationMs: event?.durationMs });
     assert.equal(measured.state, "absent");
     assert.match(measured.state === "absent" ? measured.reason : "", /a gate is not a task span/);

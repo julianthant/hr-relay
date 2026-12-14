@@ -120,6 +120,7 @@ it("admits the fixed ordinary Person Lookup and serves private, run-scoped relea
         assert.equal(Number(raw.prepare("DELETE FROM write_intents WHERE id = ?").run(intent.writeIntentId).changes), 1);
       });
       raw.exec("COMMIT");
+      assert.deepEqual(await readCounts(), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
     }
   } finally { await f.close(); }
 });
