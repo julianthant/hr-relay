@@ -389,6 +389,9 @@ describe("executor step omission", () => {
     const firstOutcome = await executeClaimedRun(harness.deps, { ...first, signal: SIGNAL });
     assert.deepEqual(firstOutcome, { state: "done", runId: RUN_ID });
 
+    const rows = database.authority.runCheckpoints.listByAttempt(honestDescriptor.id, QUEUED_RUN.envelope.itemId, "read", 1);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.assertion?.step, "reading");
     database.authority.runs.enqueue(secondRunFor(honestDescriptor, "fold"));
     const second = claim(database, honestDescriptor);
     const outcome = await executeClaimedRun(harness.deps, { ...second, signal: SIGNAL });
