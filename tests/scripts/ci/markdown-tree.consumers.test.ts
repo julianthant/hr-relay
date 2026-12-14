@@ -5,13 +5,15 @@ import { cases, implied } from "../../support/fixtures/ci/markdown/consumers.js"
 import { MAP_PAGE } from "../../support/fixtures/docs-existence.js";
 import { commitFiles, draftResult, git, withTask } from "../../support/helpers/names-check-cases.js";
 
-it.each(cases)("$cli checks $label", ({ cli, body, errors }) => {
+it.each(cases)("$cli checks $label", (fixture) => {
+  const { cli, body, errors } = fixture;
+  const page = "page" in fixture ? fixture.page : undefined;
   withTask(root => {
     if (cli === "docs") {
-      commitFiles(root, { [MAP_PAGE]: "See `src/implied.ts`." });
+      commitFiles(root, page ? { [MAP_PAGE]: page.before, [page.path]: "export const old = 1;" } : { [MAP_PAGE]: "See `src/implied.ts`." });
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
     }
-    commitFiles(root, { [implied]: "export {};" });
+    commitFiles(root, page ? { [page.path]: "export {};", [MAP_PAGE]: page.after } : { [implied]: "export {};" });
     const result = cli === "names" ? draftResult(root, body) : spawnSync(process.execPath, [
       resolve("scripts/ci/docs-existence.ts"), "--draft", "-",
     ], { cwd: root, input: body, encoding: "utf8" });

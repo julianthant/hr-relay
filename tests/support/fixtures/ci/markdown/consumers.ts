@@ -1,4 +1,4 @@
-import { explanation, invalidDrafts, MAP_PAGE } from "../../docs-existence.js";
+import { compose, dashboardMap, discovery, discoveryMap, explanation, invalidDrafts, MAP_PAGE, planSections, rolloutSections } from "../../docs-existence.js";
 
 export const implied = "src/implied.ts";
 const closing = "Closes #2706";
@@ -17,7 +17,21 @@ function docs(label: string, body: string) {
   return { cli: "docs", label, body, errors: ["Invalid Docs unaffected declaration on line"] };
 }
 
+const rollout = rolloutSections[0];
+
+function passage(label: string, path: string, before: string, after = before, errors = [path + " changed"]) {
+  return { cli: "docs", label, body: "", errors, page: { path, before, after } };
+}
+
 export const cases = [
+  passage("table row owner", compose, dashboardMap),
+  passage("shortened path", discovery, discoveryMap),
+  passage("same text under different owners", "src/a/plan.ts", planSections),
+  passage("decorated heading", "src/plan.ts", rollout.base, rollout.decorated),
+  passage("renamed heading", "src/plan.ts", rollout.base, rollout.renamed),
+  passage("shifted heading", "src/plan.ts", rollout.base, rollout.shifted),
+  passage("inserted heading", "src/plan.ts", rollout.base, rollout.inserted),
+  passage("corrected passage copied into history", "src/plan.ts", rollout.base, rollout.corrected, []),
   names("plain declarations", draft),
   names("false opener", "    ~~~\n" + draft),
   names("comment opener in code", "Use `<!--`.\n\n" + draft),
