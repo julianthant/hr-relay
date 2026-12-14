@@ -292,8 +292,6 @@ const note = "Proof: src/b.ts:2 | none | ";
 
 it.each([
   [note, "empty reason"],
-  [`Obligation: src/b.ts:2 | ${onlyRule.text} | none | `, "empty reason"],
-  [`Obligation: src/b.ts:2 | ${onlyRule.text} | none | ${"x".repeat(201)}`, "reason exceeds 200 characters"],
   [`${note}   `, "empty reason"],
   [note + "x".repeat(201), "reason exceeds 200 characters"],
   [`${note}note\n${note}note`, "multiple enforcement references"],
@@ -301,6 +299,14 @@ it.each([
   [`${note}note\nObligation: src/b.ts:2 | ${onlyRule.text} | ${profile.reference}`, "multiple enforcement references"],
 ])("rejects an invalid declaration %s with %s", (draft, problem) => {
   expect(missingProofs([onlyRule], [profile], draft)).toEqual([`${onlyRule.message} (${problem})`]);
+});
+
+it.each([
+  ["", "empty reason"],
+  ["x".repeat(201), "reason exceeds 200 characters"],
+])("rejects a full no-behaviour citation with %s because of %s", (reason, problem) => {
+  const draft = `Obligation: src/b.ts:2 | ${onlyRule.text} | none | ${reason}`;
+  expect(missingProofs([onlyRule], [], draft)).toEqual([`${onlyRule.message} (${problem})`]);
 });
 
 it("requires a unique deleted location for a reason up to 200 characters", () => {
@@ -346,8 +352,8 @@ it.each(["none | Review only.", "Review only | none | sample.", "test tests/b.te
       `${rule.message} (unresolved or unchanged enforcement reference: ${unchanged})`,
     ]);
     const proof = { reference: "test tests/b.test.ts | Must save first. | none | reason", code: "it()" };
+    expect(missingProofs([rule], [proof], prefix + "none | reason", review)).toEqual([]);
     const full = prefix + "none | reason";
-    expect(missingProofs([rule], [proof], full, review)).toEqual([]);
     expect(missingProofs([rule], [proof], `Proof: src/b.ts:2 | ${proof.reference}`, review)).toEqual([]);
     expect(review).toEqual([full]);
     const declaration = note + "Review only. | Records review clearance.";
