@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { z } from "zod";
 import { describe, it } from "vitest";
 import { CATALOG_HTTP_STATUS } from "../../../src/backend/transports/http/routes/failure-http.js";
 import type { CatalogedError } from "../../../src/models/failures/cataloged-error.js";
@@ -17,6 +18,23 @@ const MAPPERS = {
     "ProjectionDegradedError", "ProtectedSubjectDisplayRefusedError", "RequestIdentityRefusedError", "SectionUnavailableError",
     "StartStepOmissionRefusedError", "TargetNotFoundError"],
 } as const satisfies Record<string, readonly string[]>;
+
+const plants = [
+  { name: "literal", text: 'class XError extends Error { readonly code = "DASHBOARD_READ_FAILED"; }' },
+  { name: "catalog", text: `import type { ErrorCatalogCode } from "./models/failures/error-catalog.js";
+    class XError extends Error { constructor(readonly code: ErrorCatalogCode) { super(code); } }` },
+  { name: "union", text: `type Code = "READ_SUPERSEDED" | "READ_LANE_RESTARTED";
+    class XError extends AggregateError { readonly code: Code = "READ_SUPERSEDED"; }` },
+  { name: "imported", text: `import type { AssistantFailureCode as Code } from "./models/dashboard/assistant/vocabulary.js";
+    class XError extends Error { constructor(readonly code: Code) { super(code); } }` },
+  { name: "inferred", text: `import { z } from "zod";
+    import { ErrorCatalogCodeSchema } from "./models/failures/error-catalog.js";
+    const schema = z.union([ErrorCatalogCodeSchema, z.literal("other")]);
+    type Code = z.infer<typeof schema>;
+    class XError extends Error { constructor(readonly code?: Code) { super(code); } }` },
+  { name: "indirect", text: `import { AuthoritySourceClosureUnprovedError as Base } from "./backend/storage/source-closure.js";
+    class XError extends Base { readonly code = "BROWSER_CLOSURE_UNPROVED"; }` },
+];
 
 function unwrap(expression: ts.Expression | undefined): ts.Expression | undefined {
   let current = expression;
@@ -108,17 +126,26 @@ describe("catalogued errors", () => {
     assert.deepEqual(auditPlainErrors(scanSource(), baseline), []);
   });
 
-  it.each(["class XError extends Error { readonly code = \"DASHBOARD_READ_FAILED\"; }",
-    "class XError extends Error { constructor(readonly code: ErrorCatalogCode) { super(code); } }",
-    "type Code = \"READ_SUPERSEDED\" | \"READ_LANE_RESTARTED\"; class XError extends AggregateError { readonly code: Code = \"READ_SUPERSEDED\"; }",
-  ])("refuses the planted catalog-coded class %s", planted => {
-    assert.deepEqual(catalogCodedPlainErrors("src/planted.ts", planted), ["XError"]);
+  it.each(plants)("refuses the planted catalog-coded class $name", ({ name }) => {
+    assert.deepEqual(plantedErrors(name), ["XError"]);
     const [message] = auditPlainErrors(new Map([["src/planted.ts", 1]]), {});
     assert.match(String(message), /CatalogedError/u);
   });
 
   it("ignores Error classes whose code is not a catalog code", () => {
-    assert.deepEqual(catalogCodedPlainErrors("src/planted.ts", "class XError extends Error { readonly code = \"target-not-found\"; }"), []);
+    assert.deepEqual(plantedErrors("unrelated"), []);
+  });
+
+  it("accepts indirect subclasses of the catalogued base", () => {
+    assert.deepEqual(plantedErrors("catalogued"), []);
+  });
+
+  it.each([
+    { count: "1", reason: "existing" },
+    { count: 1, reason: " " },
+    { count: 1, reason: "existing", extra: true },
+  ])("rejects malformed baseline entry %j", entry => {
+    assert.throws(() => BaselineSchema.parse({ "src/planted.ts": entry }), z.ZodError);
   });
 
   it.each(Object.entries(MAPPERS))("keeps %s to its special-case instanceof branches", (path, allowed) => {
