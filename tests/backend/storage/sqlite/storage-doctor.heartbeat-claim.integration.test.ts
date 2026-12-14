@@ -102,7 +102,7 @@ async function startPeerProcess(h: Harness, child: ChildProcess, first: Peer, mo
 }
 
 function renewPeersDuringReadonlyReads(peers: Peer[], progress: { renewed: number }): void {
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
   const prepare = DatabaseSync.prototype.prepare;
   let renewing = false;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function renewDuringRead(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
@@ -207,7 +207,11 @@ async function claimWhilePeerHeartbeats(mode: HeartbeatMode) {
     const heartbeat = heartbeatTracker();
     const first = peers[0];
     assert.ok(first);
-    const renew = () => { first.renew(); heartbeat.state.heartbeats += 1; heartbeat.state.resolve?.(); };
+    const renew = () => {
+      first.renew();
+      heartbeat.state.heartbeats += 1;
+      heartbeat.state.resolve?.();
+    };
     if (otherProcess) {
       child = forkPeer(h);
       await startPeerProcess(h, child, first, mode);
@@ -255,7 +259,7 @@ it("applies a claim while another process renews a peer claim for the whole clai
 });
 
 it("returns an unhealthy storage-doctor pass instead of a later overlap", async () => {
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original run with the runner receiver.
   const run = AuthorityHealthPreflightRunner.prototype.run;
   let healthCalls = 0;
   vi.spyOn(AuthorityHealthPreflightRunner.prototype, "run").mockImplementation(async function unhealthyThenReal(

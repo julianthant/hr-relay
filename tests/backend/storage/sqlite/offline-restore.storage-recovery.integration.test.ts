@@ -1,4 +1,7 @@
-import { CLOCK, seedTerminalAuthority, testRoot, fixtureFor, baselineGeneration, databaseOptions, admissionFor, openDatabase, restoreMissingTriggers, backupDirectory, manifestPaths, createBackup } from "./storage-recovery-fixtures.js";
+import {
+  CLOCK, seedTerminalAuthority, testRoot, fixtureFor, baselineGeneration, databaseOptions,
+  admissionFor, openDatabase, restoreMissingTriggers, backupDirectory, manifestPaths, createBackup,
+} from "./storage-recovery-fixtures.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { mkdtempSync, realpathSync, copyFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -45,7 +45,8 @@ function newSession(state: Omit<WorldState, "session">): ProfileSession {
 
 function renewAdmission(state: WorldState, select = false) {
   if (select) createProfileRegistry(state.fixture.machine).advanceSession(state.profileId);
-  state.admission = state.fixture.machine.profiles.admitProfile(state.profileId); return state.admission;
+  state.admission = state.fixture.machine.profiles.admitProfile(state.profileId);
+  return state.admission;
 }
 
 async function logOutThrough(state: WorldState, token: string) {
@@ -54,7 +55,8 @@ async function logOutThrough(state: WorldState, token: string) {
   assert.equal(result.state, "cancelling");
   if (result.state !== "cancelling") throw new Error("fixture logout did not produce its actual operation");
   const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(fixture.machine.stateRoot, "machine", "operations", `${result.operationId}.json`), "utf8")));
-  const database = state.sources.get(profileId); assert.ok(database);
+  const database = state.sources.get(profileId);
+  assert.ok(database);
   const stopped = await database.logout.settlePendingLogout(fixture.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
   await stopped.complete();
   state.completed.set(operation.operationId, { profileId, epoch: operation.sessionGeneration + 1 });
@@ -67,7 +69,8 @@ function signInThrough(state: WorldState) {
   const result = state.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });
   assert.equal(result.state, "active");
   if (result.state !== "active") throw new Error("fixture-sign-in-refused");
-  renewAdmission(state); return result;
+  renewAdmission(state);
+  return result;
 }
 
 async function backUp(state: WorldState) {
@@ -98,7 +101,9 @@ function restoreService({ state, processLockRoot, projection, replace }: Restore
 function controllerCloser(state: WorldState): () => Promise<void> {
   let controllerClosure: Promise<void> | undefined;
   return () => controllerClosure ??= (async () => {
-    await state.session.closeOnboarding(); state.session.close(); await state.fixture.closeController();
+    await state.session.closeOnboarding();
+    state.session.close();
+    await state.fixture.closeController();
   })();
 }
 
