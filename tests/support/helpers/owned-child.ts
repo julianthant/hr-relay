@@ -1,8 +1,5 @@
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 interface StartOptions {
@@ -18,98 +15,50 @@ interface StartOptions {
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 1 || pid >= 2 ** 31) throw new Error(`Invalid child group ${pid}`);
   try {
-    return process.kill(-pid, signal);
+    process.kill(-pid, signal);
+    return true;
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
     throw error;
   }
 }
 
-function discoverGroups(groups: Set<number>, deadline: number) {
-  const table = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], {
-    encoding: "utf8",
-    timeout: Math.max(1, Math.ceil(deadline - performance.now())),
-    killSignal: "SIGKILL",
-  });
-  const rows = table.trim().split("\n").map(row => row.trim().split(/\s+/u).map(Number));
-  const owned = new Set<number>();
-  let previous = -1;
-  while (previous !== owned.size) {
-    previous = owned.size;
-    for (const [pid, parent, group] of rows) {
-      if (!groups.has(group) && !owned.has(parent)) continue;
-      owned.add(pid);
-      if (pid === group) groups.add(group);
-    }
-  }
-}
-
-async function waitForGroups(groups: number[], deadline: number) {
-  while (groups.some(group => signalGroup(group, 0))) {
-    const remaining = deadline - performance.now();
-    if (remaining <= 0) return false;
-    await delay(Math.min(10, Math.ceil(remaining)));
-  }
-  return true;
-}
-
 const killGraceMs = 2000;
 const cancellationMarginMs = 50;
 
-function registeredGroups(directory: string): number[] {
-  const groups: number[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory() && /^owned-child-[a-zA-Z0-9]{6}$/u.test(entry.name)) {
-      groups.push(...registeredGroups(join(directory, entry.name)));
+async function waitForGroup(pid: number, deadline: number) {
+  let failure: unknown;
+  for (;;) {
+    try {
+      if (!signalGroup(pid, 0)) return;
+    } catch (error) {
+      failure = error;
     }
-    if (entry.isFile() && /^\.owned-group-[1-9]\d*$/u.test(entry.name)) {
-      groups.push(Number(entry.name.slice(".owned-group-".length)));
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      throw Object.assign(new Error(`Cannot confirm exit of child group ${pid}`, { cause: failure }), {
+        name: "ChildGroupUnconfirmedError",
+      });
     }
-  }
-  return groups;
-}
-
-function signalNewGroups(groups: Set<number>, directory: string, signal: NodeJS.Signals) {
-  for (const group of registeredGroups(directory)) {
-    if (groups.has(group)) continue;
-    groups.add(group);
-    signalGroup(group, signal);
+    await delay(Math.min(10, Math.ceil(remaining)));
   }
 }
 
-async function drainGroups(groups: Set<number>, directory: string, deadline: number, signal: NodeJS.Signals) {
-  do {
-    const stopped = await waitForGroups([...groups], deadline);
-    const size = groups.size;
-    signalNewGroups(groups, directory, signal);
-    if (size === groups.size) return stopped;
-  } while (performance.now() < deadline);
+async function terminate(pid: number, deadline: number, cleanup: unknown[]) {
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    try {
+      signalGroup(pid, signal);
+    } catch (error) {
+      cleanup.push(error);
+    }
+    try {
+      await waitForGroup(pid, signal === "SIGTERM" ? deadline - killGraceMs : deadline);
+      return true;
+    } catch (error) {
+      if (signal === "SIGKILL") cleanup.unshift(error);
+    }
+  }
   return false;
-}
-
-async function terminate(pid: number, directory: string, killDeadline: number, cleanup: unknown[]) {
-  const deadline = killDeadline - killGraceMs;
-  const groups = new Set([pid]);
-  try {
-    discoverGroups(groups, deadline);
-  } catch (error) {
-    cleanup.push(error);
-  }
-  for (const group of registeredGroups(directory)) groups.add(group);
-  for (const group of groups) signalGroup(group, "SIGTERM");
-  if (await drainGroups(groups, directory, deadline, "SIGTERM")) return;
-  try {
-    discoverGroups(groups, killDeadline);
-  } catch (error) {
-    cleanup.push(error);
-  }
-  const descendants = [...groups].slice(1).reverse();
-  for (const group of descendants) signalGroup(group, "SIGKILL");
-  await waitForGroups(descendants, Math.min(performance.now() + 100, killDeadline));
-  signalGroup(pid, "SIGKILL");
-  if (!await drainGroups(groups, directory, killDeadline, "SIGKILL")) {
-    throw new Error(`Child process tree ${pid} survived SIGKILL`);
-  }
 }
 
 async function releaseFolder({ release, stopMs }: StartOptions, deadline: number) {
@@ -117,25 +66,25 @@ async function releaseFolder({ release, stopMs }: StartOptions, deadline: number
   const controller = new AbortController();
   const remaining = Math.max(0, Math.min(stopMs, Math.floor(deadline - performance.now() - cancellationMarginMs)));
   const timeout = Promise.withResolvers<never>();
+  const error = Object.assign(new Error(`Child folder release timed out after ${remaining} ms`), {
+    name: "ChildReleaseTimeoutError",
+  });
+  if (remaining <= 0) throw error;
   function cancel() {
-    const error = Object.assign(new Error(`Child folder release timed out after ${remaining} ms`), {
-      name: "ChildReleaseTimeoutError",
-    });
     timeout.reject(error);
     controller.abort(error);
   }
   const timer = setTimeout(cancel, remaining);
-  if (!remaining) cancel();
   try {
-    await Promise.race([timeout.promise, Promise.resolve().then(() => release(controller.signal))]);
+    await Promise.race([timeout.promise, release(controller.signal)]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function finish(errors: unknown[], options: StartOptions, deadline: number) {
+async function finish(errors: unknown[], options: StartOptions, deadline: number, confirmed = true) {
   try {
-    await releaseFolder(options, deadline);
+    if (confirmed) await releaseFolder(options, deadline);
   } catch (error) {
     errors.push(error);
   }
@@ -181,66 +130,35 @@ async function waitForReady(child: ChildProcessWithoutNullStreams, options: Star
   }
 }
 
-function removeDirectory(directory: string, errors: unknown[]) {
-  try {
-    rmSync(directory, { recursive: true, force: true });
-  } catch (error) {
-    errors.push(error);
-  }
-}
-
-function launch(options: StartOptions) {
-  const directory = mkdtempSync(join(tmpdir(), "owned-child-"));
-  try {
-    const child = spawn(options.command, options.args, {
-      detached: true,
-      env: { ...process.env, TMPDIR: directory },
-    });
-    return { child, directory };
-  } catch (error) {
-    const errors = [error];
-    removeDirectory(directory, errors);
-    if (errors.length > 1) throw new AggregateError(errors, "Child launch failed", { cause: error });
-    throw error;
-  }
-}
-
 export async function startOwnedChild(options: StartOptions) {
   const errors: unknown[] = [];
-  let launched: ReturnType<typeof launch>;
+  let child: ChildProcessWithoutNullStreams;
   try {
     options.signal?.throwIfAborted();
-    launched = launch(options);
+    child = spawn(options.command, options.args, { detached: true });
   } catch (error) {
     await finish([error], options, performance.now() + options.stopMs + killGraceMs);
     throw error;
   }
-  const { child, directory } = launched;
   child.on("error", error => errors.push(error));
   let stopping: Promise<void> | undefined;
   async function shutdown() {
     const deadline = performance.now() + options.stopMs + killGraceMs;
     const running = child.exitCode === null && child.signalCode === null;
     const cleanup: unknown[] = [];
-    try {
-      if (child.pid !== undefined) await terminate(child.pid, directory, deadline, cleanup);
-    } catch (error) {
-      cleanup.push(error);
-    }
+    const confirmed = child.pid === undefined || await terminate(child.pid, deadline, cleanup);
     const expectedSignal = running && (child.signalCode === "SIGTERM" || child.signalCode === "SIGKILL");
     if (!expectedSignal && (child.signalCode || child.exitCode)) {
       if (!errors.some(error => error instanceof Error && error.name === "ChildExitError")) {
         errors.push(exitError(child));
       }
     }
-    removeDirectory(directory, cleanup);
-    await finish([...errors, ...cleanup], options, deadline);
+    await finish([...errors, ...cleanup], options, deadline, confirmed);
   }
   function stop() {
     return stopping ??= shutdown();
   }
   try {
-    if (child.pid !== undefined) writeFileSync(join(directory, `.owned-group-${child.pid}`), "");
     await waitForReady(child, options);
     return { child, stop };
   } catch (error) {

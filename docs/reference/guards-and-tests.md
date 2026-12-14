@@ -88,9 +88,10 @@ failing `node:assert` equality formats a jsdom node without bound and exhausts t
 
 Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
 Pass the readiness signal to pending waits and await `stop()` before the next case.
-Launch detached descendants through the same helper and retain the inherited `TMPDIR`.
-Each launch records its group in its private temporary directory so shutdown can find nested
-groups after their parents exit.
+The helper owns the direct child and its POSIX process group. Descendants that leave the
+group or start a new session are outside its scope. Shutdown sends TERM, then KILL at the
+stop deadline if needed. It requires `ESRCH` from a group existence check before releasing
+files. An unconfirmed group or an expired deadline prevents release and fails shutdown.
 Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
 `stopMs` from the remaining time. Pass its abort signal to cancellable operations and
 call `signal.throwIfAborted()` after waits before changing files. Keep folders unique to each case.

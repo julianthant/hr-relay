@@ -203,6 +203,9 @@ it("retains the exit failure and withholds release without group exit proof", as
 it("never starts a synchronous release after its budget expires", async () => {
   const release = vi.fn();
   const owned = await probe("fail", release);
+  const closed = once(owned.child, "close");
+  owned.child.kill("SIGTERM");
+  await closed;
   const now = performance.now.bind(performance);
   const clock = vi.spyOn(performance, "now").mockReturnValueOnce(now()).mockImplementation(() => now() + 3000);
   try {
