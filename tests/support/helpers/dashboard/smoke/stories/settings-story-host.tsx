@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { useDashboardClient, useDashboardCommandExecutor } from "../../../../../../src/dashboard/state/client-context-model.js";
-import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AppearanceSettings } from "../../../../../../src/dashboard/surfaces/settings/general/appearance-settings.js";
 import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/settings/general/ui-settings-records-general-paths.js";
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import { IsoInstantSchema } from "../../../../../../src/rules/identity/ids.js";
-import type { AccountPage, AccountValues, ProfileDetailsChangeResult, ProfileLoginChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import type { AccountPage, AccountValues, ProfileDetailsChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import type { ProfileLoginChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-pencil-rows.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../../../src/models/profiles/public-profile.js";
 import { FrontendBootstrapWireSchema } from "../../../../../../src/models/dashboard/bootstrap.js";
 import { ActorIdSchema } from "../../../../../../src/rules/identity/ids.js";

@@ -1,11 +1,10 @@
-import { benchDirectory, listenBench } from "./profile-launch.js";
+import { measurement, runBench } from "./bench-result.js";
+import { benchDirectory, freeLockPort } from "./profile-launch.js";
 import { constants, copyFileSync, lstatSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser } from "./clone-browser.js";
 import { CapturePacketSchema, isArtifact, requestCapture, requireCaptures, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
@@ -37,11 +36,11 @@ export function trackLoad(): () => HostLoad {
   };
 }
 
-async function walkScreens(input: LaunchInput, session: import("./clone-browser.js").BenchBrowserSession) {
+async function walkScreens(input: LaunchInput, session: import("./clone-browser.js").BenchBrowserSession, directory: string) {
   await input.speed?.beforeWalk(session);
   const result = await walkCheckpointScreens(session, input.targets, {
     captures: input.captures, afterQueue: input.speed?.afterQueue.bind(input.speed),
-    warmReads: input.warmReads, traceDirectory: input.kind === "profiled" ? input.output : undefined,
+    warmReads: input.warmReads, profileDirectory: input.kind === "profiled" ? directory : undefined,
   });
   await input.speed?.afterWalk(session);
   return result;
@@ -69,7 +68,7 @@ export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
     started = true;
     const walk = await browser({ workspace, checkout, profileId, signal, retainClone: retain,
       speed: input.speed, probeSocket: directory, serveEntry: serve.entry, serveExecArgv: serve.execArgv, ...(signin === undefined ? {} : { seeded: signin }) },
-    session => walkScreens(input, session));
+    session => walkScreens(input, session, directory));
     input.speed?.collect(directory, launchEpochMs);
     const probe = readProbe(directory, captures);
     const launch = { kind, launchEpochMs, backendReadyMs: probe.readyEpochMs - launchEpochMs, probe, ...walk };
@@ -127,30 +126,21 @@ function collectProfiles(directory: string, output: string, captures: Ledger, fi
     if (entry !== finisher && entry.state !== "measured") continue;
     const source = join(directory, entry.id);
     if (entry === finisher) {
-      parseCpuProfile(JSON.parse(readFileSync(source, "utf8")));
+      const cpu: unknown = JSON.parse(readFileSync(source, "utf8"));
+      runBench(entry.id, { cpu: measurement(parseCpuProfile) }, { cpu });
       entry.state = "measured";
     }
     copyFileSync(source, join(output, entry.id), constants.COPYFILE_EXCL);
   }
 }
 
-export async function freeLockPort(): Promise<number> {
-  const server = createServer();
-  try { return await listenBench(server); }
-  finally { await new Promise<void>(resolve => { server.close(() => { resolve(); }); }); }
-}
+export { freeLockPort };
 
-type ServeCustody = "private" | "development" | "staging";
-
-async function serveBuildLockPort(custody: ServeCustody): Promise<number> {
-  return custody === "private" ? await freeLockPort() : runtimeProfiles[custody].launcherLockPort;
-}
-
-export async function checkpointServe(shape: "bundle" | "tsx", custody: ServeCustody, pin = process.pid, patch?: import("../build/backend.js").SourcePatch): Promise<ServeEntry> {
+export async function checkpointServe(shape: "bundle" | "tsx", pin = process.pid, patch?: import("../build/backend.js").SourcePatch): Promise<ServeEntry> {
   if (shape === "tsx") return { entry: `${CHECKPOINT_SERVE_ENTRY}.ts`, execArgv: ["--import", "tsx"] };
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
-  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [z.int().positive().parse(pin)], lockPort: await serveBuildLockPort(custody) }));
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [z.int().positive().parse(pin)], lockPort: await freeLockPort() }));
   const outdir = fileURLToPath(new URL("../../dist/dashboard-checkpoint", import.meta.url));
   const generation = await buildBackend(outdir, {
     [CHECKPOINT_SERVE_ENTRY]: `scripts/bench/${CHECKPOINT_SERVE_ENTRY}.ts`,

@@ -3,9 +3,17 @@ import { StartPlanRequestSchema, StartPlanWireSchema } from '../../../../src/mod
 import { expect, it } from 'vitest';
 import { workbookRowChoices } from '../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js';
 import { EditableWorkbookWireSchema } from '../../../../src/models/dashboard/workbooks.js';
-import { launchWorkbookReferences } from '../../../../src/dashboard/surfaces/run-start/run-start-model.js';
+import { launchWorkbookReferences as launchReferences } from '../../../../src/dashboard/surfaces/run-start/run-start-references.js';
 import { WorkbookLibraryEntrySchema } from '../../../../src/models/dashboard/workbook-library.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
+type ReferenceOptions = Parameters<typeof launchReferences>[0];
+type ReferenceInputs = [
+  requiredTypes: ReferenceOptions['requiredTypes'], catalog: ReferenceOptions['catalog'], selections: ReferenceOptions['selections'],
+  submissionCount: number, eligibleSources: ReferenceOptions['eligibleSources'],
+  selectedRows?: ReferenceOptions['selectedRows'], checks?: ReferenceOptions['checks'],
+];
+const launchWorkbookReferences = (...[requiredTypes, catalog, selections, submissionCount, eligibleSources, selectedRows, checks]: ReferenceInputs) =>
+  launchReferences({ requiredTypes, catalog, selections, submissionCount, eligibleSources, selectedRows, checks });
 const entry = WorkbookLibraryEntrySchema.parse({ libraryId: 'roster', version: 3, name: 'Roster.xlsx', updatedAt: '2026-11-01T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 'roster-type', sharePoint: null },
   type: { id: 'roster-type', name: 'Roster', keyFieldId: 'email', fields: ['email', 'fullName'], defaultWorkbookId: 'roster' },

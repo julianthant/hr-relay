@@ -29,7 +29,6 @@ import { sourceBoundReadStores } from "../../../support/fixtures/source-bound-re
 import { absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_OBSERVATION } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 import { checkpointsDeps, createRerunValuesTestFixtures, failed, failedLaunch, firstCheckpoint, mappedReadWithFinishDescriptor as mappedReadDescriptor, request, rerunValuesDeps, snapshot, transactionDescriptor, valueShapeHarness } from "../../../support/fixtures/rerun-values-fixtures.js";
-
 const { disposers, profiles, launchHarness, harness } = createRerunValuesTestFixtures();
 
 describe("source-bound Rerun value read", () => {
@@ -335,7 +334,7 @@ describe("source-bound Rerun value read", () => {
       const reads = sourceBoundReadStores(world, undefined, () => cancel()), writeStores = buildWriteFixtureRegistry(world);
       return defineTaskStoreRegistry([...reads.stores, ...writeStores.stores], { scenarioIds: [...reads.corpus.scenarioIds, ...writeStores.corpus.scenarioIds],
         tasks: [...reads.corpus.tasks, ...writeStores.corpus.tasks] });
-    }, undefined, undefined, profiles.create);
+    }, undefined, { profileFixture: profiles.create });
     disposers.push(h.dispose);
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const queued = h.start(h.proposal());
@@ -540,7 +539,8 @@ describe("source-bound Rerun value read", () => {
   it("retains earlier same-run claims and chooses the latest execution independently of repository order", async () => {
     let pause = () => {};
     const h = await sourceBoundHarness(mappedReadDescriptor(), world => sourceBoundReadStores(world, 2, () => pause()),
-      undefined, undefined, profiles.create); disposers.push(h.dispose);
+      undefined, { profileFixture: profiles.create });
+    disposers.push(h.dispose);
     const source = h.start(h.proposal());
     pause = () => {
       pause = () => {};

@@ -1,3 +1,4 @@
+import { runBench, trials } from "./bench-result.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { DashboardReadLanes, LaneReadDefinition } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -59,12 +60,12 @@ export function g2Limiters(shape: "A" | "B", runs: readonly { readyMs: number; a
   const group = firstReadGroup(shape);
   const expected = loaderLanes().filter(lane => lane.group === group);
   if (!expected.length) throw new Error("read-lanes-first-read-missing");
+  for (const { id } of expected) {
+    runBench(`read-lanes-first-read-missing: ${id}`, { samples: trials(runs.length) }, { samples: runs.map(run => run.firstReads[id]) });
+  }
   for (const run of runs) {
     if (!Number.isFinite(run.readyMs)) throw new Error("read-lanes-readyMs-missing");
     if (!Number.isFinite(run.addedRssBytes)) throw new Error("read-lanes-addedRssBytes-missing");
-    for (const { id } of expected) {
-      if (!Number.isFinite(run.firstReads[id])) throw new Error(`read-lanes-first-read-missing: ${id}`);
-    }
     if (Object.keys(run.firstReads).length !== expected.length) throw new Error("read-lanes-first-read-unknown");
   }
   return [

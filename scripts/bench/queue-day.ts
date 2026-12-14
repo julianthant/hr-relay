@@ -1,3 +1,4 @@
+import { runBench, trials } from "./bench-result.js";
 import { benchGit, listenBench } from "./profile-launch.js";
 import { strictEqual } from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -54,12 +55,11 @@ function requireModel(model: import("../../src/backend/storage/sqlite/read-model
 
 async function measure(workspace: string, lockPort: number, requestedDay: string | undefined): Promise<Run> {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
   const { createCredentialStore } = await import("../../src/backend/storage/configuration/credential-store.js");
-  const { AuthorityDatabase } = await import("../../src/backend/storage/sqlite/authority-database.js");
+  const { benchAdmission, benchAuthority, benchLane } = await import("./bench-store.js");
   const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
   const { createOperatorProjection, createQueueView } = await import("../../src/backend/app/composition/dashboard/queue.js");
-  const { admitReadLane, openReadLane, prepareReadLaneStart } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
+  const { admitReadLane, prepareReadLaneStart } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
   const { startColdModel, readColdModelPage } = await import("../../src/backend/storage/sqlite/read-model/model-entities.js");
   function loadEntities(native: QueueDatabase, history: QueueDatabase) {
     const entities = startColdModel(native);
@@ -85,15 +85,14 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
   const { systemIdFactory } = await import("../../src/rules/identity/identifiers.js");
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("queue-day-bench-sign-in-required: sign in to the copy and quit without signing out");
       const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "queue-day-bench" }, systemClock, undefined, undefined, undefined, credentials);
+        const database = benchAuthority(admission, "queue-day-bench", credentials);
         try {
           const history = database.history.dashboardHistory();
           if (history === database) throw new Error("queue-day-bench-history-required: import history with the profile copy command first");
@@ -110,7 +109,7 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
           const laneReadPath = (readDay: string): z.infer<typeof BuildPhasesSchema> => {
             const lane = admitReadLane(prepareReadLaneStart(admission, database, "model"));
             try {
-              const opened = openReadLane(lane, 5000);
+              const opened = benchLane(lane, 5000);
               try {
                 const inSnapshot = <T>(read: () => T): T => opened.history.withAuthorityReadSnapshot(() => lane.withProvedSource(read));
                 const folding = performance.now();
@@ -270,11 +269,14 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   await runReadBenchOnClone(profile, entryPath, async workspace => {
     const runs: Run[] = [];
     for (let index = 0; index < count; index++) runs.push(await measure(workspace, 0, day));
+    const complete = RunSchema.extend({ stampMs: trials(SAMPLES), get: z.array(SampleSchema).length(SAMPLES), sse: z.array(SampleSchema).length(SAMPLES) });
+    runBench("queue day", { runs: z.array(complete).length(count) }, { runs });
     const report = { gate: "G1", runtime: "tsx (the dashboard:prod backend loader)", node: process.version, profile,
       commit: benchGit(), host: { cpus: availableParallelism(), loadavg: loadavg() },
       summary: summarize(runs), runs };
     const path = join(process.cwd(), `queue-day-g1-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
     writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
     process.stdout.write(`${JSON.stringify(report.summary, null, 2)}\nwrote ${path}\n`);
+    return report.summary.verdict === "pass";
   });
 }

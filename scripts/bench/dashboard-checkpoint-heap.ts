@@ -1,10 +1,12 @@
 import { Session } from "node:inspector";
 import { z } from "zod";
 import { createLedger, requestCapture, requireCaptures, saveProfile, type Capture, type CaptureContext, type Ledger } from "./dashboard-checkpoint-captures.js";
+import { hasOnlyMissingNodeSamples } from "./dashboard-checkpoint-heap-report.js";
 
 const readStepBytes = 16 * 1024 * 1024;
 const captureStepBytes = 64 * 1024 * 1024;
 const liveObjectsOnly = { includeObjectsCollectedByMajorGC: false, includeObjectsCollectedByMinorGC: false };
+const profileAttempts = 3;
 const HEAP_PROFILE_FILE = /^heap-(ready|peak|quit)-(?:\d+-)?([\w-]+)\.heapprofile$/u;
 
 const bytes = z.int().nonnegative();
@@ -63,14 +65,29 @@ function trackWorkers(): Set<HeapWorker> {
   return workers;
 }
 
+type ProfileRequest = (deliver: (profile: unknown) => void) => void;
+
+function collectProfile(directory: string, entry: Capture, request: ProfileRequest, attempt = 1): void {
+  entry.data = { attempts: attempt };
+  let returned = false, retry = false;
+  const again = () => { collectProfile(directory, entry, request, attempt + 1); };
+  request(profile => {
+    if (attempt === profileAttempts || !hasOnlyMissingNodeSamples(profile)) saveProfile(directory, entry, profile);
+    else if (returned) again();
+    else retry = true;
+  });
+  returned = true;
+  if (retry) again();
+}
+
 function startHeapSampling(directory: string, captures: Ledger) {
   const session = new Session();
   session.connect();
-  const workers = new Map<string, string>(), replies = new Map<number, Capture>();
+  const workers = new Map<string, string>(), replies = new Map<number, (profile: unknown) => void>();
   let sent = 0, growth = 0;
-  const send = (sessionId: string, method: string, params: object = {}, entry?: Capture) => {
+  const send = (sessionId: string, method: string, params: object = {}, deliver?: (profile: unknown) => void) => {
     sent += 1;
-    if (entry !== undefined) replies.set(sent, entry);
+    if (deliver !== undefined) replies.set(sent, deliver);
     session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id: sent, method, params }) });
   };
   session.on("NodeWorker.attachedToWorker", ({ params }) => {
@@ -83,10 +100,10 @@ function startHeapSampling(directory: string, captures: Ledger) {
   session.on("NodeWorker.detachedFromWorker", ({ params }) => { workers.delete(params.sessionId); });
   session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
     const reply = WorkerReplySchema.parse(JSON.parse(params.message));
-    const entry = reply.id === undefined ? undefined : replies.get(reply.id);
-    if (reply.id === undefined || entry === undefined) return;
+    const deliver = reply.id === undefined ? undefined : replies.get(reply.id);
+    if (reply.id === undefined || deliver === undefined) return;
     replies.delete(reply.id);
-    saveProfile(directory, entry, reply.result?.profile);
+    deliver(reply.result?.profile);
   });
   session.post("HeapProfiler.startSampling", liveObjectsOnly);
   session.post("NodeWorker.enable", { waitForDebuggerOnStart: true });
@@ -94,14 +111,15 @@ function startHeapSampling(directory: string, captures: Ledger) {
     if (moment === "peak") growth += 1;
     const label = moment === "peak" && growth > 1 ? `peak-${String(growth)}` : moment;
     const entry = requestCapture(captures, `heap-${label}-main.heapprofile`, "file", context);
-    session.post("HeapProfiler.getSamplingProfile", (error, result) => {
-      saveProfile(directory, entry, error === null ? result.profile : undefined);
-    });
-    if (moment === "quit") return;
-    for (const [sessionId, thread] of workers) {
-      const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
-      send(sessionId, "HeapProfiler.getSamplingProfile", {}, worker);
+    if (moment !== "quit") {
+      for (const [sessionId, thread] of workers) {
+        const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
+        collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
+      }
     }
+    collectProfile(directory, entry, deliver => {
+      session.post("HeapProfiler.getSamplingProfile", (error, result) => { deliver(error === null ? result.profile : undefined); });
+    });
   };
 }
 
@@ -111,7 +129,7 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
   const capture = options.profiled ? startHeapSampling(options.directory, captures) : undefined;
   let growth = 0, readAt = 0, capturedAt = 0;
   const readNow = (context: CaptureContext, memory: NodeJS.MemoryUsage) => {
-    readAt = context.rssBytes;
+    if (context.role !== "peak") readAt = context.rssBytes;
     const entry = requestCapture(captures, "checkpoint-heap-read-pending", "heap read", context);
     const reading = read(context, memory).then(breakdown => {
       entry.data = breakdown;
@@ -143,6 +161,7 @@ export function createHeapProbe(options: { directory: string; profiled: boolean;
       }
       return rssBytes - readAt >= readStepBytes ? readNow(context, memory) : undefined;
     },
+    peak(memory: NodeJS.MemoryUsage) { return readNow({ role: "peak", rssBytes: memory.rss }, memory); },
     quit(rssBytes = process.memoryUsage.rss()) { capture?.("quit", { role: "quit", rssBytes }); },
     result() {
       requireCaptures(captures);

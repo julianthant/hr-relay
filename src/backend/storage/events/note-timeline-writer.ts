@@ -31,7 +31,6 @@ export const NoteIngressSchema = z.strictObject({
   address: z.union([RunNoteAddressSchema, WorkerNoteAddressSchema]),
   level: NoteLevelSchema,
   message: z.string().min(1),
-  /** Classified diagnostic values; the writer retains their original values. */
   fields: z.array(z.unknown()).optional(),
 });
 export type NoteIngress = z.input<typeof NoteIngressSchema>;
@@ -65,42 +64,50 @@ export interface NoteTimelineWriter {
   }>, authority: RunRecord): NoteWire;
 }
 
-export function createNoteTimelineWriter(deps: NoteTimelineWriterDeps): NoteTimelineWriter {
+type TaskFields = Parameters<TaskLogger["info"]>[1];
+function noteFields(ingress: z.output<typeof NoteIngressSchema>, taskFields?: TaskFields) {
+  const fields: NoteFieldWire[] = [];
+  let invalidFieldCount = 0;
+  for (const candidate of ingress.fields ?? []) {
+    const field = ClassifiedDiagnosticValueSchema.safeParse(candidate);
+    if (!field.success) { invalidFieldCount += 1; continue; }
+    if (field.data.classification === "secret" || field.data.classification === "credential-file" || /password|token|cookie|authorization|privatekey|challenge|signature/iu.test(field.data.key)) { invalidFieldCount++; continue; }
+    fields.push({ key: field.data.key, kind: "text",
+      value: sanitizeDebugText(typeof field.data.value === "string" ? field.data.value : JSON.stringify(field.data.value)) });
+  }
+  for (const [key, value] of Object.entries(taskFields ?? {})) {
+    if (/password|token|cookie|authorization|privatekey|challenge|signature/iu.test(key)) { invalidFieldCount++; continue; }
+    fields.push({ key, kind: "text", value: sanitizeDebugText(String(value)) });
+  }
+  if (invalidFieldCount > 0) {
+    fields.push({ key: "invalidFields", kind: "count", value: invalidFieldCount });
+  }
+  return fields;
+}
+
+function assertRunNote(deps: NoteTimelineWriterDeps, ingress: z.output<typeof NoteIngressSchema>, authority: RunRecord, at: Date) {
+  if (!("runId" in ingress.address)) {
+    throw new Error("a run-scoped note requires run identity, not worker identity");
+  }
+  const { runId, attempt, traceId } = ingress.address;
+  if (runId !== authority.envelope.runId
+    || attempt !== authority.envelope.attempt
+    || traceId !== authority.envelope.traceId) {
+    throw new Error(`run note identity does not match authority for run ${authority.envelope.runId}`);
+  }
+  deps.recoveryActivity?.assertOpen();
+  assertNoteWithinRunScope(authority, { runId, workflow: ingress.workflow, at,
+    attempt, traceId, spanPath: ingress.address.spanPath }, deps.recoveryActivity?.activity);
+}
+
+function noteAppender(deps: NoteTimelineWriterDeps) {
   const pid = z.number().int().positive().parse(deps.pid ?? process.pid);
-  const write = (input: unknown, authority?: RunRecord, occurredAt?: string, action?: BrowserAction,
-    taskFields?: Parameters<TaskLogger["info"]>[1]): NoteWire => {
+  return (input: unknown, authority?: RunRecord, options: { occurredAt?: string; action?: BrowserAction; taskFields?: TaskFields } = {}): NoteWire => {
+    const { occurredAt, action, taskFields } = options;
     const ingress = NoteIngressSchema.parse(input);
     const at = deps.clock.now();
-    if (authority !== undefined) {
-      if (!("runId" in ingress.address)) {
-        throw new Error("a run-scoped note requires run identity, not worker identity");
-      }
-      const { runId, attempt, traceId } = ingress.address;
-      if (runId !== authority.envelope.runId
-        || attempt !== authority.envelope.attempt
-        || traceId !== authority.envelope.traceId) {
-        throw new Error(`run note identity does not match authority for run ${authority.envelope.runId}`);
-      }
-      deps.recoveryActivity?.assertOpen();
-      assertNoteWithinRunScope(authority, { runId, workflow: ingress.workflow, at,
-        attempt, traceId, spanPath: ingress.address.spanPath }, deps.recoveryActivity?.activity);
-    }
-    const fields: NoteFieldWire[] = [];
-    let invalidFieldCount = 0;
-    for (const candidate of ingress.fields ?? []) {
-      const field = ClassifiedDiagnosticValueSchema.safeParse(candidate);
-      if (!field.success) { invalidFieldCount += 1; continue; }
-      if (field.data.classification === "secret" || field.data.classification === "credential-file" || /password|token|cookie|authorization|privatekey|challenge|signature/iu.test(field.data.key)) { invalidFieldCount++; continue; }
-      fields.push({ key: field.data.key, kind: "text",
-        value: sanitizeDebugText(typeof field.data.value === "string" ? field.data.value : JSON.stringify(field.data.value)) });
-    }
-    for (const [key, value] of Object.entries(taskFields ?? {})) {
-      if (/password|token|cookie|authorization|privatekey|challenge|signature/iu.test(key)) { invalidFieldCount++; continue; }
-      fields.push({ key, kind: "text", value: sanitizeDebugText(String(value)) });
-    }
-    if (invalidFieldCount > 0) {
-      fields.push({ key: "invalidFields", kind: "count", value: invalidFieldCount });
-    }
+    if (authority !== undefined) assertRunNote(deps, ingress, authority, at);
+    const fields = noteFields(ingress, taskFields);
     const note = NoteWireSchema.parse({
       diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
       ...ingress.address,
@@ -124,6 +131,10 @@ export function createNoteTimelineWriter(deps: NoteTimelineWriterDeps): NoteTime
       payload: { kind: "note", note }, source: { kind: "native" } });
     return note;
   };
+}
+
+export function createNoteTimelineWriter(deps: NoteTimelineWriterDeps): NoteTimelineWriter {
+  const write = noteAppender(deps);
   const emitRunNote: NoteTimelineWriter["emitRunNote"] = (input, authority) => {
     const ingress = z.strictObject({
       workflow: z.string().min(1),
@@ -142,8 +153,18 @@ export function createNoteTimelineWriter(deps: NoteTimelineWriterDeps): NoteTime
     address: input.address,
     level: input.level,
     message: input.message,
-  }, authority, undefined, undefined, input.fields);
-  const emitRunAction: NoteTimelineWriter["emitRunAction"] = (input, authority) => {
+  }, authority, { taskFields: input.fields });
+  const emitRunAction = actionWriter(deps, write);
+  return Object.freeze({
+    emitNote: (input: unknown): NoteWire => write(input),
+    emitRunLog,
+    emitRunNote,
+    emitRunAction,
+  });
+}
+
+function actionWriter(deps: NoteTimelineWriterDeps, write: ReturnType<typeof noteAppender>): NoteTimelineWriter["emitRunAction"] {
+  return (input, authority) => {
     const action = z.strictObject({
       kind: RunActionKindSchema,
       targetId: z.string().regex(/^[a-z][a-z0-9._/-]{2,119}$/iu),
@@ -166,12 +187,6 @@ export function createNoteTimelineWriter(deps: NoteTimelineWriterDeps): NoteTime
       address: input.address,
       level: "step",
       message: browserActionMessage(durableAction),
-    }, authority, action.at, durableAction);
+    }, authority, { occurredAt: action.at, action: durableAction });
   };
-  return Object.freeze({
-    emitNote: (input: unknown): NoteWire => write(input),
-    emitRunLog,
-    emitRunNote,
-    emitRunAction,
-  });
 }

@@ -19,6 +19,18 @@ const MemberSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("directory"), path: RelativePathSchema, disposition: DispositionSchema, mode: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("absent"), path: RelativePathSchema, disposition: DispositionSchema }),
 ]);
+type ArchiveMember = z.infer<typeof MemberSchema>;
+function validateMember(member: ArchiveMember, members: ArchiveMember[], context: z.RefinementCtx) {
+  if (!["profile", "control", "workspace-data"].some(prefix => member.path === prefix || member.path.startsWith(`${prefix}/`))) context.addIssue({ code: "custom", message: "flat archive namespace refused" });
+  if (member.kind !== "absent" && member.path.includes("/") && !members.some(parent => parent.kind === "directory" && parent.path === dirname(member.path))) context.addIssue({ code: "custom", message: "flat archive parent required" });
+  if (member.kind === "absent") {
+    if (member.path !== "workspace-data" && !/^profile\/state\.db(?:-wal|-shm|-journal)?$/u.test(member.path) || member.disposition !== "copy") context.addIssue({ code: "custom", message: "flat archive absence refused" });
+  } else {
+    try { if (disposition(member.path, member.kind === "directory") !== member.disposition) throw new Error("flat archive disposition mismatch"); }
+    catch { context.addIssue({ code: "custom", message: "flat archive member refused" }); }
+  }
+}
+
 export const SourceRecordSchema = z.strictObject({ schemaVersion: z.literal(2), kind: z.literal("flat-native6-archive"),
   operationId: z.uuid(), installationId: z.uuid(), sourceStateRoot: z.string().refine(isAbsolute), members: z.array(MemberSchema) }).superRefine((source, context) => {
   const paths = source.members.map(member => member.path);
@@ -27,16 +39,7 @@ export const SourceRecordSchema = z.strictObject({ schemaVersion: z.literal(2), 
     const member = source.members.find(member => member.path === `profile/state.db${suffix}`);
     if (member === undefined || member.disposition !== "copy" || member.kind === "directory" || suffix === "" && member.kind !== "file") context.addIssue({ code: "custom", message: "flat archive database membership required" });
   }
-  for (const member of source.members) {
-    if (!["profile", "control", "workspace-data"].some(prefix => member.path === prefix || member.path.startsWith(`${prefix}/`))) context.addIssue({ code: "custom", message: "flat archive namespace refused" });
-    if (member.kind !== "absent" && member.path.includes("/") && !source.members.some(parent => parent.kind === "directory" && parent.path === dirname(member.path))) context.addIssue({ code: "custom", message: "flat archive parent required" });
-    if (member.kind === "absent") {
-      if (member.path !== "workspace-data" && !/^profile\/state\.db(?:-wal|-shm|-journal)?$/u.test(member.path) || member.disposition !== "copy") context.addIssue({ code: "custom", message: "flat archive absence refused" });
-    } else {
-      try { if (disposition(member.path, member.kind === "directory") !== member.disposition) throw new Error("flat archive disposition mismatch"); }
-      catch { context.addIssue({ code: "custom", message: "flat archive member refused" }); }
-    }
-  }
+  for (const member of source.members) validateMember(member, source.members, context);
 });
 export type FlatArchiveSource = z.infer<typeof SourceRecordSchema>;
 export const StorageBackupSchema = z.strictObject({ schemaVersion: z.literal(2), kind: z.literal("flat-native6-archive"),
@@ -102,36 +105,68 @@ export function inventory(root: string, prefix: string, excluded: ReadonlySet<st
   walk(root, ""); return result;
 }
 
+function controlDisposition(parts: string[], directory: boolean): z.infer<typeof DispositionSchema> | undefined {
+  const top = parts[1];
+  if (parts.length === 2 && ["installation.json", "locator.json"].includes(top ?? "") && !directory) return "copy";
+  if (top === "relocation-receipts" && (parts.length === 2 && directory || parts.length === 3 && !directory && /^\d{12}-[0-9a-f-]{36}\.json$/u.test(parts[2] ?? ""))) return "copy";
+  if (parts.length === 2 && top === ".installation-mutation.lock" && !directory) return "runtime-state";
+  return undefined;
+}
+
+function browserDisposition(parts: string[], directory: boolean): z.infer<typeof DispositionSchema> | undefined {
+  if (parts.length === 2 && directory || parts.length === 3 && directory && /^w[1-9]\d*$/u.test(parts[2] ?? "")
+    || parts.length >= 4 && /^w[1-9]\d*$/u.test(parts[2] ?? "") && BrowserSystemIdSchema.safeParse(parts[3]).success
+    || parts.length >= 3 && /^onboarding-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-){3}g[1-9]\d*$/u.test(parts[2] ?? "")) return "auth-state";
+  return undefined;
+}
+
+function backupDisposition(parts: string[], directory: boolean): z.infer<typeof DispositionSchema> | undefined {
+  if (parts.length === 2 && directory || parts.length === 3 && directory && parts[2] === "authority") return "copy";
+  if (parts[2] === "suspects") return "auth-state";
+  if (parts.length === 4 && !directory && parts[2] === "authority" && /^authority-g\d+-\d+-[0-9a-f-]{36}\.sqlite(?:\.manifest\.json)?$/u.test(parts[3] ?? "")) return "copy";
+  return undefined;
+}
+
+function profileState(parts: string[], directory: boolean): z.infer<typeof DispositionSchema> | undefined {
+  const top = parts[1];
+  if (parts.length === 2 && /^state\.db(?:-wal|-shm|-journal)?$/u.test(top ?? "") && !directory) return "copy";
+  if (parts.length === 2 && top === ".runtime-owner.json" && !directory || parts.length === 3 && top === "artifacts" && parts[2] === ".runtime-owner.json" && !directory) return "runtime-state";
+  if (top === "locks") return "runtime-state";
+  return undefined;
+}
+
+function profileCredentials(parts: string[], directory: boolean): z.infer<typeof DispositionSchema> | undefined {
+  const top = parts[1];
+  if (top === "credentials" && (parts.length === 2 && directory || parts.length === 3 && !directory && ["protected.json", "duo-webauthn.json", "chatgpt-account.json"].includes(parts[2] ?? ""))) return "auth-state";
+  return top === "browsers" ? browserDisposition(parts, directory) : undefined;
+}
+
+function profileFiles(parts: string[], directory: boolean): z.infer<typeof DispositionSchema> | undefined {
+  const top = parts[1];
+  if (top === "artifacts" && (parts.length === 2 && directory || parts.length === 3 && !directory && /^[0-9a-f]{64}\.artifact$/u.test(parts[2] ?? ""))) return "copy";
+  if (top === "logs" && (parts.length === 2 && directory || parts.length === 3 && parts[2] === "boot.jsonl" && !directory)) return "copy";
+  return undefined;
+}
+
+function profileData(parts: string[], directory: boolean): z.infer<typeof DispositionSchema> | undefined {
+  const top = parts[1];
+  if (top === "files" && (parts.length === 2 && directory || ["reports", "downloads", "onboarding"].includes(parts[2] ?? "") && (parts.length > 3 || directory))) return "copy";
+  if (top === "scratch" && parts.length === 2 && directory) return "copy";
+  return top === "backups" ? backupDisposition(parts, directory) : undefined;
+}
+
 function disposition(path: string, directory: boolean): z.infer<typeof DispositionSchema> {
   const parts = path.split("/"), [namespace, top] = parts;
   if (parts.length === 1 && directory && ["profile", "control", "workspace-data"].includes(namespace ?? "")) return "copy";
   if (namespace === "workspace-data" && ["reports", "downloads", "onboarding"].includes(top ?? "") && (parts.length > 2 || directory)) return "copy";
-  if (namespace === "control") {
-    if (parts.length === 2 && ["installation.json", "locator.json"].includes(top ?? "") && !directory) return "copy";
-    if (top === "relocation-receipts" && (parts.length === 2 && directory || parts.length === 3 && !directory && /^\d{12}-[0-9a-f-]{36}\.json$/u.test(parts[2] ?? ""))) return "copy";
-    if (parts.length === 2 && top === ".installation-mutation.lock" && !directory) return "runtime-state";
-  }
-  if (namespace === "profile") {
-    if (parts.length === 2 && /^state\.db(?:-wal|-shm|-journal)?$/u.test(top ?? "") && !directory) return "copy";
-    if (parts.length === 2 && top === ".runtime-owner.json" && !directory || parts.length === 3 && top === "artifacts" && parts[2] === ".runtime-owner.json" && !directory) return "runtime-state";
-    if (top === "locks") return "runtime-state";
-    if (top === "credentials" && (parts.length === 2 && directory || parts.length === 3 && !directory && ["protected.json", "duo-webauthn.json", "chatgpt-account.json"].includes(parts[2] ?? ""))) return "auth-state";
-    if (top === "browsers") {
-      if (parts.length === 2 && directory || parts.length === 3 && directory && /^w[1-9]\d*$/u.test(parts[2] ?? "")
-        || parts.length >= 4 && /^w[1-9]\d*$/u.test(parts[2] ?? "") && BrowserSystemIdSchema.safeParse(parts[3]).success
-        || parts.length >= 3 && /^onboarding-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-){3}g[1-9]\d*$/u.test(parts[2] ?? "")) return "auth-state";
-    }
-    if (top === "artifacts" && (parts.length === 2 && directory || parts.length === 3 && !directory && /^[0-9a-f]{64}\.artifact$/u.test(parts[2] ?? ""))) return "copy";
-    if (top === "logs" && (parts.length === 2 && directory || parts.length === 3 && parts[2] === "boot.jsonl" && !directory)) return "copy";
-    if (top === "files" && (parts.length === 2 && directory || ["reports", "downloads", "onboarding"].includes(parts[2] ?? "") && (parts.length > 3 || directory))) return "copy";
-    if (top === "scratch" && parts.length === 2 && directory) return "copy";
-    if (top === "backups") {
-      if (parts.length === 2 && directory || parts.length === 3 && directory && parts[2] === "authority") return "copy";
-      if (parts[2] === "suspects") return "auth-state";
-      if (parts.length === 4 && !directory && parts[2] === "authority" && /^authority-g\d+-\d+-[0-9a-f-]{36}\.sqlite(?:\.manifest\.json)?$/u.test(parts[3] ?? "")) return "copy";
-    }
-  }
+  const result = namespace === "control" ? controlDisposition(parts, directory)
+    : namespace === "profile" ? profileDisposition(parts, directory) : undefined;
+  if (result !== undefined) return result;
   throw new Error("flat-archive-member-unsupported");
+}
+
+function profileDisposition(parts: string[], directory: boolean) {
+  return profileState(parts, directory) ?? profileCredentials(parts, directory) ?? profileFiles(parts, directory) ?? profileData(parts, directory);
 }
 
 export function flatArchiveFiles(source: FlatArchiveSource): z.infer<typeof FileSchema>[] {
@@ -196,6 +231,19 @@ export function verifyCopies(root: string, files: readonly z.infer<typeof FileSc
   if (new Set(files.map(entry => entry.path)).size !== files.length || canonicalJsonStringify(actual) !== canonicalJsonStringify(expected)) throw new Error("existing-data-backup-changed");
 }
 
+function assertCopyPrefix(copied: string, files: ReturnType<typeof flatArchiveFiles>) {
+  if (lstatSync(copied, { throwIfNoEntry: false }) !== undefined) {
+    const existing = inventory(copied, "").map(({ file: { path, digest, size } }) => ({ path, digest, size }))
+      .sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
+    const prefix = files.slice(0, existing.length);
+    if (canonicalJsonStringify(existing) !== canonicalJsonStringify(prefix.map(({ path, digest, size }) => ({ path, digest, size })))) throw new Error("flat-archive-copy-prefix-refused");
+    const directories = new Set([""]);
+
+    for (const entry of files.slice(0, prefix.length + 1)) for (let path = dirname(entry.path); path !== "."; path = dirname(path)) directories.add(path);
+    if (unpublishedDraftAbortMembership(copied).some(entry => entry.directory && !directories.has(entry.path))) throw new Error("flat-archive-copy-prefix-refused");
+  }
+}
+
 export function writeFlatArchiveCopies(root: string, source: FlatArchiveSource, assertCurrent: () => void) {
   SourceRecordSchema.parse(source);
   const workspace = dirname(dirname(source.sourceStateRoot)), expected = join(workspace, ".tracker", "control", "storage-backups", source.installationId);
@@ -204,16 +252,7 @@ export function writeFlatArchiveCopies(root: string, source: FlatArchiveSource, 
   const assertDestination = () => { noSymlinkAncestry(root, ancestors); statDirectory(root, "flat archive", 0o700); };
   assertDestination();
   const files = flatArchiveFiles(source), copied = join(root, "files");
-  if (lstatSync(copied, { throwIfNoEntry: false }) !== undefined) {
-    const existing = inventory(copied, "").map(({ file: { path, digest, size } }) => ({ path, digest, size }))
-      .sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
-    const prefix = files.slice(0, existing.length);
-    if (canonicalJsonStringify(existing) !== canonicalJsonStringify(prefix.map(({ path, digest, size }) => ({ path, digest, size })))) throw new Error("flat-archive-copy-prefix-refused");
-    const directories = new Set([""]);
-    // Parent creation can finish before the next file is written.
-    for (const entry of files.slice(0, prefix.length + 1)) for (let path = dirname(entry.path); path !== "."; path = dirname(path)) directories.add(path);
-    if (unpublishedDraftAbortMembership(copied).some(entry => entry.directory && !directories.has(entry.path))) throw new Error("flat-archive-copy-prefix-refused");
-  }
+  assertCopyPrefix(copied, files);
   for (const entry of files) {
     assertCurrent(); assertDestination();
     const bytes = file(flatArchiveMemberPath(workspace, source.sourceStateRoot, entry.path), existingDataFileLabel(entry.path)).bytes;

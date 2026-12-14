@@ -1,6 +1,6 @@
 import { Checkbox, DateInput, Field, Input, Select, Textarea } from "../../ds/ui.js";
 import type { StepOmissionForm } from "../../../models/workflow/step-omission.js";
-import type { StepOmissionDraft, StepOmissionFactDraft } from "./run-start-model.js";
+import type { StepOmissionDraft, StepOmissionFactDraft } from "./run-start-omission-model.js";
 
 export function StepOmissionFactsForm({
   step,

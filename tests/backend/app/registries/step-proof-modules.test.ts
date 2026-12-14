@@ -40,7 +40,7 @@ describe("Person Lookup step proofs", () => {
     const originalNodes = descriptorRuntimeNodes(personLookupModule.descriptor);
     const outputs = Object.fromEntries(originalNodes.flatMap(node => node.kind === "task"
       ? [[node.id, JsonValueSchema.parse(node.uses.example)] as const] : []));
-    for (const [index, proof] of proofs.entries()) {
+    function assertProof(proof: typeof proofs[number], index: number) {
       assert.equal(proof.definition.input, personLookupWorkflow.input);
       assert.equal(proof.definition.canonicalInput, personLookupWorkflow.canonicalInput);
       assert.deepEqual(workflowProjections(proof.descriptor).dryRun, workflowProjections(personLookupModule.descriptor).dryRun);
@@ -76,6 +76,7 @@ describe("Person Lookup step proofs", () => {
         }
       }
     }
+    for (const [index, proof] of proofs.entries()) assertProof(proof, index);
   });
 
   it("classifies each proof's complete schema-valid result", () => {

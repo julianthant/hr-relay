@@ -55,7 +55,7 @@ describe("worker execution session identity", () => {
         const resource = await harness.factory.open(input);
         if (harness.opens() !== 1) return resource;
         return { ...resource, async reset(options) {
-          if (expired) throw new BrowserLoginError(input.system, "verify-landing", "session expired", "about:blank", undefined, undefined, "positive-evidence");
+          if (expired) throw new BrowserLoginError(input.system, "verify-landing", "session expired", { observedUrl: "about:blank", check: "positive-evidence" });
           await resource.reset(options);
         } };
       },

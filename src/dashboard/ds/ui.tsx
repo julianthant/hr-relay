@@ -3,25 +3,6 @@ import "./theme/tokens.css";
 export { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./primitives/shadcn-collapsible.js";
 export { PageBreadcrumbs } from "./primitives/page-breadcrumbs.js";
 
-export {
-  dsText,
-  dsSurface,
-  dsClip,
-  dsFg,
-  dsBorder,
-  dsRadius,
-  dsElev,
-  dsFocus,
-  dsFocusWithin,
-  dsMotion,
-  dsLayer,
-  dsSize,
-  dsGap,
-  dsPad,
-  dsIcon,
-} from "./theme/tokens.js";
-
-export { useDemoTheme, DEMO_THEME_ATTR, DEMO_THEME_LABEL } from "./theme/theme.js";
 export type { DemoTheme } from "./theme/theme.js";
 
 export { FailureNotice } from "./primitives/failure-notice.js";
@@ -42,7 +23,6 @@ export {
   Skeleton,
   Separator,
 } from "./primitives/primitives-atoms.js";
-export { SKELETON_WAIT_MS, useSkeletonWait } from "./primitives/skeleton-wait-model.js";
 export { NavRow } from "./primitives/nav-row.js";
 export type { DsNavRowProps } from "./primitives/nav-row.js";
 export type {
@@ -54,7 +34,6 @@ export type {
 export type { DsBadgeProps } from "./primitives/primitives-badge.js";
 export type { DsChipProps } from "./primitives/primitives-chip.js";
 
-export { DS_STATUS, DS_STATUS_ORDER, dsStatusText, dsStatusAccessibleName } from "./primitives/status-model.js";
 export { StatusPill, StatusDot, StatusIcon } from "./primitives/primitives-status.js";
 export type { DsStatus, DsStatusSpec } from "./primitives/status-model.js";
 export type { DsStatusPillSize } from "./primitives/primitives-status.js";
@@ -64,7 +43,6 @@ export { Disclosure, TakeoverFrame, Well, FloatingSurface } from "./primitives/p
 export { Banner, Refusal } from "./primitives/primitives-banner.js";
 export { MetaLine, ChipRow, BulletList, EmptyState, CompareGrid, CompareCard } from "./primitives/primitives-list.js";
 export { Tabs, TabList, Tab, TabPanel } from "./primitives/primitives-tabs.js";
-export { useDsEnterTransition } from "./primitives/enter-transition-model.js";
 
 export {
   Panel,
@@ -76,7 +54,6 @@ export {
 } from "./primitives/primitives-panel.js";
 
 export { Field } from "./primitives/primitives-field.js";
-export { useFieldControl } from "./primitives/field-control-model.js";
 export { Input, Textarea, SearchInput, UnitField } from "./primitives/primitives-text-input.js";
 export type { UnitFieldProps } from "./primitives/primitives-text-input.js";
 export { SecretField } from "./primitives/primitives-secret-field.js";
@@ -96,8 +73,6 @@ export { Drawer, DrawerContent } from "./primitives/primitives-drawer.js";
 export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent, Tooltip, TooltipProvider } from "./primitives/primitives-popover.js";
 export { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "./primitives/primitives-context-menu.js";
 export { ToastProvider, Notice } from "./primitives/primitives-toast.js";
-export { useToasts } from "./primitives/toast-model.js";
-export { useDsModalOpen } from "./primitives/overlay-model.js";
 export type { DsDialogSize } from "./primitives/primitives-overlay.js";
 export type { DsToast } from "./primitives/toast-model.js";
 

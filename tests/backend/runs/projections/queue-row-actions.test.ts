@@ -324,18 +324,22 @@ describe("queue-row action descriptors — the per-status set", () => {
 
 describe("queue-row action descriptors — the CAS binding", () => {
 
+  function assertRevision(status: Status, revision: number) {
+    const served = queueRowActions(STANDARD_WORKFLOW_ACTIONS, factsFor(status, { rowRevision: revision }));
+    assert.ok(served.length > 0, `${status} served no action to bind`);
+    for (const action of served) {
+      if (action.kind === "navigation") {
+        assert.equal(action.navigate.kind, "rerun");
+        if (action.navigate.kind !== "rerun") throw new Error("unexpected navigation");
+        assert.equal(action.navigate.expectedVersion, revision);
+      } else { assert.ok(action.kind === "command"); assert.equal(action.expectedVersion, revision, `${status}/${action.key}`); }
+    }
+  }
+
   it("binds every served descriptor to the row's own revision", () => {
     for (const status of QueueStatusSchema.options) {
       for (const revision of [1, 7, 4096]) {
-        const served = queueRowActions(STANDARD_WORKFLOW_ACTIONS, factsFor(status, { rowRevision: revision }));
-        assert.ok(served.length > 0, `${status} served no action to bind`);
-        for (const action of served) {
-          if (action.kind === "navigation") {
-            assert.equal(action.navigate.kind, "rerun");
-            if (action.navigate.kind !== "rerun") throw new Error("unexpected navigation");
-            assert.equal(action.navigate.expectedVersion, revision);
-          } else { assert.ok(action.kind === "command"); assert.equal(action.expectedVersion, revision, `${status}/${action.key}`); }
-        }
+        assertRevision(status, revision);
       }
       assert.doesNotThrow(() => surfaceFor(status));
     }

@@ -75,7 +75,7 @@ redactor.
 `src/backend/logs/debug-events.ts`, `src/backend/logs/emergency-faults.ts`,
 `src/backend/runtime/execution/run-failure.ts`, and the note/timeline writers under
 `src/backend/storage/events/` apply that sanitizer at their respective text boundaries.
-The worker logger in `src/backend/app/composition/worker-compose.ts` sanitizes its message and
+The worker logger in `src/backend/app/composition/worker-startup.ts` sanitizes its message and
 string-valued fields. Local diagnostic-field retention is a separate path.
 
 `src/backend/storage/events/local-debug-log.ts` owns the machine and profile `logs/boot.jsonl` files, which spool boot faults and closed profile-selection diagnostics before a timeline writer is available. When a selection record would exceed the current machine file's size limit, the writer moves that file to the next numbered segment and appends to a new `boot.jsonl`. Profile-local files retain a single capped spool. Dashboard composition imports the retained segments oldest first, verifies each event ID and its exact content in the selected profile's timeline, then removes source files that still match the imported snapshot. The local spool serializes append, rotation and removal on the file descriptor. A spool that grew during import stays available for the next import, and a retry reuses the recorded event IDs. Import requires private files and a private logs directory before handing records to the writer and again before removal. Failed import or readback keeps the bytes. The importer waits for every append receipt so a budget or identity refusal cannot hide a writer failure in the same batch. Selection diagnostics contain only a closed reason, fixed caller path and old/new generations. Their started/settled phases distinguish an attempted publication from a completed registry write. Duo diagnostics rotate only their own `duo*.jsonl` files.
@@ -367,9 +367,10 @@ queue; it does not make the external address query local evidence.
 
 ## Notifications and delivery
 
-`src/rules/notifications/notification-triggers.ts` owns `NotificationTriggerEventSchema` and
-`projectNotificationTrigger`. Events carry ids, closed codes, counts, and typed storage concerns.
-The projection creates repository-authored title and summary text; it accepts no captured form prose.
+`src/rules/notifications/notification-triggers.ts` validates events with `NotificationTriggerEventSchema`
+and projects them with `projectNotificationTrigger`. Events carry IDs, closed codes, counts and typed storage concerns.
+`src/rules/notifications/notification-content.ts` derives the event identity, title and summary.
+The projection accepts no captured form prose.
 The event-to-inbox mapping is:
 
 | Event | Trigger | Channel |

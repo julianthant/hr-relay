@@ -20,7 +20,7 @@ This reference describes spreadsheet preparation, OCR admission, artifact record
 
 ## 1. Canonical fields and intake projections
 
-`src/models/fields/registry.ts` owns `CANONICAL_FIELDS`, the closed `CanonicalFieldIdSchema`, labels, schemas, aliases, examples, classification, and coercers. `defineCanonicalField` validates each example through its coercer and schema. It rejects incompatible classification/transform pairs and ambiguous normalized aliases. Fields without a verified tighter shape carry an `auditNote` rather than an invented restriction.
+`src/models/fields/registry.ts` assembles `CANONICAL_FIELDS` from identity, name, contact, position, organization and employment fields. Each entry carries its label, schema, aliases, examples, classification and coercer. `src/models/fields/field-definition.ts` defines the closed `CanonicalFieldIdSchema`. Its `defineCanonicalField` validates each example through its coercer and schema. It rejects incompatible classification/transform pairs and ambiguous normalized aliases. Fields without a verified tighter shape carry an `auditNote` rather than an invented restriction.
 
 `src/models/fields/cell-coercion.ts` owns `CellLocation`, `CellCoercionError`, and shared parsing. `eid` accepts the canonical UCPath identifier `/^10\d{6}$/` after digit normalization. `ppsEid` is a separate field. Dates become ISO `DateOnly` values. `parseUsOrIsoDate` accepts US slash or dash forms and resolves two-digit years against `CellLocation.readAt`: the 2000s interpretation unless more than a year ahead, otherwise the 1900s interpretation. It does not infer dates from bare Excel serials.
 
@@ -34,13 +34,13 @@ The projection fingerprint includes target id, canonical id, requiredness, and s
 
 ### 2.1 Column identity and mapping shape
 
-`src/models/intake/mapping.ts` owns `DetectedColumnSchema`, `ColumnBindingSchema`, and `ColumnMappingSchema`.
+`src/models/intake/mapping.ts` defines `DetectedColumnSchema`, `ColumnBindingSchema` and `ColumnMappingSchema`. Its `resolveSavedMapping` passes saved bindings to `resolveBindings` in `src/models/intake/binding-resolution.ts`.
 
 A column has its original header, normalized header, duplicate occurrence, current index, samples, and `sourceColumnId`. The id is base64url canonical JSON of `{normalizedHeader, occurrence}`. Duplicate headers remain distinct. The index locates a cell only after column identity resolves.
 
 A binding records `targetFieldId`, `canonicalFieldId`, `sourceColumnId`, and `confirmedAt`. Bindings key on target paths, so two paths may share one canonical concept. A mapping also records workflow, projection fingerprint, layout fingerprint, header row, columns, and `savedAt`.
 
-`headerFingerprint` hashes sorted normalized-header/occurrence pairs. It ignores column order while preserving duplicate counts. `deriveMappingSnapshotHash` separately hashes workflow, sheet, header row, layout, bindings, and constants. It excludes confirmation times, corrections, and exclusions. The manifest records corrections and exclusions separately.
+In `src/models/intake/mapping-snapshot.ts`, `headerFingerprint` hashes sorted normalized-header/occurrence pairs. It ignores column order while preserving duplicate counts. `deriveMappingSnapshotHash` separately hashes workflow, sheet, header row, layout, bindings, and constants. It excludes confirmation times, corrections, and exclusions. The manifest records corrections and exclusions separately.
 
 ### 2.2 Upload and durable preparation
 
@@ -72,7 +72,7 @@ The stored-session update in `src/backend/storage/sqlite/imported-artifacts.ts` 
 
 ### 2.4 Per-cell coercion
 
-`validateIntakeRows` in `src/models/intake/validate.ts` applies constants, confirmed bindings, and row corrections. A mapped value passes through the canonical field's coercer and schema, then the assembled object passes through the full projection input schema.
+`validateIntakeRows` in `src/models/intake/validate.ts` uses `src/models/intake/row-cells.ts` to apply constants, confirmed bindings and row corrections. A mapped value passes through the canonical field's coercer and schema, then the assembled object passes through the full projection input schema.
 
 Only `CellCoercionError` becomes a located `cell-coercion` rejection. Other coercer faults propagate. Blank optional cells omit the target. Required blank cells reject. A missing bound column throws instead of validating a shorter row.
 
@@ -102,9 +102,9 @@ The registered `extraction/extract-spreadsheet` task uses the same grid edge. It
 
 ### 4.1 Form instructions and OCR admission
 
-`src/models/ocr/form-registry.ts` declares `oath`, `emergency-contact`, and `i9`. Page kinds are `oath`, `emergency-contact`, `i9-section1`, `i9-section2`, `boilerplate`, `unrelated`, and `blank`. Each form owns its fields, mandatory paths, page-kind applicability, and extraction notes. `buildExtractionInstruction` in `instruction.ts` derives the prompt and answer skeleton from that registry.
+`src/models/ocr/form-registry.ts` registers `oath`, `emergency-contact` and `i9`. `src/models/ocr/form-spec.ts` defines the oath and I-9 fields and checks each form. Page kinds are `oath`, `emergency-contact`, `i9-section1`, `i9-section2`, `boilerplate`, `unrelated`, and `blank`. Each form owns its fields, mandatory paths, page-kind applicability, and extraction notes. `buildExtractionInstruction` in `instruction.ts` derives the prompt and answer skeleton from that registry.
 
-`admitOcrExtraction` in `src/models/ocr/extraction.ts` is the shared admission gate. It strictly parses form, source provenance, `readAt`, source digest/page, classification, and nullable record. The provenance union retains `provider`, `local-agent`, and `operator`; it does not grant access or change admission rules.
+`admitOcrExtraction` in `src/models/ocr/extraction.ts` calls `admitRecord` in `src/models/ocr/record-admission.ts` for record checks. The gate strictly parses form, source provenance, `readAt`, source digest/page, classification, and nullable record. The provenance union retains `provider`, `local-agent`, and `operator`; it does not grant access or change admission rules.
 
 On a data page, every declared path has a raw reading or a typed absence: `not-on-form`, `blank`, or `illegible`. Missing and extra paths refuse. An off-section field accepts only `not-on-form`. A wrong-form or dataless page is admitted with `record: null`, not fabricated answers.
 
@@ -162,7 +162,7 @@ The native `artifacts` table stores `imported`, `extracted`, and `generated` row
 
 `src/backend/storage/sqlite/extracted-artifact-row.ts` checks every stored extraction against its native columns. `artifacts_extracted_immutable`, `artifacts_no_replace` and `artifacts_retained` protect updates, replacement and deletion. The existing artifact authority, inspection, backup and deletion inventories retain both evidence states.
 
-`src/models/ocr/review.ts` owns PDF upload records, canonical review revisions and exact selected approval snapshots.
+`src/models/ocr/review.ts` owns PDF upload records, canonical review revisions and exact selected approval snapshots. `src/models/ocr/operator-record.ts` assigns operator record IDs and validates corrections.
 The native OCR repository stores them in `ocr_source_uploads`, `ocr_review_revisions` and
 `ocr_approved_snapshots`. Uploads accept PDFs up to 25 MiB through the guarded typed client and
 the existing content-addressed writer. Source-page reads admit the current person, run, revision
@@ -249,7 +249,8 @@ result. Member reads additionally authenticate native membership and exact canon
 binding. Each call checks the current review revision and approval digest; foreign references,
 altered records and later drafts refuse. Snapshot records keep the operator's selected order.
 
-The shared graph builder lives in `src/workflows/ocr/steps/source-pages/step.ts`. The Emergency Contact consumer
+The shared graph builder lives in `src/workflows/ocr/steps/source-pages/source-pages-approved.ts`.
+The Emergency Contact consumer
 maps only approved contact fields, requests Primary, and keeps blank address fields null. It does
 not copy the employee's address or infer a country. Conflicting desired primary effects for one EID
 refuse before member admission. Equal effects retain every selected record and share the permanent
@@ -306,7 +307,7 @@ Publication verifies content-addressed readback, prepares the publication identi
 
 `RowRejectSchema` has `unmapped-required`, `cell-coercion`, `field-schema`, `workflow-schema`, `duplicate-identity`, and `cross-field` arms. Reject ids derive from source digest, row, kind, and subject. Whole-input root errors become `cross-field` only when at least two bound paths exist; otherwise they remain `workflow-schema`. Identity collisions reject every colliding row.
 
-`buildIntakeManifest` and `IntakePlanManifestSchema` in `src/models/intake/manifest.ts` keep source identity, original filename, five plan fingerprints, parsed input/hash/item ids, corrections, exclusions, rejection entries, and current row dispositions. Shared refinements check total row coverage, unique valid item ids, disposition/reject consistency, and derived totals.
+`buildIntakeManifest` in `src/rules/intake/manifest-build.ts` builds the plan validated by `IntakePlanManifestSchema` in `src/models/intake/manifest.ts`. The plan retains source identity, original filename, five plan fingerprints, parsed input/hash/item ids, corrections, exclusions, rejection entries, and current row dispositions. Shared refinements check total row coverage, unique valid item ids, disposition/reject consistency, and derived totals.
 
 Current dispositions are `valid`, `rejected`, or `excluded`. Rejection entries and current rejected counts are separate. The builder accepts earlier rejection history. Enqueue supplies only current re-derived rejections, not every validation pass.
 
@@ -316,7 +317,7 @@ Current dispositions are `valid`, `rejected`, or `excluded`. Rejection entries a
 
 ### 5.2 Commands and atomic fan-out
 
-The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/commands/commands.ts` owns their envelopes and payloads. `intake-commands.ts` owns application.
+The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/commands/families/intake.ts` defines their payloads using the shared envelope fields. `src/rules/commands/commands.ts` exports the request schema. `intake-commands.ts` owns application.
 
 | Command | Effect |
 | --- | --- |
@@ -379,10 +380,10 @@ Omitted-step assertions are unfinished facts, not observed completion. The respo
 
 These rules identify the enforcing seam rather than relying on presentation alone.
 
-1. `suggestions.ts` proposes; `confirmBinding` mints a confirmed binding.
-2. `mapping.ts` resolves column identity before using its index and refuses mismatched saved layouts.
-3. `validate.ts` converts only typed coercion refusals and rejects all colliding identities.
-4. `manifest.ts` checks row coverage and totals; `enqueueReadiness` blocks unresolved and empty plans.
+1. `suggestions.ts` proposes a binding. Only `confirmBinding` in `mapping.ts` confirms it.
+2. `mapping.ts` checks the saved layout. `binding-resolution.ts` resolves each column by identity before using its index.
+3. `row-cells.ts` converts only typed coercion refusals. `validate.ts` rejects every row with a colliding identity.
+4. `manifest.ts` uses `manifest-row-issues.ts` to check row coverage and totals. `enqueueReadiness` in `manifest-build.ts` blocks unresolved and empty plans.
 5. `intake-enqueue.ts` rechecks version, exact review binding, reserved identity, snapshot, and canonical inputs before atomic enqueue.
 6. `defineIntakeProjection` requires the canonical schema object at every mapped leaf; `intakeProjectionRegistry` requires the descriptor's input schema object.
 7. `admitOcrExtraction` checks every declared field and typed absence without granting weaker admission to a producer.

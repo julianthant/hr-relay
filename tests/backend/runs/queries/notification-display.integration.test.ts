@@ -52,11 +52,10 @@ it.each([
     { state: "available", workflow: "Onboarding", subject: "Synthetic run" });
   const context = notificationDisplayContext(record, deps);
   assert.deepEqual(context, { state: "workflow-only", workflow: "Onboarding" });
-  const wire = notificationWireOf(record, world.clock.nowMs(), context);
+  const wire = notificationWireOf(record, world.clock.nowMs(), { context });
   assert(wire.kind === "notification");
   assert.equal(wire.title, "Run failed");
   assert.deepEqual(wire.context, { state: "workflow-only", workflow: "Onboarding" });
-  // The notice carries the first sentence; the whole failure text stays on the record and the run.
   assert.equal(record.summary, "UCPath could not be reached. Check the connection.");
   assert.equal(wire.summary, "UCPath could not be reached.");
   world.authority.records.delete(current.envelope.runId);

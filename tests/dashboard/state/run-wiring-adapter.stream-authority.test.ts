@@ -62,7 +62,7 @@ describe("served Logs decision authority", () => {
   it("fails a panel delivered below its day's row even when it is there before the row first renders", async () => {
     const client = { artifactUrl: (id: string) => `/artifacts/${id}`, runDetail: async () => detailAt(selectionAt(3), 3), runSection: async () => logs() } as unknown as DashboardClient;
     const h = await harness(client, undefined, false, false);
-    await serveRunPanel(h.rows, client, RUN, undefined, () => 4);
+    await serveRunPanel(h.rows, client, RUN, { rowRevision: () => 4 });
     await h.render(selectionAt(4));
     assert.equal(h.state?.state, "failed");
     assert.equal(h.refreshed, 0);
@@ -71,7 +71,7 @@ describe("served Logs decision authority", () => {
   it("fails a panel delivered below its day's row while the rendered row still matches the panel", async () => {
     const client = { artifactUrl: (id: string) => `/artifacts/${id}`, runDetail: async () => detailAt(selectionAt(3), 3), runSection: async () => logs() } as unknown as DashboardClient;
     const h = await harness(client, undefined, false, false);
-    await serveRunPanel(h.rows, client, RUN, undefined, () => 4);
+    await serveRunPanel(h.rows, client, RUN, { rowRevision: () => 4 });
     await h.render(selectionAt(3));
     assert.equal(h.state?.state, "failed");
     assert.equal(h.state?.retryable, false);
@@ -89,7 +89,7 @@ describe("served Logs decision authority", () => {
     const none = { artifactUrl: (id: string) => `/artifacts/${id}` } as unknown as DashboardClient;
     async function shown(panel: RunPanel, rowRevision = 3) {
       const h = await harness(none, undefined, false, false);
-      await serveRunPanel(h.rows, none, RUN, panel);
+      await serveRunPanel(h.rows, none, RUN, { panel });
       await h.render(selectionAt(rowRevision));
       return h;
     }
@@ -136,12 +136,12 @@ describe("served Logs decision authority", () => {
         origins: [{ bundleId: NOTE, originKind: "operator-request", capturedAt: AT, browserCapture: { nodeId: "first", attempt: 1, sessionId: SESSION } }] }] } });
       const imaging = { artifactUrl: (id: string) => `/artifacts/${id}`, fetchAuthenticatedResource: () => new Promise<never>(() => undefined) } as unknown as DashboardClient;
       const h = await harness(imaging, undefined, true, false);
-      await serveRunPanel(h.rows, none, RUN, { state: "available", detail: withCaptures(3), logs: captured(OTHER_SESSION), sections: [captures] });
+      await serveRunPanel(h.rows, none, RUN, { panel: { state: "available", detail: withCaptures(3), logs: captured(OTHER_SESSION), sections: [captures] } });
       await h.render(selectionAt(3));
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.retryable, false);
       assert.ok(document.body.textContent?.includes("These logs don't match this run."), document.body.textContent ?? "");
       assert.equal(document.querySelector("img, [aria-label='Browser capture']") !== null || document.body.textContent?.includes("Capture") === true, false, "nothing of the refused panel is drawn");
-      await act(async () => serveRunPanel(h.rows, none, RUN, { state: "available", detail: withCaptures(3), logs: captured(SESSION), sections: [captures] }));
+      await act(async () => serveRunPanel(h.rows, none, RUN, { panel: { state: "available", detail: withCaptures(3), logs: captured(SESSION), sections: [captures] } }));
       assert.equal(h.state?.state, "loaded");
       assert.ok(document.body.textContent?.includes("Capture"), `the same mounted Logs shows the next valid panel: ${document.body.textContent ?? ""}`);
       assert.equal(document.body.textContent?.includes("These logs don't match this run."), false);
@@ -157,7 +157,7 @@ describe("served Logs decision authority", () => {
     const h = await harness(client, undefined, false, false);
     await h.render(selectionAt(4));
     assert.equal(h.state?.state, "loading");
-    await act(async () => serveRunPanel(h.rows, client, RUN, undefined, () => 4));
+    await act(async () => serveRunPanel(h.rows, client, RUN, { rowRevision: () => 4 }));
     assert.equal(h.state?.state, "failed");
     assert.equal(h.state?.retryable, false);
     assert.equal(h.refreshed, 0);
@@ -178,7 +178,7 @@ describe("served Logs decision authority", () => {
   it("shows a stream-delivered refusal as failed", async () => {
     const client = { artifactUrl: (id: string) => `/artifacts/${id}`, runDetail: async () => detailAt(selectionAt(3), 3), runSection: async () => logs() } as unknown as DashboardClient;
     const h = await harness(client, undefined, false, false);
-    await act(async () => serveRunPanel(h.rows, client, RUN, { state: "refused", error: { state: "error", code: ErrorCodeSchema.parse("RUN_NOT_FOUND"), message: "gone", retryable: false } }));
+    await act(async () => serveRunPanel(h.rows, client, RUN, { panel: { state: "refused", error: { state: "error", code: ErrorCodeSchema.parse("RUN_NOT_FOUND"), message: "gone", retryable: false } } }));
     await h.render(selectionAt(3));
     assert.equal(h.state?.state, "failed");
     assert.equal(h.state?.snapshot, undefined);
@@ -188,7 +188,7 @@ describe("served Logs decision authority", () => {
   it("recovers a retryable refused panel when the server next serves an available one", async () => {
     const client = { artifactUrl: (id: string) => `/artifacts/${id}`, runDetail: async () => detailAt(selectionAt(3), 3), runSection: async () => logs() } as unknown as DashboardClient;
     const h = await harness(client, undefined, false, false);
-    await act(async () => serveRunPanel(h.rows, client, RUN, { state: "refused", error: { state: "error", code: ErrorCodeSchema.parse("DASHBOARD_READ_FAILED"), message: "later", retryable: true } }));
+    await act(async () => serveRunPanel(h.rows, client, RUN, { panel: { state: "refused", error: { state: "error", code: ErrorCodeSchema.parse("DASHBOARD_READ_FAILED"), message: "later", retryable: true } } }));
     await h.render(selectionAt(3));
     assert.equal(h.state?.state, "failed");
     await act(async () => h.serve());

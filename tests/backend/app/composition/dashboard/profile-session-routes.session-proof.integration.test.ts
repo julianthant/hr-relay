@@ -6,7 +6,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { it, vi } from "vitest";
-import type { DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
 import * as verifierStore from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
@@ -14,38 +13,19 @@ import { observeSettlement } from "./profile-session-logout-observer.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
-import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createServedOnboardingPort } from "../../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { DuoReenrolStateSchema, PROFILE_PENDING_REPLIES, PublicProfileStateSchema, type ProfilePendingState, type ProfileRequestKind } from "../../../../../src/models/profiles/public-profile.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
-import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { publicProfileShellFixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { start, tabStorage, verifyColdMount, verifyBrowserSettlement } from "./profile-session-cold-mount.js";
 
 vi.mock("../../../../../src/backend/app/composition/dashboard/runtime-startup.js", { spy: true });
 vi.mock("../../../../../src/backend/storage/configuration/verifier-store.js", { spy: true });
 vi.mock("../../../../../src/backend/storage/sqlite/authority-database/pending-logout.js", { spy: true });
-
-function start(fixture: Awaited<ReturnType<typeof publicProfileShellFixture>>, overrides: Partial<DashboardComposeInput> = {}) {
-  return composeDashboardApplication({
-    admission: fixture.machine, lifetimeLock: fixture.lifetime, isolation: rebuildRuntimeIsolation, repoRoot: fixture.root,
-    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {},
-    preflightRunnerFactory: healthyRuntimePreflightRunners, ...overrides,
-  });
-}
-
-function tabStorage() {
-  const values = new Map<string, string>();
-  return {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-  };
-}
 
 it("completes authenticated onboarding without sending a host cookie", async () => {
   const fixture = await publicProfileShellFixture();
@@ -145,151 +125,9 @@ it("delivers protected resources only at the dashboard origin and discards a sup
   await assert.rejects(pending);
 });
 
-it("joins two enrolled tabs through state and resume during a cold mount", async () => {
-  const fixture = await publicProfileShellFixture();
-  let machine = fixture.machine;
-  let runtime: Awaited<ReturnType<typeof start>> | undefined;
-  const mounting = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const requests: Promise<Response>[] = [];
-  try {
-    runtime = await start(fixture);
-    const port = runtime.port, origin = `http://127.0.0.1:${port}`;
-    const enrollment = await (await readyPublicSignUp(origin)).finish();
-    assert.equal(PublicProfileStateSchema.parse(await enrollment.json()).state, "active");
-    const proof = enrollment.headers.get("x-relay-resume");
-    assert.ok(proof);
-    const epoch = machine.readProfileRegistry().sessionGeneration;
-    await runtime.stop();
-    runtime = undefined;
-    machine = acquireEntrypointAdmission(fixture.root, "exclusive", fixture.lifetime);
-    const actual = await vi.importActual<typeof startup>("../../../../../src/backend/app/composition/dashboard/runtime-startup.js");
-    vi.mocked(startup.composeDashboardRuntime).mockImplementationOnce(async input => {
-      mounting.resolve();
-      await release.promise;
-      return actual.composeDashboardRuntime(input);
-    });
-    const verified = Promise.withResolvers<void>();
-    let observeJoin = false;
-    const store = await vi.importActual<typeof verifierStore>("../../../../../src/backend/storage/configuration/verifier-store.js");
-    vi.mocked(verifierStore.createProfileVerifiers).mockImplementation(root => {
-      const verifiers = store.createProfileVerifiers(root);
-      return { ...verifiers, verifyResumeProof(binding, supplied) {
-        const valid = verifiers.verifyResumeProof(binding, supplied);
-        if (valid && observeJoin) verified.resolve();
-        return valid;
-      } };
-    });
-    runtime = await start(fixture, { admission: machine, backendPortOverride: port });
-    const state = async () => {
-      const response = await fetch(origin + "/api/v1/profile/state", { headers: { origin, "x-relay-resume": proof } });
-      return PublicProfileStateSchema.parse(await response.json());
-    };
-    const resume = (enrolled: boolean) => fetch(origin + "/api/v1/profile/resume", {
-      method: "POST", headers: { origin, "content-type": "application/json", ...(enrolled && { "x-relay-resume": proof }) }, body: "{}",
-    });
-    const denied = await resume(false);
-    assert.deepEqual(await denied.json(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
-    for (const header of ["x-relay-session", "x-relay-resume", "set-cookie"]) assert.equal(denied.headers.has(header), false);
-    assert.equal(machine.readProfileRegistry().sessionGeneration, epoch);
-    const resumable = { state: "signed-out", resumable: true, signUpRequired: false };
-    assert.deepEqual(await state(), resumable);
-    const firstRequest = resume(true);
-    requests.push(firstRequest);
-    await Promise.race([mounting.promise, firstRequest.then(() => assert.fail("first resume did not reach mount"))]);
-    assert.equal(machine.readProfileRegistry().sessionGeneration, epoch + 1);
-    assert.deepEqual(await state(), resumable);
-    observeJoin = true;
-    const secondRequest = resume(true);
-    requests.push(secondRequest);
-    await Promise.race([verified.promise, secondRequest.then(() => assert.fail("second resume did not join the mount"))]);
-    release.resolve();
-    const [first, second] = await Promise.all([firstRequest, secondRequest]);
-    for (const response of [first, second]) {
-      const session = PublicProfileStateSchema.parse(await response.json());
-      assert.ok(session.state === "active" && session.epoch === epoch + 1);
-      assert.ok(response.headers.has("x-relay-session") && response.headers.has("x-relay-resume"));
-    }
-    assert.ok(first.headers.get("x-relay-resume") === second.headers.get("x-relay-resume"));
-    assert.deepEqual(await state(), { state: "signed-out", signUpRequired: false });
-  } finally {
-    release.resolve();
-    await Promise.allSettled(requests);
-    vi.mocked(verifierStore.createProfileVerifiers).mockReset();
-    vi.mocked(startup.composeDashboardRuntime).mockReset();
-    await runtime?.stop();
-    machine.release();
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
+it("joins two enrolled tabs through state and resume during a cold mount", verifyColdMount);
 
-it("starts enrolled tabs while the cold mount response is awaiting browser settlement", async () => {
-  const fixture = await publicProfileShellFixture();
-  const received = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const pending: Promise<unknown>[] = [];
-  let runtime: Awaited<ReturnType<typeof start>> | undefined, machine = fixture.machine;
-  try {
-    runtime = await start(fixture);
-    const port = runtime.port, origin = `http://127.0.0.1:${port}`;
-    const enrollment = await (await readyPublicSignUp(origin)).finish();
-    const proof = enrollment.headers.get("x-relay-resume");
-    assert.ok(proof);
-    const epoch = machine.readProfileRegistry().sessionGeneration;
-    await runtime.stop();
-    runtime = undefined;
-    machine = acquireEntrypointAdmission(fixture.root, "exclusive", fixture.lifetime);
-    runtime = await start(fixture, { admission: machine, backendPortOverride: port });
-    const localStorage = tabStorage();
-    localStorage.setItem("relay.profile.resume", proof);
-    const tab = (holdResponse: boolean) => {
-      const entered = Promise.withResolvers<void>();
-      vi.stubGlobal("window", { location: { origin }, localStorage, sessionStorage: tabStorage(), navigator: { locks: {
-        request: (key: string, run: () => unknown) => {
-          const queued = navigator.locks.request(key, run);
-          if (!holdResponse) entered.resolve();
-          return queued;
-        },
-      } } });
-      try {
-        const client = createDashboardClient({ baseUrl: origin, fetchImpl: async (url, init) => {
-          const response = await fetch(url, init);
-          if (holdResponse && url.endsWith("/resume")) {
-            assert.equal(response.status, 200);
-            received.resolve();
-            await release.promise;
-          } else if (!holdResponse) entered.resolve();
-          return response;
-        } });
-        return { client, entered: entered.promise };
-      } finally { vi.unstubAllGlobals(); }
-    };
-    const first = tab(true), discovered = tab(false);
-    const resumable = { state: "signed-out", signUpRequired: false, resumable: true };
-    assert.deepEqual(await first.client.readProfileSession(), resumable);
-    assert.deepEqual(await discovered.client.readProfileSession(), resumable);
-    const mounting = first.client.resumeProfile();
-    pending.push(mounting);
-    await Promise.race([received.promise, mounting.then(() => assert.fail("cold response was not held"))]);
-    assert.equal(machine.readProfileRegistry().sessionGeneration, epoch + 1);
-    const arriving = tab(false);
-    const discovery = arriving.client.readProfileSession();
-    pending.push(discovery);
-    await arriving.entered;
-    const joining = discovered.client.resumeProfile();
-    pending.push(joining);
-    release.resolve();
-    assert.equal((await mounting).state, "active");
-    assert.deepEqual(await discovery, resumable);
-    assert.equal((await joining).state, "active");
-    assert.equal((await arriving.client.resumeProfile()).state, "active");
-    assert.equal(machine.readProfileRegistry().sessionGeneration, epoch + 1);
-  } finally {
-    release.resolve();
-    await Promise.allSettled(pending);
-    await runtime?.stop();
-    machine.release();
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
+it("starts enrolled tabs while the cold mount response is awaiting browser settlement", verifyBrowserSettlement);
 
 it.each(["logout", "login before settlement", "login after settlement", "login during deletion"] as const)("recovers the initiating tab through %s", async entry => {
   const fixture = await publicProfileShellFixture();
@@ -592,7 +430,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       const log = readLocalDebugLog(fixture.machine.stateRoot);
       return log.state === "absent" ? 0 : log.records.filter(record => JSON.stringify(record).includes("\"profile-request\"")).length;
     };
-    const waits = async (label: string, ask: () => Promise<Response>, code: string, busyCounts: typeof counts | undefined, custody = true) => {
+    const waits = async (label: string, ask: () => Promise<Response>, code: string, { busyCounts, custody = true }: { busyCounts: typeof counts | undefined; custody?: boolean }) => {
       const before = faults(), admission = custody ? store.authority.runs.admission() : undefined, response = await ask();
       assert.deepEqual([response.status, await response.json()], [409, { state: "refused", code, ...(busyCounts !== undefined && { busyCounts }) }], label);
       assert.equal(faults(), before, `${label} wrote a fault`);
@@ -603,11 +441,11 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       for (const kind of ["logout", "read", "sign-in", "duo"] as const) {
         const code = replies[kind];
         if (code === undefined) continue;
-        for (const ask of requests[kind]) await waits(`${state}: ${kind}`, ask, code, busyCounts, custody);
+        for (const ask of requests[kind]) await waits(`${state}: ${kind}`, ask, code, { busyCounts, custody });
       }
     };
 
-    await waits("mounted: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
+    await waits("mounted: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", { busyCounts: counts });
 
     const delayedPost = (path: string, body: unknown) => {
       const answered = Promise.withResolvers<Response>();
@@ -633,9 +471,9 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     draining = Promise.withResolvers<undefined>();
     const first = logout();
     await entered.promise;
-    await waits("logout-draining: read whose proof ended after the drain started", () => { releaseRead(undefined); return delayedRead; }, "PROFILE_LOGOUT_BLOCKED", counts);
-    await waits("logout-draining: duo body after the drain started", delayedDuo, "PROFILE_TRANSITION_BLOCKED", counts);
-    await waits("logout-draining: sign-in body after the drain started", delayedSignIn, "PROFILE_TRANSITION_BLOCKED", counts);
+    await waits("logout-draining: read whose proof ended after the drain started", () => { releaseRead(undefined); return delayedRead; }, "PROFILE_LOGOUT_BLOCKED", { busyCounts: counts });
+    await waits("logout-draining: duo body after the drain started", delayedDuo, "PROFILE_TRANSITION_BLOCKED", { busyCounts: counts });
+    await waits("logout-draining: sign-in body after the drain started", delayedSignIn, "PROFILE_TRANSITION_BLOCKED", { busyCounts: counts });
     await cells("logout-draining", counts);
     const foreign = await post("/api/v1/profile/duo/reenrol/read", { operationId: OPERATION }, "relay-profile-session=foreign");
     assert.deepEqual([foreign.status, await foreign.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }], "a stale credential stays stale");
@@ -647,22 +485,22 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     assert.equal(faults(), before);
     assert.equal(store.authority.runs.admission().state, "draining");
     await cells("logout-held", counts);
-    await waits("logout-held: switch", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
-    await waits("logout-held: same-profile sign-in", signInAgain, "PROFILE_TRANSITION_BLOCKED", counts);
-    await waits("logout-held: same-profile sign-in body after the hold", heldSignIn, "PROFILE_TRANSITION_BLOCKED", counts);
+    await waits("logout-held: switch", switchPerson, "PROFILE_TRANSITION_BLOCKED", { busyCounts: counts });
+    await waits("logout-held: same-profile sign-in", signInAgain, "PROFILE_TRANSITION_BLOCKED", { busyCounts: counts });
+    await waits("logout-held: same-profile sign-in body after the hold", heldSignIn, "PROFILE_TRANSITION_BLOCKED", { busyCounts: counts });
     let freshCredential: string | null | undefined;
     await waits("logout-held: same-profile sign-in from a fresh tab", async () => {
       const response = await fetch(`${origin}/api/v1/profile/sign-in`, { method: "POST", headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" }) });
       freshCredential = response.headers.get("x-relay-session"); return response;
-    }, "PROFILE_TRANSITION_BLOCKED", counts);
+    }, "PROFILE_TRANSITION_BLOCKED", { busyCounts: counts });
     assert.equal(freshCredential, null, "a held sign-in issues no credential");
-    await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", counts);
+    await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", { busyCounts: counts });
 
     holding = false;
     const observe = store.custody.readProfileResourceCustody.bind(store.custody), queued = RunRecordSchema.parse(QUEUED_RUN);
     changeCustody = () => { vi.spyOn(store.custody, "readProfileResourceCustody").mockImplementationOnce(() => ({ ...observe(), runs: [queued] })); };
-    await waits("logout-ready: custody changed before revocation", logout, "PROFILE_LOGOUT_BLOCKED", undefined);
+    await waits("logout-ready: custody changed before revocation", logout, "PROFILE_LOGOUT_BLOCKED", { busyCounts: undefined });
     assert.equal(store.authority.runs.admission().state, "draining");
     await cells("logout-held", undefined);
 

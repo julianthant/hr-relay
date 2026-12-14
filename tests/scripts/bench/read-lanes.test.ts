@@ -1,14 +1,15 @@
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
-import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
+import { bindG4LogPush, createG4LogProbe, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
 import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { firstReadLaneIds, measureLaneFirstReads, summarizeFirstReads } from "../../../scripts/bench/read-lanes-first-read.js";
 import { G4ClosureUnprovedError, runG4Workload, type G4WorkloadDeps } from "../../../scripts/bench/read-lanes-queue-admission.js";
 import { admitG4Queue, G4AdmissionError, g4QueueDayRows } from "../../../scripts/bench/read-lanes-queue-rows.js";
 import { admitG2Evidence, summarizeG4, summarizeShape } from "../../../scripts/bench/read-lanes.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
+import { sanitizeDebugText } from "../../../src/rules/redaction/redaction.js";
+import { LOG_BATCH_SIZE, WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
 const commit = "a".repeat(40);
 const receipt = {
@@ -70,6 +71,19 @@ it("binds both G4 log probe seams in compact output without semicolons", () => {
   expect(instrumented).toContain("globalThis.probe.registerLogPush(");
   expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
   expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
+});
+
+it("keeps every G4 batch marker intact through timeline note sanitization", async () => {
+  const probe = createG4LogProbe(() => true);
+  const messages: string[] = [];
+  probe.registerLogPush(({ batch, count }) => {
+    for (let index = 0; index < count; index++) messages.push(`${batch}:${String(index)}`);
+    return Promise.resolve(1);
+  });
+  const receipt = await probe.emit({ type: "g4-log-push", runId: parentId, batch: "aaaaaaaa-aaaa-4aaa-8aaa-aaa000000000", count: LOG_BATCH_SIZE });
+  expect(receipt.state).toBe("emitted");
+  expect(new Set(messages).size).toBe(LOG_BATCH_SIZE);
+  expect(messages.map(sanitizeDebugText)).toEqual(messages);
 });
 
 it("distinguishes a missing G4 log panel from the requested run's refusal", () => {

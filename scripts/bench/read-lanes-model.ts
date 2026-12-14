@@ -1,4 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { runBench } from "./bench-result.js";
+import { benchDatabase } from "./bench-sqlite.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
@@ -37,7 +39,10 @@ export async function measureKeylessInvalidations(database: AuthorityDatabase, m
   writeKeylessWorkload(database, workload);
   const changed = keylessInvalidations(database, after);
   await model.whenAt(changed.through, signal);
-  return { seed, changed, modelSequence: model.position().seq };
+  const target = z.strictObject({ table: z.enum(KEYLESS_MODEL_TABLES), rowsReadPerRefresh: z.int(), changedEntries: z.int(),
+    invalidatedPages: z.int(), changedRowsAcrossPages: z.int() });
+  const counts = z.strictObject({ entries: z.int(), pages: z.int(), through: z.int(), targets: z.array(target).length(KEYLESS_MODEL_TABLES.length) });
+  return runBench("model counts", { seed: counts, changed: counts, modelSequence: z.int() }, { seed, changed, modelSequence: model.position().seq });
 }
 
 export function startModelStallSeries() {
@@ -56,7 +61,7 @@ export function startModelStallSeries() {
 }
 
 function moveSchemaCookie(path: string) {
-  using peer = new DatabaseSync(path, { timeout: 5_000, defensive: false });
+  using peer = benchDatabase(path, { timeout: 5_000, defensive: false });
   const cookie = peer.prepare("PRAGMA schema_version").get()?.schema_version;
   if (typeof cookie !== "number") throw new Error("read-lanes-model-schema-cookie-unavailable");
   peer.exec(`PRAGMA schema_version=${String(cookie + 1)}`);

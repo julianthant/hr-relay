@@ -111,7 +111,7 @@ async function repairRun(input: {
       authorityPath,
       processLockRoot,
       busyTimeoutMs: 5000,
-    }, clock);
+    }, { clock });
     const report = await service.repair({ runId }, operation);
     if (owner !== admission) owner.release();
     return { output: repairOutput(report, holder, json), exitCode: 0 };
