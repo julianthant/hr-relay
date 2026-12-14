@@ -603,6 +603,7 @@ the Task PR body. Give the original block's starting line, the sentence with whi
 collapsed and one reference. Repeat the reference on each line if it covers several requirements.
 When the starting line holds only one removed requirement, you can leave out the sentence.
 A line without the sentence must name a location that holds exactly one removed requirement.
+An unknown compact location fails even if every requirement already has a citation or the diff removes none.
 Cite each requirement once in either form.
 
 ```text

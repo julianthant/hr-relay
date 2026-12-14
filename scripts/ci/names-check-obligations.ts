@@ -124,33 +124,45 @@ export function changedProofs(files: readonly Change[]): Proof[] {
   });
 }
 
-function citations(rule: Obligation, rules: readonly Obligation[], lines: readonly string[]): string[] | string {
-  const located = `Obligation: ${rule.location} | `;
-  const shared = rules.filter(other => other.location === rule.location);
-  const references: string[] = [];
+function compactCitations(rules: readonly Obligation[], lines: readonly string[]) {
+  const compact = new Map<string, string[]>();
+  const unknown: string[] = [];
   for (const line of lines) {
-    if (line.startsWith(`${located}${rule.text} | `)) references.push(line.slice(located.length + rule.text.length + 3));
-    else if (line.startsWith(located) && /^(?:test|type|lint) /u.test(line.slice(located.length))
-      && !shared.some(other => line.startsWith(`${located}${other.text} | `))) {
-      if (shared.length > 1) return `location names ${shared.length} deleted obligations; cite the sentence`;
-      references.push(line.slice(located.length));
+    const match = /^Obligation: ([^|]+) \| ((?:test|type|lint) [^\s|]+\.(?:tsx?|json) \| .*)$/u.exec(line);
+    if (!match) continue;
+    const [, location, reference] = match;
+    const located = rules.filter(rule => rule.location === location);
+    if (located.some(rule => reference.startsWith(`${rule.text} | `))) continue;
+    if (!located.length) unknown.push(`${location}: unknown deleted obligation location`);
+    else {
+      const entries = compact.get(location) ?? [];
+      entries.push(reference);
+      compact.set(location, entries);
     }
   }
-  return references;
+  return { compact, unknown };
 }
 
 export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: string): string[] {
-  const lines = draft?.split(/\r?\n/u);
+  if (draft === undefined) return candidates.length ? [] : rules.map(rule => rule.message);
+  const lines = draft.split(/\r?\n/u);
+  const { compact, unknown } = compactCitations(rules, lines);
   const references = new Set(candidates.map(proof => proof.reference));
-  return rules.flatMap(rule => {
-    if (!lines) return references.size ? [] : [rule.message];
-    const matches = citations(rule, rules, lines);
-    if (typeof matches === "string") return [`${rule.message} (${matches})`];
+  const problems = rules.flatMap(rule => {
+    const prefix = `Obligation: ${rule.location} | ${rule.text} | `;
+    const matches = lines.filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length));
+    const short = compact.get(rule.location);
+    if (short) {
+      const count = rules.filter(other => other.location === rule.location).length;
+      if (count > 1) return [`${rule.message} (location names ${count} deleted obligations; cite the sentence)`];
+      matches.push(...short);
+    }
     if (matches.length > 1) return [`${rule.message} (multiple enforcement references)`];
     const reference = matches[0];
     if (!reference?.trim()) return [`${rule.message} (missing enforcement reference)`];
     return references.has(reference) ? [] : [`${rule.message} (unresolved or unchanged enforcement reference: ${reference})`];
   });
+  return problems.concat(unknown);
 }
 
 type ReadGit = (args: string[], input?: string) => Buffer;
@@ -217,5 +229,5 @@ export function draftProblems(readGit: ReadGit, base: string, draft: string, hea
   const rules = files.flatMap(file => deletedObligations(
     parseSource(file.path, file.before ?? ""), parseSource(file.path, file.after),
   ));
-  return rules.length ? missingProofs(rules, changedProofs(files), draft) : [];
+  return missingProofs(rules, rules.length ? changedProofs(files) : [], draft);
 }
