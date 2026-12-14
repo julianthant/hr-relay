@@ -132,7 +132,22 @@ function isCompact(reference: string, located: readonly Obligation[], references
     && !/ \| (?:test|type|lint) [^\s|]+ \| /u.test(reference);
 }
 
-function citations(rules: readonly Obligation[], draft: string, references: ReadonlySet<string>) {
+const noneMarker = /^none(?: \||$)/u;
+
+function noneReference(value: string, located: readonly Obligation[], references: ReadonlySet<string>) {
+  if (references.has(value)) return;
+  for (const rule of located) {
+    const prefix = `${rule.text} | `;
+    if (!value.startsWith(prefix)) continue;
+    const suffix = value.slice(prefix.length);
+    if (references.has(suffix)) return;
+    if (noneMarker.test(suffix)) return suffix;
+  }
+  if (noneMarker.test(value)) return value;
+  if (!located.length) return / \| (none(?: \|.*|$))/u.exec(value)?.[1];
+}
+
+function citations(rules: readonly Obligation[], draft: string, references: ReadonlySet<string>, review: string[]) {
   const compact = new Map<string, string[]>();
   const unknown: string[] = [];
   const full: string[] = [];
@@ -141,33 +156,44 @@ function citations(rules: readonly Obligation[], draft: string, references: Read
     if (!match) continue;
     const [, location, reference] = match;
     const located = rules.filter(rule => rule.location === location);
-    if (!isCompact(reference, located, references)) full.push(line);
+    const none = noneReference(reference, located, references);
+    if (none) review.push(line);
+    if (!none && !isCompact(reference, located, references)) full.push(line);
     else if (!located.length) unknown.push(`${location}: unknown deleted obligation location`);
     else {
       const entries = compact.get(location) ?? [];
-      entries.push(reference);
+      entries.push(none ?? reference);
       compact.set(location, entries);
     }
   }
   return { compact, full, unknown };
 }
 
-export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: string): string[] {
+export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: string, review: string[] = []): string[] {
   if (draft === undefined) return candidates.length ? [] : rules.map(rule => rule.message);
   const references = new Set(candidates.map(proof => proof.reference));
-  const { compact, full, unknown } = citations(rules, draft, references);
+  const { compact, full, unknown } = citations(rules, draft, references, review);
   const problems = rules.flatMap(rule => {
     const prefix = `Obligation: ${rule.location} | ${rule.text} | `;
     const matches = full.filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length));
     const short = compact.get(rule.location);
     if (short) {
       const count = rules.filter(other => other.location === rule.location).length;
-      if (count > 1) return [`${rule.message} (location names ${count} deleted obligations; cite the sentence)`];
+      if (count > 1) {
+        const advice = short.some(entry => noneMarker.test(entry)) ? "none requires a unique location" : "cite the sentence";
+        return [`${rule.message} (location names ${count} deleted obligations; ${advice})`];
+      }
       matches.push(...short);
     }
     if (matches.length > 1) return [`${rule.message} (multiple enforcement references)`];
     const reference = matches[0];
     if (!reference?.trim()) return [`${rule.message} (missing enforcement reference)`];
+    if (noneMarker.test(reference)) {
+      const reason = reference.startsWith("none | ") ? reference.slice(7) : "";
+      if (!reason.trim()) return [`${rule.message} (empty reason)`];
+      if ([...reason].length > 200) return [`${rule.message} (reason exceeds 200 characters)`];
+      return [];
+    }
     return references.has(reference) ? [] : [`${rule.message} (unresolved or unchanged enforcement reference: ${reference})`];
   });
   return problems.concat(unknown);
@@ -233,9 +259,15 @@ export function readChangedSources(readGit: ReadGit, base: string, head = "HEAD"
 }
 
 export function draftProblems(readGit: ReadGit, base: string, draft: string, head: string): string[] {
+  return draftReview(readGit, base, draft, head).problems;
+}
+
+export function draftReview(readGit: ReadGit, base: string, draft: string, head: string) {
   const files = readChangedSources(readGit, base, head);
   const rules = files.flatMap(file => deletedObligations(
     parseSource(file.path, file.before ?? ""), parseSource(file.path, file.after),
   ));
-  return missingProofs(rules, rules.length || draft.includes("Obligation: ") ? changedProofs(files) : [], draft);
+  const review: string[] = [];
+  const candidates = rules.length || draft.includes("Obligation: ") ? changedProofs(files) : [];
+  return { problems: missingProofs(rules, candidates, draft, review), review };
 }

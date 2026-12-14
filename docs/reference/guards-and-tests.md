@@ -616,9 +616,19 @@ Cite each requirement once in either form.
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
 Obligation: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
+Obligation: src/report.ts:5 | Review only. | none | Records the reviewer's clearance.
+Obligation: src/list.ts:7 | none | Names an alias for the same registration.
 ```
 
-Use the exact literal case title from the test registration, the type alias or interface name,
+If the scanner flags a note that states no behaviour, use `none | <reason>`. Give a nonblank
+reason of at most 200 characters on one line. The location must identify exactly one deleted
+obligation even when the line includes the sentence. Draft and closing-line checks list these
+declarations under “No-behaviour declarations for review”.
+
+**Reviewer checklist** — Read each deleted note and its reason. Accept each `none` or raise
+FIX. Always raise FIX if the deleted text states required behaviour.
+
+For enforcement references, use the exact literal case title from the test registration, the type alias or interface name,
 or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
 use the title template. The case, declaration or rule setting must exist at the topic head and
 change against the development merge base. Moving it within the file does not count.
