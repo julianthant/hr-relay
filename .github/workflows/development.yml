@@ -17,11 +17,14 @@ concurrency:
 
 jobs:
   checks:
+    needs: package-paths
     uses: ./.github/workflows/checks.yml
     with:
       kind: fast
+      development: ${{ needs.package-paths.outputs.development }}
 
   docs:
+    needs: package-paths
     name: docs
     if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-latest
@@ -29,7 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - &task-merge
+        name: Check out the task merged with development
+        shell: bash
+        env:
+          DEVELOPMENT: ${{ needs.package-paths.outputs.development }}
+        run: bash scripts/ci/task-merge.sh
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -42,16 +52,24 @@ jobs:
     if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
     outputs:
+      development: ${{ steps.merge.outputs.development }}
       changed: ${{ steps.filter.outputs.packaging }}
       windows: ${{ steps.filter.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin development and merge it into the task
+        id: merge
+        env:
+          DEVELOPMENT: origin/development
+        run: bash scripts/ci/task-merge.sh
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         with:
-          base: development
+          base: ${{ steps.merge.outputs.development }}
+          ref: ${{ steps.merge.outputs.merged }}
           filters: |
             packaging:
               - 'electron/**'
@@ -106,7 +124,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -138,7 +158,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -165,7 +187,9 @@ jobs:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -190,7 +214,9 @@ jobs:
         run: test "$DOCS_RESULT" = success
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/test
+          fetch-depth: 0
+          persist-credentials: false
+      - *task-merge
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
