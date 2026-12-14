@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import { createPrivateLock, fileIdentityObservation, numericFileIdentity, PrivateFileReadTransitionError, readPrivateFile, removeExactPath, sameDirectory } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { noSymlinkAncestry, type DirectoryIdentity, createPrivateLock, fileIdentityObservation, numericFileIdentity, PrivateFileReadTransitionError, readPrivateFile, removeExactPath, sameDirectory } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { profileAuthorityFileWitnesses } from "../../../../src/backend/storage/maintenance/existing-data-backup-files.js";
 import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 
@@ -127,4 +127,15 @@ for (const [inode, expected] of [[17n, 17], [high, "21110623253370482"]] as cons
     { suffix: "-wal" }, { suffix: "-shm" }, { suffix: "-journal" },
   ]);
   assert.deepEqual(fs.readFileSync(path), bytes);
+});
+
+it("refuses a replaced ancestor before visiting a missing descendant", () => {
+  root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "credential-ancestry-")));
+  const parent = join(root, "parent"), child = join(parent, "child");
+  fs.mkdirSync(child, { recursive: true, mode: 0o700 });
+  const identities = new Map<string, DirectoryIdentity>();
+  assert.equal(noSymlinkAncestry(child, identities), true);
+  fs.renameSync(parent, join(root, "prior"));
+  fs.mkdirSync(parent, { mode: 0o700 });
+  assert.throws(() => noSymlinkAncestry(child, identities), /ancestor identity changed/u);
 });
