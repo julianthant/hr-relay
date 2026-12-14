@@ -136,16 +136,19 @@ const noneMarker = /^none(?: \||$)/u;
 
 function noneReference(value: string, located: readonly Obligation[], references: ReadonlySet<string>) {
   if (references.has(value)) return;
-  for (const rule of located) {
-    const prefix = `${rule.text} | `;
-    if (!value.startsWith(prefix)) continue;
-    const suffix = value.slice(prefix.length);
-    if (references.has(suffix)) return;
-    if (noneMarker.test(suffix)) return { reference: suffix, stale: false };
+  const sentence = located.find(rule => value.startsWith(`${rule.text} | `));
+  if (sentence) {
+    const suffix = value.slice(sentence.text.length + 3);
+    return noneMarker.test(suffix) ? { reference: suffix, stale: false } : undefined;
   }
-  const field = /(?:^| \| )(none(?= \||$)|(?:test|type|lint) [^\s|]+ \| )/u.exec(value);
-  if (field?.[1] !== "none") return;
-  return { reference: value, stale: field.index !== 0 };
+  if (noneMarker.test(value)) return { reference: value, stale: false };
+  const marker = value.search(/ \| none(?: \||$)/u);
+  if (marker < 0 || isCompact(value, located, references)) return;
+  for (const match of value.matchAll(/ \| test [^\s|]+\.test\.tsx? \| /gu)) {
+    if (match.index >= marker) break;
+    if (!located.length || references.has(value.slice(match.index + 3))) return;
+  }
+  return { reference: value, stale: true };
 }
 
 function citations(rules: readonly Obligation[], draft: string, references: ReadonlySet<string>, review: string[]) {
