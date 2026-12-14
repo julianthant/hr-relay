@@ -1,10 +1,13 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 interface StartOptions {
   command: string;
   args: readonly string[];
+  env?: NodeJS.ProcessEnv;
+  stdio?: "pipe" | "ipc";
+  reportForcedStop?: boolean;
   readyMs: number;
   stopMs: number;
   signal?: AbortSignal;
@@ -121,15 +124,16 @@ async function finish(errors: unknown[], options: StartOptions, deadline: number
   throw new AggregateError(errors, "Child failed", { cause: primary });
 }
 
-function exitError(child: ChildProcessWithoutNullStreams) {
+function exitError(child: ChildProcess, ipc: boolean) {
   const { exitCode, signalCode } = child;
-  return Object.assign(new Error(`Child ${child.pid} exited with ${signalCode ?? exitCode}`), {
+  const status = signalCode ?? (ipc ? `code ${exitCode}` : exitCode);
+  return Object.assign(new Error(`Child ${child.pid} exited with ${status}`), {
     name: "ChildExitError", exitCode, signalCode,
   });
 }
 
 async function waitForReady(
-  child: ChildProcessWithoutNullStreams,
+  child: ChildProcess,
   options: StartOptions,
   deadline: number,
   childFailure: () => Error,
@@ -151,6 +155,7 @@ async function waitForReady(
       await Promise.race([failed.promise, once(child, "spawn", { signal })]);
       check();
       signal.throwIfAborted();
+      if (!hasPipes(child)) throw new Error("Owned child requires piped standard streams");
       await Promise.race([failed.promise, options.ready(child, signal)]);
       check();
       signal.throwIfAborted();
@@ -163,30 +168,86 @@ async function waitForReady(
   }
 }
 
+function hasPipes(child: ChildProcess): child is ChildProcessWithoutNullStreams {
+  return child.stdin !== null && child.stdout !== null && child.stderr !== null;
+}
+
+function launch(options: StartOptions) {
+  return spawn(options.command, options.args, {
+    detached: true,
+    env: options.env,
+    stdio: options.stdio === "ipc" ? ["pipe", "pipe", "pipe", "ipc"] : "pipe",
+  });
+}
+
+async function requestStop(child: ChildProcess, deadline: number, cleanup: unknown[]) {
+  try {
+    child.send("stop");
+    while (child.exitCode === null && child.signalCode === null) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return;
+      await delay(Math.min(10, Math.ceil(remaining)));
+    }
+  } catch (error) {
+    cleanup.push(error);
+  }
+}
+
+function observeClose(child: ChildProcess) {
+  let closed = false;
+  const closure = new Promise<void>(resolve => {
+    child.once("close", () => {
+      closed = true;
+      resolve();
+    });
+  });
+  return async (deadline: number, cleanup: unknown[]) => {
+    if (child.pid !== undefined && process.platform !== "win32") {
+      if (!await terminate(child.pid, deadline, cleanup)) return false;
+    } else if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      try { child.kill("SIGKILL"); } catch (error) { cleanup.push(error); }
+    }
+    if (closed && process.platform !== "win32") return true;
+    const expired = Object.assign(new Error(`Child ${child.pid} close unconfirmed`), { name: "ChildCloseTimeoutError" });
+    try {
+      await beforeDeadline(deadline, expired, new AbortController(), () => closure);
+      return true;
+    } catch (error) {
+      cleanup.push(error);
+      return false;
+    }
+  };
+}
+
 export async function startOwnedChild(options: StartOptions) {
   const errors: unknown[] = [];
   const readyDeadline = performance.now() + options.readyMs;
-  let child: ChildProcessWithoutNullStreams;
+  let child: ChildProcess;
   try {
     options.signal?.throwIfAborted();
-    child = spawn(options.command, options.args, { detached: true });
+    child = launch(options);
   } catch (error) {
     await finish([error], options, performance.now() + options.stopMs + killGraceMs);
     throw error;
   }
+  const stopAndConfirm = observeClose(child);
   child.on("error", error => errors.push(error));
   let exit: Error | undefined;
   function childFailure() {
-    return exit ??= exitError(child);
+    return exit ??= exitError(child, options.stdio === "ipc");
   }
   let stopping: Promise<void> | undefined;
   async function shutdown() {
     const deadline = performance.now() + options.stopMs + killGraceMs;
     const running = child.exitCode === null && child.signalCode === null;
     const cleanup: unknown[] = [];
-    const confirmed = child.pid === undefined || await terminate(child.pid, deadline, cleanup);
+    if (running && options.stdio === "ipc" && child.connected) {
+      const termMs = process.platform === "win32" ? 0 : Math.min(100, options.stopMs / 2);
+      await requestStop(child, deadline - killGraceMs - termMs, cleanup);
+    }
+    const confirmed = await stopAndConfirm(deadline, cleanup);
     const expectedSignal = running && (child.signalCode === "SIGTERM" || child.signalCode === "SIGKILL");
-    if (!expectedSignal && (child.signalCode || child.exitCode)) {
+    if ((!expectedSignal || options.reportForcedStop) && (child.signalCode || child.exitCode)) {
       const failure = childFailure();
       if (!errors.includes(failure)) errors.push(failure);
     }
@@ -197,6 +258,7 @@ export async function startOwnedChild(options: StartOptions) {
   }
   try {
     await waitForReady(child, options, readyDeadline, childFailure);
+    if (!hasPipes(child)) throw new Error("Owned child requires piped standard streams");
     return { child, stop };
   } catch (error) {
     if (!errors.includes(error)) errors.unshift(error);

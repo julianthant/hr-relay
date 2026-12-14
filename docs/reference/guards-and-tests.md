@@ -88,13 +88,19 @@ failing `node:assert` equality formats a jsdom node without bound and exhausts t
 
 Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
 Pass the readiness signal to pending waits and await `stop()` before the next case.
+Set `env` to supply the full child environment. Standard streams use pipes. With
+`stdio: "ipc"`, the readiness callback can also wait for a child message. Shutdown sends
+`"stop"` over the connected channel before group signals, within the same stop budget.
+Set `reportForcedStop: true` when the harness requires a graceful exit. A forced TERM or
+KILL then counts as a child exit failure even during startup.
 Elapsed time determines readiness and release timeouts, including late rejections.
 A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
 `errors[0]` hold the original failure, followed by the other failures in `errors`.
-The helper owns the direct child and its POSIX process group. Descendants that leave the
-group or start a new session are outside its scope. Shutdown sends TERM, then KILL at the
-stop deadline if needed. It requires `ESRCH` from a group existence check before releasing
-files. An unconfirmed group or an expired deadline prevents release and fails shutdown.
+Shutdown waits for the direct child's `close` event before releasing files. On Windows it
+force-stops a remaining child directly. On POSIX the helper also owns the process group.
+It sends TERM, then KILL at the stop deadline if needed, and requires `ESRCH` from a group
+existence check. Descendants that leave the group or start a new session are outside its
+scope. Missing closure proof or an expired deadline prevents release and fails shutdown.
 Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
 `stopMs` from the remaining time. In `release(signal, assertActive)`, pass the signal to
 cancellable operations and call `assertActive()` after waits before changing files. It checks
