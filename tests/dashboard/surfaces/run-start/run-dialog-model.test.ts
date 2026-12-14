@@ -4,10 +4,11 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, it } from "vitest";
 import type { CommandOutcome } from "../../../../src/dashboard/app/commands/command-executor.js";
-import {
-  heldFingerprint, REFERENCES_UNAVAILABLE, runDialogControls, runDialogTransition, useRunDialogMachine, visibleRunDialog,
-  type LaunchGates, type RunDialogEffects, type RunDialogEvent, type RunDialogState, type RunDialogStep, type RunStartStage,
-} from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { useRunDialogMachine } from "../../../../src/dashboard/surfaces/run-start/run-dialog-machine.js";
+import { heldFingerprint, REFERENCES_UNAVAILABLE, visibleRunDialog } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
+import { runDialogTransition } from "../../../../src/dashboard/surfaces/run-start/run-dialog-transition.js";
+import { runDialogControls } from "../../../../src/dashboard/surfaces/run-start/run-dialog-view.js";
+import type { LaunchGates, RunDialogEffects, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../src/models/failures/error-catalog.js";
 import {

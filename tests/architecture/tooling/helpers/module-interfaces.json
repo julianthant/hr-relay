@@ -1,6 +1,120 @@
 {
   "modules": [
     {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
+        "src/backend/storage/configuration/credential-store.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/credential-document.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/credential-document.ts",
+        "src/backend/storage/configuration/credential-store.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
+        "src/backend/storage/configuration/credential-conversion.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/stopped-duo-document.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/credential-conversion.ts",
+        "src/backend/storage/configuration/stopped-duo-document.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
+        "src/backend/storage/configuration/credential-safe-file.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/credential-directories.ts",
+        "src/backend/storage/configuration/credential-file-read.ts",
+        "src/backend/storage/configuration/credential-operation-proof.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/credential-directories.ts",
+        "src/backend/storage/configuration/credential-file-read.ts",
+        "src/backend/storage/configuration/credential-operation-proof.ts",
+        "src/backend/storage/configuration/credential-safe-file.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
+        "src/backend/storage/configuration/canonical-credential-store.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/canonical-credential-access.ts",
+        "src/backend/storage/configuration/canonical-credential-conversion.ts",
+        "src/backend/storage/configuration/canonical-credential-crypto.ts",
+        "src/backend/storage/configuration/canonical-credential-erasure.ts",
+        "src/backend/storage/configuration/canonical-credential-errors.ts",
+        "src/backend/storage/configuration/canonical-credential-format.ts",
+        "src/backend/storage/configuration/canonical-credential-namespace.ts",
+        "src/backend/storage/configuration/canonical-credential-paths.ts",
+        "src/backend/storage/configuration/canonical-credential-prefix.ts",
+        "src/backend/storage/configuration/canonical-credential-signup.ts",
+        "src/backend/storage/configuration/canonical-credential-snapshots.ts",
+        "src/backend/storage/configuration/canonical-credential-startup.ts",
+        "src/backend/storage/configuration/canonical-credential-writes.ts",
+        "src/backend/storage/configuration/canonical-duo-commit.ts",
+        "src/backend/storage/configuration/canonical-duo-records.ts",
+        "src/backend/storage/configuration/canonical-duo-settings.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/canonical-credential-access.ts",
+        "src/backend/storage/configuration/canonical-credential-conversion.ts",
+        "src/backend/storage/configuration/canonical-credential-crypto.ts",
+        "src/backend/storage/configuration/canonical-credential-erasure.ts",
+        "src/backend/storage/configuration/canonical-credential-errors.ts",
+        "src/backend/storage/configuration/canonical-credential-format.ts",
+        "src/backend/storage/configuration/canonical-credential-namespace.ts",
+        "src/backend/storage/configuration/canonical-credential-paths.ts",
+        "src/backend/storage/configuration/canonical-credential-prefix.ts",
+        "src/backend/storage/configuration/canonical-credential-signup.ts",
+        "src/backend/storage/configuration/canonical-credential-snapshots.ts",
+        "src/backend/storage/configuration/canonical-credential-startup.ts",
+        "src/backend/storage/configuration/canonical-credential-store.ts",
+        "src/backend/storage/configuration/canonical-credential-writes.ts",
+        "src/backend/storage/configuration/canonical-duo-commit.ts",
+        "src/backend/storage/configuration/canonical-duo-records.ts",
+        "src/backend/storage/configuration/canonical-duo-settings.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage",
+      "interfaces": [
+        "src/backend/storage/browser-roots.ts"
+      ],
+      "private": [
+        "src/backend/storage/browser-profile-paths.ts",
+        "src/backend/storage/browser-root-allocation.ts",
+        "src/backend/storage/browser-root-exclusion.ts",
+        "src/backend/storage/browser-root-owners.ts",
+        "src/backend/storage/browser-root-registry.ts",
+        "src/backend/storage/stopped-browser-roots.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/browser-profile-paths.ts",
+        "src/backend/storage/browser-root-allocation.ts",
+        "src/backend/storage/browser-root-exclusion.ts",
+        "src/backend/storage/browser-root-owners.ts",
+        "src/backend/storage/browser-root-registry.ts",
+        "src/backend/storage/browser-roots.ts",
+        "src/backend/storage/stopped-browser-roots.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/assistant",
       "interfaces": ["src/backend/assistant/typed-proposals.ts"],
       "private": [

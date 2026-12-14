@@ -51,13 +51,16 @@ profile, takes no custody of the Development copy and needs no clone snapshot.
 ```sh
 node --import tsx scripts/bench/read-lanes.ts --seeded
 node --import tsx scripts/bench/run-detail-lane.ts --seeded --runs 5 --seed-runs 913
-node --import tsx scripts/bench/notification-scan.ts --seeded --seed-paused 40
+node --import tsx scripts/bench/notification-scan.ts --seeded
+node --import tsx scripts/bench/notification-scan.ts --seeded --seed-runs 18260 --seed-paused 400 --seed-notifications 2000
 ```
 
 Size options: `--seed-runs` (default 913, the Development copy's count), `--seed-paused`
 (20), `--seed-timeline` (14, the least timeline entries each run holds) and `--seed-notifications`
 (100). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
-reads native runs, so the store also holds that many native runs: the paused ones plus runs parked
+times the first candidate build in the model worker (`scanMs`) and records the committed sequence
+and indexed run count. The 1× build must take under 10 ms. The 20× build is report-only.
+After catch-up, `warmMs` measures delivery and decoding alongside a navigation click. The store also holds that many native runs, the paused ones plus runs parked
 at a gate. Native runs use templates that require no artifact files. The bench checks those counts
 before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
 
@@ -192,9 +195,11 @@ and their sum cannot exceed the recorded duration. A lane waits for the profiler
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
 of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+At ready and on growth, the probe requests worker profiles before the synchronous main heap read so workers can respond while it runs.
 Successive growth requests have distinct files. The command validates every allocation profile before publication.
 V8 can answer with a sample whose node is missing from the profile tree. When that is the profile's only defect, the probe requests it
-up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. Any other defect is kept at once.
+up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. The probe lets a synchronous Inspector request return before asking again.
+Any other defect is kept at once. A sample refusal reports the attempt count, total samples, samples with missing nodes and repeated ordinals.
 Validation does not require a node to have a size exactly when a sample names it: V8 builds the tree before the sample list while
 sampling and garbage collection continue, so the two can disagree. Attribution uses node sizes only.
 The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
@@ -225,6 +230,7 @@ The seeded checkpoint builds a disposable Development store at the current
 schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
+When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
 The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
 
 ```sh
@@ -349,6 +355,14 @@ read is over 1,000 ms is named in `firstReadFailures`. Each shape passes G2 on i
 run is ready within 5 s, adds at most 350 MiB and reads each of its modules first within 1,000 ms. The backend runs under tsx, as `npm run dashboard:prod` runs it,
 because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
+
+G4 starts the installed clone with navigation and model workers for shape A. Shape B adds
+the search worker. G4 forces notification candidate projection in the model worker and
+records each refresh interval.
+A click without uncached work overlapping the shared workload interval remains inconclusive.
+The probe counts failed steps from the change-page read through model publication, including
+errors the replica recovers from before rendering. It waits for the worker to flush its events
+before reporting. Any failed step makes the run inconclusive.
 
 ### One-window log push (G4)
 
