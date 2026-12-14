@@ -51,6 +51,8 @@ jobs:
             echo "::error::Task merge failed. Merge development into your task branch and push again."
             exit 1
           fi
+          merged=$(git rev-parse --verify HEAD)
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -146,7 +148,8 @@ jobs:
         id: filter
         if: github.event_name != 'workflow_dispatch'
         with:
-          base: ${{ github.event_name == 'push' && 'development' || '' }}
+          base: ${{ steps.merge.outputs.development }}
+          ref: ${{ steps.merge.outputs.merged }}
           predicate-quantifier: every
           filters: |
             shared:
