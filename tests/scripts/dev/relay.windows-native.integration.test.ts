@@ -152,11 +152,22 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true }); }
   });
 
-  it("locates actual Edge and loads the app URL in its dedicated profile", async ({ signal }) => {
+  it.for([1, 2, 3, 4, 5, 6, 7, 8])("locates actual Edge and loads the app URL in its dedicated profile %i", async (trial, { signal }) => {
+    const start = performance.now();
+    const trace: string[] = [];
+    function phase(name: string): void {
+      trace.push(`${name} at ${Math.round(performance.now() - start)}ms`);
+    }
+    phase("profile creation");
     const root = mkdtempSync(join(tmpdir(), "relay-edge-"));
     const directory = join(root, "launcher");
     createPrivateDirectory(directory, { mode: 0o700 });
+    const report = () => {
+      process.stderr.write(`[Edge ${trial}] error=${signal.aborted} profile=${existsSync(join(directory, "edge", "Default"))} ${trace.join(" -> ")}\n`);
+    };
+    signal.addEventListener("abort", report, { once: true });
     try {
+      phase("server listen");
       let loaded = false;
       await using app = createServer((request, response) => {
         if (request.method === "GET" && request.url === "/") loaded = true;
@@ -166,14 +177,25 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       await once(app, "listening");
       const address = app.address();
       assert.ok(address !== null && typeof address !== "string");
-      await Promise.all([once(app, "connection", { signal }), openRelayWindow(directory, address.port)]);
+      const connected = once(app, "connection", { signal });
+      phase("Edge discovery");
+      const opened = openRelayWindow(directory, address.port);
+      phase("process start");
+      await Promise.all([connected, opened.then(() => phase("first navigation"))]);
+      phase("URL load");
       await vi.waitFor(() => { assert.equal(loaded, true); }, { timeout: scaledMs(5000) });
+      phase("server shutdown");
     } finally {
+      phase("process cleanup");
       const cleanup = spawnSync(systemPath("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command",
         "$ErrorActionPreference='Stop'; $profile=[Console]::In.ReadToEnd() | ConvertFrom-Json; Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {& ($env:SystemRoot+'\\System32\\taskkill.exe') /PID $_.ProcessId /T /F; if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}}"],
       { input: JSON.stringify(join(directory, "edge")), encoding: "utf8", windowsHide: true });
       assert.equal(cleanup.status, 0, cleanup.stderr);
+      phase("profile removal");
       await rm(root, { recursive: true, force: true, maxRetries: 3 });
+      signal.removeEventListener("abort", report);
+      phase("done");
+      report();
     }
   });
 });
