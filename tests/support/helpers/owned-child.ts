@@ -16,7 +16,7 @@ interface StartOptions {
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 1 || pid > 2147483647) throw new Error(`Invalid child group ${pid}`);
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid >= 2 ** 31) throw new Error(`Invalid child group ${pid}`);
   try {
     return process.kill(-pid, signal);
   } catch (error) {
