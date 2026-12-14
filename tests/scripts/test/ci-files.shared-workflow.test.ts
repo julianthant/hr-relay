@@ -216,7 +216,7 @@ describe("separate event and admitted proof workflows", () => {
   });
 
   it("loads the memory and time scale from the runner's settings file in every test job", () => {
-    const loader = "node --import tsx scripts/test/test-settings.ts";
+    const loader = 'node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"';
     expect(readTestSettings(fileURLToPath(new URL("../../..", import.meta.url)))).toEqual({ RELAY_TEST_RAM_MB: "2048", RELAY_TEST_TIME_SCALE: "2.5" });
     for (const [name, workflow] of Object.entries(workflowSources)) expect(workflow, name).not.toMatch(/RELAY_TEST_(?:RAM_MB|TIME_SCALE):/u);
     expect(checks.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);

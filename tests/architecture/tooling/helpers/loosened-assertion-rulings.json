@@ -12,12 +12,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7643584426"
   },
   {
-    "path": "tests/scripts/test/ci-files.shared-workflow.test.ts",
-    "title": "separate event and admitted proof workflows > retains native/bootstrap budgets, post-failure groups and exact file membership",
-    "line": "expect(selectCiFiles(listed, project, \"ubuntu\", 1, 1, {})).toEqual([listed[0], ...pinned.filter(file => LINUX_NATIVE_FILES.includes(file))].sort());",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7643584426"
-  },
-  {
     "path": "tests/scripts/test/ci-files.test.ts",
     "title": "CI file selection > refuses a Windows-only proof with no eligible native or serial runner",
     "line": ".toThrow(`No eligible Windows runner for ${orphan}`);",

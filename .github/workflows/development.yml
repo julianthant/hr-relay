@@ -195,7 +195,7 @@ jobs:
       - run: npm ci
       - name: Load the test settings
         shell: bash
-        run: node --import tsx scripts/test/test-settings.ts
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Run Windows native and serial proofs
         shell: bash
         run: |

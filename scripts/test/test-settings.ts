@@ -20,8 +20,8 @@ export function readTestSettings(root: string): TestSettings {
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const githubEnv = process.env.GITHUB_ENV;
-  if (!githubEnv) throw new Error("Set GITHUB_ENV to the file that receives the test settings");
+  const githubEnv = process.argv[2];
+  if (!githubEnv) throw new Error("Usage: test-settings.ts <environment-file>");
   const settings = readTestSettings(resolve(fileURLToPath(import.meta.url), "../../.."));
   appendFileSync(githubEnv, Object.entries(settings).map(([key, value]) => `${key}=${value}\n`).join(""));
 }
