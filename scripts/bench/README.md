@@ -192,9 +192,11 @@ and their sum cannot exceed the recorded duration. A lane waits for the profiler
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
 of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+At ready and on growth, the probe requests worker profiles before the synchronous main heap read so workers can respond while it runs.
 Successive growth requests have distinct files. The command validates every allocation profile before publication.
 V8 can answer with a sample whose node is missing from the profile tree. When that is the profile's only defect, the probe requests it
-up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. Any other defect is kept at once.
+up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. The probe lets a synchronous Inspector request return before asking again.
+Any other defect is kept at once. A sample refusal reports the attempt count, total samples, samples with missing nodes and repeated ordinals.
 Validation does not require a node to have a size exactly when a sample names it: V8 builds the tree before the sample list while
 sampling and garbage collection continue, so the two can disagree. Attribution uses node sizes only.
 The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
@@ -225,6 +227,7 @@ The seeded checkpoint builds a disposable Development store at the current
 schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
+When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
 The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
 
 ```sh
