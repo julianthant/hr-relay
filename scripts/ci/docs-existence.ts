@@ -132,10 +132,10 @@ function rowMentions(fragments: Fragments, base: string, tree: Tree, paths = map
   return [...column, ...described];
 }
 
-function* passages(text: string) {
+function* passages(text: string, purpose: "existence" | "impact") {
   let section = "";
   let folder = "";
-  for (const line of markdownPage(text).lines) {
+  for (const line of markdownPage(text, purpose).lines) {
     if (line.heading) {
       section = line.heading;
       folder = "";
@@ -151,7 +151,7 @@ function* passages(text: string) {
 function mapProblems({ texts, tracked }: DocsInput): string[] {
   const tree = readTree(tracked);
   const problems: string[] = [];
-  for (const { fragments, section, folder, row } of passages(required(texts, MAP))) {
+  for (const { fragments, section, folder, row } of passages(required(texts, MAP), "existence")) {
     const mentions = row ? rowMentions(fragments, folder, tree)
       : mapPaths(fragments).map(path => ({ path, found: tree.hasName(path) }));
     for (const { path, found } of mentions) {
@@ -175,7 +175,8 @@ function exemptions(body: string): Set<string> {
     if (!/Docs unaffected/iu.test(raw)) continue;
     const error = `Invalid Docs unaffected declaration on line ${number}: ${raw}`;
     if (!raw.startsWith("Docs unaffected:") || /Docs unaffected/iu.test(raw.slice("Docs unaffected:".length))) throw new Error(error);
-    const [, page = "", reason = ""] = /^Docs unaffected:\s+(`?docs\/reference\/[^\s`]+\.md`?)\s+—\s+(.+)$/u.exec(visible.replaceAll("\0", " ")) ?? [];
+    if (!visible) throw new Error(`${error}. Use a top-level paragraph with a blank line after any list or quote.`);
+    const [, page = "", reason = ""] = /^Docs unaffected:\s*(`?docs\/reference\/[^\s`]+\.md`?)\s+—\s+(.+)$/u.exec(visible.replaceAll("\0", " ")) ?? [];
     const words = reason.split(/\s+/u).filter(word => /\p{L}/u.test(word));
     const placeholder = /\b(?:to[ -]?do|tbd|fixme|xxx|placeholder|lorem ipsum|specific reason of at least three words)\b/iu;
     const prompt = /^(?:add|enter|insert|provide|write|replace|fill in)\b.*\b(?:reason|explanation|here|this)\b/iu;
@@ -236,7 +237,7 @@ function referencePaths(page: string, line: Passage, tree: Tree) {
 function pageProblems(page: string, base: string, tree: Tree, changed: ReadonlyMap<string, string>): string[] {
   const added = changed.has(page) ? addedLines(base, page) : new Set<number>();
   const problems: string[] = [];
-  for (const line of passages(git("show", `HEAD:${page}`))) {
+  for (const line of passages(git("show", `HEAD:${page}`), "impact")) {
     if (added.has(line.number)) continue;
     const matches = referencePaths(page, line, tree)
       .flatMap((path) => path === undefined ? [] : changed.get(path.replace(/\/+$/u, "")) ?? [])

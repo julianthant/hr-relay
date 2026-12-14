@@ -563,8 +563,9 @@ executable enforcement.
 The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
 and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
 and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
-when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
-Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
+when removing uses. Read Markdown through [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Use `markdownBlocks` for CommonMark and GFM nodes, `draftLines` for top-level PR prose and
+`markdownPage` for documentation links, table cells and source lines.
 
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
 child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
@@ -689,7 +690,8 @@ directory when its suffix is unique. Moving or removing the directory flags its 
 Editing a file inside the directory keeps the directory reference valid.
 The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
 `scripts/ci/names-check.ts`. A change to any other file named in the same passage still
-flags it. Update each reported passage.
+flags it. A link identifies its destination. A filename in a code block counts on the line
+where it appears. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for

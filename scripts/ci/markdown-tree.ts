@@ -1,8 +1,9 @@
-import type { Nodes, PhrasingContent } from "mdast";
+import type { Code, Nodes, PhrasingContent, Text } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { toString } from "mdast-util-to-string";
 import { gfm } from "micromark-extension-gfm";
+import { html } from "parse5";
 
 export function markdownBlocks(source: string) {
   const tree = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
@@ -22,9 +23,10 @@ export function draftLines(source: string) {
   const lines = physicalLines(source).map((raw, index) => ({ raw, number: index + 1, visible: "", plain: false }));
   for (const { node } of markdownBlocks(source)) {
     if (node.type !== "paragraph") continue;
+    const closing = new Set(node.children.flatMap(child => child.type === "html" ? [child.value.toLowerCase()] : []));
     let depth = 0;
     for (const child of node.children) {
-      if (child.type === "html") depth = htmlDepth(child.value, depth);
+      if (child.type === "html") depth = htmlDepth(child.value, depth, closing);
       if (child.type === "break") continue;
       const position = child.position;
       if (!position) throw new Error("Missing Markdown source position");
@@ -43,14 +45,16 @@ export function draftLines(source: string) {
 }
 
 function draftText(node: PhrasingContent, prefix: string, source: string): string {
-  if (node.type === "inlineCode" && prefix === "Docs unaffected: ") return "`" + node.value + "`";
+  if (node.type === "inlineCode" && /^Docs unaffected:[ \t]*$/u.test(prefix)) return "`" + node.value + "`";
   if (node.type === "delete" && prefix.includes("#/") && node.children.every(child => child.type === "text") && node.position) {
     return source.slice(node.position.start.offset, node.position.end.offset);
   }
   return prose(node);
 }
 
-function htmlDepth(value: string, depth: number) {
+function htmlDepth(value: string, depth: number, closing: Set<string>) {
+  const bare = /^<([a-z][a-z0-9]*)>$/iu.exec(value)?.[1].toLowerCase();
+  if (bare && html.getTagID(bare) === html.TAG_ID.UNKNOWN && !closing.has(`</${bare}>`)) return depth;
   if (value.startsWith("</")) return Math.max(0, depth - 1);
   if (/^<[a-z]/iu.test(value) && !/\/>$/u.test(value) && !/^<(?:br|hr|img|input|wbr)\b/iu.test(value)) return depth + 1;
   return depth;
@@ -93,7 +97,18 @@ function collectDefinitions(node: Nodes, definitions: Map<string, string>): void
   }
 }
 
-export function markdownPage(source: string) {
+function addLiteralLines(node: Text | Code, lines: PageLine[], source: string, context: { index: number; column: number }) {
+  if (!node.position) throw new Error("Missing Markdown source position");
+  const { start, end } = node.position;
+  const fenced = node.type === "code" && /^ {0,3}(?:`{3,}|~{3,})/u.test(source.slice(start.offset, end.offset));
+  for (const [offset, value] of physicalLines(node.value).entries()) {
+    const delta = offset + Number(fenced);
+    if (delta > end.line - start.line) break;
+    lines[context.index + delta].fragments.push({ value, code: false, column: context.column });
+  }
+}
+
+export function markdownPage(source: string, purpose: "existence" | "impact" = "existence") {
   const lines = physicalLines(source).map(pageLine);
   const blocks = markdownBlocks(source);
   const definitions = new Map<string, string>();
@@ -104,13 +119,14 @@ export function markdownPage(source: string) {
     const index = node.position.start.line - 1 + shift;
     const line = lines[index];
     const url = destination(node, definitions);
-    if (url !== undefined) line.links.push(url);
+    if (url !== undefined) {
+      line.links.push(url);
+      if (purpose === "impact") return;
+    }
     if (node.type === "code" || node.type === "inlineCode" || node.type === "text") scripts.push(node.value);
     if (node.type === "inlineCode") line.fragments.push({ value: node.value, code: true, column });
-    if (node.type === "text") {
-      for (const [offset, value] of physicalLines(node.value).entries()) {
-        if (offset <= node.position.end.line - node.position.start.line) lines[index + offset].fragments.push({ value, code: false, column });
-      }
+    if (node.type === "text" || (node.type === "code" && purpose === "impact")) {
+      addLiteralLines(node, lines, source, { index, column });
     }
     if ("children" in node) node.children.forEach((child, i) => visit(child, node.type === "tableRow" ? i : column, shift));
   }
