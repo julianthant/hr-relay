@@ -242,6 +242,8 @@ describe("timecard grid structural completeness", () => {
       return true;
     });
     assert.deepEqual(accessed, []);
+    assert.deepEqual(startField.pressSequentiallyCalls, []);
+    assert.deepEqual(endField.pressSequentiallyCalls, []);
     assert.deepEqual(startField.log, []);
     assert.deepEqual(endField.log, []);
   });

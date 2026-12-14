@@ -38,7 +38,6 @@ const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
 const CLOCK = manualClock(new Date(NOW));
-// Use a different fact EID; repeating the submitted title would make the wire-leak assertion vacuous.
 const READING_LABELS = { eid: "Employee id", effectiveDate: "Effective date" };
 const READING_FACTS = { eid: "10800000", effectiveDate: "01/02/2026" };
 const profiles: Awaited<ReturnType<typeof profileFixtures.create>>[] = [];
@@ -49,9 +48,14 @@ afterEach(async () => {
   for (const profile of profiles.splice(0)) await profile.close();
 });
 
-async function harnessFor(descriptor: AnyWorkflowDescriptor, recovery?: "restart-from-start", initialize = true,
-  workbooksFor?: (database: AuthorityDatabase) => Pick<WorkbookLibraryService, "snapshot" | "catalog" | "types" | "createReferenceCapture">,
-  ocrReadiness?: ReturnType<typeof createOcrStartReadiness>) {
+async function harnessFor(descriptor: AnyWorkflowDescriptor, {
+  recovery, initialize = true, workbooksFor, ocrReadiness,
+}: {
+  recovery?: "restart-from-start" | undefined;
+  initialize?: boolean;
+  workbooksFor?: (database: AuthorityDatabase) => Pick<WorkbookLibraryService, "snapshot" | "catalog" | "types" | "createReferenceCapture">;
+  ocrReadiness?: ReturnType<typeof createOcrStartReadiness>;
+} = {}) {
   const profile = await profileFixtures.create(); profiles.push(profile);
   const database = AuthorityDatabase.open(profile.admission,
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, CLOCK,
@@ -62,8 +66,6 @@ async function harnessFor(descriptor: AnyWorkflowDescriptor, recovery?: "restart
   let transactions = 0;
   const service = createStartPlanService({
     ...(recovery === undefined ? {} : { recovery }),
-    // The ONE door a plan row can be written through: counting it is what
-    // makes "nothing durable happened" a measurement rather than a claim.
     authority: {
       withAuthorityTransaction: (work) => {
         transactions += 1;
@@ -120,7 +122,7 @@ it("keeps document-number starts available while restricting an entered EID to i
 
 describe("start plan recovery", () => {
   it.each([undefined, "restart-from-start"] as const)("retains trusted recovery=%s without exposing public ingress", async recovery => {
-    const harness = await harnessFor(omissionAssertingDescriptor, recovery);
+    const harness = await harnessFor(omissionAssertingDescriptor, { recovery });
     const input = request(omissionAssertingDescriptor, {});
     const wire = harness.service.plan(input);
     assert.equal(harness.database.authority.startPlans.get(wire.startPlanId)?.recovery, recovery);
@@ -142,8 +144,6 @@ describe("start plan step omissions", () => {
     assert.equal(JSON.stringify(wire).includes(READING_FACTS.eid), false);
     assert.equal(JSON.stringify(wire).includes(READING_FACTS.effectiveDate), false);
     assert.equal(harness.transactions(), 1);
-    // The wire is a projection; the RECORD is what a `start-run` command
-    // consumes, so the omissions have to be durable there too.
     const stored = harness.database.authority.startPlans.get(wire.startPlanId);
     assert.deepEqual(stored?.stepOmissions, [{ step: "reading", facts: READING_FACTS, labels: READING_LABELS }]);
     assert.equal(stored?.planned.length, 1);
@@ -168,8 +168,6 @@ describe("start plan step omissions", () => {
     assert.equal(error.code, "facts-invalid");
     assert.equal(harness.transactions(), 0);
     assert.deepEqual(harness.ids.minted(), []);
-    // Positive control: the same service, the same database, a valid request —
-    // so the two assertions above are measuring a real door, not a dead one.
     const wire = harness.service.plan(request(omissionAssertingDescriptor, {
       selectedStepKeys: ["folding", "auditing"],
       stepOmissions: [{ step: "reading", facts: READING_FACTS }],
@@ -217,7 +215,6 @@ describe("start plan step omissions", () => {
     assert.equal(error.code, "cascade-refused");
     assert.equal(harness.transactions(), 0);
 
-    // The same run, with the forced step travelling too, plans.
     const wire = harness.service.plan(request(omissionCascadingDescriptor, {
       selectedStepKeys: ["auditing"],
       stepOmissions: [
@@ -270,7 +267,7 @@ describe("start plans have no worker choice", () => {
 
 
 it("refuses a genuinely never-initialized Settings snapshot before any plan or lifecycle identity is persisted", async () => {
-  const h = await harnessFor(omissionAssertingDescriptor, undefined, false);
+  const h = await harnessFor(omissionAssertingDescriptor, { initialize: false });
   const generation = h.database.getMeta().authorityGeneration;
   assert.throws(() => h.service.plan(request(h.descriptor, {})), /run-settings-snapshot-mismatch/u);
   assert.equal(h.transactions(), 1);
@@ -304,7 +301,10 @@ it.each(["revoked session", "missing OCR model"] as const)("checks Emergency Con
   try {
     let library: WorkbookLibraryService | undefined;
     const ocrReadiness = createOcrStartReadiness(account.service, CHATGPT_OCR_MODEL);
-    const h = await harnessFor(descriptor, undefined, true, database => library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock: CLOCK, sync: unexpectedWorkbookSync }), ocrReadiness);
+    const h = await harnessFor(descriptor, {
+      workbooksFor: database => library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock: CLOCK, sync: unexpectedWorkbookSync }),
+      ocrReadiness,
+    });
     assert.ok(library);
     library.putType({ id: "ocr-roster", name: "OCR roster", keyFieldId: "eid", fields: ["eid", "fullName"], defaultWorkbookId: null });
     const roster = library.create({ name: "OCR roster", themes: [], hasFormulas: false, sheets: [{ id: "people", name: "People", width: 2, hidden: [], headerRow: 1,
@@ -356,7 +356,9 @@ it.each(["revoked session", "missing OCR model"] as const)("checks Emergency Con
 it("names the missing reference spreadsheet when an Emergency Contact start sends only a check pick", async () => {
   const descriptor = compileWorkflow(emergencyContactWorkflow).descriptor;
   let library: WorkbookLibraryService | undefined;
-  const h = await harnessFor(descriptor, undefined, true, database => library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock: CLOCK, sync: unexpectedWorkbookSync }));
+  const h = await harnessFor(descriptor, {
+    workbooksFor: database => library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock: CLOCK, sync: unexpectedWorkbookSync }),
+  });
   assert.ok(library);
   library.putType({ id: "ocr-roster", name: "OCR roster", keyFieldId: "eid", fields: ["eid", "fullName"], defaultWorkbookId: null });
   const applicants = library.create({ name: "Student Applicants", themes: [], hasFormulas: false, sheets: [{ id: "july", name: "July 6", width: 2, hidden: [], headerRow: 1,

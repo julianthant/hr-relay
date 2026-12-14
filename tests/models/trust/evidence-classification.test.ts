@@ -24,10 +24,7 @@ redactEvidenceLeaf,
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
-import {
-WriteFixtureCommit,
-WriteFixtureSaveCommit,
-} from "../../support/fixtures/write-sequencer-fixtures.js";
+import { WriteFixtureCommit, WriteFixtureSaveCommit } from "../../support/fixtures/write-sequencer-contracts.js";
 
 it.each(["emergency-contact", "emergency-contact-members"])("serves the %s stopped result as safe diagnostic evidence", id => {
   const scope = { kind: "workflow-result", workflowId: WorkflowIdSchema.parse(id) } as const;

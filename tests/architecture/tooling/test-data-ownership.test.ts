@@ -12,8 +12,7 @@ import {
 } from "./fixture-capabilities.js";
 
 function isUnitTest(path: string): boolean {
-  return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path)
-    && !/\.integration\.test\.(?:ts|js)$/u.test(path)
+  return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path) && !/\.integration\.test\.(?:ts|js)$/u.test(path)
     && !/^tests\/(?:architecture|perf)\//u.test(path);
 }
 const ARCHITECTURE_HELPERS_ROOT = /^tests\/architecture\/(?:support|[^/]+)\/helpers\//u;
@@ -29,7 +28,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/integration/separations-run-fixtures.ts",
   "tests/support/fixtures/integration/settings-runtime-corruption-fixtures.ts",
   "tests/support/helpers/integration/storage-recovery-fixture.ts",
-
   "tests/support/fixtures/preflight/corpus.ts",
   "tests/support/helpers/synthetic-storage-admission.ts",
   "tests/support/helpers/admission-fixture.ts",
@@ -41,6 +39,8 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
   "tests/support/fixtures/storage/retained-historical-data.ts",
   "tests/support/fixtures/storage/historical-run-schema.ts",
+  "tests/support/fixtures/storage/historical-recent-schema.ts",
+  "tests/support/fixtures/storage/historical-authority-archive.ts",
   "tests/support/fixtures/storage/older-build-authority.ts",
 ]);
 const SHARED_ROOTS = ["tests/support/fixtures", "tests/support/helpers"];

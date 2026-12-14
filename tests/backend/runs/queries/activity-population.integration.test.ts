@@ -44,6 +44,19 @@ const range = { from: "2026-10-01", to: "2026-10-01" };
 const at = "2026-10-01T12:00:00.000Z";
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0)) await dispose(); });
+type RunOptions = Omit<Parameters<typeof runRecordOf>[0], "seed">;
+
+function initialRun(seed: number, options: RunOptions) {
+  const { lifecycle, enqueuedAt: requestedEnqueue } = options;
+  const hasLifecycle = typeof lifecycle === "object" && lifecycle !== null;
+  const missingTiming = hasLifecycle && "endedAt" in lifecycle && typeof lifecycle.endedAt === "string" && lifecycle.endedAt < at;
+  const settledByTransition = hasLifecycle && "outcome" in lifecycle
+    && (lifecycle.outcome === "cancelled" || lifecycle.outcome === "discarded" || lifecycle.outcome === "superseded");
+  const source = runRecordOf({ seed, enqueuedAt: missingTiming ? "2026-10-01T11:00:00.000Z" : at, dryRun: true, displayName: `Person ${seed}`, ...options, ...(settledByTransition ? { lifecycle: { state: "queued" } } : {}) });
+  const record = RunRecordSchema.parse({ ...source, envelope: { ...source.envelope, enqueuedAt: requestedEnqueue ?? at } });
+  return { lifecycle, settledByTransition, record };
+}
+
 async function fixture() {
   const profile = await createBoundProfileFixture();
   const { path } = profile;
@@ -58,14 +71,9 @@ async function fixture() {
     let state = search.rebuild({ restart: true, limit: 500 }, database.getMeta().authorityGeneration, at);
     while (state.state === "building") state = search.rebuild({ restart: false, limit: 500 }, database.getMeta().authorityGeneration, at);
   };
-  const add = (seed: number, options: Omit<Parameters<typeof runRecordOf>[0], "seed"> = {}, failureCode = "FIXTURE_FAILURE", nodeId?: string) => {
-    const lifecycle = options.lifecycle;
-    const requestedEnqueue = options.enqueuedAt;
-    const missingTiming = lifecycle !== undefined && typeof lifecycle === "object" && lifecycle !== null && "endedAt" in lifecycle && typeof lifecycle.endedAt === "string" && lifecycle.endedAt < at;
-    const settledByTransition = lifecycle !== undefined && typeof lifecycle === "object" && lifecycle !== null && "outcome" in lifecycle
-      && (lifecycle.outcome === "cancelled" || lifecycle.outcome === "discarded" || lifecycle.outcome === "superseded");
-    const source = runRecordOf({ seed, enqueuedAt: missingTiming ? "2026-10-01T11:00:00.000Z" : at, dryRun: true, displayName: `Person ${seed}`, ...options, ...(settledByTransition ? { lifecycle: { state: "queued" } } : {}) });
-    let record = RunRecordSchema.parse({ ...source, envelope: { ...source.envelope, enqueuedAt: requestedEnqueue ?? at } });
+  const add = (seed: number, options: RunOptions = {}, failureCode = "FIXTURE_FAILURE", nodeId?: string) => {
+    const { lifecycle, settledByTransition, record: initial } = initialRun(seed, options);
+    let record = initial;
     let result;
     let failure;
     if (record.lifecycle.state === "terminal" && record.lifecycle.outcome === "done") {
@@ -470,11 +478,14 @@ describe("selected Analytics population", () => {
     expect(browse?.rows.map(row => row.title)).toEqual(["Zebra 1", "Zebra 2", "Zebra 10"]);
     expect(browse?.run?.runId).toBe(uuidOf(508));
     expect(browse?.identity).toMatchObject({ ...range, token: selected.snapshot.token, browse: request });
-    const descending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "descending" } }).browse;
-    expect(descending?.rows.map(row => row.durationMs)).toEqual([2000, 1000, null]);
-    const ascending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "ascending" } }).browse;
-    expect(ascending?.rows.map(row => row.durationMs)).toEqual([1000, 2000, null]);
-    expect(ascending?.identity.digest).not.toBe(descending?.identity.digest);
+    const assertDurationOrder = () => {
+      const descending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "descending" } }).browse;
+      expect(descending?.rows.map(row => row.durationMs)).toEqual([2000, 1000, null]);
+      const ascending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "ascending" } }).browse;
+      expect(ascending?.rows.map(row => row.durationMs)).toEqual([1000, 2000, null]);
+      expect(ascending?.identity.digest).not.toBe(descending?.identity.digest);
+    };
+    assertDurationOrder();
     expect(f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, query: `zebra ${uuidOf(508)}` }).browse?.rows).toHaveLength(1);
     for (const invalid of [{ metric: "outstanding", page: 26 }, { metric: "completed", page: 0, run: uuidOf(1) }, { metric: "completed", page: 0, workflow: "absent" }, { metric: "completed", page: -1 }, { metric: "completed", page: 0, query: 1 }, { metric: "other", page: 0 }]) expect(() => f.service.readSelected(range, selected.snapshot.token, invalid)).toThrow(ActivityPopulationError);
     expect(f.service.readSelected(range, selected.snapshot.token, { metric: "failed", page: 0 }).browse?.total).toBe(0);

@@ -13,7 +13,7 @@ SIGN_IN_CHECKS,
 SIGN_IN_PAGE_ORIGINS,
 SIGN_IN_PAGE_PATHS,
 SignInRefusalSchema,
-projectFailureForOperator,
+projectFailureForOperator, failureCauseNames,
 signInPage,
 } from "../../../src/models/trust/failure.js";
 import { NodeIdSchema,TaskIdSchema } from "../../../src/rules/identity/ids.js";
@@ -146,6 +146,9 @@ describe("diagnostic evidence projection", () => {
     assert.equal(projectedBytes.includes(reason.code), true);
     assert.equal(projectedBytes.includes(reason.evidence.digest), true);
     assert.deepEqual(projected.writeAuthorityReason, reason);
+    const protectedView = projectFailureForOperator(authority, true);
+    assert.equal("writeAuthorityReason" in protectedView, false);
+    assert.equal(JSON.stringify(protectedView).includes(reason.evidence.digest), false);
     assert.equal(JSON.stringify(authority), before);
   });
 });
@@ -175,6 +178,7 @@ describe("sign-in refusal vocabulary", () => {
   });
 
   it("selects a registry origin and path by equality", () => {
+    assert.deepEqual(signInPage("https://a5.ucsd.edu/unregistered?token=private#private"), { pageOrigin: "https://a5.ucsd.edu" });
     assert.deepEqual(signInPage(""), { pageOrigin: "not-read" });
     assert.deepEqual(signInPage("not a url"), { pageOrigin: "unreadable" });
     assert.deepEqual(signInPage("https://"), { pageOrigin: "unreadable" });
@@ -251,4 +255,10 @@ describe("sign-in refusal vocabulary", () => {
       assert.equal(typeof origin === "string" && SIGN_IN_PAGE_ORIGINS.some(listed => listed === origin), true, entry);
     }
   });
+});
+
+it("projects only cause codes and class names", () => {
+  const record = failure();
+  const debug = { stack: RAW, causes: ["TypeError: /private/path", "Error: https://example.org/" + RAW], originalBytes: 120, omittedBytes: 0 };
+  assert.deepEqual(failureCauseNames({ causeChain: record.causeChain, debug }), { codes: ["UNHANDLED"], classes: ["TypeError", "Error"] });
 });

@@ -9,7 +9,8 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { WriteIntentRecordSchema,deriveIdempotencyKeyDigest,deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
 import { sourceBoundHarness } from "../../support/fixtures/integration/source-bound-fixtures.js";
 import { ATOMIC_WRITE_COMMIT as HISTORICAL_ATOMIC_WRITE_COMMIT,NOW,UUID_1,UUID_8,WRITE_ATTEMPT,WRITE_INTENT_ATTEMPTING } from "../../support/fixtures/phase1c-contract-fixtures.js";
-import { absentProbeEvidence,writeFixtureDescriptor,writeFixtureParallelDescriptor } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureParallelDescriptor } from "../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteRecoveryTestWorld } from "../../support/helpers/backend/write-recovery-world.js";
 import { NOW as FOUNDATION_NOW,id } from "../../support/helpers/database-foundation/fixtures.js";
 import { resolutionCommand,resolutionFixture } from "../../support/helpers/failure-resolution/fixtures.js";
@@ -23,11 +24,15 @@ import { fenceWriteFixture,seedCorruptWriteFenceFixture } from "../../support/he
 import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-safety.js";
 import { UUID_5 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 
-import { WRITE_FIXTURE_ITEM_ID,WRITE_FIXTURE_KEY,WRITE_FIXTURE_NODE_ID,WRITE_FIXTURE_NOW,WRITE_FIXTURE_RUN_ID,WRITE_FIXTURE_WORKFLOW_ID,writeFixtureDescriptorAfterUnrelatedEdit,writeFixtureQueuedRun } from "../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
+  WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureQueuedRun } from "../../support/fixtures/write-sequencer-descriptors.js";
 
 import { z } from "zod";
 import { WriteSafetyAuthorityError } from "../../../src/rules/write-safety/write-safety.js";
-import { ambiguousProbeVerdict,unknownProbeVerdict } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { ambiguousProbeVerdict, unknownProbeVerdict } from "../../support/fixtures/write-sequencer-contracts.js";
 import { createWriteSequencerTestWorld } from "../../support/helpers/backend/write-sequencer-world.js";
 
 const retainedWriteSafetyOwners = new Set<object>();
