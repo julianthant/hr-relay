@@ -42,37 +42,47 @@ function privateEqual(left: unknown, right: unknown): boolean {
   return comparePrivate(left, right);
 }
 
+type PriorDocument = z.infer<typeof PriorDocumentSchema>;
+
+function validatePriorValues(record: PriorDocument["record"], request: Extract<NonNullable<PriorDocument["latestRequest"]>, { kind: "apply" }>, latest: PriorDocument["history"][number]) {
+  const marked = Object.fromEntries(Object.entries(request.request.entries).map(([name, operation]) => [name, "set" in operation ? { set: "<set>" } : { clear: true }]));
+  if (!privateEqual(marked, latest.marked)) throw new Error("protected-settings-upgrade-request-invalid");
+  for (const name of PriorEntriesSchema.keyof().options) {
+    const choice = request.request.entries[name], entry = record.entries[name];
+    if (choice === undefined) continue;
+    if ("clear" in choice ? entry !== undefined : entry === undefined || !privateEqual(entry.value, choice.set)
+      || entry.valueId !== latest.setValueIds[name] || entry.updatedAt !== request.request.updatedAt) throw new Error("protected-settings-upgrade-value-invalid");
+  }
+}
+
+function validatePriorRequest({ record, history, latestRequest: request, retiredLegacy }: PriorDocument) {
+  const latest = history.at(-1);
+  const receipt = latest === undefined ? undefined : (({ updatedAt: _updatedAt, ...value }) => value)(latest.receipt);
+  if (!privateEqual(record.lastApplied, receipt) || (latest === undefined) !== (request === undefined)
+    || history.some(entry => retiredLegacy.writeIds.includes(entry.receipt.writeId))) throw new Error("protected-settings-upgrade-receipt-invalid");
+  if (request !== undefined && latest !== undefined) validatePriorCommand(record, request, latest);
+}
+
+function validatePriorCommand(record: PriorDocument["record"], request: NonNullable<PriorDocument["latestRequest"]>, latest: PriorDocument["history"][number]) {
+  const expectedRevision = request.kind === "erase" ? request.repairedExpectedRevision ?? request.request.expectedRevision : request.request.expectedRevision;
+  if (request.request.commandId !== latest.receipt.commandId || request.request.writeId !== latest.receipt.writeId
+    || request.request.commandFingerprint !== latest.receipt.commandFingerprint || request.request.updatedAt !== latest.receipt.updatedAt
+    || expectedRevision !== latest.receipt.expectedRevision || request.request.protectedSchemaHash !== latest.receipt.protectedSchemaHash) throw new Error("protected-settings-upgrade-request-invalid");
+  if (request.kind === "apply") validatePriorValues(record, request, latest);
+}
+
 function authenticatePrior(input: unknown) {
-  const prior = PriorDocumentSchema.parse(input), { record, history, latestRequest: request } = prior;
+  const prior = PriorDocumentSchema.parse(input), { record, history } = prior;
   const actual = Object.entries(record.entries).map(([name, entry]) => [name, entry.valueId] as const);
   const retired = new Set(prior.retiredLegacy.valueIds);
   const replayed = new Map([...credentialHistoryValueIds(history, prior.historyBaseRevision)].filter(([, id]) => !retired.has(id)));
   if (record.revision !== prior.historyBaseRevision + history.length || actual.length !== replayed.size
     || new Set(actual.map(([, id]) => id)).size !== actual.length
     || actual.some(([name, id]) => retired.has(id) || replayed.get(name) !== id)) throw new Error("protected-settings-upgrade-history-invalid");
-  const latest = history.at(-1);
   if (record.revision === 1 ? actual.length !== 0 || record.lastApplied !== undefined
     : record.lastApplied === undefined || record.lastApplied.expectedRevision + 1 !== record.revision
       || record.lastApplied.protectedSchemaHash !== priorHash) throw new Error("protected-settings-upgrade-record-invalid");
-  const receipt = latest === undefined ? undefined : (({ updatedAt: _updatedAt, ...value }) => value)(latest.receipt);
-  if (!privateEqual(record.lastApplied, receipt) || (latest === undefined) !== (request === undefined)
-    || history.some(entry => prior.retiredLegacy.writeIds.includes(entry.receipt.writeId))) throw new Error("protected-settings-upgrade-receipt-invalid");
-  if (request !== undefined && latest !== undefined) {
-    const expectedRevision = request.kind === "erase" ? request.repairedExpectedRevision ?? request.request.expectedRevision : request.request.expectedRevision;
-    if (request.request.commandId !== latest.receipt.commandId || request.request.writeId !== latest.receipt.writeId
-      || request.request.commandFingerprint !== latest.receipt.commandFingerprint || request.request.updatedAt !== latest.receipt.updatedAt
-      || expectedRevision !== latest.receipt.expectedRevision || request.request.protectedSchemaHash !== latest.receipt.protectedSchemaHash) throw new Error("protected-settings-upgrade-request-invalid");
-    if (request.kind === "apply") {
-      const marked = Object.fromEntries(Object.entries(request.request.entries).map(([name, operation]) => [name, "set" in operation ? { set: "<set>" } : { clear: true }]));
-      if (!privateEqual(marked, latest.marked)) throw new Error("protected-settings-upgrade-request-invalid");
-      for (const name of PriorEntriesSchema.keyof().options) {
-        const choice = request.request.entries[name], entry = record.entries[name];
-        if (choice === undefined) continue;
-        if ("clear" in choice ? entry !== undefined : entry === undefined || !privateEqual(entry.value, choice.set)
-          || entry.valueId !== latest.setValueIds[name] || entry.updatedAt !== request.request.updatedAt) throw new Error("protected-settings-upgrade-value-invalid");
-      }
-    }
-  }
+  validatePriorRequest(prior);
   return prior;
 }
 

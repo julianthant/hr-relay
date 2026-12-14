@@ -219,7 +219,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     path: "src/backend/storage/configuration/canonical-credential-store.ts",
     reason: "The catch revokes the asynchronous ChatGPT lease by clearing its active flag, retains any unproved source and exact process lock, and rethrows the settled body error or translates the failure to a named credential refusal. It never substitutes a credential record or successful result. Other catches preserve explicit busy, unavailable, pending or uncertain failures and retain source owners before rethrowing.",
     statements: [
-      statement("try", "d87f16382d5f2f2dad774c8254a1004cc221a7c2cf7de78cf3a4c38c99a5e9b5", 1)
+      statement("try", "6f7250133a02f324a54125613c9071116c153af52dd86ef759acd9a26e07ca81", 1)
     ]
   },
   {

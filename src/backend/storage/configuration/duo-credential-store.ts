@@ -26,7 +26,7 @@ export class DuoCredentialError extends Error {
   }
 }
 
-export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clock = systemClock) {
+function duoAccess(admission: RuntimeAdmission, clock: Clock = systemClock) {
   const owner = createCanonicalCredentials(admission, { clock });
   const assertSigningAllowed = (): void => {
     const context = admission.readInstallationContext();
@@ -67,6 +67,12 @@ export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clo
     if (value.authenticator === undefined) throw new Error("duo-authenticator-required");
     return { credentialId: value.credentialId, rpId: "duosecurity.com", ...value.authenticator };
   });
+  return { owner, clock, access, settle, read, assertScope, assertSigningAllowed, required, publicCredentials };
+}
+
+type DuoAccess = ReturnType<typeof duoAccess>;
+
+function duoSigning({ assertSigningAllowed, access, required, owner, clock, assertScope }: DuoAccess) {
   const signAssertion = (request: DuoAssertionRequest, scope: DuoEnrollmentScope | undefined, state: "ready" | "staged") => {
     assertSigningAllowed();
     return access(() => {
@@ -83,31 +89,29 @@ export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clo
       return result;
     });
   };
-  return Object.freeze({
-    assertCurrent() { access(() => undefined); },
-    identity() {
+  return {
+    provision(credentialId: string, scope: DuoEnrollmentScope) {
       assertSigningAllowed();
-      const credentials = read().record.credentials.filter(value => value.state === "ready").map(({ credentialId, publicKeySpki }) => ({ credentialId, publicKeySpki }))
-        .sort((a, b) => a.credentialId.localeCompare(b.credentialId));
-      if (credentials.length === 0) throw new DuoSetupRefusal("DUO_READY_CREDENTIAL_REQUIRED");
-      return FingerprintSchema.parse(createHash("sha256").update(canonicalJsonStringify(credentials)).digest("hex"));
+      return required(credentialId, scope).material;
     },
-    credentials: publicCredentials,
-    readSettings() { return access(() => owner.readDuoSettings()); },
-    changeKey(change: DuoKeyChange) { return access(() => owner.changeDuoKey(change, clock.now().toISOString())); },
-    recordEnrollmentName(credentialId: string, scope: DuoEnrollmentScope, name: string) {
+    reserveForAttempt(credentialId: string, requestId: string, scope: DuoEnrollmentScope) {
+      assertSigningAllowed();
+      z.uuid().parse(requestId);
+      if (required(credentialId, scope).credential.state !== "ready") throw new Error("duo-ready-credential-required");
+      return access(() => owner.reserveDuoCounter(credentialId, requestId));
+    },
+    async sign(request: DuoAssertionRequest) { return signAssertion(request, undefined, "ready"); },
+    async signForScope(request: DuoAssertionRequest, scope: DuoEnrollmentScope) { return signAssertion(request, scope, "ready"); },
+    stage(credentialId: string, scope: DuoEnrollmentScope) {
       assertScope(scope);
-      access(() => owner.recordDuoEnrollmentName(credentialId, scope, name));
+      return access(() => owner.stageDuoCredential(credentialId, scope, clock.now().toISOString()));
     },
-    read() {
-      const { revision, record } = read();
-      return { state: revision === 0 ? "never-initialized" as const : "registered" as const, revision,
-        credentials: record.credentials.map(({ credentialId, state }) => ({ credentialId, state })) };
-    },
-    readForScope(scope: DuoEnrollmentScope) {
-      const parsed = DuoEnrollmentScopeSchema.parse(scope);
-      return read().record.credentials.filter(row => canonicalJsonStringify(row.scope) === canonicalJsonStringify(parsed)).map(({ credentialId, state }) => ({ credentialId, state }));
-    },
+    async signStagedForScope(request: DuoAssertionRequest, scope: DuoEnrollmentScope) { assertScope(scope); return signAssertion(request, scope, "staged"); },
+  };
+}
+
+function duoEnrollment({ clock, owner, access, read, assertScope }: DuoAccess) {
+  return {
     enroll(input: { credentialId: string; scope: DuoEnrollmentScope; privateKeyPkcs8: string; publicKeySpki: string;
       authenticator?: { userHandle?: string; transport: "usb"; isResidentCredential: boolean }; reenrol?: true }) {
       const credential = DuoStoredCredentialSchema.parse({ ...input, state: "pending", createdAt: clock.now().toISOString() });
@@ -134,23 +138,39 @@ export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clo
         return { revision: owner.replaceRecord("duo", revision, DuoCredentialRecordSchema.parse({ ...record, credentials })).revision };
       });
     },
-    provision(credentialId: string, scope: DuoEnrollmentScope) {
+  };
+}
+
+export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clock = systemClock) {
+  const context = duoAccess(admission, clock);
+  const { access, assertSigningAllowed, read, publicCredentials, owner, assertScope, settle } = context;
+  return Object.freeze({
+    assertCurrent() { access(() => undefined); },
+    identity() {
       assertSigningAllowed();
-      return required(credentialId, scope).material;
+      const credentials = read().record.credentials.filter(value => value.state === "ready").map(({ credentialId, publicKeySpki }) => ({ credentialId, publicKeySpki }))
+        .sort((a, b) => a.credentialId.localeCompare(b.credentialId));
+      if (credentials.length === 0) throw new DuoSetupRefusal("DUO_READY_CREDENTIAL_REQUIRED");
+      return FingerprintSchema.parse(createHash("sha256").update(canonicalJsonStringify(credentials)).digest("hex"));
     },
-    reserveForAttempt(credentialId: string, requestId: string, scope: DuoEnrollmentScope) {
-      assertSigningAllowed();
-      z.uuid().parse(requestId);
-      if (required(credentialId, scope).credential.state !== "ready") throw new Error("duo-ready-credential-required");
-      return access(() => owner.reserveDuoCounter(credentialId, requestId));
-    },
-    async sign(request: DuoAssertionRequest) { return signAssertion(request, undefined, "ready"); },
-    async signForScope(request: DuoAssertionRequest, scope: DuoEnrollmentScope) { return signAssertion(request, scope, "ready"); },
-    stage(credentialId: string, scope: DuoEnrollmentScope) {
+    credentials: publicCredentials,
+    readSettings() { return access(() => owner.readDuoSettings()); },
+    changeKey(change: DuoKeyChange) { return access(() => owner.changeDuoKey(change, clock.now().toISOString())); },
+    recordEnrollmentName(credentialId: string, scope: DuoEnrollmentScope, name: string) {
       assertScope(scope);
-      return access(() => owner.stageDuoCredential(credentialId, scope, clock.now().toISOString()));
+      access(() => owner.recordDuoEnrollmentName(credentialId, scope, name));
     },
-    async signStagedForScope(request: DuoAssertionRequest, scope: DuoEnrollmentScope) { assertScope(scope); return signAssertion(request, scope, "staged"); },
+    read() {
+      const { revision, record } = read();
+      return { state: revision === 0 ? "never-initialized" as const : "registered" as const, revision,
+        credentials: record.credentials.map(({ credentialId, state }) => ({ credentialId, state })) };
+    },
+    readForScope(scope: DuoEnrollmentScope) {
+      const parsed = DuoEnrollmentScopeSchema.parse(scope);
+      return read().record.credentials.filter(row => canonicalJsonStringify(row.scope) === canonicalJsonStringify(parsed)).map(({ credentialId, state }) => ({ credentialId, state }));
+    },
+    ...duoEnrollment(context),
+    ...duoSigning(context),
     discardDraft(accountId: string) { settle(() => owner.discardDuoDraft(accountId)); },
     prepareReenrolCommit(accountId: string) { return access(() => owner.prepareDuoReenrolCommit(accountId)); },
     inspectReenrolCommit(intent: DuoReenrolCommitIntent) { return settle(() => owner.inspectDuoReenrolCommit(intent)); },
