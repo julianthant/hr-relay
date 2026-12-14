@@ -13,7 +13,7 @@ function probe(mode: string, release = async () => {}) {
     readyMs: 5000,
     stopMs: 200,
     async ready(child, signal) {
-      const [data] = await once(child.stdout, "data", { signal });
+      const [data]: unknown[] = await once(child.stdout, "data", { signal });
       expect(String(data)).toBe("ready");
     },
     release,
@@ -62,8 +62,8 @@ it("keeps a failed exit primary and attaches folder release failure", async () =
   await expect(owned.stop()).rejects.toMatchObject({
     name: "ChildExitError",
     exitCode: 23,
-    cause: expect.any(AggregateError),
   });
+  await expect(owned.stop()).rejects.toHaveProperty("cause", expect.any(AggregateError));
   await expect(owned.stop()).rejects.toMatchObject({ cause: { errors: [failure] } });
 });
 

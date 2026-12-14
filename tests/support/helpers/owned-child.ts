@@ -9,7 +9,7 @@ interface StartOptions {
   stopMs: number;
   signal?: AbortSignal;
   ready(child: ChildProcessWithoutNullStreams, signal: AbortSignal): Promise<void>;
-  release?(): Promise<void> | void;
+  release?: () => Promise<void> | void;
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
