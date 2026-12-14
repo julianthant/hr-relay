@@ -88,7 +88,10 @@ async function launchPreview(directory: string, { cleanups, pending }: PreviewCl
     },
     release() { pending.delete(token); },
   });
-  const stop = async () => { await owned.stop(); return 0; };
+  const stop = async () => {
+    await owned.stop();
+    return 0;
+  };
   cleanups.push(stop);
   assert.ok(ports);
   return { ports, stop };
@@ -226,7 +229,10 @@ it("preserves operation and fixture aggregates as individual failures", async ()
   const operation = new AggregateError([new Error("read")], "Child failed");
   const fixture = new AggregateError([new Error("remove")], "Child failed");
   await assert.rejects(withPreview(async () => { throw operation; }, {
-    remove(directory) { removeSeed(directory); throw fixture; },
+    remove(directory) {
+      removeSeed(directory);
+      throw fixture;
+    },
   }), (error: unknown) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 2);
