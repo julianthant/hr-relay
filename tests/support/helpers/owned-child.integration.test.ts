@@ -77,7 +77,7 @@ async function aggregateOf(operation: Promise<unknown>) {
   const result: unknown = await operation.catch((error: unknown) => error);
   expect(result).toBeInstanceOf(AggregateError);
   if (!(result instanceof AggregateError)) throw new Error("Missing aggregate");
-  expect(result.cause).toBe(result.errors[0]);
+  expect(result.cause === result.errors[0]).toBe(true);
   expect(result.errors).toHaveLength(2);
   return result;
 }
@@ -346,7 +346,7 @@ it.each(["getter", "proxy", "lookalike"])("records exit 23 after a %s readiness 
     },
     release,
   }));
-  expect(result.cause).toBe(failure);
+  expect(result.cause === failure).toBe(true);
   expect(result.errors[1]).toMatchObject(failedExit);
   expect(release).toHaveBeenCalledOnce();
   expect(inaccessible).not.toHaveBeenCalled();

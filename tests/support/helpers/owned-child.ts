@@ -67,33 +67,46 @@ async function terminate(pid: number, deadline: number, cleanup: unknown[]) {
   return false;
 }
 
+async function beforeDeadline(
+  deadline: number,
+  expired: Error,
+  controller: AbortController,
+  run: (assertActive: () => void) => Promise<void> | void,
+) {
+  const wake = Promise.withResolvers<void>();
+  let timer: NodeJS.Timeout | undefined;
+  function schedule() {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) wake.resolve();
+    else timer = setTimeout(schedule, Math.ceil(remaining));
+  }
+  function assertActive() {
+    if (performance.now() >= deadline) controller.abort(expired);
+    controller.signal.throwIfAborted();
+  }
+  try {
+    schedule();
+    assertActive();
+    await Promise.race([wake.promise, run(assertActive)]);
+  } catch (error) {
+    assertActive();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+  assertActive();
+}
+
 async function releaseFolder({ release, stopMs }: StartOptions, deadline: number) {
   if (!release) return;
   const controller = new AbortController();
   const start = performance.now();
   const releaseDeadline = Math.min(start + stopMs, deadline - cancellationMarginMs);
   const remaining = Math.max(0, Math.floor(releaseDeadline - start));
-  const timeout = Promise.withResolvers<never>();
   const error = Object.assign(new Error(`Child folder release timed out after ${remaining} ms`), {
     name: "ChildReleaseTimeoutError",
   });
-  if (remaining <= 0) throw error;
-  function cancel() {
-    timeout.reject(error);
-    controller.abort(error);
-  }
-  function assertActive() {
-    if (performance.now() >= releaseDeadline) controller.abort(error);
-    controller.signal.throwIfAborted();
-  }
-  const timer = setTimeout(cancel, remaining);
-  try {
-    assertActive();
-    await Promise.race([timeout.promise, release(controller.signal, assertActive)]);
-    assertActive();
-  } finally {
-    clearTimeout(timer);
-  }
+  await beforeDeadline(releaseDeadline, error, controller, check => release(controller.signal, check));
 }
 
 async function finish(errors: unknown[], options: StartOptions, deadline: number, confirmed = true) {
@@ -103,24 +116,8 @@ async function finish(errors: unknown[], options: StartOptions, deadline: number
     errors.push(error);
   }
   if (!errors.length) return;
-  const [primary, ...cleanup] = errors;
-  if (!cleanup.length) throw primary;
-  let attached = false;
-  try {
-    if (primary instanceof Error) {
-      const cause = Reflect.getOwnPropertyDescriptor(primary, "cause");
-      if (!("cause" in primary) || (cause && "value" in cause)) {
-        const previous: unknown = cause?.value;
-        attached = Reflect.defineProperty(primary, "cause", {
-          configurable: true,
-          value: new AggregateError(cleanup, "Child cleanup failed", { cause: previous }),
-        });
-      }
-    }
-  } catch (error) {
-    errors.push(error);
-  }
-  if (attached) throw primary;
+  const [primary] = errors;
+  if (errors.length === 1) throw primary;
   throw new AggregateError(errors, "Child failed", { cause: primary });
 }
 
@@ -131,31 +128,34 @@ function exitError(child: ChildProcessWithoutNullStreams) {
   });
 }
 
-async function waitForReady(child: ChildProcessWithoutNullStreams, options: StartOptions, deadline: number) {
+async function waitForReady(
+  child: ChildProcessWithoutNullStreams,
+  options: StartOptions,
+  deadline: number,
+  childFailure: () => Error,
+) {
   const controller = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const expired = Object.assign(new Error(`Child readiness timed out after ${options.readyMs} ms`), {
     name: "ChildReadinessTimeoutError",
   });
-  function assertReadyTime() {
-    if (performance.now() >= deadline) controller.abort(expired);
-    signal.throwIfAborted();
-  }
-  const timeout = setTimeout(() => controller.abort(expired), Math.max(0, Math.ceil(deadline - performance.now())));
   const failed = Promise.withResolvers<never>();
   const onAbort = () => failed.reject(signal.reason);
-  const onExit = () => failed.reject(exitError(child));
-  signal.addEventListener("abort", onAbort);
-  child.once("exit", onExit);
-  child.once("error", failed.reject);
+  const onExit = () => failed.reject(childFailure());
   try {
-    signal.throwIfAborted();
-    await Promise.race([failed.promise, once(child, "spawn", { signal })]);
-    assertReadyTime();
-    await Promise.race([failed.promise, options.ready(child, signal)]);
-    assertReadyTime();
+    await beforeDeadline(deadline, expired, controller, async check => {
+      signal.throwIfAborted();
+      child.once("exit", onExit);
+      child.once("error", failed.reject);
+      signal.addEventListener("abort", onAbort);
+      await Promise.race([failed.promise, once(child, "spawn", { signal })]);
+      check();
+      signal.throwIfAborted();
+      await Promise.race([failed.promise, options.ready(child, signal)]);
+      check();
+      signal.throwIfAborted();
+    });
   } finally {
-    clearTimeout(timeout);
     signal.removeEventListener("abort", onAbort);
     child.off("exit", onExit);
     child.off("error", failed.reject);
@@ -175,6 +175,10 @@ export async function startOwnedChild(options: StartOptions) {
     throw error;
   }
   child.on("error", error => errors.push(error));
+  let exit: Error | undefined;
+  function childFailure() {
+    return exit ??= exitError(child);
+  }
   let stopping: Promise<void> | undefined;
   async function shutdown() {
     const deadline = performance.now() + options.stopMs + killGraceMs;
@@ -183,9 +187,8 @@ export async function startOwnedChild(options: StartOptions) {
     const confirmed = child.pid === undefined || await terminate(child.pid, deadline, cleanup);
     const expectedSignal = running && (child.signalCode === "SIGTERM" || child.signalCode === "SIGKILL");
     if (!expectedSignal && (child.signalCode || child.exitCode)) {
-      if (!errors.some(error => error instanceof Error && error.name === "ChildExitError")) {
-        errors.push(exitError(child));
-      }
+      const failure = childFailure();
+      if (!errors.includes(failure)) errors.push(failure);
     }
     await finish([...errors, ...cleanup], options, deadline, confirmed);
   }
@@ -193,7 +196,7 @@ export async function startOwnedChild(options: StartOptions) {
     return stopping ??= shutdown();
   }
   try {
-    await waitForReady(child, options, readyDeadline);
+    await waitForReady(child, options, readyDeadline, childFailure);
     return { child, stop };
   } catch (error) {
     if (!errors.includes(error)) errors.unshift(error);

@@ -88,6 +88,9 @@ failing `node:assert` equality formats a jsdom node without bound and exhausts t
 
 Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
 Pass the readiness signal to pending waits and await `stop()` before the next case.
+Elapsed time determines readiness and release timeouts, including late rejections.
+A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
+`errors[0]` hold the original failure, followed by the other failures in `errors`.
 The helper owns the direct child and its POSIX process group. Descendants that leave the
 group or start a new session are outside its scope. Shutdown sends TERM, then KILL at the
 stop deadline if needed. It requires `ESRCH` from a group existence check before releasing
