@@ -93,6 +93,12 @@ Set `env` to supply the full child environment. Standard streams use pipes. With
 `"stop"` over the connected channel before group signals, within the same stop budget.
 Set `reportForcedStop: true` when the harness requires a graceful exit. A forced TERM or
 KILL then counts as a child exit failure even during startup.
+With `skipTerm: true`, the child gets the whole IPC stop window before KILL. Without
+IPC this option sends KILL immediately. Use `expectedExit` for an exit code or signal
+that the test itself asserts. Use `ownedChildFailures` to unpack only aggregates created
+by the helper. For workers that the production spawner starts in the parent group,
+register `ownWorkerChild` at spawn and await its direct-child stop after pool shutdown
+and before closing the database or releasing the profile.
 Elapsed time determines readiness and release timeouts, including late rejections.
 A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
 `errors[0]` hold the original failure, followed by the other failures in `errors`.
