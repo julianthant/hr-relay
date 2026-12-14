@@ -179,6 +179,7 @@ describe("contractSchemaLeaves", () => {
       z.strictObject({ status: z.literal("not-found"), selected: z.null() }),
     ]);
     assert.deepEqual(paths(schema), ["selected.emplId", "selected.name", "status"]);
+    assert.deepEqual(contractSchemaLeaves(schema).map(leaf => leaf.presence), ["sometimes", "sometimes", "always"]);
   });
 
   it("refuses a root that is not an object or a union of objects, because its fields have no names", () => {
@@ -253,4 +254,28 @@ describe("boolean start selection contract", () => {
       z.strictObject({ mode: z.literal("match"), enabled: z.string() }),
     ]), "enabled", "fixture"), /must be boolean/u);
   });
+});
+
+it("requires every arm for reads and one arm for conditional paths", () => {
+  const schema = z.union([z.strictObject({ field: z.string() }), z.strictObject({ other: z.string() })]);
+  assert.throws(() => assertSchemaOwnsPath(schema, "field", "read"));
+  assert.doesNotThrow(() => assertSchemaOffersPath(schema, "field", "condition"));
+  assert.throws(() => assertSchemaOffersPath(schema, "missing", "condition"));
+});
+
+it("weakens dotted leaves with optional nullable and default inputs", () => {
+  const schema = z.strictObject({ item: z.strictObject({
+    a: z.string().optional(), b: z.string().nullable(), c: z.string().default("given"), d: z.string(),
+  }) });
+  assert.deepEqual(contractSchemaLeaves(schema).map(leaf => [leaf.path, leaf.presence]), [
+    ["item.a", "sometimes"], ["item.b", "sometimes"], ["item.c", "sometimes"], ["item.d", "always"],
+  ]);
+});
+
+it("offers only complete option sets through repeated members", () => {
+  const schema = z.strictObject({ rows: z.array(z.strictObject({
+    state: z.enum(["open", "closed"]), label: z.union([z.literal("unknown"), z.string()]),
+  })) });
+  assert.deepEqual(contractCollectionFieldOptions(schema, "rows.state", "panel"), ["closed", "open"]);
+  assert.equal(contractCollectionFieldOptions(schema, "rows.label", "panel"), undefined);
 });
