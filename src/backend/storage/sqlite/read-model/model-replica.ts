@@ -4,7 +4,7 @@ import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { CHANGE_LOG_PAGE_ENTRIES } from "../authority-change-admission.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
-import { noteLaneActivity } from "../dashboard-read-lane-close.js";
+import { noteLaneActivity, noteModelRender } from "../dashboard-read-lane-close.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
@@ -141,10 +141,9 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
   const id = runKey(key);
   const run = id === undefined ? undefined : model.runs.get(id)?.run;
   const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
-  const kind = key.split(":", 1)[0];
-  if (replica.activity) noteLaneActivity(replica.activity, `read model synchronous render ${kind} (${model.globals.notices.length} notices, ${model.runs.size} runs)`);
+  if (replica.activity) noteModelRender(replica.activity, key, model.globals.notices.length, model.runs.size);
   const view = modelView(replica, model, key);
-  if (replica.activity) noteLaneActivity(replica.activity, `read model serialize ${kind}`);
+  if (replica.activity) noteLaneActivity(replica.activity, `read model serialize ${key.split(":", 1)[0]}`);
   return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
 }
 

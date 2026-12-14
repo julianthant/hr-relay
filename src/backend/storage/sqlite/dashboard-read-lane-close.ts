@@ -25,6 +25,11 @@ export function noteLaneActivity(board: Uint8Array, activity: string): void {
   Atomics.store(generation, 0, next);
 }
 
+export function noteModelRender(board: Uint8Array, key: string, notices: number, runs: number): void {
+  const kind = key.split(":", 1)[0];
+  noteLaneActivity(board, `read model synchronous render ${kind} (${notices} notices, ${runs} runs)`);
+}
+
 export function readLaneActivity(board: Uint8Array): string {
   const generation = activityGeneration(board);
   while (true) {
