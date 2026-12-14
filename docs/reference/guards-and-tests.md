@@ -682,6 +682,20 @@ as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
 names one declaration, its literal set and the reason it must stay independent or protected.
 
+`cataloged-errors` checks every class under `src/` whose instances are assignable to `Error`.
+A class that declares its own `code` or assigns `this.code` in its constructor must extend
+`CatalogedError` or `CatalogedAggregateError`. The rule applies regardless of the code's type or value.
+An inherited member alone does not count. The base requires a disposition, retry flag and wire text
+source. The table in `failure-http.ts` maps each disposition to an HTTP status. Typecheck rejects a
+missing disposition.
+Classes that predate the rule are pinned at exact counts in
+[`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
+The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
+failures that carry no catalog code, the two credential store exceptions, and the read model error.
+`CredentialMaintenanceHold` uses the refused disposition. `CanonicalCredentialError` uses the failed
+disposition. Both use catalog text and set the retry flag to false. The mapper preserves the retryable
+503 for `DashboardReadModelError` with code `DASHBOARD_READ_MODEL_UNAVAILABLE`.
+
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
 
