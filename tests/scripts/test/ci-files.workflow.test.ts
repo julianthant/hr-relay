@@ -56,7 +56,9 @@ describe("development task push", () => {
     const affected = steps.find(step => step.startsWith("name: Affected integration tests"));
     expect(tests).toContain("if: runner.os == 'Linux' && env.FILES == 'null'");
     expect(affected).toContain("if: runner.os == 'Linux' && env.FILES != 'null'");
-    expect(ubuntu).toContain("FILES: ${{ toJSON(matrix.files) }}");
+    const shard = steps.find(step => step.startsWith("uses: ./.github/actions/test-shard"));
+    expect(shard).toContain("FILES: ${{ toJSON(matrix.files) }}");
+    expect(affected).toContain("for (const file of JSON.parse(process.env.FILES)) console.log(file)");
     expect(affected).toContain('npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3');
   });
 
