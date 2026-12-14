@@ -52,7 +52,11 @@ function oldArtifactSnapshot(root: string) {
 type Fixture = Awaited<ReturnType<typeof createHistoricalFlatProfileFixture>>;
 async function backup(f: Fixture) {
   const admission = await acquireFlatArchiveFixture(f.workspace, f.lifetime);
-  try { const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), systemClock, f.processLockRoot); return await backupFlatStorage(closure, admission, systemClock); }
+  try {
+    const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(),
+      { clock: systemClock, processLockRoot: f.processLockRoot });
+    return await backupFlatStorage(closure, admission, systemClock);
+  }
   finally { admission.release(); }
 }
 function receiptRoot(f: Fixture) {
@@ -84,7 +88,7 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
     const preparation = vi.spyOn(profileBrowserClosure, "probeClosed");
     let closure: Awaited<ReturnType<typeof prepareStoppedBackupClosure>>;
     try {
-      closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), systemClock, f.processLockRoot);
+      closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), { clock: systemClock, processLockRoot: f.processLockRoot });
       assert.equal(preparation.mock.calls.length, 1);
       assert.deepEqual(preparation.mock.calls[0]?.[0].map(profile => profile.profileDirectory), [join(f.stateRoot, "browsers", "w1", "ucpath")]);
     } finally { preparation.mockRestore(); }
@@ -171,7 +175,7 @@ for (const options of [{ unknownWrite: true, closedBrowser: false, unretiredWork
     const before = readFileSync(f.databasePath), credentials = readFileSync(f.protectedPath);
     const admission = await acquireFlatArchiveFixture(f.workspace, f.lifetime);
     try {
-      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), systemClock, f.processLockRoot);
+      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), { clock: systemClock, processLockRoot: f.processLockRoot });
       const outcome = await backupFlatStorage(closure, admission, systemClock);
       assert.equal(outcome.kind, "flat-archive");
       const root = receiptRoot(f);

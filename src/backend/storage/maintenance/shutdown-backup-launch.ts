@@ -93,7 +93,7 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
         await browserClosure.probeClosed(...args);
         source.assertUnchanged();
       },
-    }, admission, operation, clock, processLockRoot);
+    }, admission, operation, { clock, processLockRoot });
     const { backupStoppedAuthority } = await import("./upgrade.js");
     source.assertUnchanged();
     const report = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "graceful-drain" });

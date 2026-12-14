@@ -11,17 +11,17 @@ import { assertStoppedBackupClosure, prepareStoppedBackupClosure, type ProfileBr
 import { backupStoppedAuthority } from "./upgrade.js";
 
 export async function upgradeProtectedSettings(admission: RuntimeAdmission, browserClosure: ProfileBrowserClosure,
-  operation: OfflineMaintenanceOperation, ...context: [clock: Clock, processLockRoot: string, descriptors?: readonly AnyWorkflowDescriptor[]]): Promise<"current" | "upgraded"> {
-  const [clock, processLockRoot, descriptors = []] = context;
+  operation: OfflineMaintenanceOperation, context: Readonly<{ clock: Clock; processLockRoot: string; descriptors?: readonly AnyWorkflowDescriptor[] }>): Promise<"current" | "upgraded"> {
+  const { clock, processLockRoot, descriptors = [] } = context;
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   const owner = createStoppedProtectedSettingsStore(admission), source = owner.read();
   if (source === undefined) throw new Error("protected-settings-upgrade-source-missing");
   const authenticated = inspectProtectedSettingsSource(source.value);
   if (authenticated.record.revision !== source.revision) throw new Error("protected-settings-upgrade-revision-mismatch");
-  const evidence = await upgradeEvidenceSchemas(admission, descriptors, browserClosure, operation, clock, processLockRoot);
+  const evidence = await upgradeEvidenceSchemas(admission, descriptors, browserClosure, { operation, clock, processLockRoot });
   if (authenticated.schemaVersion === 5) return evidence;
   if (!Number.isSafeInteger(source.revision + 1)) throw new Error("protected-settings-upgrade-revision-mismatch");
-  const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot);
+  const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, { clock, processLockRoot });
   const assertStopped = () => {
     admission.upgrade.assertStoppedProtectedSettingsUpgrade();
     assertStoppedBackupClosure(closure, admission, operation);

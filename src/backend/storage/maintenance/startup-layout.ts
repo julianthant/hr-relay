@@ -101,7 +101,7 @@ async function preparePublication(context: LayoutContext, machine: RuntimeAdmiss
     const admission = await machine.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure, profileId, restore: operation, clock, hostFacts });
     owned.push(admission);
     const processLockRoot = join(sourceWorkspace, rebuildRuntimeIsolation.processLockRoot);
-    const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, clock, processLockRoot);
+    const closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, operation, { clock, processLockRoot });
     sources.push({ admission, closure });
     const { backupStoppedAuthority } = await import("./upgrade.js");
     const backup = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });

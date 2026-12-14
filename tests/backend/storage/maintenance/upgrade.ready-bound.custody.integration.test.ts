@@ -112,7 +112,7 @@ it("confines the issued READY purpose and its verified backup copy to their exac
     assert.throws(() => AuthorityDatabase.stopped.initializeProfile(issued), { message: "profile-initialization-authority-required" });
     assert.throws(() => issued.copies.verifiedReadOnlyCopy(f.path, digest(f.path)), { message: "profile-stopped-upgrade-copy-refused" });
     assert.throws(() => issued.stopped.stoppedStagedAuthority(join(f.stateRoot, `.restore-${randomUUID()}.sqlite.tmp`)), { message: "profile-stopped-upgrade-exclusive-refused" });
-    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, issued, restore, systemClock, f.processLockRoot).then(closure =>
+    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, issued, restore, { clock: systemClock, processLockRoot: f.processLockRoot }).then(closure =>
       backupStoppedAuthority(closure, issued, { stateRoot: f.stateRoot, clock: systemClock, processLockRoot: f.processLockRoot, restore, trigger: "schema-migration" }));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(issued, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
@@ -275,7 +275,7 @@ it("requires a real verified own backup before changing the ready source schema"
       processLockRoot: f.processLockRoot, clock: systemClock, expectedFingerprint: inspection.authorityContentFingerprint }),
       { message: "upgrade-verified-backup-required" });
     assert.deepEqual(storageTree(f.stateRoot), before);
-    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure =>
+    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, { clock: systemClock, processLockRoot: f.processLockRoot }).then(closure =>
       backupStoppedAuthority(closure, owner, { stateRoot: f.stateRoot, clock: systemClock, processLockRoot: f.processLockRoot, restore, trigger: "schema-migration" }));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
@@ -301,7 +301,7 @@ it("refuses changed source content inside the real migration transaction and can
   const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const inspection = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path: f.path, processLockRoot: f.processLockRoot, clock: systemClock });
-    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, systemClock, f.processLockRoot).then(closure =>
+    const backed = await prepareStoppedBackupClosure(profileBrowserClosure, owner, restore, { clock: systemClock, processLockRoot: f.processLockRoot }).then(closure =>
       backupStoppedAuthority(closure, owner, { stateRoot: f.stateRoot, clock: systemClock, processLockRoot: f.processLockRoot, restore, trigger: "schema-migration" }));
     const manifest = backed.manifests[0]; assert.ok(manifest);
     const verified = verifyStoppedBackupManifestAtPath(owner, join(f.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));

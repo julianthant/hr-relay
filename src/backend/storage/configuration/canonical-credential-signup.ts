@@ -96,7 +96,8 @@ export function initializeCanonicalCredentials(machine: RuntimeAdmission, profil
     if (initialization.generation !== 1) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
     for (const [parent, path] of [[paths.machine, paths.directory], [paths.machine, paths.operations],
       [paths.machine, dirname(paths.records.duo)], [admission.stateRoot, dirname(paths.records.protected)]] as const) {
-      assertCurrent(); ensureChildDirectory(parent, path, "canonical credentials", 0o700, 0o700);
+      assertCurrent();
+      ensureChildDirectory(parent, path, "canonical credentials", { creationMode: 0o700, requiredMode: 0o700 });
     }
     withPrivateFileLock(paths.directory, `.${paths.binding.profileId}.writer.lock`, () => {
       publishSignup({ paths, initialization, assertCurrent, ancestry, protectedRecord });

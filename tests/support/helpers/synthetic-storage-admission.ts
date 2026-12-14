@@ -79,9 +79,9 @@ export async function backupStoppedAuthority(browserClosure: ProfileBrowserClosu
   { processLockRoot, heldRestore }: { processLockRoot: string; heldRestore?: Parameters<typeof realBackupStoppedAuthority>[2]["restore"] }) {
   const admission = syntheticStateRoot(stateRoot);
   return heldRestore === undefined
-    ? withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot).then(closure =>
+    ? withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(browserClosure, admission, operation, { clock, processLockRoot }).then(closure =>
       realBackupStoppedAuthority(closure, admission, { stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" })))
-    : prepareStoppedBackupClosure(browserClosure, admission, heldRestore, clock, processLockRoot).then(closure =>
+    : prepareStoppedBackupClosure(browserClosure, admission, heldRestore, { clock, processLockRoot }).then(closure =>
       realBackupStoppedAuthority(closure, admission, { stateRoot, clock, processLockRoot, restore: heldRestore, trigger: "schema-migration" }));
 }
 

@@ -128,7 +128,7 @@ it("shares full inspection across backup publication while verifying the manifes
   try {
     const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     try {
-      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
+      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, { clock: systemClock, processLockRoot: fixture.processLockRoot });
       const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
       const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
       try {

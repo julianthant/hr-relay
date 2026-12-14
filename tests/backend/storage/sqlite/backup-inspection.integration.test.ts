@@ -74,7 +74,7 @@ try {
   try {
     held.assertHeld();
     assert.throws(() => f.admission.machine.beginOfflineMaintenance(), /offline-maintenance-busy/u);
-    const report = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure =>
+    const report = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, { clock, processLockRoot: f.processLockRoot }).then(closure =>
       backupStoppedAuthority(closure, f.admission, { stateRoot: f.stateRoot, clock, processLockRoot: f.processLockRoot, restore: held, trigger: "schema-migration" }));
     assert.equal(report.state, "verified");
     assert.equal(report.manifests.length, 1);
@@ -100,7 +100,7 @@ try {
   const f = await fixture(), bytes = readFileSync(f.path), before = inspectAuthorityBackupReadOnly(f.admission, f.path);
   const held = f.admission.machine.acquireOfflineMaintenance();
   held.release();
-  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, clock, f.processLockRoot).then(closure =>
+  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, held, { clock, processLockRoot: f.processLockRoot }).then(closure =>
     backupStoppedAuthority(closure, f.admission, { stateRoot: f.stateRoot, clock, processLockRoot: f.processLockRoot, restore: held, trigger: "schema-migration" })), /offline-maintenance-unissued/u);
   assert.deepEqual(readFileSync(f.path), bytes);
   assert.deepEqual(inspectAuthorityBackupReadOnly(f.admission, f.path), before);
@@ -151,13 +151,13 @@ for (const fault of ["missing", "copied", "foreign", "expired", "census-changed"
   let operation = f.admission.machine.acquireOfflineMaintenance();
   let foreignOperation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
   try {
-    const closure = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, f.processLockRoot);
+    const closure = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, { clock: f.clock, processLockRoot: f.processLockRoot });
     const before = readFileSync(f.path);
     let candidate = closure;
     if (fault === "copied") candidate = { ...closure };
     if (other !== undefined) {
       foreignOperation = other.admission.machine.acquireOfflineMaintenance();
-      candidate = await prepareStoppedBackupClosure(profileBrowserClosure, other.admission, foreignOperation, other.clock, other.processLockRoot);
+      candidate = await prepareStoppedBackupClosure(profileBrowserClosure, other.admission, foreignOperation, { clock: other.clock, processLockRoot: other.processLockRoot });
     }
     if (fault === "expired") { operation.release(); operation = f.admission.machine.acquireOfflineMaintenance(); }
     if (fault === "census-changed") mkdirSync(join(f.stateRoot, "browsers", "w99", "ucpath"), { recursive: true, mode: 0o700 });
@@ -194,7 +194,7 @@ for (const state of ["open", "closing"] as const) it(`refuses a registered ${sta
     const native = vi.spyOn(profileBrowserClosure, "probeClosed").mockRejectedValue(new Error("unproved-registry-must-refuse-before-native-probe"));
     const query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(() => { throw new Error("current-owner-proof-must-not-query-os"); });
     try {
-      await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, clock, f.processLockRoot),
+      await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, { clock, processLockRoot: f.processLockRoot }),
         { code: "STORAGE_BACKUP_CLOSURE_UNPROVED" });
       assert.equal(native.mock.calls.length, 0); assert.equal(query.mock.calls.length, 0);
       assert.deepEqual(readFileSync(f.path), before); assert.deepEqual(roots.inventory(), registry);
@@ -210,7 +210,7 @@ it("backs up with a verified empty registry without an OS census or a second nat
     const independent = [join(f.stateRoot, ".env"), join(f.stateRoot, "settings.json")];
     for (const path of independent) writeFileSync(path, "malformed disposable independent settings", { mode: 0o600 });
     assert.deepEqual(createBrowserRoots(f.admission).inventory().roots, []);
-    const closure = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, f.processLockRoot);
+    const closure = await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, { clock: f.clock, processLockRoot: f.processLockRoot });
     const native = vi.spyOn(profileBrowserClosure, "probeClosed").mockRejectedValue(new Error("backup-must-not-launch-browser"));
     try {
       const before = readFileSync(f.path);

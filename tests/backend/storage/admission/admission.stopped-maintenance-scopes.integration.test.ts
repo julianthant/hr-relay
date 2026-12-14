@@ -358,7 +358,7 @@ it("admits stopped profile reads, backup, repair, and protected settings only fr
       try {
         settings.upgrade.assertStoppedProtectedSettingsUpgrade();
         assert.throws(() => settings.upgrade.assertStoppedProtectedSettingsWrite(), { message: "protected-settings-upgrade-verified-backup-required" });
-        const closure = await prepareStoppedBackupClosure(browserClosure, settings, operation, systemClock, processLockRoot);
+        const closure = await prepareStoppedBackupClosure(browserClosure, settings, operation, { clock: systemClock, processLockRoot });
         const report = await backupStoppedAuthority(closure, settings, { stateRoot: fixture.stateRoot, clock: systemClock, processLockRoot, restore: operation, trigger: "schema-migration" });
         const manifest = report.manifests.at(-1);
         assert.ok(manifest);

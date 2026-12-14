@@ -34,14 +34,14 @@ function verifyConversionBackup(admission: RuntimeAdmission, record: Parameters<
 }
 
 export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], browserClosure: ProfileBrowserClosure,
-  ...[operation, clock, processLockRoot]: [operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string]): Promise<"current" | "upgraded"> {
+  { operation, clock, processLockRoot }: Readonly<{ operation: OfflineMaintenanceOperation; clock: Clock; processLockRoot: string }>): Promise<"current" | "upgraded"> {
   let result: "current" | "upgraded" = "current";
   let plan = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade(admission, descriptors);
   for (;;) {
     for (const record of plan.records) verifyConversion(admission, record);
     const conversion = plan.pending[0];
     if (conversion === undefined) return result;
-    const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot);
+    const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, { clock, processLockRoot });
     const backed = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });
     const manifest = backed.manifests.at(-1);
     if (manifest === undefined) throw new Error("evidence-schema-conversion-backup-missing");

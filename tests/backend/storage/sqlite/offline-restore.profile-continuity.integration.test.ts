@@ -237,7 +237,7 @@ describe("profile restore continuity", () => {
     native.mockRestore(); inventoryProbe.mockRestore();
     try{
       if(operation!==undefined&&isOfflineMaintenanceOperationActive(operation)) {
-        await nativeBrowserInventory.probeRestoreProfileBrowsersClosed(f.current(),f.processLockRoot,operation,clock,profileBrowserClosure);
+        await nativeBrowserInventory.probeRestoreProfileBrowsersClosed(f.current(),f.processLockRoot,operation,{ clock, browserClosure: profileBrowserClosure });
         operation.release();
       }
       await f.close();

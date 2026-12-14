@@ -514,7 +514,7 @@ describe("stopped native upgrade admission",()=>{
   const operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.upgrade.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
   const source=AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: stopped,path: f.path,processLockRoot: f.input.processLockRoot,clock });
-  const report=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
+  const report=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,{ clock, processLockRoot: f.input.processLockRoot })
     .then(closure=>backupStoppedAuthority(closure,stopped,{ stateRoot: f.root,clock,processLockRoot: f.input.processLockRoot,restore: operation, trigger: "schema-migration" }));
   const manifest=report.manifests[0];assert.ok(manifest);
   const backup=verifyStoppedBackupManifestAtPath(stopped,join(f.root,"backups","authority",`${manifest.backupFileName}.manifest.json`));
@@ -544,7 +544,7 @@ describe("stopped native upgrade admission",()=>{
  it("refuses restoration of a verified schema 1 backup without changing current authority",async()=>{
   const f=await baselineFixture();
   const report=await withOfflineMaintenance(f.admission,async operation=>{ const stopped=f.admission.upgrade.forStoppedProfileUpgrade();
-   try{ const produced=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
+   try{ const produced=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,{ clock, processLockRoot: f.input.processLockRoot })
      .then(closure=>backupStoppedAuthority(closure,stopped,{ stateRoot: f.root,clock,processLockRoot: f.input.processLockRoot,restore: operation, trigger: "schema-migration" }));
     const first=produced.manifests[0];assert.ok(first);
     assert.equal(verifyStoppedBackupManifestAtPath(stopped,join(f.root,"backups","authority",`${first.backupFileName}.manifest.json`)).manifest.schemaVersion,1);
@@ -582,7 +582,7 @@ describe("stopped native upgrade admission",()=>{
   }finally{raw.close();}
   const bytes=readFileSync(f.path);
   await assert.rejects(withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation,
-    clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
+    { clock, processLockRoot: f.input.processLockRoot }).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
     processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" }))),/command-row-identity-mismatch/u);
   assert.deepEqual(readFileSync(f.path),bytes);
   const before=storageTree(f.root);
@@ -611,14 +611,14 @@ describe("stopped native upgrade admission",()=>{
    assert.throws(()=>onStoppedSource(f, AuthorityDatabase.stopped.inspectStoppedUpgrade),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
    assert.throws(()=>onStoppedSource(f, AuthorityDatabase.stopped.upgradeStopped),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
    await assert.rejects(withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation,
-     clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
+     { clock, processLockRoot: f.input.processLockRoot }).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
      processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" }))),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
    assert.deepEqual(storageTree(f.root),before);
  });
  it("verifies an explicit native backup without changing authority or credentials",async()=>{
   const f=await liveFixture();initialize(f);const bytes=readFileSync(f.path);
   const report=await withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation,
-    clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
+    { clock, processLockRoot: f.input.processLockRoot }).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
     processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" })));
   assert.equal(report.state,"verified");
   assert.equal(report.manifests.length,1);
@@ -640,7 +640,7 @@ for(const failure of ["busy","unproved"] as const)it(`keeps stopped backup files
   const error=failure==="busy"?new BrowserProfileStillClosingError(new Error("synthetic native busy")):new NativeBrowserClosureUnprovedError([new Error("synthetic unproved close")]);
   const probe=vi.spyOn(profileBrowserClosure,"probeClosed").mockRejectedValue(error);
   const before=storageTree(f.root);
-  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, stopped, operation, clock, f.input.processLockRoot).then(closure =>
+  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, stopped, operation, { clock, processLockRoot: f.input.processLockRoot }).then(closure =>
     backupStoppedAuthority(closure, stopped, { stateRoot: f.root, clock, processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" })), value => value === error);
   assert.deepEqual(storageTree(f.root), before); assert.equal(probe.mock.calls.length, 1);
   probe.mockRestore();

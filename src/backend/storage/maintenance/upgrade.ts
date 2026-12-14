@@ -110,7 +110,7 @@ async function applyUpgrade({ browserClosure, admission, input, clock, restore, 
     const again=AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission, path, processLockRoot: input.processLockRoot, clock });
     if(again.authorityGeneration!==inspection.authorityGeneration||again.authorityContentFingerprint!==inspection.authorityContentFingerprint)throw new Error("source-changed: re-plan upgrade");
     if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-      const closure = await prepareStoppedBackupClosure(browserClosure, admission, restore, clock, input.processLockRoot);
+      const closure = await prepareStoppedBackupClosure(browserClosure, admission, restore, { clock, processLockRoot: input.processLockRoot });
       const backupReport=await backupStoppedAuthority(closure, admission,{ stateRoot: input.stateRoot,clock,processLockRoot: input.processLockRoot,restore,trigger: "schema-migration" });
       const manifest=backupReport.manifests.at(-1);
       if(manifest===undefined)throw new Error("upgrade-verified-backup-required");
@@ -246,7 +246,7 @@ async function runReadyProfileUpgrade({ browserClosure, machine, input, clock, o
   let closure: StoppedBackupClosure | undefined;
   if (!input.plan && isUpgradeableAuthoritySchemaVersion(initial.schemaVersion)) {
     onStage?.("backup-closure");
-    closure = await prepareStoppedBackupClosure(browserClosure, owner, restore, clock, processLockRoot);
+    closure = await prepareStoppedBackupClosure(browserClosure, owner, restore, { clock, processLockRoot });
   }
   let inventory = inspectInventory();
   const revalidate = (backup?: VerifiedBackup) => {

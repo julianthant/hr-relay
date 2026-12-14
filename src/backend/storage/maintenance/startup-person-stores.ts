@@ -123,7 +123,7 @@ async function upgradeSettings(context: StartupRun) {
         try {
           const admission = machine.profiles.admitStoppedProfileSettingsUpgrade(profileId, operation); owned.push(admission);
           await withReusableReadonlyAuthoritySnapshots(() => upgradeProtectedSettings(
-            admission, profileBrowserClosure, operation, clock, processLockRoot, readableWorkflowDescriptors()));
+            admission, profileBrowserClosure, operation, { clock, processLockRoot, descriptors: readableWorkflowDescriptors() }));
           AuthorityDatabase.stopped.sealStartupEvidencePlan(machine, profileId, dependencies.startupBuild());
         } catch (error) {
           if (hasUnprovedSourceClosure(error)) throw error;

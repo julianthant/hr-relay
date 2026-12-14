@@ -41,7 +41,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
       try {
         const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
         try {
-          const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
+          const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, { clock: systemClock, processLockRoot: fixture.processLockRoot });
           const backed = await backupStoppedAuthority(closure, owner, { stateRoot: fixture.stateRoot,
             clock: systemClock, processLockRoot: fixture.processLockRoot, restore: operation, trigger: "schema-migration" });
           assert.equal(backed.manifests.length, 1);
@@ -102,8 +102,8 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
         try {
           const moved = machine.profiles.admitStoppedProfileSettingsUpgrade(fixture.claim, stopped);
           try {
-            assert.equal(await upgradeEvidenceSchemas(moved, [], profileBrowserClosure, stopped, systemClock,
-              join(target, ".tracker", "data", "locks")), "current");
+            assert.equal(await upgradeEvidenceSchemas(moved, [], profileBrowserClosure, { operation: stopped, clock: systemClock,
+              processLockRoot: join(target, ".tracker", "data", "locks") }), "current");
             const copy = new DatabaseSync(join(moved.stateRoot, "state.db"), { readOnly: true });
             try { assert.equal(copy.prepare("SELECT payload_json FROM database_upgrades WHERE id=?").get(run.recordKey)?.payload_json, run.encoded); }
             finally { copy.close(); }

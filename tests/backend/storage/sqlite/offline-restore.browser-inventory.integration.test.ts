@@ -111,7 +111,7 @@ for (const changed of [false, true]) it(`probes every physical browser directory
     const corrupted = readFileSync(fixture.path);
     corrupted.fill(0x5a, 4096, Math.min(corrupted.length, 40_960)); writeFileSync(fixture.path, corrupted);
     const before = fileIdentity(fixture.path), source = readFileSync(fixture.path);
-    const proof = probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, restore, clock, profileBrowserClosure);
+    const proof = probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, restore, { clock, browserClosure: profileBrowserClosure });
     if (changed) await assert.rejects(proof, ProfileRestoreBrowserCustodyUnprovedError);
     else await proof;
     assert.equal(native.mock.calls.length, 1);
@@ -147,7 +147,7 @@ for (const unsafe of ["unknown-directory", "noncanonical-root", "symlink", "unsu
     corrupted.fill(0x5a, 4096, Math.min(corrupted.length, 40_960)); writeFileSync(fixture.path, corrupted);
     const before = storageTree(fixture.workspace), source = fileIdentity(fixture.path);
     if (unsafe === "unsupported-platform") Object.defineProperty(process, "platform", { value: "linux" });
-    await assert.rejects(probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, restore, clock, profileBrowserClosure),
+    await assert.rejects(probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, restore, { clock, browserClosure: profileBrowserClosure }),
       error => error instanceof ProfileRestoreBrowserCustodyUnprovedError && error.code === "PROFILE_RESTORE_BROWSER_CUSTODY_UNPROVED");
     assert.equal(native.mock.calls.length, 0);
     assert.deepEqual(storageTree(fixture.workspace), before); assert.deepEqual(fileIdentity(fixture.path), source);

@@ -624,7 +624,7 @@ for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Wi
   const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, {
     authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot,
   }, async () => { throw new Error("projection must not run for refused restore"); }, clock, undefined, boundProfileCredentials(f.admission));
-  const closure = kind === "stopped backup" ? await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, clock, processLockRoot) : undefined;
+  const closure = kind === "stopped backup" ? await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, { clock, processLockRoot }) : undefined;
   const before = files(f.workspace), spawn = children.spawnSync;
   let captures = 0;
   const observed = vi.spyOn(children, "spawnSync").mockImplementation((command, args, options) => {

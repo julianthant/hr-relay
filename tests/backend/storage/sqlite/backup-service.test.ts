@@ -271,7 +271,7 @@ describe("native authority backup", () => {
       plantOldBuildArtifact(processLockRoot, role);
       const operation = f.admission.machine.acquireOfflineMaintenance(), before = readFileSync(f.path);
       try {
-        await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, processLockRoot).then(closure =>
+        await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, { clock: f.clock, processLockRoot }).then(closure =>
           backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock: f.clock, processLockRoot,
           restore: operation, trigger: "schema-migration" }))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
         await expect(upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.root, processLockRoot,
@@ -281,7 +281,7 @@ describe("native authority backup", () => {
     }
     const oldOperation = f.admission.machine.acquireOfflineMaintenance();
     try {
-      await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, oldOperation, f.clock, processLockRoot).then(closure =>
+      await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, oldOperation, { clock: f.clock, processLockRoot }).then(closure =>
         backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock: f.clock, processLockRoot,
         restore: oldOperation, trigger: "schema-migration" }))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
     } finally { oldOperation.release(); }
@@ -293,7 +293,7 @@ describe("native authority backup", () => {
     } finally { upgrade.release(); }
     const backup = clean.admission.machine.acquireOfflineMaintenance();
     try {
-      await expect(prepareStoppedBackupClosure(profileBrowserClosure, clean.admission, backup, clean.clock, cleanRoot).then(closure =>
+      await expect(prepareStoppedBackupClosure(profileBrowserClosure, clean.admission, backup, { clock: clean.clock, processLockRoot: cleanRoot }).then(closure =>
         backupStoppedAuthority(closure, clean.admission, { stateRoot: clean.root, clock: clean.clock,
         processLockRoot: cleanRoot, restore: backup, trigger: "schema-migration" }))).resolves.toMatchObject({ state: "verified" });
       expect(() => clean.admission.machine.beginOfflineMaintenance()).toThrow(/offline-maintenance-busy/u);
