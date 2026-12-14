@@ -27,6 +27,7 @@ afterEach(_afterEachFixture0);
       assert.deepEqual(selectActiveRunSettings(f.database.authority), oldActive);
     }
     const patch = { "paths.duoExtensionDir": { set: extension } };
+    assert.deepEqual(Object.keys(f.command(patch).payload.patch), ["paths.duoExtensionDir"]);
     const saved = f.save(patch); assert.equal(saved.state, "applied");
     if (saved.state !== "applied") return;
     assert.equal(saved.restartRequired, false);

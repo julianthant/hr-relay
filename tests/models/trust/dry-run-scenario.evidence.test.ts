@@ -23,6 +23,7 @@ describe("dry-run scenario evidence assertions", () => {
 
   it("refuses an evaluation whose declared arm disagrees with the case shape; the manifest arm, not the case, selects the assertion set", () => {
     assert.ok(scenarioCase && "preview" in scenarioCase, "the fixture case is a preview-arm case");
+    assert.throws(() => evaluateDryRunScenarioEvidence("live-read", scenarioCase, before, null), /does not belong to the live-read arm/u);
     assert.throws(
       () => evaluateDryRunScenarioEvidence("live-read", scenarioCase, before, READY_EVIDENCE),
       /dry-run case ordinary does not belong to the live-read arm/u,

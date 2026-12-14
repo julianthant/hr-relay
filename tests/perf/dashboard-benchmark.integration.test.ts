@@ -1,3 +1,4 @@
+import { assertStatementCounterObserves } from "./sqlite-statement-counter.js";
 
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
@@ -15,6 +16,7 @@ describe("the §7.4 dashboard perf fixture", () => {
   });
 
   it("refuses every structural performance regression by its exact counter", () => {
+    assert.throws(() => assertStatementCounterObserves({ prepareProbe: () => undefined }), /observed 0 statements/u);
     const keys: readonly (keyof DashboardPerformanceStructuralCounters)[] = [
       "dayWireStatements",
       "rowPatchDayWireParses",
