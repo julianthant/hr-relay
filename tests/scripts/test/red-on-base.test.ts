@@ -40,10 +40,10 @@ describe("red-on-base plan", () => {
     { source: redOnBaseCases.dynamic, cases: ["String(input)", "rejects ${problem} output"] },
   ])("lists changed declarations and trailer coverage for $cases", ({ source, cases }) => {
     const { root, write, commit } = fixture();
-    write(changedFile, redOnBaseCases.before);
+    if (source === redOnBaseCases.after) write(changedFile, redOnBaseCases.before);
     const base = commit();
     write(changedFile, source);
-    write(newFile, redOnBaseCases.newCase);
+    write(newFile, `import { writeFileSync } from "node:fs"; writeFileSync(".loaded", "yes");\n${redOnBaseCases.newCase}`);
     commit(JSON.stringify({ file: newFile, case: "new file", reason: "move" }));
     const head = commit(), expected = { run: [{ file: changedFile, cases }, { file: newFile, cases: ["new file"] }], excluded: [] };
     expect(planRedOnBase(root, base, head)).toEqual(expected);
@@ -52,6 +52,7 @@ describe("red-on-base plan", () => {
     expect(JSON.parse(result.stdout)).toEqual(expected);
     const plan = runCommand(root, "--trailers", base, head);
     expect(plan.status, plan.stderr).toBe(0);
+    expect(existsSync(join(root, ".loaded"))).toBe(false);
     expect(plan.stdout).toBe([
       ...cases.map(title => `"${changedFile}" · "${title}": needs red on base`),
       `"${newFile}" · "new file": trailer: move`, "",
