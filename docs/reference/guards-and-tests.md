@@ -86,6 +86,23 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Pass the readiness signal to pending waits and await `stop()` before the next case.
+Elapsed time determines readiness and release timeouts, including late rejections.
+A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
+`errors[0]` hold the original failure, followed by the other failures in `errors`.
+The helper owns the direct child and its POSIX process group. Descendants that leave the
+group or start a new session are outside its scope. Shutdown sends TERM, then KILL at the
+stop deadline if needed. It requires `ESRCH` from a group existence check before releasing
+files. An unconfirmed group or an expired deadline prevents release and fails shutdown.
+Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
+`stopMs` from the remaining time. In `release(signal, assertActive)`, pass the signal to
+cancellable operations and call `assertActive()` after waits before changing files. It checks
+elapsed time even when the abort timer has yet to run. Keep folders unique to each case.
+The [import guard](../../tests/architecture/tooling/child-process-imports.test.ts) caps direct
+`child_process` imports at the recorded count for each existing importer and zero for new files.
+Lower the baseline when removing imports and delete entries when their last import disappears.
+
 Shared reusable fixtures, helpers, and executable child entrypoints live under
 `tests/support/{fixtures,helpers,processes}/`. Architecture fixtures and helpers may sit beside
 their guard owner. `tests/architecture/tooling/test-data-ownership.test.ts` checks shared-data
@@ -563,8 +580,9 @@ executable enforcement.
 The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
 and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
 and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
-when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
-Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
+when removing uses. Read Markdown through [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Use `markdownBlocks` for CommonMark and GFM nodes, `draftLines` for top-level PR prose and
+`markdownPage` for documentation links, table cells and source lines.
 
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
 child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
@@ -605,16 +623,30 @@ verify the linked evidence and approval. CI checks URL format offline.
 The same scan checks removed requirements, including deleted files, block comments and
 consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
-the Task PR body. Give the original block's starting line, the sentence with whitespace
-collapsed and one reference. Repeat the reference on each line if it covers several requirements.
+the Task PR body. Use the original block's starting line. Each location must identify exactly
+one deleted obligation. Cite it once. Unknown or shared locations, malformed lines and
+duplicates fail, including a full and compact citation for the same location.
+
+Start a full citation with `Obligation:` and include the exact deleted sentence with whitespace
+collapsed. Start a compact citation with `Proof:` and omit the sentence. The prefix determines
+the form even when a sentence or test title contains a vertical bar or the word `none`.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
-Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
+Proof: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
+Proof: src/report.ts:5 | none | Records the reviewer's clearance.
+Proof: src/list.ts:7 | none | Names an alias for the same registration.
 ```
 
-Use the exact literal case title from the test registration, the type alias or interface name,
+If the scanner flags a note that states no behaviour, use `Proof: <location> | none | <reason>`.
+Give a nonblank reason of at most 200 characters on one line. Draft and closing-line checks
+list these declarations under “No-behaviour declarations for review”.
+
+**Reviewer checklist** — Read each deleted note and its reason. Accept each `none` or raise
+FIX. Always raise FIX if the deleted text states required behaviour.
+
+For enforcement references, use the exact literal case title from the test registration, the type alias or interface name,
 or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
 use the title template. The case, declaration or rule setting must exist at the topic head and
 change against the development merge base. Moving it within the file does not count.
@@ -689,7 +721,8 @@ directory when its suffix is unique. Moving or removing the directory flags its 
 Editing a file inside the directory keeps the directory reference valid.
 The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
 `scripts/ci/names-check.ts`. A change to any other file named in the same passage still
-flags it. Update each reported passage.
+flags it. A link identifies its destination. A filename in a code block counts on the line
+where it appears. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for

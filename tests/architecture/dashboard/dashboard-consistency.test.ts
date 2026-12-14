@@ -1,12 +1,10 @@
-// Consistency rules: one failure notice, three dialog widths. A TypeScript scan of every dashboard TSX file.
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import ts from "typescript";
 import { dashboardFiles, readRepoFile, DASHBOARD_ROOTS } from "./helpers/design-rules.js";
 
 const DIALOG_SIZES = new Set(["sm", "md", "lg"]);
-/** Picks warning and info tones from a worker's state; a failure never reaches it. */
-const DYNAMIC_TONE_FILES = new Set(["src/dashboard/app/loaded-app.tsx"]);
+const DYNAMIC_TONE_FILES = new Set(["src/dashboard/app/workspace-main.tsx"]);
 
 export function consistencyViolations(path: string, text: string): readonly string[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -46,6 +44,15 @@ describe("dashboard consistency", () => {
     const files = dashboardFiles(DASHBOARD_ROOTS, [".tsx"]);
     assert.ok(files.length > 0);
     assert.deepEqual(files.flatMap(path => consistencyViolations(path, readRepoFile(path))), []);
+  });
+  it("takes every dynamic tone in the exempt file from stopped-worker toasts, which are warnings", () => {
+    const [path] = DYNAMIC_TONE_FILES;
+    const text = readRepoFile(path);
+    assert.deepEqual([...text.matchAll(/<(?:Banner|Notice)\b[^>]*?\btone=\{([^}]*)\}/gu)].map(match => match[1]), ["warning.tone"]);
+    assert.match(text, /stoppedWorkerToasts\([^)]*\)\s*\.map\(warning => <Notice\b/u);
+    const toasts = readRepoFile("src/dashboard/app/commands/worker-startup-toast.ts");
+    assert.match(toasts, /interface WorkerStartupToast \{\s*readonly tone: "warning";/u);
+    assert.match(toasts, /function stoppedWorkerToasts\(.*\): WorkerStartupToast\[\]/u);
   });
   it("offers only the sm, md and lg dialog sizes, with no viewer width override", () => {
     assert.match(readRepoFile("src/dashboard/ds/primitives/primitives-overlay.tsx"), /DsDialogSize = "sm" \| "md" \| "lg";/u);

@@ -26,7 +26,7 @@ const queueLogs = "src/backend/runs/projections/run-queue-projection/projection-
 const strictOwners = new Map<string, readonly string[]>([
   ["workflowSource", [
     "src/dashboard/app/workflow-sources.ts",
-    "src/dashboard/app/loaded-app.tsx",
+    "src/dashboard/app/workspace-rows-model.ts",
     "src/dashboard/surfaces/workflows/workflow-catalog-model.ts",
   ]],
   ["requireWorkflowDescriptor", [commandContext]],

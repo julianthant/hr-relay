@@ -5,23 +5,10 @@ import { closeSync, constants, openSync, readFileSync, renameSync, unlinkSync, w
 import { dirname, isAbsolute, resolve } from "node:path";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { privateEqual } from "../../../rules/validation/private-equal.js";
-import {
-  TEST_DATA_LOCAL_CONFIG_PATH,
-  TEST_DATA_LOCAL_MAXIMUM_BYTES,
-  TEST_DATA_INPUT_NAMES,
-  TestDataConfigError,
-  TestDataLocalConfigError,
-  TestDataLocalConfigSchema,
-  type TestDataInputName,
-  type TestDataInputSource,
-  type TestDataLocalConfig,
-  type TestDataLocalInputEntry,
-  type TestDataLocalPresence,
-} from "../../../models/config/test-data.js";
+import { TEST_DATA_LOCAL_CONFIG_PATH, TEST_DATA_LOCAL_MAXIMUM_BYTES, TEST_DATA_INPUT_NAMES, TestDataConfigError,
+  TestDataLocalConfigError, TestDataLocalConfigSchema, type TestDataInputName, type TestDataInputSource, type TestDataLocalConfig,
+  type TestDataLocalInputEntry, type TestDataLocalPresence } from "../../../models/config/test-data.js";
 
-
-
-// JSON.parse accepts duplicate keys last-wins; reject them before parsing private inputs.
 function decodeKey(raw: string, label: string): string {
   try {
     const decoded: unknown = JSON.parse(`"${raw}"`);
@@ -57,13 +44,11 @@ export function assertNoDuplicateKeys(text: string, label: string): void {
     if (char === '"') {
       const raw = readString();
       const scope = stack[stack.length - 1];
-      if (expectKey && scope instanceof Set) {
-        // Compare decoded keys: "valueId" and "value\u0049d" are ONE key to JSON.parse.
-        const value = decodeKey(raw, label);
-        if (scope.has(value)) throw new TestDataConfigError(`${label} repeats key ${value}`);
-        scope.add(value);
-        expectKey = false;
-      }
+      if (!expectKey || !(scope instanceof Set)) continue;
+      const value = decodeKey(raw, label);
+      if (scope.has(value)) throw new TestDataConfigError(`${label} repeats key ${value}`);
+      scope.add(value);
+      expectKey = false;
       continue;
     }
     index += 1;
@@ -86,7 +71,6 @@ const DEFAULT_LOCAL_ACCESS: TestDataLocalAccess = {
 export type TestDataLocalReadOutcome =
   | Readonly<{ state: "absent"; path: string }>
   | Readonly<{ state: "valid"; path: string; config: TestDataLocalConfig }>;
-
 
 export function readTestDataLocalConfig(
   localPath: string,
@@ -129,10 +113,8 @@ export function readTestDataLocalConfig(
   }
   const parsed = TestDataLocalConfigSchema.safeParse(document);
   if (!parsed.success) {
-    // Issue paths name keys; zod messages for these leaf schemas never echo the input.
     const keys = [...new Set(parsed.error.issues.flatMap((issue) => {
       const base = issue.path.map(String);
-      // An unrecognized key is named by key so the operator can find it; keys never carry values.
       const unknown = issue.code === "unrecognized_keys" ? issue.keys.map((key) => [...base, key].join(".")) : [];
       return unknown.length > 0 ? unknown : [base.join(".") || "<root>"];
     }))];
@@ -146,7 +128,6 @@ export function testDataLocalPath(repoRoot: string): string {
   return resolve(repoRoot, TEST_DATA_LOCAL_CONFIG_PATH);
 }
 
-// Capture the private file once so sequential reads cannot mix edits.
 export function createTestDataInputSource(
   localPath: string,
   access: TestDataLocalAccess = DEFAULT_LOCAL_ACCESS,
@@ -169,12 +150,10 @@ export function createTestDataInputSource(
   });
 }
 
-/** A source that has no private file at all — the offline default for tests. */
 export function absentTestDataInputSource(): TestDataInputSource {
   return Object.freeze({ has: () => false, read: () => undefined });
 }
 
-/** A source over an already-parsed private config, for synthetic proofs. */
 export function testDataInputSourceFrom(config: unknown): TestDataInputSource {
   const parsed = deepFreeze(TestDataLocalConfigSchema.parse(config));
   return Object.freeze({
@@ -195,15 +174,12 @@ export function testDataLocalPresence(outcome: TestDataLocalReadOutcome): TestDa
   });
 }
 
-/** Resolve a named PRIVATE file path against the private file's directory; absolute paths stay as declared. */
 export function testDataLocalFilePath(outcome: TestDataLocalReadOutcome, name: string): string | undefined {
   if (outcome.state === "absent") return undefined;
   const declared = outcome.config.files[name];
   if (declared === undefined) return undefined;
   return isAbsolute(declared) ? declared : resolve(dirname(outcome.path), declared);
 }
-
-
 
 export interface TestDataLocalInputCandidate {
   readonly name: TestDataInputName;
@@ -217,11 +193,9 @@ export type TestDataLocalInputDisposition = "create" | "add" | "equal" | "confli
 export interface TestDataLocalMergePlan {
   readonly action: "create" | "update" | "unchanged" | "none";
   readonly dispositions: readonly Readonly<{ name: TestDataInputName; disposition: TestDataLocalInputDisposition }>[];
-  /** The complete next document; absent when no write is needed. */
   readonly next?: TestDataLocalConfig;
 }
 
-// Exact matching identity and value is an idempotent destination; any mismatch refuses conversion.
 export function planTestDataLocalMerge(
   destination: TestDataLocalReadOutcome,
   candidates: readonly TestDataLocalInputCandidate[],
@@ -273,7 +247,6 @@ const DEFAULT_LOCAL_WRITE_ACCESS: TestDataLocalWriteAccess = {
   randomUUID,
 };
 
-// Re-verify the exact previous state before atomic rename and directory sync.
 export function writeTestDataLocalConfig(
   localPath: string,
   next: TestDataLocalConfig,
