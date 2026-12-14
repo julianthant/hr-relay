@@ -45,7 +45,13 @@ describe("the Run dialog's workflow picker", () => {
     placeBottom(row(second.label), 250);
     await render(last.id);
     assert.equal(scroller.scrollTop, 40, "a row below the fold scrolls only by its overflow");
+    placeBottom(row(last.label), 300);
+    await render(first.id);
+    await render(last.id);
+    assert.equal(scroller.scrollTop, 0, "a row that ends exactly at the fold needs no scroll");
+    scroller.scrollTop = 80;
     await render(second.id);
     assert.equal(scroller.scrollTop, 0, "a visible row returns the list to the top so the first heading shows");
+    assert.equal(scroller.firstElementChild?.firstElementChild?.tagName, "H3", "the first heading is the first thing in the list, so the top leaves it unclipped");
   });
 });
