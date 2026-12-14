@@ -13,6 +13,16 @@ import { composeNotificationReads, createHistoryNotificationTarget, createProjec
 
 type RenderRead = Pick<Parameters<NotificationView["render"]>[3], "phase" | "checkClosing">;
 
+function nextSnoozeExpiry(notices: readonly ServedNotificationRecord[], now: number) {
+  let until = Infinity;
+  for (const record of notices) {
+    if (record.snooze.state !== "snoozed") continue;
+    const expiry = Date.parse(record.snooze.until);
+    if (expiry > now) until = Math.min(until, expiry);
+  }
+  return until;
+}
+
 function renderNotifications(native: AuthorityDatabase, history: AuthorityDatabase, notices: readonly ServedNotificationRecord[],
   { now, read }: { now: number; read: RenderRead | undefined }) {
   const reader = createRunReadLaneReader(history), actor = LOCAL_OPERATOR_ACTOR_ID;
@@ -31,12 +41,7 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
   }));
   read?.phase("snooze expiry");
   read?.checkClosing();
-  let until = Infinity;
-  for (const record of notices) {
-    if (record.snooze.state !== "snoozed") continue;
-    const expiry = Date.parse(record.snooze.until);
-    if (expiry > now) until = Math.min(until, expiry);
-  }
+  const until = nextSnoozeExpiry(notices, now);
   read?.phase("row preparation");
   read?.checkClosing();
   const standing = new Set<string>();
