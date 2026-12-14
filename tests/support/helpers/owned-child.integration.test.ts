@@ -1,12 +1,15 @@
 import { once } from "node:events";
 import { expect, it, vi } from "vitest";
-import { probePath } from "../processes/owned-child-probe.js";
+import { fileURLToPath } from "node:url";
 import { startOwnedChild } from "./owned-child.js";
+
+const probePath = fileURLToPath(new URL("../processes/owned-child-probe.ts", import.meta.url));
+const launch = { command: process.execPath, prefixArgs: [probePath] };
 
 function probe(mode: string, release = async () => {}) {
   return startOwnedChild({
-    command: process.execPath,
-    args: [probePath, mode],
+    command: launch.command,
+    args: [...launch.prefixArgs, mode],
     readyMs: 5000,
     stopMs: 200,
     async ready(child, signal) {

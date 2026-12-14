@@ -1,0 +1,130 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+
+interface StartOptions {
+  command: string;
+  args: readonly string[];
+  readyMs: number;
+  stopMs: number;
+  signal?: AbortSignal;
+  ready(child: ChildProcessWithoutNullStreams, signal: AbortSignal): Promise<void>;
+  release?(): Promise<void> | void;
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    return process.kill(-pid, signal);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+async function waitForGroup(pid: number, ms: number) {
+  const deadline = performance.now() + ms;
+  while (signalGroup(pid, 0)) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return false;
+    await delay(Math.min(10, Math.ceil(remaining)));
+  }
+  return true;
+}
+
+async function terminate(pid: number, stopMs: number) {
+  if (!signalGroup(pid, "SIGTERM") || await waitForGroup(pid, stopMs)) return;
+  signalGroup(pid, "SIGKILL");
+  if (!await waitForGroup(pid, 2000)) {
+    throw new Error(`Child process group ${pid} survived SIGKILL`);
+  }
+}
+
+async function finish(errors: unknown[], release: StartOptions["release"]) {
+  try {
+    await release?.();
+  } catch (error) {
+    errors.push(error);
+  }
+  if (!errors.length) return;
+  const [primary, ...cleanup] = errors;
+  if (!cleanup.length) throw primary;
+  if (!(primary instanceof Error)) throw new AggregateError(errors, "Child failed", { cause: primary });
+  Object.defineProperty(primary, "cause", {
+    configurable: true,
+    value: new AggregateError(cleanup, "Child cleanup failed", { cause: primary.cause }),
+  });
+  throw primary;
+}
+
+function exitError(child: ChildProcessWithoutNullStreams) {
+  const { exitCode, signalCode } = child;
+  return Object.assign(new Error(`Child ${child.pid} exited with ${signalCode ?? exitCode}`), {
+    name: "ChildExitError", exitCode, signalCode,
+  });
+}
+
+async function waitForReady(child: ChildProcessWithoutNullStreams, options: StartOptions) {
+  const controller = new AbortController();
+  const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  const timeout = setTimeout(() => controller.abort(Object.assign(
+    new Error(`Child readiness timed out after ${options.readyMs} ms`), { name: "ChildReadinessTimeoutError" },
+  )), options.readyMs);
+  const failed = Promise.withResolvers<never>();
+  const onAbort = () => failed.reject(signal.reason);
+  const onExit = () => failed.reject(exitError(child));
+  signal.addEventListener("abort", onAbort);
+  child.once("exit", onExit);
+  child.once("error", failed.reject);
+  try {
+    signal.throwIfAborted();
+    await Promise.race([failed.promise, once(child, "spawn", { signal })]);
+    await Promise.race([failed.promise, options.ready(child, signal)]);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", onAbort);
+    child.off("exit", onExit);
+    child.off("error", failed.reject);
+    controller.abort();
+  }
+}
+
+export async function startOwnedChild(options: StartOptions) {
+  const errors: unknown[] = [];
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    options.signal?.throwIfAborted();
+    child = spawn(options.command, options.args, { detached: true });
+  } catch (error) {
+    await finish([error], options.release);
+    throw error;
+  }
+  child.on("error", error => errors.push(error));
+  let stopping: Promise<void> | undefined;
+  async function shutdown() {
+    const running = child.exitCode === null && child.signalCode === null;
+    const cleanup: unknown[] = [];
+    try {
+      if (child.pid !== undefined) await terminate(child.pid, options.stopMs);
+    } catch (error) {
+      cleanup.push(error);
+    }
+    const expectedSignal = running && (child.signalCode === "SIGTERM" || child.signalCode === "SIGKILL");
+    if (!expectedSignal && (child.signalCode || child.exitCode)) {
+      if (!errors.some(error => error instanceof Error && error.name === "ChildExitError")) {
+        errors.push(exitError(child));
+      }
+    }
+    await finish([...errors, ...cleanup], options.release);
+  }
+  function stop() {
+    return stopping ??= shutdown();
+  }
+  try {
+    await waitForReady(child, options);
+    return { child, stop };
+  } catch (error) {
+    if (!errors.includes(error)) errors.unshift(error);
+    await stop();
+    throw error;
+  }
+}
