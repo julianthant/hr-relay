@@ -34,7 +34,7 @@ import { FingerprintSchema, WorkflowIdSchema } from "../../../../src/rules/ident
 import { createNotificationTargetQuery } from "../../../../src/backend/runs/queries/notifications.js";
 import { notificationRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { isQueueTopLevel } from "../../../../src/models/dashboard/queue-parent.js";
-import { queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
 import { buildOcr } from "../../../../src/workflows/ocr/steps/source-pages/step.js";

@@ -2,7 +2,9 @@ import { useCallback, useMemo } from "react";
 import type { DashboardDayWire, QueueBusinessOutcome, QueueMemberSelection } from "../../models/dashboard/projection.js";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
-import { filterQueueSurfaces, lookupBatchId, queueItemKey, type QueueSortKey, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
+import { filterQueueSurfaces, lookupBatchId, queueItemKey } from "../surfaces/queue/queue-items-model.js";
+import type { QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
+import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import type { QueueHandlers, QueueViewState } from "../surfaces/queue/queue.js";
 import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 

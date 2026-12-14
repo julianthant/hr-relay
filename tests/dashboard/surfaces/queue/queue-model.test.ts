@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import {
-  attentionQueueKeys, bandOf, checkedByYouCount, filterQueueSurfaces, groupQueueAttempts, lookupBatchId, queueDisplayGroups, queueGateAge,
-  queueMemberPresentation, queueRenameDraft, queueRowAccessibleName, sortQueueBand, toggleCheckedByYou, visibleQueueKeys, type QueueSurfaceWire,
-} from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { bandOf, queueDisplayGroups, sortQueueBand } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
+import { checkedByYouCount, filterQueueSurfaces, groupQueueAttempts, lookupBatchId, toggleCheckedByYou } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { attentionQueueKeys, visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
+import { queueMemberPresentation } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
+import { queueGateAge, queueRenameDraft, queueRowAccessibleName, type QueueSurfaceWire } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { isQueueMember, isQueueTopLevel } from "../../../../src/models/dashboard/queue-parent.js";
 import { createAwaitingQueueFixtures } from "../../../support/helpers/dashboard/awaiting-queue-fixtures.js";
 import { FIXTURE_DAY_WIRE as MEMBER_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
