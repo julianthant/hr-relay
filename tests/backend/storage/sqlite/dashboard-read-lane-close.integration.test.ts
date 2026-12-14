@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { Worker } from "node:worker_threads";
+import { MessageChannel, Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { activityLaneRead } from "../../../../src/backend/app/composition/dashboard/activity.js";
+import { notificationView } from "../../../../src/backend/app/composition/dashboard/notification-model.js";
+import { runModelLane } from "../../../../src/backend/storage/sqlite/read-model/model-lane.js";
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { closeReadLane, createLaneActivity, readLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -16,7 +18,7 @@ import { LANE_IMPORT_BARRIER_SUFFIX, LANE_LAZY_ENTRY } from "../../../support/fi
 import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX, LANE_STARTUP_READ_SUFFIX } from "../../../support/fixtures/backend/dashboard-lane-load-order.js";
 import { LANE_READS_ENTRY, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
-import { commitFixtureHealthObservation } from "../../../support/helpers/backend/dashboard-harness.js";
+import { commitFixtureHealthObservation, notificationRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
 
 const cleanups: (() => unknown)[] = [];
@@ -175,3 +177,53 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
     };
   });
 }, 60_000);
+
+it.each([
+  { phase: "targets", stopAt: 2 },
+  { phase: "rows", stopAt: 5 },
+])("closes during notification-list $phase without publishing a partial frame", async ({ stopAt }) => {
+  const fixture = await openBoundDatabaseFixture("model-close");
+  cleanups.push(() => fixture.close());
+  for (const seed of [1, 2, 3]) {
+    fixture.database.authority.notifications.create(notificationRecordOf({ seed, title: "Synthetic notice", lastSeenAt: systemClock.now().toISOString() }));
+  }
+  const { port1, port2 } = new MessageChannel();
+  cleanups.push(() => port1.close(), () => port2.close());
+  const activity = createLaneActivity();
+  const lanes = ReadLaneNameSchema.options;
+  const gate = new Int32Array(new SharedArrayBuffer((1 + lanes.length) * Int32Array.BYTES_PER_ELEMENT));
+  const exited = new Promise<void>(resolve => port1.once("close", resolve));
+  const worker = { postMessage: (message: unknown) => port1.postMessage(message), terminate: async () => { throw new Error("unexpected forced close"); } };
+  const frames: unknown[] = [];
+  const forced: Error[] = [];
+  let checks = 0;
+  let started = 0;
+  let closing: Promise<void> | undefined;
+  port1.on("message", (reply: { kind: string }) => {
+    if (reply.kind !== "model") return;
+    frames.push(reply);
+    if (frames.length === 1) port1.postMessage({ kind: "model-open", key: "notification-list", request: 1 });
+  });
+  runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
+    ...notificationView,
+    render(entities, native, history, read) {
+      if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
+      return notificationView.render(entities, native, history, { ...read, checkClosing() {
+        if (++checks === stopAt) {
+          started = performance.now();
+          closing = closeReadLane({ name: "model", worker, ready: true, exited, activity }, error => { forced.push(error); });
+        }
+        read.checkClosing();
+      } });
+    },
+  });
+  await exited;
+  assert.ok(closing);
+  await closing;
+  assert.ok(performance.now() - started < 2_000);
+  assert.deepEqual(forced, []);
+  assert.equal(checks, stopAt);
+  assert.equal(frames.length, 1);
+  assert.equal(Atomics.load(gate, 1 + lanes.indexOf("model")), 0);
+  assert.equal(readLaneActivity(activity), "closed");
+});
