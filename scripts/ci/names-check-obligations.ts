@@ -141,10 +141,11 @@ function noneReference(value: string, located: readonly Obligation[], references
     if (!value.startsWith(prefix)) continue;
     const suffix = value.slice(prefix.length);
     if (references.has(suffix)) return;
-    if (noneMarker.test(suffix)) return suffix;
+    if (noneMarker.test(suffix)) return { reference: suffix, stale: false };
   }
-  if (noneMarker.test(value)) return value;
-  if (!located.length) return / \| (none(?: \|.*|$))/u.exec(value)?.[1];
+  const field = /(?:^| \| )(none(?= \||$)|(?:test|type|lint) [^\s|]+ \| )/u.exec(value);
+  if (field?.[1] !== "none") return;
+  return { reference: value, stale: field.index !== 0 };
 }
 
 function citations(rules: readonly Obligation[], draft: string, references: ReadonlySet<string>, review: string[]) {
@@ -160,9 +161,10 @@ function citations(rules: readonly Obligation[], draft: string, references: Read
     if (none) review.push(line);
     if (!none && !isCompact(reference, located, references)) full.push(line);
     else if (!located.length) unknown.push(`${location}: unknown deleted obligation location`);
+    else if (none?.stale) unknown.push(`${location}: unknown deleted obligation sentence`);
     else {
       const entries = compact.get(location) ?? [];
-      entries.push(none ?? reference);
+      entries.push(none?.reference ?? reference);
       compact.set(location, entries);
     }
   }
