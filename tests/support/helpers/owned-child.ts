@@ -48,12 +48,11 @@ async function finish(errors: unknown[], release: StartOptions["release"]) {
   if (!errors.length) return;
   const [primary, ...cleanup] = errors;
   if (!cleanup.length) throw primary;
-  if (!(primary instanceof Error)) throw new AggregateError(errors, "Child failed", { cause: primary });
-  Object.defineProperty(primary, "cause", {
+  if (primary instanceof Error && Reflect.defineProperty(primary, "cause", {
     configurable: true,
     value: new AggregateError(cleanup, "Child cleanup failed", { cause: primary.cause }),
-  });
-  throw primary;
+  })) throw primary;
+  throw new AggregateError(errors, "Child failed", { cause: primary });
 }
 
 function exitError(child: ChildProcessWithoutNullStreams) {
