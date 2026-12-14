@@ -19,6 +19,10 @@
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
   },
+  "src/backend/assistant/plugins/plugin.ts": {
+    "count": 1,
+    "reason": "AssistantToolRefusal predates the catalogued error rule. Remove the entry when migrating to CatalogedError."
+  },
   "src/backend/logs/duo-diagnostics.ts": {
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
@@ -43,13 +47,25 @@
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
   },
+  "src/backend/runtime/browser/native-browser.ts": {
+    "count": 1,
+    "reason": "NativeBrowserClosureUnprovedError predates the catalogued error rule. Remove the entry when migrating to CatalogedError."
+  },
   "src/backend/runtime/workers/worker-ipc-router.ts": {
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
   },
   "src/backend/runtime/workers/worker-pool-member.ts": {
+    "count": 2,
+    "reason": "WorkerPoolError and WorkerSetupRefusedError predate the catalogued error rule. Lower the count when migrating to CatalogedError."
+  },
+  "src/backend/runtime/workers/worker-sign-in-hold.ts": {
     "count": 1,
-    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+    "reason": "WorkerSignInHoldError predates the catalogued error rule. Remove the entry when migrating to CatalogedError."
+  },
+  "src/backend/runtime/writes/recovery-timeline.ts": {
+    "count": 1,
+    "reason": "RecoveryActivityError predates the catalogued error rule. Remove the entry when migrating to CatalogedError."
   },
   "src/backend/storage/admission/admission/flat-store.ts": {
     "count": 1,
@@ -146,6 +162,14 @@
   "src/backend/storage/maintenance/startup-store-restore.ts": {
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/sqlite/assistant-history.ts": {
+    "count": 1,
+    "reason": "AssistantHistoryRefusal predates the catalogued error rule. Remove the entry when migrating to CatalogedError."
+  },
+  "src/backend/storage/sqlite/dashboard-read-protocol.ts": {
+    "count": 1,
+    "reason": "ReadLaneReadError predates the catalogued error rule. Remove the entry when migrating to CatalogedError."
   },
   "src/backend/storage/sqlite/run-continuation.ts": {
     "count": 1,
