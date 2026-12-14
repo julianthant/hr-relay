@@ -84,7 +84,7 @@ function commitPendingLogoutSettlement(self: RuntimeAdmission, next: LogoutOpera
   if (state === undefined || parent === undefined) throw new Error("profile-logout-settlement-required");
   const lease = recordOf(parent).authority as InstallationLease;
   try {
-    lease.publishStoppedLogoutSettlement(self, current, next, state.restore, source);
+    lease.publishStoppedLogoutSettlement({ admission: self, expected: current, input: next, restore: state.restore, source });
     state.operation = deepFreeze(LogoutOperationSchema.parse(next));
     state.witness = lease.capturePendingProfileLogout(state.operation);
   } catch (error) {

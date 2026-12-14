@@ -77,7 +77,7 @@ it("includes both workflow host profiles in backup, restore and profile closure 
   const observed: (readonly RetainedBrowserProfile[])[] = [];
   const browserClosure = {
     workerDirectory: workerProfileDirectory,
-    async probeClosed(profiles: readonly RetainedBrowserProfile[]) { observed.push(profiles); },
+    async probeClosed({ profiles }: { profiles: readonly RetainedBrowserProfile[] }) { observed.push(profiles); },
   };
 
   try {

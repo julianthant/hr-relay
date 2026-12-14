@@ -90,7 +90,7 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
     try {
       closure = await prepareStoppedBackupClosure(profileBrowserClosure, admission, admission.machine.maintenanceOperation(), { clock: systemClock, processLockRoot: f.processLockRoot });
       assert.equal(preparation.mock.calls.length, 1);
-      assert.deepEqual(preparation.mock.calls[0]?.[0].map(profile => profile.profileDirectory), [join(f.stateRoot, "browsers", "w1", "ucpath")]);
+      assert.deepEqual(preparation.mock.calls[0]?.[0].profiles.map(profile => profile.profileDirectory), [join(f.stateRoot, "browsers", "w1", "ucpath")]);
     } finally { preparation.mockRestore(); }
     const before = paths.map(path => ({ bytes: readFileSync(path), stat: statSync(path) }));
     const sourceBefore = [oldArtifactSnapshot(f.stateRoot), oldArtifactSnapshot(join(f.workspace, "data"))];

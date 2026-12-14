@@ -310,8 +310,8 @@ export function reconcileBackupsAfterBrowserClosure(browserClosure: ProfileBrows
   operation: OfflineMaintenanceOperation): ProfileBrowserClosure {
   return {
     workerDirectory: input => browserClosure.workerDirectory(input),
-    async probeClosed(profiles, timing, options) {
-      await browserClosure.probeClosed(profiles, timing, options);
+    async probeClosed(options) {
+      await browserClosure.probeClosed(options);
       const { owner } = options;
       if (!("assertLive" in owner)) throw new Error("abandoned-backup-stopped-profile-required");
       const admission = requireRuntimeAdmission(owner);

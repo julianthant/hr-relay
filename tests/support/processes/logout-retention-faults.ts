@@ -176,7 +176,7 @@ async function proveBrowserClosureRefusal({ scenario, profileId, root, controlle
   const refusal = scenario === "logout-browser-busy" ? new BrowserProfileStillClosingError(new Error("synthetic native busy"))
     : new NativeBrowserClosureUnprovedError([new Error("synthetic native close unproved")]);
   let probes = 0;
-  profileBrowserClosure.probeClosed = async (profiles, _timing, { owner }) => {
+  profileBrowserClosure.probeClosed = async ({ profiles, owner }) => {
     probes++; assert.deepEqual(profiles, []); assert.ok(owner instanceof RuntimeAdmission);
     assert.equal(owner.stateRoot, join(root, "profiles", profileId));
     assert.equal(owner.lifetime, controller);

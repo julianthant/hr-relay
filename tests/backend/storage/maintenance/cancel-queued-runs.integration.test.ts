@@ -62,13 +62,13 @@ it("plans without source writes, binds the exact capture, cancels with lifecycle
     let checked = false;
     const closure: typeof profileBrowserClosure = {
       ...profileBrowserClosure,
-      probeClosed(profiles, timing, options) {
+      probeClosed(options) {
         assert.ok(options.flatSource);
         options.flatSource.operation.assertHeld();
         assert.throws(() => acquireSharedRuntimeAdmission(f.workspace, f.lifetime),
           { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE", reason: "offline-maintenance-unissued" });
         checked = true;
-        return profileBrowserClosure.probeClosed(profiles, timing, options);
+        return profileBrowserClosure.probeClosed(options);
       },
     };
     const applied = await runOfflineQueuedRunCancellation(closure, f.workspace, ["--capture", plan.report.captureDigest, "--apply", "--json"], { lifetime: f.lifetime });

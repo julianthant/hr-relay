@@ -9,7 +9,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireRecoveryRuntimeRestore } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation.js";
+import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation-recovery.js";
 import * as browserInventory from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { upgradeProfileAtStartup } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";

@@ -28,11 +28,11 @@ it("rechecks the operation's flat browser census on both sides of the native pro
         const closure = createProfileBrowserClosure(({ signal }) => ({ signal, probe: nativeProbe }));
         const observed: ProfileBrowserClosure = {
           ...closure,
-          probeClosed(profiles, timing, options) {
-            const { flatSource: source } = options;
+          probeClosed(options) {
+            const source = options.flatSource;
             assert.ok(source);
             assert.equal(source.operation, operation);
-            return closure.probeClosed(profiles, timing, { ...options, flatSource: { ...source,
+            return closure.probeClosed({ ...options, flatSource: { ...source,
               capture() {
                 const census = source.capture();
                 snapshots.push(census.identity);

@@ -17,7 +17,7 @@ const leaves = { "chrome-version": "159.0.8154.6", "outside-target": "/var/folde
 for (const link of ["chrome-version", "outside-target", "nested-target", "elsewhere"] as const) it(`${link === "chrome-version" ? "upgrades" : "refuses"} a startup profile whose browser probe leaves ${link} links`, async () => {
   const profile = await createBoundProfileFixture();
   const profileId = profile.admission.profileBinding.profileId;
-  const probe = vi.spyOn(profileBrowserClosure, "probeClosed").mockImplementation(async profiles => {
+  const probe = vi.spyOn(profileBrowserClosure, "probeClosed").mockImplementation(async ({ profiles }) => {
     for (const { profileDirectory } of profiles) {
       const path = join(profileDirectory, link === "elsewhere" ? "Default" : "", "RunningChromeVersion");
       mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });

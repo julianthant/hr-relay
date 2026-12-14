@@ -1,9 +1,6 @@
 {
   "roleBudgetVersion": 1,
   "files": {
-    "src/backend/storage/admission/lifetime-lock.ts": 396,
-    "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": 655,
-    "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 1229,
     "src/backend/storage/sqlite/assistant-history.ts": 562,
     "src/backend/storage/sqlite/authority-inspection.ts": 308,
     "src/backend/storage/sqlite/authority-repositories.ts": 494,
@@ -66,7 +63,5 @@
     "src/backend/storage/sqlite/workbook-library-repository.ts#workbookLibraryRepository": 314,
     "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208
   },
-  "classes": {
-    "src/backend/storage/admission/lifetime-lock.ts#RuntimeLifetimeLock": 25
-  }
+  "classes": {}
 }

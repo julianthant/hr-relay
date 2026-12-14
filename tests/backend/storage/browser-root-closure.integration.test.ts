@@ -40,8 +40,8 @@ async function closedRoots(count = 1) {
   let onLaunch = async (_input: Launch): Promise<void> => undefined;
   const launcher = { launch: async (input: Launch) => { await onLaunch(input); return native.launcher.launch(input); } };
   const closure = createProfileBrowserClosure(({ signal }) => createNativeBrowserProbe({ clock, scheduler, ...timing, signal, launcher }));
-  const probeClosed = () => closure.probeClosed(directories.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: false })),
-    timing, { clock, signal: new AbortController().signal, owner: bound.machine });
+  const probeClosed = () => closure.probeClosed({ profiles: directories.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: false })),
+    timing, clock, signal: new AbortController().signal, owner: bound.machine });
   const registry = join(bound.machine.stateRoot, "machine", "browser-roots.json");
   return { bound, native, probeClosed, probeWith, directories, registry,
     rows: () => BrowserRootsSchema.parse(JSON.parse(readFileSync(registry, "utf8"))).roots,
