@@ -12,9 +12,9 @@ import { createDashboardChildTestWorld, type RealChildRecord } from "../../../..
 import { createDashboardPoolTestWorld } from "../../../../support/helpers/backend/dashboard-pool-world.js";
 import { releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 
-const pools = createDashboardPoolTestWorld();
 const children = createDashboardChildTestWorld(() => { releaseAdmissionFixtures(); }, root => { releaseAdmissionFixture(root); });
-afterEach(async () => { await pools.cleanup(); await children.cleanup(); }, 30_000);
+const pools = createDashboardPoolTestWorld(children);
+afterEach(pools.cleanup, 30_000);
 
 async function realHarness(mode: "obey" | "ignore-stop", logWriter?: Parameters<typeof realWorkerProcessSpawner>[2], sendFailure = (): Error | null => null) {
   const records: RealChildRecord[] = [];
@@ -180,6 +180,29 @@ describe("real worker processes under the composed pool", () => {
     assert.deepEqual(views.map(view => [view.state, view.exit?.code, view.exit?.signal, view.exit?.outcome]), [["exited", 0, null, "stopped"]]);
     assert.equal(children.pidAlive(records[0]?.pid ?? 0), false);
   }, 60_000);
+
+  it("holds both fixture stacks behind worker close when pool shutdown throws before stop", async () => {
+    const order: string[] = [];
+    children.cleanups.push(() => { order.push("fixture"); });
+    const { h, records, output } = await realHarness("obey");
+    await pools.planWorkers(h, 1);
+    await children.waitFor(() => pools.view(h).state === "running", "a running member", output);
+    const record = records[0];
+    assert.ok(record);
+    record.child.once("close", () => {
+      order.push(h.database.authority.workerPools.get(pools.WORKFLOW) ? "closed" : "missing");
+    });
+    const fault = new AggregateError([new Error("stop refused")], "Child failed");
+    children.cleanups.splice(-1, 1, () => { throw fault; });
+    await assert.rejects(pools.cleanup(), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length, 1);
+      assert.equal(error.errors[0], fault);
+      return true;
+    });
+    assert.deepEqual(order, ["closed", "fixture"]);
+    assert.equal(record.child.signalCode, "SIGKILL");
+  });
 
   it("escalates a real child that ignores Stop and SIGTERM to SIGKILL and still finishes shutdown", async () => {
     const { h, records, output } = await realHarness("ignore-stop");

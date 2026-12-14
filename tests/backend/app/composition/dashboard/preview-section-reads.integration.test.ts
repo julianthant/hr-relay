@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { ownedChildFailures, startOwnedChild } from "../../../../support/helpers/owned-child.js";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -38,32 +38,6 @@ function storeFiles(root: string): Record<string, string> {
 const BoundPort = z.number().int().positive().max(65535);
 const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
 
-function monitorPreview(child: ChildProcess) {
-  let timer: NodeJS.Timeout | undefined;
-  let failure: Error | undefined;
-  const stopped = new Promise<number>((resolve, reject) => {
-    child.on("error", error => { failure ??= error; });
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      if (code === null) failure ??= new Error(`preview terminated by signal ${String(signal)}`);
-      else if (code !== 0) failure ??= new Error(`preview exited with code ${String(code)}`);
-      if (failure !== undefined) reject(failure);
-      else resolve(0);
-    });
-  });
-  const stop = () => {
-    if (timer === undefined && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-      timer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      }, 5_000);
-      try { if (child.connected) child.send("stop"); }
-      catch (error) { failure ??= thrown(error); }
-    }
-    return stopped;
-  };
-  return { stopped, stop };
-}
-
 const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
 
 type Cleanup = () => void | Promise<number>;
@@ -78,41 +52,61 @@ async function withPreview(
   options: PreviewOptions = {},
 ) {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-reads-"));
-  const cleanups: Cleanup[] = [() => (options.remove ?? removeSeed)(directory)];
+  const cleanups: Cleanup[] = [];
+  const pending = new Set<symbol>();
+  cleanups.push(() => { if (!pending.size) (options.remove ?? removeSeed)(directory); });
   const failures: unknown[] = [];
-  try { await run(() => startPreview(directory, cleanups, options), directory); }
-  catch (error) { failures.push(error); }
+  try { await run(() => startPreview(directory, { cleanups, pending }, options), directory); }
+  catch (error) { failures.push(...ownedChildFailures(error)); }
   for (const cleanup of cleanups.reverse()) {
     try { await cleanup(); }
-    catch (error) { if (!failures.includes(error)) failures.push(error); }
+    catch (error) {
+      for (const failure of ownedChildFailures(error)) if (!failures.includes(failure)) failures.push(failure);
+    }
   }
   if (failures.length) throw new AggregateError(failures, "preview case failed", { cause: failures[1] ?? failures[0] });
 }
 
-function launchPreview(directory: string, cleanups: Cleanup[], { entry = previewEntry, reserve = reservePreviewFolders }: PreviewOptions) {
+type PreviewCleanup = { cleanups: Cleanup[]; pending: Set<symbol> };
+
+async function launchPreview(directory: string, { cleanups, pending }: PreviewCleanup, { entry = previewEntry, reserve = reservePreviewFolders }: PreviewOptions) {
   validatePreviewStoreDirectory(directory);
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
-  cleanups.push(reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID()));
-  const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
-    env, stdio: ["ignore", "inherit", "inherit", "ipc"],
+  const release = reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID());
+  const token = Symbol();
+  pending.add(token);
+  cleanups.push(() => { if (!pending.has(token)) release(); });
+  let ports: z.infer<typeof PreviewReady> | undefined;
+  const owned = await startOwnedChild({
+    command: process.execPath, args: ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory],
+    env, stdio: "ipc", readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
+    async ready(child, signal) {
+      child.stdout.pipe(process.stdout, { end: false });
+      child.stderr.pipe(process.stderr, { end: false });
+      ports = PreviewReady.parse((await once(child, "message", { signal }))[0]);
+    },
+    release() { pending.delete(token); },
   });
-  const { stopped, stop } = monitorPreview(child);
+  const stop = async () => { await owned.stop(); return 0; };
   cleanups.push(stop);
-  const ready = Promise.race([
-    once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
-    stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
-  ]);
-  return { ready, stop };
+  assert.ok(ports);
+  return { ports, stop };
 }
 
-function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", seedScript, scenario, directory], {
-      env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, stdio: ["ignore", "inherit", "inherit"] });
-    child.once("error", reject);
-    child.once("close", code => { if (code === 0) resolve(); else reject(new Error(`preview seed ${scenario} exited ${String(code)}`)); });
+async function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
+  const closed = Promise.withResolvers<void>();
+  const owned = await startOwnedChild({
+    command: process.execPath, args: ["--conditions=development", "--import", "tsx", seedScript, scenario, directory],
+    env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, readyMs: 30_000, stopMs: 5_000,
+    async ready(child) {
+      child.stdout.pipe(process.stdout, { end: false });
+      child.stderr.pipe(process.stderr, { end: false });
+      child.once("close", () => closed.resolve());
+    },
   });
+  await closed.promise;
+  await owned.stop();
 }
 
 async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: number; lockPort: number }) {
@@ -125,10 +119,9 @@ async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: 
   }
 }
 
-async function startPreview(directory: string, cleanups: Cleanup[], options: PreviewOptions) {
-  const { ready, stop } = launchPreview(directory, cleanups, options);
+async function startPreview(directory: string, cleanup: PreviewCleanup, options: PreviewOptions) {
   const deadline = Date.now() + 30_000;
-  const ports = await ready;
+  const { ports, stop } = await launchPreview(directory, cleanup, options);
   await assertPreviewPortsHeld(ports);
   const base = `http://127.0.0.1:${String(ports.backendPort)}`;
   const read = async (path: string) => {

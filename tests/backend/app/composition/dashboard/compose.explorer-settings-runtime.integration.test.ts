@@ -195,12 +195,15 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     assert.equal(records[0]?.child.exitCode, null);
     const worker = records[0].child;
     const closed = once(worker, "close");
+    let confirmed = false;
+    worker.once("close", () => { confirmed = true; });
     const fault = new AggregateError([new Error("shutdown refused")], "Child failed");
     await assert.rejects(shutdown(async () => {
       assert.equal(worker.signalCode, null);
       assert.equal(worker.exitCode, null);
       throw fault;
     }), (error: unknown) => error === fault);
+    assert.equal(confirmed, true);
     assert.deepEqual(await closed, [null, "SIGKILL"]);
   }, scaledMs(20_000));
 
