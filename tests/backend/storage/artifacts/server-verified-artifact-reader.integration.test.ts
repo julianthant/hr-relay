@@ -8,7 +8,7 @@ import { describe,it } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import type {
-VerifiedArtifactIoKind,
+  VerifiedArtifactIoKind, VerifiedArtifactMemoryPhase,
 } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { createServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
@@ -385,7 +385,7 @@ describe("server verified artifact reader", () => {
         const retained: number[] = [];
         const reader = createServerVerifiedArtifactReader({
           admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ARTIFACT_ROOT)),
-          observeRetainedBytes(_phase, bytes) {
+          observeRetainedBytes(_phase: VerifiedArtifactMemoryPhase, bytes) {
             retained.push(bytes);
           },
         });
