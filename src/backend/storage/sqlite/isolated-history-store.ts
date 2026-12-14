@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { lstatSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/types.js";
+import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/span-wire.js";
 import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineRepository } from "../../../models/events/timeline.js";
 import { NotificationRecordSchema, type NotificationRecord } from "../../../models/notifications/notifications.js";
 import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";

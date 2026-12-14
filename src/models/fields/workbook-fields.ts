@@ -14,9 +14,12 @@ const NAME_FIELDS = new Set<CanonicalFieldId>(['fullName', 'firstName', 'lastNam
 const IDENTIFIER_FIELDS = new Set<CanonicalFieldId>(['eid', 'ppsEid', 'pid', 'ssn', 'deptId', 'departmentCode', 'jobCode', 'positionNumber', 'recruitmentNumber', 'kualiDocId', 'transactionNumber', 'i9ProfileId']);
 const LABELS: Partial<Record<CanonicalFieldId, string>> = { eid: 'Employee ID', fullName: 'Legal name', livedName: 'Lived name', cellPhone: 'Phone', hireDate: 'Start date', supervisor: 'Supervisor name' };
 const EXTRA_ALIASES: Partial<Record<CanonicalFieldId, readonly string[]>> = { eid: ['UCPath Empl ID'], transactionNumber: ['Transaction ID', 'Transaction No.', 'UCPath Transaction Number', 'UCPath Transaction ID', 'UCPath Transaction #'], livedName: ['Preferred name'], workLocation: ['Proposed location assignment'], hireDate: ['Start date', 'Employment date'], supervisor: ['Supervisor name'] };
-const extra = (id: string, label: string, type: SpreadsheetFieldType, aliases: readonly string[] = [], format = type === 'status' ? 'Yes, No, Pending or Complete' : 'Text'): SpreadsheetField => ({ id: `roster.${id}`, label, type, aliases, format });
+function extra(id: string, label: string, type: SpreadsheetFieldType, aliases: readonly string[] = []): SpreadsheetField {
+  const format = type === 'status' ? 'Yes, No, Pending or Complete'
+    : type === 'email' ? 'Email address' : type === 'date' ? 'MM/DD/YYYY or YYYY-MM-DD' : 'Text';
+  return { id: `roster.${id}`, label, type, aliases, format };
+}
 
-/** Canonical IDs are shared with intake; roster-only fields remain explicitly namespaced. */
 export const SPREADSHEET_FIELDS: readonly SpreadsheetField[] = deepFreeze([
   ...CANONICAL_FIELD_IDS.map(id => {
     const type: SpreadsheetFieldType = DATE_FIELDS.has(id) ? 'date' : NAME_FIELDS.has(id) ? 'name' : /email/i.test(id) ? 'email' : /phone/i.test(id) ? 'phone' : IDENTIFIER_FIELDS.has(id) ? 'identifier' : 'text';
@@ -27,13 +30,13 @@ export const SPREADSHEET_FIELDS: readonly SpreadsheetField[] = deepFreeze([
   }),
   extra('tsn', 'TSN', 'identifier', ['Temporary student number']),
   extra('personalPhone', 'Personal phone', 'phone'),
-  extra('supervisorEmail', 'Supervisor email', 'email', ['Manager email'], 'Email address'),
+  extra('supervisorEmail', 'Supervisor email', 'email', ['Manager email']),
   extra('initiator', 'Initiator', 'name'),
   extra('collegeOfResidence', 'College of residence', 'text'),
   extra('offerAccepted', 'Offer accepted', 'status'),
   extra('campusFormsPending', 'Campus forms pending', 'status'),
   extra('backgroundTermsAccepted', 'Background terms accepted', 'status', ['Background Check Accept Terms YN']),
-  extra('backgroundEntered', 'Background entered', 'date', ['Date background entered'], 'MM/DD/YYYY or YYYY-MM-DD'),
+  extra('backgroundEntered', 'Background entered', 'date', ['Date background entered']),
   extra('backgroundCleared', 'Background cleared', 'status'),
   extra('enteredInUcpath', 'Entered in UCPath', 'status'),
   extra('readyForPayrollApproval', 'Ready for payroll approval', 'status'),

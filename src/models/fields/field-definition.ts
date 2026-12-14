@@ -6,7 +6,7 @@ import { normalizeHeader } from "./header.js";
 import type { CanonicalField, CanonicalFieldEvidence } from "./registry.js";
 
 export const CanonicalFieldIdSchema = z.enum([
-  // Identity
+
   "eid",
   "ppsEid",
   "pid",
@@ -19,7 +19,7 @@ export const CanonicalFieldIdSchema = z.enum([
   "middleInitial",
   "livedName",
   "suffix",
-  // Contact
+
   "email",
   "workEmail",
   "personalEmail",
@@ -33,7 +33,7 @@ export const CanonicalFieldIdSchema = z.enum([
   "postalCode",
   "country",
   "relationship",
-  // Organization / employment
+
   "deptId",
   "department",
   "departmentCode",
@@ -48,13 +48,13 @@ export const CanonicalFieldIdSchema = z.enum([
   "viceChancellor",
   "viceChancellorCode",
   "employeeStatus",
-  // Dates
+
   "effectiveDate",
   "hireDate",
   "separationDate",
   "lastDayWorked",
   "signatureDate",
-  // Document / transaction
+
   "kualiDocId",
   "terminationType",
   "transactionNumber",
@@ -65,7 +65,6 @@ export type CanonicalFieldId = z.infer<typeof CanonicalFieldIdSchema>;
 
 const FACTORY_DEFINED_FIELDS = new WeakSet<CanonicalField>();
 
-/** Seal one canonical field, refusing a declaration that cannot hold; every check here is one a broken registry would otherwise pass silently. */
 export function defineCanonicalField<S extends z.ZodType>(spec: {
   id: CanonicalFieldId;
   label: string;
@@ -101,26 +100,7 @@ export function defineCanonicalField<S extends z.ZodType>(spec: {
   if (normalizedAliases.some((alias) => alias.length === 0)) {
     throw new Error(`canonical field ${spec.id} declares a blank alias`);
   }
-  if (spec.examples.length === 0) throw new Error(`canonical field ${spec.id} needs at least one example`);
-  const probeLocation: CellLocation = {
-    // Parse probe locations so self-checks use the intake boundary's actual shape.
-    workflow: WorkflowIdSchema.parse("registry-self-check"),
-    // A FIXED instant: the self-check must not change answer with the calendar,
-    // or a declared example could start failing on New Year's Day.
-    readAt: "2026-01-01T00:00:00.000Z",
-    sourceRow: 1,
-    header: spec.label,
-    targetFieldId: IntakeTargetFieldIdSchema.parse("selfCheck"),
-  };
-  for (const example of spec.examples) {
-    const coerced = spec.coerce(example, probeLocation);
-    const parsed = spec.schema.safeParse(coerced);
-    if (!parsed.success) {
-      throw new Error(
-        `canonical field ${spec.id} example ${JSON.stringify(example)} does not survive its own coerce+parse`,
-      );
-    }
-  }
+  validateExamples(spec);
   const field: CanonicalField<S> = {
     id: spec.id,
     label: spec.label,
@@ -136,6 +116,26 @@ export function defineCanonicalField<S extends z.ZodType>(spec: {
   Object.freeze(field);
   FACTORY_DEFINED_FIELDS.add(field);
   return field;
+}
+
+function validateExamples(spec: CanonicalField): void {
+  if (spec.examples.length === 0) throw new Error(`canonical field ${spec.id} needs at least one example`);
+  const probeLocation: CellLocation = {
+    workflow: WorkflowIdSchema.parse("registry-self-check"),
+    readAt: "2026-01-01T00:00:00.000Z",
+    sourceRow: 1,
+    header: spec.label,
+    targetFieldId: IntakeTargetFieldIdSchema.parse("selfCheck"),
+  };
+  for (const example of spec.examples) {
+    const coerced = spec.coerce(example, probeLocation);
+    const parsed = spec.schema.safeParse(coerced);
+    if (!parsed.success) {
+      throw new Error(
+        `canonical field ${spec.id} example ${JSON.stringify(example)} does not survive its own coerce+parse`,
+      );
+    }
+  }
 }
 
 export function isFactoryDefinedCanonicalField(candidate: CanonicalField): boolean {

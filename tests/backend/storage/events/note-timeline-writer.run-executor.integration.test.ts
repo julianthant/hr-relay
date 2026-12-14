@@ -16,7 +16,7 @@ import { fakeLoginPage } from "../../../support/helpers/browser/fake-login-page.
 import { WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { ConfigSchema } from "../../../../src/models/config/schema.js";
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
-import { NoteWireSchema } from "../../../../src/models/events/types.js";
+import { NoteWireSchema } from "../../../../src/models/events/span-wire.js";
 import { SearchPersonOrg } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { CONFIG_SNAPSHOT, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";

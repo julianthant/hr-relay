@@ -1,16 +1,6 @@
-/** Cross-date run search: the strict browser/server contract over durable run authority; raw inputs, private person IDs, row titles and artifact content never enter the index. */
 import { z } from "zod";
-import {
-  IsoInstantSchema,
-  NonNegativeIntSchema,
-  PositiveIntSchema,
-  RunIdSchema,
-  TraceIdSchema,
-  WorkflowIdSchema,
-  ActorIdSchema,
-  BrowserSystemIdSchema,
-  ErrorCodeSchema,
-} from "../../rules/identity/ids.js";
+import { IsoInstantSchema, NonNegativeIntSchema, PositiveIntSchema, RunIdSchema, TraceIdSchema,
+  WorkflowIdSchema, ActorIdSchema, BrowserSystemIdSchema, ErrorCodeSchema } from "../../rules/identity/ids.js";
 import { RunPrioritySchema } from "../run/envelope.js";
 import { RunStateSchema } from "../run/record.js";
 import { RunOutcomeSchema } from "../run/lifecycle-vocabulary.js";
@@ -70,26 +60,17 @@ export function currentCorpusSearchQuery(query: string): CrossDateSearchQueryInp
 export const CROSS_DATE_SEARCH_ORDER = "match-strength/enqueued-desc/run-id-asc:v2" as const;
 export const CrossDateSearchSnapshotTokenSchema = z.string().min(1).max(2_048);
 
-const CrossDateSearchCursorStateSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("present"), value: z.string().min(1).max(2_048) }),
-  z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
-]);
+function searchFact<T extends z.ZodType>(value: T) {
+  return z.discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("present"), value }),
+    z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
+  ]);
+}
 
-const CrossDateSearchRunNumberSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("present"), value: PositiveIntSchema }),
-  z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
-]);
-
-const CrossDateSearchRetrySchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("present"), value: RunIdSchema }),
-  z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
-]);
-
-const CrossDateSearchEndSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("present"), value: IsoInstantSchema }),
-  z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
-]);
-
+const CrossDateSearchCursorStateSchema = searchFact(z.string().min(1).max(2_048));
+const CrossDateSearchRunNumberSchema = searchFact(PositiveIntSchema);
+const CrossDateSearchRetrySchema = searchFact(RunIdSchema);
+const CrossDateSearchEndSchema = searchFact(IsoInstantSchema);
 const CrossDateSearchSystemsSchema = z.array(CrossDateSearchSystemFacetSchema).max(BrowserSystemIdSchema.options.length);
 
 export const CrossDateSearchRegistrationSchema = z.discriminatedUnion("state", [

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { SpanEventWireSchema } from "../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../src/models/events/span-wire.js";
 
 const RUN_ID = "3b8f0a1e-2c4d-4e6f-8a9b-0c1d2e3f4a5b";
 const TRACE = "pl-104233-3b8f";
