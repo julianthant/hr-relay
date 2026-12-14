@@ -93,6 +93,12 @@ Set `env` to supply the full child environment. Standard streams use pipes. With
 `"stop"` over the connected channel before group signals, within the same stop budget.
 Set `reportForcedStop: true` when the harness requires a graceful exit. A forced TERM or
 KILL then counts as a child exit failure even during startup.
+With `skipTerm: true`, the child gets the whole IPC stop window before KILL. Without
+IPC this option sends KILL immediately. Use `expectedExit` for an exit code or signal
+that the test itself asserts. Use `ownedChildFailures` to unpack only aggregates created
+by the helper. For workers that the production spawner starts in the parent group,
+register `ownWorkerChild` at spawn and await its direct-child stop after pool shutdown
+and before closing the database or releasing the profile.
 Elapsed time determines readiness and release timeouts, including late rejections.
 A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
 `errors[0]` hold the original failure, followed by the other failures in `errors`.
@@ -258,7 +264,7 @@ npm run test:pc -- --sha <full-sha>
 npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `scripts/test/test-settings.json`, refuses to run when either key is missing, and keeps test temp in `/dev/shm`. The CI test jobs load the same file into their environment through `scripts/test/test-settings.ts`, so the runner and CI cannot disagree. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
 The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
 
@@ -274,7 +280,10 @@ missing results and files with no collected cases. A skipped or unstarted case c
 skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
 and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
 named by file and title, and so is a listed case that is not collected or that runs on another host.
-Add each new platform-gated case to the list with the one platform it runs on. The skip summary and
+Add each new platform-gated case to the list with the one platform it runs on. A unit test
+over [the skip-list loader](../../scripts/test/platform-skips.ts) fails task CI when an entry names
+a missing file or a title that no declared test in that file produces, so a rename or removal
+updates the list in the same PR. The skip summary and
 every error print even when a file fails. Errors only in red files keep the red receipt; any other
 error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
 Failed files retain the first diagnostic, including nested suite and hook failures.
@@ -308,7 +317,7 @@ changes and a skipped job otherwise.
 
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
-hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5`; `tests/support/time-scale.ts` multiplies the
+hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5` from `scripts/test/test-settings.json`; `tests/support/time-scale.ts` multiplies the
 Vitest test and hook limits, test wait helpers and the browser deadlines tests pass to product code by it.
 Local runs use 1. Product defaults are unchanged. Remaining steps run after a failed serial proof
 unless the workflow is cancelled, preserving failure visibility, and any shard failure fails its suite.

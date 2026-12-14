@@ -23,10 +23,6 @@ permissions:
   actions: read
   pull-requests: read
 
-env:
-  RELAY_TEST_RAM_MB: "2048"
-  RELAY_TEST_TIME_SCALE: "2.5"
-
 jobs:
   changes:
     runs-on: ubuntu-slim
@@ -220,6 +216,10 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - &test-settings
+        name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Check added workflow files
         if: github.event_name == 'pull_request' && inputs.kind != 'fast'
         env:
@@ -268,6 +268,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - name: Prove the changed cases fail on the base
         run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
 
@@ -297,6 +298,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
@@ -377,6 +379,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
@@ -569,6 +572,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
@@ -601,6 +605,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - *test-settings
       - run: npm run build:observer-policy
       - uses: actions/cache@v6
         with:

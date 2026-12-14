@@ -511,6 +511,7 @@
         "tests/backend/storage/maintenance/isolated-history-import.integration.test.ts",
         "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
         "tests/backend/storage/sqlite/offline-restore.profile-continuity.integration.test.ts",
+        "tests/backend/storage/sqlite/profile-continuity-world.ts",
         "tests/backend/storage/sqlite/storage-doctor.integration.test.ts",
         "tests/dashboard/app/dashboard-app.public-profile.test.ts",
         "tests/dashboard/client/index.profile-session-client.test.ts",
