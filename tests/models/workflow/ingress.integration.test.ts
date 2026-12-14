@@ -60,7 +60,7 @@ describe("separations — start planning through the existing service", () => {
       "separations:4502",
       "separations:4510",
     ]);
-    // Browser submissions carry only the typed document number.
+    assert.deepEqual(toRawSubmission(entries[1]), { documentNumber: "4510" });
     assert.deepEqual(toRawSubmission(entries[0]), {
       documentNumber: "4502",
     });
@@ -69,8 +69,6 @@ describe("separations — start planning through the existing service", () => {
   it("refuses typed text that is not a document number, and starts nothing", () => {
     const surface = separationsDescriptor.surfaces.inputRun;
     assert.ok(surface);
-    // No `otherwise` arm: the box refuses as a WHOLE rather than starting the
-    // good half of a paste, which is what `inputRunParserLabel` promises.
     assert.throws(() => parseInputRunText(surface.parser, "4502; Craria, Dreindo"), /^Error: Kuali ID must contain digits\.$/u);
   });
 });

@@ -53,16 +53,15 @@ async function fixture(){
 function onStoppedSource<T>(f: Awaited<ReturnType<typeof liveFixture>>, work: (source: Parameters<typeof AuthorityDatabase.stopped.inspectStoppedUpgrade>[0]) => T) {
   return withOfflineMaintenanceSync(f.admission, operation => { const stopped = f.admission.stopped.forStoppedMaintenance(operation);
     try { return work({ admission: stopped, path: f.path, processLockRoot: f.input.processLockRoot, clock }); }
-    finally { if (stopped !== f.admission) stopped.release(); }
-  });
+    finally { if (stopped !== f.admission) stopped.release(); } });
 }
 async function liveFixture(){
  const profile=await createBoundProfileFixture();closers.push(async ()=>await profile.close());
  const root=profile.stateRoot,path=profile.path,input={stateRoot:root,processLockRoot:join(profile.workspace,rebuildRuntimeIsolation.processLockRoot),plan:false};
  return {get admission(){return profile.admission;},root,path,input,run:(plan=false)=>withOfflineMaintenance(profile.admission,
-   operation => upgradeStorage(profileBrowserClosure, profile.admission, {...input,plan}, { clock, restore: operation }))};
-}
-function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"admission-fixture"},{ clock });database.close();}
+   operation => upgradeStorage(profileBrowserClosure, profile.admission, {...input,plan}, { clock, restore: operation }))}; }
+function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"admission-fixture"},{ clock });
+  database.close();}
  async function baselineFixture(version=1){
   const f=await fixture();rmSync(f.path,{force:true});
   const raw=new DatabaseSync(f.path,{enableForeignKeyConstraints:true});
@@ -572,7 +571,8 @@ describe("stopped native upgrade admission",()=>{
   assert.deepEqual(storageTree(f.root),before);
  });
  it("refuses schema-valid journal column corruption during read-only preflight without effects",async()=>{
-  const f=await liveFixture();const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"journal-corruption-fixture"},{ clock, credentials: boundProfileCredentials(f.admission) });
+  const f=await liveFixture();
+  const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"journal-corruption-fixture"},{ clock, credentials: boundProfileCredentials(f.admission) });
   const commandId=randomUUID();
   try{database.authority.commands.insert({commandId,family:"worker-browser",type:"refresh-browser",target:{workerId:"person-lookup-worker-1",browserSessionId:randomUUID(),lifetimeId:randomUUID(),expectedVersion:1},source:"dashboard",requestedBy:"local-operator",requestedAt:clock.now().toISOString()});}finally{database.close();}
   const raw=new DatabaseSync(f.path);

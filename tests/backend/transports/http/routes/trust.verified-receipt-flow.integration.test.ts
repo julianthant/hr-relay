@@ -455,8 +455,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const runId = singleAppliedRunId(CommandResultSchema.parse(await json(commandResponse)));
     const created = h.database.authority.runs.get(runId); assert.ok(created);
     const traceId = created.envelope.traceId;
-
-    // Independent worker connection; no in-process projection callback.
     const base = {
       workflow: "fixture-graph", pid: 777, runId, attempt: 1, traceId,
       spanPath: `${traceId}/probe#1`, parentSpanPath: traceId,

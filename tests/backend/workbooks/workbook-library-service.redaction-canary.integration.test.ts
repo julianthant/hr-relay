@@ -11,8 +11,6 @@ import { EditableWorkbookSchema, WorkbookCreateRequestSchema, decodeEditableWork
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 
-/* ── (a) the declaration audit ───────────────────────────────────────────── */
-
 describe("redaction surface scan — the declaration audit", () => {
 
   it("preserves HR-bearing workbook identities through the canonical codec and real library service", async () => {

@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "./admission-fixture.js";
 import type { MonotonicDeadlineScheduler } from "../../../src/backend/runtime/scheduling/deadline-scheduler.js";
@@ -66,8 +65,6 @@ export function duoCeremonyGatesOver(
     pollIntervalMs: options.pollIntervalMs ?? DUO_CEREMONY_LEASE_POLL_MS,
   });
 }
-
-/** One open gate for a recipe test that drives `defineVerifiedLoginRecipe` directly. */
 export async function fixtureDuoCeremonyGate(
   system: BrowserSystemId,
   workerId: WorkerId = WorkerIdSchema.parse("person-lookup-worker-1"),

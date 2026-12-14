@@ -57,7 +57,9 @@ const clock = manualClock(new Date(now));
 async function fixture() {
   const profile = await profileFixtures.create(); profiles.push(profile);
   const { stateRoot, path } = profile;
-  const open = () => { const db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "command-group-test" }, { clock }); opened.push(db); return db; };
+  const open = () => { const db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "command-group-test" }, { clock });
+  opened.push(db);
+    return db; };
   return { path, stateRoot, open };
 }
 function acceptance() {

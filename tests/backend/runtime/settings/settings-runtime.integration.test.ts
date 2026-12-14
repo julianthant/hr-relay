@@ -57,7 +57,8 @@ async function fixture(probe: () => void = () => {}) {
   const root = profile.stateRoot;
   const clock = manualClock(new Date("2026-08-28T12:00:00.000Z"));
   const databasePath = profile.path;
-  const database = AuthorityDatabase_m0.open({ path: databasePath, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock }); cleanups.push(() => database.close());
+  const database = AuthorityDatabase_m0.open({ path: databasePath, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock });
+  cleanups.push(() => database.close());
   const store = createCredentialStore_m0({ stateRoot: root });
   const initial = readSettings(database.authority); const active = activate(database, initial, clock);
   let reads = 0;
@@ -143,7 +144,8 @@ afterEach(_afterEachFixture0);
   });
   it("holds real SQLite writer exclusion during its settings snapshot", async () => {
     let probe = () => {}; const f = await fixture(() => probe());
-    const contender = AuthorityDatabase_m0.open({ path: f.databasePath, busyTimeoutMs: 1, migrationOwner: "contender" }, { clock: f.clock }); cleanups.push(() => contender.close());
+    const contender = AuthorityDatabase_m0.open({ path: f.databasePath, busyTimeoutMs: 1, migrationOwner: "contender" }, { clock: f.clock });
+    cleanups.push(() => contender.close());
     probe = () => { assert.throws(() => contender.withAuthorityTransaction(() => {}), /database is locked/u); };
     assert.deepEqual(f.reader.read(), { record: f.initial, runtimeStatus: { state: "current", identity: f.active } });
   });
@@ -407,7 +409,8 @@ try {
   assert.deepEqual(readSettings(f.database.authority).settings, {});
   const current = selectActiveRunSettings(f.database.authority); assert.equal(current.config.display.screenWidth, 2560);
   assert.equal(current.fingerprint, f.snapshot.fingerprint);
-  f.closeDatabase(); const reopened = AuthorityDatabase_m0.open({ path: f.path, busyTimeoutMs: 10, migrationOwner: "reopen" }, { clock: f.clock });
+  f.closeDatabase();
+  const reopened = AuthorityDatabase_m0.open({ path: f.path, busyTimeoutMs: 10, migrationOwner: "reopen" }, { clock: f.clock });
   try {
     assert.deepEqual(selectActiveRunSettings(reopened.authority), current);
     assert.deepEqual(reopened.authority.configSnapshots.get(retained.configSnapshotId), retained);

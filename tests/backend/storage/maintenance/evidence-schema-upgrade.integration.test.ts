@@ -102,7 +102,8 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
       const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-evidence-sign-in-refused");
       const admission = machine.profiles.admitProfile(active.profileId);
-      const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "converted-evidence-readback", busyTimeoutMs: 250 }, { clock: CLOCK, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
+      const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "converted-evidence-readback", busyTimeoutMs: 250 },
+        { clock: CLOCK, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
       try {
         const document = createCanonicalCredentials(admission).readRecord("protected"); assert.ok(document);
         assert.equal(authenticateDocument(document.value).retiredLegacy.valueIds.includes(f.valueId), true);

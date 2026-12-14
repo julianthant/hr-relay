@@ -342,8 +342,6 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     } finally {
       raw.close();
     }
-    // A readable planted settings file makes the early-read negative control
-    // reach the same authority refusal rather than failing on ENOENT first.
     mkdirSync(join(stateRoot, "settings"), { recursive: true, mode: 0o700 });
     writeFileSync(join(stateRoot, "settings", "settings.json"), "{}", { mode: 0o600 });
 

@@ -101,7 +101,8 @@ async function diagnosticFoundation(options: { sharedMachine?: true }){
  retainedResolutionOwners.add(held);
  try {
  const profile=await createBoundProfileFixture(options); held.profile = profile;const root=profile.stateRoot;const path=profile.path;const clock=manualClock(new Date(NOW));
- const db=AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"foundation-proof"},{ clock }); held.db = db;
+ const db=AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"foundation-proof"},{ clock });
+ held.db = db;
  const config=ConfigSchema.parse({paths:defaultRuntimePaths()});
  const snapshot=ConfigSnapshotRecordSchema.parse({ ...PREFERENCES_SNAPSHOT,configSnapshotId:id(90),revision:1,fingerprint:sha256Hex(canonicalJsonStringify(config)),capturedAt:NOW,capturedBy:"local-operator",config,provenance:{}});
  db.authority.runtimeConfig.initialize(snapshot);

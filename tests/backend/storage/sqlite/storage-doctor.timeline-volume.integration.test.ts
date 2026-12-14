@@ -50,8 +50,6 @@ function rootEvent(record: RunRecord) {
     configSnapshotId: e.configSnapshotId,
   };
 }
-
-/** A gate span at the run root, which `state.db` keeps as run evidence; task spans live in the timeline log. */
 function gateSpan(record: RunRecord, ts = NOW) {
   const e = record.envelope;
   return {
@@ -108,7 +106,6 @@ describe("storage doctor on a long-lived timeline", () => {
 
   it("reconciles all 10,001 distinct runs in a healthy store", async () => {
     const f = await store([], () => {});
-    // Bulk-load native rows in one fixture transaction. The doctor independently checks their mirrors and identities.
     const raw = new DatabaseSync(f.authorityPath);
     try {
       raw.exec("BEGIN");
@@ -178,8 +175,6 @@ describe("storage doctor on a long-lived timeline", () => {
     assert.equal(defect.state, "degraded");
     assert.match(JSON.stringify(defect), /precedes the prior run event timestamp/u);
   });
-
-  // Pre-root replay selects by the indexed run_id column; it relies on this refusal.
   it("refuses a span event whose run differs from its run scope", async () => {
     const record = run(0);
     const f = await store([record], (emit) => {

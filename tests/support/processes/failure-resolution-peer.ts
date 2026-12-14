@@ -1,4 +1,3 @@
-/** Disposable independent-process writer used only by D's concurrency/refresh proofs. */
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -25,7 +24,6 @@ const close = (): Promise<void> => closing ??= (async () => {
     if (process.disconnect === undefined) throw new Error("diagnostic peer parent channel disappeared");
     process.disconnect();
   }
-  // A worker never closes its lifetime listener; exiting releases it.
   process.exit();
 })();
 parentStop.signal.addEventListener("abort", () => {

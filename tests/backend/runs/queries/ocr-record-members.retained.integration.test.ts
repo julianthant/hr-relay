@@ -241,7 +241,8 @@ for (const dryRun of [false, true]) {
       groups: f.database.authority.dependencies.groups(f.parentRun.envelope.runId),
       snapshots: f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), result: f.database.authority.runResults.get(member.child.envelope.runId) }, authorityBefore);
     await f.harness.manager.closeAll("worker-stop"); f.database.close();
-    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "retained-approved-parent-read" }, { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
+    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "retained-approved-parent-read" },
+      { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
     f.harness.authority.replaceClosedDatabase(reopened);
     const currentReader = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID }, resolveDescriptor: currentResolve,
       publishQueued: () => { throw new Error("retained-parent-read-is-readonly"); } });

@@ -21,7 +21,6 @@ import { personLookupDescriptor } from "../../helpers/registered-workflows.js";
 import { FIXTURE_DESCRIPTOR_HASH, FIXTURE_NOW } from "../dashboard/fixture-identity.js";
 
 export type SetupScene = "healthy" | "browser-missing" | "secret-missing" | "optional-warning" | "unavailable" | "stale";
-/** Production admission/report services and detector inputs; synthetic workflow, assets and credentials. */
 export async function servedPreflightRuntime(scene: SetupScene) {
   const f=await runtimeFixture(scene==="optional-warning"?["dashboard.serve","provider.nominatim"]:["dashboard.serve"]);f.clock.setWall(new Date(FIXTURE_NOW));
   const database=AuthorityDatabase.open({path:f.databasePath,busyTimeoutMs:250,migrationOwner:"setup-ui"},{ clock: f.clock });

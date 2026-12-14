@@ -14,9 +14,6 @@ import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
-
-// A pool worker on the production worker runtime and IPC with fixture browser sessions. With a barrier directory it marks
-// `entered-<pid>`, `stop-<reason>-<pid>` and `exit-<code>-<pid>`, and holds each UCPath search until `release` exists.
 const [portRaw, barrier, subcommand, ...args] = process.argv.slice(2);
 if (portRaw === undefined || barrier === undefined || subcommand !== "worker") {
   throw new Error(`fixture-pool-worker refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <barrier|-> worker <workflow-id> ...`);
@@ -41,7 +38,8 @@ const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Num
 try {
   const machine = acquireSharedRuntimeAdmission(lock.workspace, lock);
   const selected = captureSelectedProfileStorage(machine), profile = machine.profiles.admitProfile(selected.profileId);
-  const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" }, { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
+  const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" },
+    { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
   try {
     const ucpath = () => {
       const driver = healthyUcpathDriver();

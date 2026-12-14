@@ -13,7 +13,6 @@ lines.on("line", line => { void fence(line); });
 const keepAlive = setInterval(() => undefined, 1000);
 parentStop.signal.addEventListener("abort", () => {
   process.exitCode = 1; lines.close(); clearInterval(keepAlive);
-  // A worker never closes its lifetime listener; exiting releases it.
   process.exit();
 }, { once: true });
 

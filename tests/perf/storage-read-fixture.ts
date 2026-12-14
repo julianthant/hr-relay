@@ -10,24 +10,18 @@ import { assertFakeKeychain } from "./fake-keychain-entry.js";
 import { bindFixtureLogFiles, captureLogs } from "../support/helpers/storage/captured-logs.js";
 
 export const STORAGE_READ_FIXTURE_DAYS = Object.freeze(["2026-08-10", "2026-08-11", "2026-08-12", "2026-08-13", "2026-08-14"] as const);
-/** Notes per run, so the timeline grows with the run count the way a real store's does. */
 export const STORAGE_READ_NOTES_PER_RUN = 1;
 
 export interface StorageReadFixture {
   readonly path: string;
   readonly clock: TestClock;
-  /** The dashboard's connection: every timed read runs here. */
   readonly reader: AuthorityDatabase;
-  /** A second connection whose commits move the reader's `PRAGMA data_version`. */
   readonly writer: AuthorityDatabase;
-  /** Seeds through the second connection, so its runs, heartbeats and completions are peer commits to the reader. */
   readonly writerContext: SeedContext;
   readonly runCount: number;
   readonly seedMs: number;
   close(): Promise<void>;
 }
-
-/** Commit one notification-health row without changing the runs the benchmark reads. */
 export function commitPeerHealthSample({ writer, clock }: StorageReadFixture): void {
   const observedAt = clock.now().toISOString();
   writer.withAuthorityTransaction(repositories => {
@@ -55,8 +49,6 @@ function seedRuns(context: SeedContext, runCount: number, additionalRuns: readon
   }
   for (const spec of additionalRuns) enqueueRun(context, spec);
 }
-
-/** `runCount` queued runs (one in five a Separations run) spread over five days, each with a short note trail. */
 export async function seedStorageReadFixture(runCount: number, additionalRuns: readonly RunSpec[] = []): Promise<StorageReadFixture> {
   await assertFakeKeychain();
   const started = systemClock.monotonicMs();
@@ -67,7 +59,6 @@ export async function seedStorageReadFixture(runCount: number, additionalRuns: r
   const opened: AuthorityDatabase[] = [reader];
   let closeLogs: (() => void) | undefined;
   try {
-    // Opened on the empty store: opening after the seed would validate every seeded row once more.
     const writer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-writer" }, { clock });
     opened.push(writer);
     const spans = createTimelineEmitter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });
@@ -77,7 +68,6 @@ export async function seedStorageReadFixture(runCount: number, additionalRuns: r
     const seedLogs = captureLogs(reader);
     try { reader.withAuthorityTransaction(() => seedRuns(context, runCount, additionalRuns)); }
     finally { seedLogs.unbind(); }
-    // The log writer can validate run ownership once the seed's authority transaction commits.
     applyStoppedLogAppends(path, profile.stateRoot, seedLogs.mutations);
     const logs = bindFixtureLogFiles(reader, profile);
     closeLogs = logs.close;

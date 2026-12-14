@@ -158,7 +158,8 @@ describe("native selected configuration proof",()=>{
 afterEach(_afterEachFixture0);
 
   it("reads and reopens exact unchanged config bytes through genuine initialized command/audit/snapshot links",async()=>{
-    const f=await fixture();const database=AuthorityDatabase.open(f.admission,f.options,{ clock: f.clock, credentials: f.credentials });
+    const f=await fixture();
+    const database=AuthorityDatabase.open(f.admission,f.options,{ clock: f.clock, credentials: f.credentials });
     try {
       expect(database.authority.configSnapshots.get(UUID_1)).toEqual(f.snapshot);
       expect(database.authority.runtimeConfig.get()?.configFingerprint).toBe(sha256Hex(canonicalJsonStringify(f.snapshot.config)));

@@ -238,6 +238,8 @@ it("retains the controller listener until the inherited worker actually closes",
       const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[1]), () => process.exit(1));
       process.on("message", async input => {
         if (input !== "close") throw new Error("unexpected fixture command");
+        lifetime.assertHeld();
+        if ("close" in lifetime) throw new Error("worker can close the listener");
         process.exit(0);
       });
       process.send("held");
@@ -254,6 +256,7 @@ it("retains the controller listener until the inherited worker actually closes",
     await assert.rejects(RuntimeLifetimeLock.acquire(lock.port), RuntimeAlreadyRunningError);
     child.send("close");
     await closed;
+    assert.equal(child.exitCode, 0);
     await closing;
     assert.equal(drained, true);
     const successor = await RuntimeLifetimeLock.acquire(lock.port);

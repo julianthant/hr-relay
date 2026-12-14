@@ -32,7 +32,8 @@ function newSession(state: Omit<WorldState, "session">): ProfileSession {
   return createProfileSession({ admission: fixture.machine, machineRoot: fixture.machine.stateRoot,
     activity: { hasUnquiescedWork: () => false },
     prepareLogout(id, owner) {
-      const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" }, { clock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
+      const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" },
+        { clock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
       sources.set(id, database);
       return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },

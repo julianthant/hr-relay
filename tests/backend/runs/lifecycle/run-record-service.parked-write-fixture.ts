@@ -176,7 +176,8 @@ export async function fixture(faultStep?:string) {
   const profile=await profiles.create();
   const path=profile.path;
   mkdirSync(join(profile.stateRoot,"locks"),{recursive:true,mode:0o700});
-  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},{ writeCommitHooks: {afterStorageStep:step=>{if(step === activeFault)throw new Error("resolution-storage-fault");}} });
+  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},
+    { writeCommitHooks: {afterStorageStep:step=>{if(step === activeFault)throw new Error("resolution-storage-fault");}} });
   let db=open();
   let closed=false;
   let bindWorkers=()=>{};

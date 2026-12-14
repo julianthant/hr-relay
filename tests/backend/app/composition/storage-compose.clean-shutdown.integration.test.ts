@@ -24,7 +24,8 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
   const files = join(f.stateRoot, "files"), retainedFile = join(files, "retained-output.txt");
   mkdirSync(files, { mode: 0o700 }); writeFileSync(retainedFile, "synthetic retained workflow output", { mode: 0o600 });
   const retainedBytes = readFileSync(retainedFile);
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-retention-fixture" }, { clock, credentials: boundProfileCredentials(f.admission) });
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-retention-fixture" },
+    { clock, credentials: boundProfileCredentials(f.admission) });
   try {
     const protectedBackup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     database.close(); const source = readFileSync(f.path), credentials = readFileSync(credentialsPath);

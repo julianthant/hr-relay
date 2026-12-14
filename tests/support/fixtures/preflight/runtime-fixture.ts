@@ -25,8 +25,6 @@ export function populatedProtectedRecord(omitted?: string) {
     lastApplied: { commandId: "77777777-7777-4777-8777-777777777777", commandFingerprint: "7".repeat(64), expectedRevision: 1, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, writeId: "88888888-8888-4888-8888-888888888888" },
   });
 }
-
-/** Fresh private inputs; the executable factory, strict authority and SQLite doctor are production code. */
 export async function runtimeFixture(capabilities: readonly RuntimeCapability[], profileFixture?: () => Promise<BoundProfileStorageFixture>) {
   const profile = await (profileFixture ?? createBoundProfileFixture)();
   const root = profile.workspace, stateRoot = profile.stateRoot, artifactRoot = profile.admission.artifactRoot;

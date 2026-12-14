@@ -186,7 +186,6 @@ it.each([
       assert.equal(f.ocrCalls(), 0);
       return;
     }
-    // The rerun resubmits the original PDF (same stored document, new reading) and the OCR child is admitted past its first checkpoint.
     const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact"); assert.ok(descriptor);
     const original = EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value);
     assert.equal(original.fileName, "source.pdf");

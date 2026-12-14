@@ -37,7 +37,11 @@ async function fixture() {
     descriptors: { resolve: () => undefined }, authority: { readSnapshot: read => db.withAuthorityReadSnapshot(() => read({
       authorityGeneration: db.getMeta().authorityGeneration, searchRuns: input => db.authority.runs.search(input),
     })) } });
-  return { root, path, clock, get db(){return db;}, service, reopen(){releaseSeededWriteOwners(db, clock.now().toISOString());db.close();db=AuthorityDatabase.open({path,busyTimeoutMs:500,migrationOwner:"search-reopen"},{ clock });}, async dispose() { releaseSeededWriteOwners(db, clock.now().toISOString()); db.close(); await profile.close(); } };
+  return { root, path, clock, get db(){return db;}, service, reopen(){
+    releaseSeededWriteOwners(db, clock.now().toISOString());
+    db.close();
+    db=AuthorityDatabase.open({path,busyTimeoutMs:500,migrationOwner:"search-reopen"},{ clock });
+  }, async dispose() { releaseSeededWriteOwners(db, clock.now().toISOString()); db.close(); await profile.close(); } };
 }
 
 it("searches registered and historical workflow metadata without exposing raw inputs or inventing actors", async () => {

@@ -130,7 +130,8 @@ it("opens an upgraded pre-master workbook with current content and creation evid
 
     const admission = profile.machine.profiles.admitProfile(profile.claim);
     try {
-      using database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "workbook-migration-test" }, { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: profile.stateRoot }) });
+      using database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "workbook-migration-test" },
+        { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: profile.stateRoot }) });
       const workbooks = database.authority.workbooks;
       assert.deepEqual(workbooks.read(record.libraryId), record);
       assert.deepEqual(workbooks.creation(record.libraryId), record);

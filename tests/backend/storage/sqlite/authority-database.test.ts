@@ -159,7 +159,9 @@ async function fixture() {
   };
   const open = () => {
     try { const database = AuthorityDatabase.open(profile.admission, {path: profile.path,busyTimeoutMs:250,migrationOwner:"native-test"},
-      { credentials }); databases.add(database); return database; }
+      { credentials });
+        databases.add(database);
+        return database; }
     catch (error) {
       if (error instanceof AuthoritySourceClosureUnprovedError) {
         owner.closureFailed = true; retainedFixtureOwners.push({ owner, error });

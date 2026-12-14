@@ -56,7 +56,8 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
   const active = session.signIn(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
   const owner = f.machine.profiles.admitProfile(active.profileId);
-  const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 }, { clock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
+  const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 },
+    { clock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
   const binding = database.getMeta(), source = database.logout.capturePendingLogoutSource();
   const paths = [join(f.stateRoot, "credentials", "protected.json"), join(f.stateRoot, "credentials", "chatgpt-account.json"),
     join(f.machine.stateRoot, "machine", "duo-credentials", `${active.profileId}.json`),

@@ -35,7 +35,8 @@ for (const malformed of ["slot", "config"] as const) it(`refuses malformed curre
   const native = vi.spyOn(profileBrowserClosure, "probeClosed");
   const inventory = vi.spyOn(AuthorityDatabase.stopped, "readProfileRestoreBrowserInventory");
   try {
-    const database = AuthorityDatabase.open(fixture.admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-browser-custody" }, { clock, credentials: boundProfileCredentials(fixture.admission) });
+    const database = AuthorityDatabase.open(fixture.admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-browser-custody" },
+      { clock, credentials: boundProfileCredentials(fixture.admission) });
     let manifestPath: string;
     try {
       const report = await new AuthorityBackupService(fixture.admission, database.backup, { directory }, clock)

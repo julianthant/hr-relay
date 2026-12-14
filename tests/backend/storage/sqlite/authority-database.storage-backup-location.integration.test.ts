@@ -16,7 +16,8 @@ it("refuses inconsistent logical identity even with matching profile UUIDs befor
   const f = await createBoundProfileFixture();
   try {
     const directory = join(f.stateRoot, "backups", "authority");
-    const database = AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"backup-origin-refusal"},{ clock: systemClock, credentials: boundProfileCredentials(f.admission) });
+    const database = AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"backup-origin-refusal"},
+      { clock: systemClock, credentials: boundProfileCredentials(f.admission) });
     let manifestPath: string;
     try {
       const report = await new AuthorityBackupService(f.admission,database.backup,{directory},systemClock)

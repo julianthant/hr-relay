@@ -355,7 +355,8 @@ for (const dryRun of [true, false]) {
     assertRetainedLabels();
 
     await f.harness.manager.closeAll("worker-stop"); f.database.close();
-    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-approval-phase-proof" }, { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
+    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-approval-phase-proof" },
+      { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
     f.harness.authority.replaceClosedDatabase(reopened);
     const reopenedBeforeRead = authorityState(f, reopened);
     assert.deepEqual({ ...reopenedBeforeRead, generation: nativeBefore.generation }, nativeBefore);

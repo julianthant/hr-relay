@@ -541,7 +541,8 @@ it.each([20, 21, 22] as const)("converts populated schema %s worker custody thro
       .some(name => AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(backupDirectory, name), "utf8"))).schemaVersion === sourceVersion));
     const fresh = f.machine.profiles.admitProfile(f.binding.profileId);
     try {
-      const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, { clock: systemClock, credentials: createCredentialStore({ admission: fresh, stateRoot: f.stateRoot }) });
+      const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" },
+        { clock: systemClock, credentials: createCredentialStore({ admission: fresh, stateRoot: f.stateRoot }) });
       try {
         assert.deepEqual(database.authority.workerSlots.list("person-lookup").map(slot => [slot.workerId, slot.poolIndex, slot.paused, slot.retiredAt === null]),
           [["person-lookup-worker-1", 1, false, false], ["person-lookup-worker-2", 1, true, true]]);

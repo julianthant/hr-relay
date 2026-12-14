@@ -172,7 +172,6 @@ describe("operator assistant model preference", () => {
     const snapshot = () => ["assistant_model_preference", "commands", "command_audits"].map(table => raw.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
     try {
       const current = snapshot();
-      // Rewrite the stored rows to the schema-26 form: effort "low" and request digests over that request.
       raw.exec("DROP TRIGGER command_audits_immutable; DROP TRIGGER assistant_model_preference_monotonic");
       const low = (json: string) => json.replaceAll('"effort":"light"', '"effort":"low"');
       for (const row of raw.prepare("SELECT id,request_json,outcome_json FROM commands WHERE family='assistant-model-preference'").all()) {

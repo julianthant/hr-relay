@@ -54,7 +54,8 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     const credential = login.headers.get("x-relay-session") ?? undefined; assert.ok(credential); assert.ok(context);
     const profileId = f.machine.readProfileRegistry().activeProfileId; assert.ok(profileId);
     workerOwner = f.machine.profiles.admitProfile(profileId);
-    worker = AuthorityDatabase.open(workerOwner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-worker-fixture" }, { clock, credentials: createCredentialStore({ admission: workerOwner, stateRoot: f.stateRoot }) });
+    worker = AuthorityDatabase.open(workerOwner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-worker-fixture" },
+      { clock, credentials: createCredentialStore({ admission: workerOwner, stateRoot: f.stateRoot }) });
     const logWriter = activeLogWriter(f.path); assert.ok(logWriter);
     worker.bindLogPublisher(logWriter.publish);
     const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: [{ emplId: "10873698" }], dryRun: false }, credential)).json());

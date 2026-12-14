@@ -71,8 +71,6 @@ function tempRoot(prefix: string): string {
   return root;
 }
 
-/* ── 2. projector + sink ─────────────────────────────────────────────────── */
-
 function outboxRow(database: AuthorityDatabase, input: Readonly<{
   outboxId: string;
   stableSuffix: string;
@@ -131,8 +129,6 @@ describe("artifact sink projector over the xlsx-retention sink", () => {
     const rows = await workbookRows(root);
     assert.equal(rows.length, 2);
     assert.equal(rows[1]?.[2], "\"retain\"");
-
-    // Re-projecting an acknowledged row is a no-op, not a second write.
     const second = await projector.projectOutbox([id]);
     assert.equal(second.projected, 0);
     assert.equal(database.authority.artifactSinkHeads.get("xlsx-retention")?.generation, 1);
@@ -239,8 +235,6 @@ function mkdirAndLock(dir: string, name: string): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, name), "held");
 }
-
-/* ── 3. the executor ─────────────────────────────────────────────────────── */
 
 const FixtureInput = z.strictObject({ name: z.string().min(1) });
 const FixtureCanonicalInput = defineCanonicalInput(
@@ -404,9 +398,6 @@ describe("executor projection wiring", () => {
     const head = database.authority.artifactSinkHeads.get("xlsx-retention");
     assert.ok(head !== undefined && head.generation === 1);
     assert.equal((await workbookRows(root)).length, 2);
-
-    // A later producer owes the same workbook key. Replaying this checkpoint
-    // must not acknowledge that other producer's update.
     const original = database.authority.generatedArtifacts.list()[0]?.updates[0]?.record;
     assert.ok(original !== undefined);
     const newerId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
@@ -421,6 +412,7 @@ describe("executor projection wiring", () => {
     assert.equal(replayed.state, "done");
     assert.equal(database.authority.artifactSinkHeads.get("xlsx-retention")?.generation, 1);
     assert.equal(database.authority.artifactOutbox.get(newerId)?.state, "pending");
+    assert.deepEqual(database.authority.artifactOutbox.listPending().map(row => row.outboxId), [newerId]);
   });
 
   it("fails the node loudly when no projector is composed", async () => {
@@ -448,19 +440,14 @@ describe("executor projection wiring", () => {
     const root = tempRoot("hrauto-executor-projection-");
     const harness = await executorHarness(descriptor, root);
     const { database } = harness.authority;
-    // A foreign workbook this projector cannot vouch for: the sink conflicts.
     writeFileSync(join(root, "retention.xlsx"), "somebody else's workbook");
     database.authority.runs.enqueue(queuedRunFor(descriptor));
     const first = claim(database, descriptor);
 
     const outcome = await executeClaimedRun(harness.deps, { ...first, signal: SIGNAL });
     assert.equal(outcome.state, "failed");
-    // The checkpoint and its outbox row survived the failure — that is the
-    // atomic-commit half of the contract.
     assert.equal(database.authority.artifactOutbox.listPending().length, 1);
-
-    // The operator resolves the conflict; a relaunch replays the checkpoint
-    // and the resume arm projects the pending row to done.
+    assert.equal(readFileSync(join(root, "retention.xlsx"), "utf8"), "somebody else's workbook");
     rmSync(join(root, "retention.xlsx"));
     database.authority.runs.enqueue(queuedRunFor(descriptor, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", 2));
     const second = claim(database, descriptor);
