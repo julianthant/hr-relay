@@ -46,7 +46,7 @@ function checkpoint(root: string, args: readonly string[], snapshot?: string) {
     if (error instanceof Error && "stderr" in error && typeof error.stderr === "string") {
       const shape = args.includes("--tsx") ? "tsx" : "bundle";
       const deadline = /dashboard read lane exceeded its graceful shutdown deadline: model \(asked to close while [a-z0-9 (),-]+; at the deadline [a-z0-9 (),-]+\)/u.exec(error.stderr);
-      if (deadline) process.stderr.write(`Error: seeded checkpoint ${shape} ${deadline[0]}\n`);
+      if (deadline) process.stderr.write(`Error: seeded checkpoint ${shape} after 2000 ms grace ${deadline[0]}\n`);
       if (error.stderr.includes("RUNTIME_CUSTODY_UNCERTAIN")) process.stderr.write(`Error: seeded checkpoint ${shape} RUNTIME_CUSTODY_UNCERTAIN\n`);
     }
     throw error;

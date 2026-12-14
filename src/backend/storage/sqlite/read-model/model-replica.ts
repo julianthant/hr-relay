@@ -46,15 +46,27 @@ function notificationKey(key: ViewKey): key is NotificationKey {
   return key === "notifications" || key.startsWith("notification-");
 }
 
+function notificationRead(replica: Replica, entities: ModelEntities, key: NotificationKey) {
+  const start = replica.clock.monotonicMs();
+  let checks = 0;
+  const phase = (name: string) => {
+    const elapsed = Math.round(replica.clock.monotonicMs() - start);
+    replica.activity?.(`${key.split(":", 1)[0]} ${name} ${elapsed} ms ${checks} checks (${entities.globals.notices.length} notices, ${entities.runs.size} runs)`);
+  };
+  phase("snapshot");
+  return { key, phase, checkClosing() {
+    checks++;
+    if (replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
+  } };
+}
+
 function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
   if (notificationKey(key)) {
     const view = replica.notifications;
     if (view === undefined) throw new Error("notification-view-unregistered");
-    const checkClosing = () => {
-      if (replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
-    };
+    const read = notificationRead(replica, entities, key);
     return replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica,
-      () => view.render(entities, replica.database, replica.history, { key, checkClosing })));
+      () => view.render(entities, replica.database, replica.history, read)));
   }
   if (key === "lifecycle") return { ...entities.globals, notices: undefined, health: undefined,
     runs: [...entities.runs.values()].filter(({ run }) => run.lifecycle.state !== "terminal").map(({ run }) => run.envelope.runId) };
@@ -83,7 +95,7 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
 }
 
 export interface NotificationView {
-  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read: { key: NotificationKey; checkClosing(this: void): void }): unknown;
+  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read: { key: NotificationKey; phase(this: void, name: string): void; checkClosing(this: void): void }): unknown;
   update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): boolean;
 }
 
