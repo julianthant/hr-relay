@@ -1,11 +1,10 @@
-import { CLOCK, seedTerminalAuthority, testRoot, fixtureFor, baselineGeneration, databaseOptions, admissions, admissionFor, openDatabase, restoreMissingTriggers, backupDirectory, manifestPaths, createBackup } from "./storage-recovery-fixtures.js";
+import { CLOCK, seedTerminalAuthority, testRoot, fixtureFor, baselineGeneration, databaseOptions, admissionFor, openDatabase, restoreMissingTriggers, backupDirectory, manifestPaths, createBackup } from "./storage-recovery-fixtures.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { mkdtempSync, realpathSync, copyFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { OldBuildRuntimeArtifactsError } from "../../../../src/backend/storage/admission/process-root.js";
-import { RuntimeLifetimeLock, RuntimeAlreadyRunningError, OfflineMaintenanceOperationUnavailableError, isOfflineMaintenanceOperationActive } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { RuntimeLifetimeLock, RuntimeAlreadyRunningError, isOfflineMaintenanceOperationActive } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
-import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation-recovery.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION, NOW, UUID_1, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -21,48 +20,14 @@ import { TerminalAuthorizationRecordSchema } from "../../../../src/models/run/te
 import { OfflineAuthorityRestoreService, OfflineRestoreFailure } from "../../../../src/backend/storage/sqlite/index.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { plantOldBuildArtifact } from "../../../support/helpers/storage/old-build-artifact.js";
-import {
-  CURRENT_AUTHORITY_SCHEMA_VERSION,
-} from "../../../../src/backend/storage/sqlite/migrations.js";
-function processLockRoot(root: string): string { return join(fixtureFor(root).workspace, rebuildRuntimeIsolation.processLockRoot); }
-function renewAfterRestore(path: string): void {
-  const profile = fixtureFor(path), old = profile.admission;
-  const fresh = profile.renewAfterRestore();
-  assert.throws(() => old.assertLive(), /profile-restore-context-expired|released admission/u);
-  admissions.set(profile.stateRoot, fresh.admission);
-}
-
-function inspectFencedAuthority(path: string) {
-  assert.equal(existsSync(join(fixtureFor(path).workspace, ".tracker", "control", "journal.json")), true);
-  assert.throws(() => admissionFor(path).assertProfileRuntime(), OfflineMaintenanceOperationUnavailableError);
-  const copy = fixtureFor(path).machine.copies.verifiedReadOnlyCopy(path, createHash("sha256").update(readFileSync(path)).digest("hex"));
-  try {
-    const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(copy, path);
-    assert.equal(inspection.schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
-    return inspection;
-  } finally { copy.release(); }
-}
-
-function restoreOptions(root: string, authorityPath: string, suspects = join(root, "backups", "suspects")) {
-  return {
-    authorityPath,
-    suspectDirectory: suspects,
-    busyTimeoutMs: 100,
-    processLockRoot: processLockRoot(root),
-    };
-}
-
-function maintenanceOperation(root: string) {
-  return admissionFor(root).machine.acquireOfflineMaintenance();
-}
+import { processLockRoot, renewAfterRestore, inspectFencedAuthority, restoreOptions, maintenanceOperation, replacedFailure, restoreFailure } from "./offline-restore-recovery-steps.js";
 
 describe("offline exact-backup restore", () => {
   it("consumes the exact issued proof when the wall clock advances before exclusive verification", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     const advancingClock = manualClock(new Date(NOW));
     const proof = maintenanceOperation(root);
@@ -75,11 +40,10 @@ describe("offline exact-backup restore", () => {
   it("preserves nonempty failure, result and immutable same-row completion authority", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const database = openDatabase(authorityPath);
     const seeded = seedTerminalAuthority(database);
     const generation = database.getMeta().authorityGeneration;
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
 
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath), async () => undefined, CLOCK, undefined, boundProfileCredentials(admissionFor(root)));
@@ -102,11 +66,10 @@ describe("offline exact-backup restore", () => {
   it("preserves the suspect DB and restores authority without resurrecting retired projections", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.authority.notifications.create(NOTIFICATION);
     database.close();
     writeFileSync(`${authorityPath}-wal`, "suspect wal bytes", { mode: 0o644 });
@@ -138,10 +101,9 @@ describe("offline exact-backup restore", () => {
   it("refuses a copied unissued operation before preserving or swapping", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     const before = readFileSync(authorityPath);
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async () => undefined, CLOCK, undefined, boundProfileCredentials(admissionFor(root)));
@@ -155,10 +117,9 @@ describe("offline exact-backup restore", () => {
   it("refuses old-build worker evidence during a held operation", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     const before = readFileSync(authorityPath);
     const journal = join(fixtureFor(root).workspace, ".tracker", "control", "journal.json");
@@ -178,10 +139,9 @@ describe("offline exact-backup restore", () => {
   it("refuses released old-build singleton evidence without interpreting its generations", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     const authorityBytes = readFileSync(authorityPath);
     const proof = maintenanceOperation(root);
@@ -199,10 +159,9 @@ describe("offline exact-backup restore", () => {
   it("holds exclusive admission through verification and authority replacement", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     const proof = maintenanceOperation(root);
     const lifetime = admissionFor(root).lifetime;
@@ -242,11 +201,10 @@ describe("offline exact-backup restore", () => {
   it("keeps live and suspect recoverable when projection rebuild fails", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.authority.notifications.create(NOTIFICATION);
     database.close();
     const liveGeneration = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration;
@@ -265,11 +223,10 @@ describe("offline exact-backup restore", () => {
   it("leaves live authority untouched on an injected atomic-swap failure", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.authority.notifications.create(NOTIFICATION);
     database.close();
     const liveGeneration = AuthorityDatabase.stopped.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration;
@@ -292,10 +249,9 @@ describe("offline exact-backup restore", () => {
   it("restores a companion when its displacement rename throws after moving it", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const database = openDatabase(authorityPath);
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     writeFileSync(`${authorityPath}-wal`, "live wal bytes", { mode: 0o644 });
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath), async () => undefined, CLOCK, {
@@ -308,14 +264,7 @@ describe("offline exact-backup restore", () => {
           }
         },
       }, boundProfileCredentials(admissionFor(root)));
-
-    let failure: unknown;
-    try {
-      await restore.restore({ manifestPath }, maintenanceOperation(root));
-    } catch (error) {
-      failure = error;
-    }
-
+    const failure = await restoreFailure(restore, manifestPath, root);
     assert.ok(failure instanceof OfflineRestoreFailure);
     assert.equal(failure.authorityState, "unchanged");
     assert.match(failure.message, /injected displacement error after rename/u);
@@ -328,11 +277,10 @@ describe("offline exact-backup restore", () => {
   it("reports authority replaced when atomic swap throws after replacing it", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const database = openDatabase(authorityPath);
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
     const backupGeneration = database.getMeta().authorityGeneration;
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.authority.notifications.create(NOTIFICATION);
     database.close();
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath), async () => undefined, CLOCK, {
@@ -342,31 +290,20 @@ describe("offline exact-backup restore", () => {
           throw new Error("injected atomic swap error after rename");
         },
       }, boundProfileCredentials(admissionFor(root)));
-
-    let failure: unknown;
-    try {
-      await restore.restore({ manifestPath }, maintenanceOperation(root));
-    } catch (error) {
-      failure = error;
-    }
-
+    const failure = await restoreFailure(restore, manifestPath, root);
     assert.ok(failure instanceof OfflineRestoreFailure);
     assert.equal(failure.authorityState, "replaced");
     assert.match(failure.message, /injected atomic swap error after rename/u);
     assert.ok(failure.cause instanceof Error);
     assert.equal(failure.cause.message, "injected atomic swap error after rename");
-    assert.equal(
-      inspectFencedAuthority(authorityPath).authorityGeneration,
-      backupGeneration,
-    );
+    assert.equal(inspectFencedAuthority(authorityPath).authorityGeneration, backupGeneration);
   });
 
   it("leaves settlement unproved and retains the named staged path when a staged file remains after authority replacement", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     const context = admissionFor(root).readInstallationContext(); assert.ok(context);
     let stagedPath = "";
@@ -383,14 +320,7 @@ describe("offline exact-backup restore", () => {
           rmSync(path);
         },
       }, boundProfileCredentials(admissionFor(root)));
-
-    let failure: unknown;
-    try {
-      await restore.restore({ manifestPath }, maintenanceOperation(root));
-    } catch (error) {
-      failure = error;
-    }
-
+    const failure = await restoreFailure(restore, manifestPath, root);
     assert.ok(failure instanceof OfflineRestoreFailure);
     assert.equal(failure.authorityState, "replaced");
     assert.match(failure.message, /restore settlement is unproved; durable operation and staging evidence retained/u);
@@ -402,9 +332,8 @@ describe("offline exact-backup restore", () => {
   it("preserves primary failure before staged cleanup failure", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     let stagedPath = "";
     const primaryError = new Error("injected primary projection failure");
@@ -419,14 +348,7 @@ describe("offline exact-backup restore", () => {
           rmSync(path);
         },
       }, boundProfileCredentials(admissionFor(root)));
-
-    let failure: unknown;
-    try {
-      await restore.restore({ manifestPath }, maintenanceOperation(root));
-    } catch (error) {
-      failure = error;
-    }
-
+    const failure = await restoreFailure(restore, manifestPath, root);
     assert.ok(failure instanceof OfflineRestoreFailure);
     assert.equal(failure.authorityState, "unchanged");
     assert.match(failure.message, /injected primary projection failure/u);
@@ -447,11 +369,10 @@ describe("offline exact-backup restore", () => {
   }) => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const suspects = join(root, "backups", "suspects");
     const database = openDatabase(authorityPath);
     database.authority.commands.insert(COMMAND_FIXTURES[0]);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.authority.notifications.create(NOTIFICATION);
     database.close();
     const liveAuthorityBytes = readFileSync(authorityPath);
@@ -479,14 +400,7 @@ describe("offline exact-backup restore", () => {
           }
         },
       }, boundProfileCredentials(admissionFor(root)));
-
-    let failure: unknown;
-    try {
-      await restore.restore({ manifestPath }, maintenanceOperation(root));
-    } catch (error) {
-      failure = error;
-    }
-
+    const failure = await restoreFailure(restore, manifestPath, root);
     assert.ok(failure instanceof OfflineRestoreFailure);
     assert.equal(String(failure.authorityState), "companion-state-uncertain");
     assert.match(failure.message, /injected atomic swap failure/u);
@@ -567,9 +481,8 @@ describe("offline exact-backup restore", () => {
   it("classifies post-swap report validation failure as authority replaced", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
-    const directory = backupDirectory(root);
     const database = openDatabase(authorityPath);
-    const { manifestPath } = await createBackup(database, directory);
+    const { manifestPath } = await createBackup(database, backupDirectory(root));
     database.close();
     let swapped = false;
     const reportClock = {
@@ -626,21 +539,18 @@ describe("offline exact-backup restore", () => {
     const expired = maintenanceOperation(root); expired.release();
     await assert.rejects(service().restore({ manifestPath }, expired), /offline-maintenance-unissued/u);
     assert.equal(existsSync(suspects), false); assert.deepEqual(readFileSync(authorityPath), before);
-
     const current = maintenanceOperation(root);
     await assert.rejects(service().restore({ manifestPath }, { ...current }), /offline-maintenance-unissued/u);
     assert.throws(() => RuntimeAdmission.issue.acquireMachine(context.workspace, "shared", lifetime), /offline-maintenance-unissued/u);
     await assert.rejects(RuntimeLifetimeLock.acquire(lifetime.port), RuntimeAlreadyRunningError);
     assert.equal(existsSync(suspects), false); assert.deepEqual(readFileSync(authorityPath), before);
     current.release();
-
     const foreignWorkspace = realpathSync(mkdtempSync(join(tmpdir(), "relay-foreign-operation-")));
     const foreignRoot = await RuntimeLifetimeLock.acquire(0), foreign = foreignRoot.beginOfflineMaintenance(foreignWorkspace);
     try {
       await assert.rejects(service().restore({ manifestPath }, foreign), /offline-maintenance-unissued/u);
       assert.equal(existsSync(suspects), false); assert.deepEqual(readFileSync(authorityPath), before);
     } finally { foreign.release(); await foreignRoot.close(); rmSync(foreignWorkspace, { recursive: true }); }
-
     const once = maintenanceOperation(root), firstService = service(), old = admissionFor(root);
     await firstService.restore({ manifestPath }, once);
     renewAfterRestore(root);
@@ -662,7 +572,6 @@ describe("offline exact-backup restore", () => {
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown> & { backupFileName: string };
     const backupPath = join(directory, manifest.backupFileName);
     const corruptBackup = new DatabaseSync(backupPath);
-
     const snapshotTriggers = corruptBackup.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='settings_snapshots'").all();
     for (const trigger of snapshotTriggers) corruptBackup.exec("DROP TRIGGER " + String(trigger.name));
     corruptBackup.prepare("UPDATE settings_snapshots SET payload_json=? WHERE id=?")
@@ -686,9 +595,3 @@ describe("offline exact-backup restore", () => {
     assert.equal(existsSync(suspects), false);
   });
 });
-
-function replacedFailure(message: RegExp): (error: unknown) => boolean {
-  return (error: unknown): boolean => error instanceof OfflineRestoreFailure
-    && error.authorityState === "replaced"
-    && message.test(error.message);
-}
