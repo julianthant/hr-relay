@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
-import { attentionQueueKeys, queueKeyboardEntries, queueMemberKey, visibleQueueKeys } from "../surfaces/queue/queue-model.js";
+import { attentionQueueKeys, queueKeyboardEntries, visibleQueueKeys } from "../surfaces/queue/queue-keyboard-model.js";
+import { queueMemberKey } from "../surfaces/queue/queue-members-model.js";
 import { useGlobalKeys } from "./navigation/global-keys.js";
 import { activeTakeover, type AppRouteState } from "./navigation/url-state.js";
 import type { QueueView } from "./queue-view-model.js";

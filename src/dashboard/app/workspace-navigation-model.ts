@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
-import { queueMemberSelection } from "../surfaces/queue/queue-model.js";
+import { queueMemberSelection } from "../surfaces/queue/queue-members-model.js";
 import type { QueueHandlers } from "../surfaces/queue/queue.js";
 import { useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
 import { useDashboardNavigation } from "./navigation/navigation-model.js";

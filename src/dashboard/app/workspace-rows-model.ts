@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "react";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
-import { queueScopeWorkflow, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
+import { queueScopeWorkflow } from "../surfaces/queue/queue-items-model.js";
+import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { useSelectedWorkflow } from "../surfaces/shell/shell-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
 import { storedRunWorkflowSource, workflowSource } from "./workflow-sources.js";

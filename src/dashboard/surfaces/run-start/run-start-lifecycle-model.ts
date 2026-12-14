@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
-import { heldFingerprint, useRunDialogMachine, visibleRunDialog, type AuthorityCheck, type RunDialogEffects } from "./run-dialog-model.js";
+import { useRunDialogMachine } from "./run-dialog-machine.js";
+import type { AuthorityCheck, RunDialogEffects } from "./run-dialog-model.js";
+import { heldFingerprint, visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import * as launchRestore from "./run-launch-draft-restore.js";
 import { readLaunchVerificationPlan, retainLaunchFinal, dismissLaunchRecovery } from "./run-launch-recovery.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
 import { workflowById } from "./run-start-model.js";
@@ -24,7 +27,7 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
     if (pdfs === null) throw new Error(RERUN_INPUT_GONE);
     form.pdfInput.restore(pdfs);
   }
-  const next = launchDraft.restoreRerunDraft(restored, sourceWorkflow, options.rerunInputText);
+  const next = launchRestore.restoreRerunDraft(restored, sourceWorkflow, options.rerunInputText);
   refs.live.restoredFor = sourceWorkflow;
   form.setWorkflowId(sourceWorkflow.workflowId);
   form.draftRef.current = next;

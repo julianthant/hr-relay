@@ -4,7 +4,9 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { useGlobalKeys } from "../../../../src/dashboard/app/navigation/global-keys.js";
-import { attentionQueueKeys, queueDisplayGroups, visibleQueueKeys, type QueueSurfaceWire } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueDisplayGroups } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
+import { attentionQueueKeys, visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
+import type { QueueSurfaceWire } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { createAwaitingQueueFixtures } from "../../../support/helpers/dashboard/awaiting-queue-fixtures.js";
 import { queueParentFixture } from "../../../support/helpers/dashboard/queue-parent-fixture.js";
 
@@ -66,7 +68,7 @@ it("steps n through every row the Needs you band draws, failed and blocked rows 
     row(5, { status: "failed", endedAt: ENDED }),
   ];
   const band = queueDisplayGroups(surfaces, "attention", NOW).find(group => group.key === "attention");
-  const drawn = band?.rows.map(drawnRow => "runId" in drawnRow ? String(drawnRow.runId) : drawnRow.key);
+  const drawn = band?.rows.map(drawnRow => String(drawnRow.runId));
   assert.deepEqual(drawn, [runId(2), runId(4), runId(5)]);
   assert.deepEqual(await pressThrough(surfaces, "n", 4), [runId(2), runId(4), runId(5), runId(2)]);
 });

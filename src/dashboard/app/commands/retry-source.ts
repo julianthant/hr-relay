@@ -1,7 +1,7 @@
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import type { ActionTarget } from "../../surfaces/shared/actions/actions.js";
-import { lookupBatchId } from "../../surfaces/queue/queue-model.js";
+import { lookupBatchId } from "../../surfaces/queue/queue-items-model.js";
 import type { CommandAction } from "./command-dispatch.js";
 
 export function childRetrySourceMatches(detail: RunDetailWire, target: ActionTarget): boolean {

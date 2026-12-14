@@ -5,8 +5,9 @@ import { Banner, Button, DialogBody, KeyValueList, MetaLine } from "../../ds/ui.
 import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
-import type { RunDialogView } from "./run-dialog-model.js";
+import type { RunDialogView } from "./run-dialog-view.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import * as launchOptions from "./run-launch-draft-options.js";
 import { RetryNotice, RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
 import { workflowById } from "./run-start-model.js";
@@ -119,12 +120,12 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     update(current => ({ ...(next ? current : launchDraft.leaveCustomization(current, workflow)),
       stepSelection: { workflowId, keys: defaultStepKeys } }));
   };
-  return <RunOptionsLayout locked={sending} priority={priority} onPriorityChange={next => update(current => launchDraft.changePriority(current, next))}
-    browserMode={browserMode} onBrowserModeChange={next => update(current => launchDraft.changeBrowserMode(current, next))}
+  return <RunOptionsLayout locked={sending} priority={priority} onPriorityChange={next => update(current => launchOptions.changePriority(current, next))}
+    browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" description="Choose optional steps." locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
       {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" description={dryRunDescription} locked={sending} checked={dryRun}
-        onChange={next => update(current => launchDraft.changeDryRun(current, next))} />}
+        onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
 }

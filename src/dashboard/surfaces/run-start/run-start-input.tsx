@@ -7,6 +7,7 @@ import { RunList } from "../../ds/primitives/run-list.js";
 import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import * as launchOptions from "./run-launch-draft-options.js";
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RetryNotice } from "./run-launch-layout.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
@@ -65,13 +66,13 @@ function checkControls({ view: { spreadsheets: { checkSheets } }, update }: Inpu
       const sheet = checkSheets.find(candidate => candidate.libraryId === libraryId);
       if (sheet === undefined) return;
       const newest = newestWorksheet(sheet.worksheets);
-      update(current => launchDraft.pickCheck(current, libraryId, { sheetIds: newest === undefined ? [] : [newest.sheetId] }));
+      update(current => launchOptions.pickCheck(current, libraryId, { sheetIds: newest === undefined ? [] : [newest.sheetId] }));
     },
     onSheets: (libraryId: string, sheetIds: readonly string[]) => update(current => {
       const pick = current.checkPicks[libraryId];
-      return pick === undefined ? current : launchDraft.pickCheck(current, libraryId, { sheetIds });
+      return pick === undefined ? current : launchOptions.pickCheck(current, libraryId, { sheetIds });
     }),
-    onRemove: (libraryId: string) => update(current => launchDraft.removeCheck(current, libraryId)),
+    onRemove: (libraryId: string) => update(current => launchOptions.removeCheck(current, libraryId)),
   };
 }
 
@@ -98,14 +99,14 @@ function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typ
       chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
       worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
-        if (library.catalog.some(candidate => candidate.libraryId === libraryId)) update(current => launchDraft.pickReference(current, typeId, libraryId));
+        if (library.catalog.some(candidate => candidate.libraryId === libraryId)) update(current => launchOptions.pickReference(current, typeId, libraryId));
       },
       onWorksheets: sheetIds => {
         const sources = worksheetSources.filter(candidate => sheetIds.includes(candidate.sheetId));
         const [source] = sources;
-        if (source !== undefined) update(current => launchDraft.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
+        if (source !== undefined) update(current => launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
       },
-      onRemove: () => update(current => launchDraft.removeReference(current, typeId)) }} />;
+      onRemove: () => update(current => launchOptions.removeReference(current, typeId)) }} />;
 }
 
 function ReferenceControls({ scope, types, withCheck }: { scope: InputScope; types: readonly string[]; withCheck: boolean }) {
@@ -151,7 +152,7 @@ function InputSource({ scope }: { scope: InputScope }) {
     surface={inputRun.surface}
     workflowId={view.workflowId}
     text={view.draft.text}
-    onText={next => update(current => launchDraft.changeText(current, next))}
+    onText={next => update(current => launchOptions.changeText(current, next))}
     preview={view.preview}
     inputRef={view.typedInputRef}
     draft={view.typedValues}
