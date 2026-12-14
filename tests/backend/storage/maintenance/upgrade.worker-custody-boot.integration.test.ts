@@ -122,10 +122,10 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
   const context = runtime.storage.selectedContext(active.token);
   const faults: string[] = [];
   const spawn = children.realStubSpawner(records, lifetime);
-  function observedSpawn(request: Parameters<typeof spawn>[0]) {
+  function observedSpawn(...args: Parameters<typeof spawn>) {
     const ordinal = String(records.length + 1);
     mark(`spawn ${ordinal} requested`);
-    const port = spawn(request);
+    const port = spawn(...args);
     const child = port.nativeProcess;
     child?.once("spawn", () => { mark(`spawn ${ordinal} started`); });
     child?.on("message", (message: unknown) => {
