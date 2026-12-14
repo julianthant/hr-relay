@@ -298,7 +298,11 @@ it.each([note, fullNote])("requires a unique deleted location for %s", prefix =>
   expect(missingProofs([saveRule, orderRule], [], shared + "note").join("\n")).toContain("location names 2 deleted obligations");
 });
 
-it.each(["Stale sentence.", "Stale | sentence."])("reports a mismatched none sentence even beside a valid citation: %s", sentence => {
+it.each([
+  "Stale sentence.", "Stale | sentence.", "Stale | test sample.ts | example.",
+  "Stale | type sample.ts | Example", "Stale | lint .oxlintrc.json | example",
+  "Stale | test tests/sample.test.ts | example.",
+])("reports a mismatched none sentence even beside a valid citation: %s", sentence => {
   const stale = `Obligation: src/b.ts:2 | ${sentence} | none | reason`;
   const review: string[] = [];
   const draft = `Obligation: src/b.ts:2 | ${profile.reference}\n${stale}`;
@@ -321,5 +325,19 @@ it.each(["none | reason", "title | none | reason"])("keeps %s inside the test ti
   const declaration = "Obligation: src/a.ts:1 | none | reason";
   const mixed = `Obligation: src/b.ts:2 | ${proof.reference}\n${declaration}\n${stale}`;
   expect(missingProofs([onlyRule, noteRule], [proof], mixed, review)).toEqual([]);
+  expect(review).toEqual([declaration]);
+});
+
+it.each(["none | Review only.", "Review only | none | sample."])("uses only the suffix after the exact sentence %s", text => {
+  const rule = { ...onlyRule, text, message: `src/b.ts:2: deleted obligation: ${text}` };
+  const prefix = `Obligation: src/b.ts:2 | ${text} | `;
+  const unchanged = "test tests/b.test.ts | checks values";
+  const review: string[] = [];
+  expect(missingProofs([rule], [], prefix + unchanged, review)).toEqual([
+    `${rule.message} (unresolved or unchanged enforcement reference: ${unchanged})`,
+  ]);
+  expect(review).toEqual([]);
+  const declaration = prefix + "none | Records review clearance.";
+  expect(missingProofs([rule], [], declaration, review)).toEqual([]);
   expect(review).toEqual([declaration]);
 });
