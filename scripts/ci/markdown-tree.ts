@@ -29,11 +29,7 @@ export function draftLines(source: string) {
       const position = child.position;
       if (!position) throw new Error("Missing Markdown source position");
       const start = position.start.line;
-      if (!depth && child.type === "inlineCode" && lines[start - 1].visible === "Docs unaffected: ") {
-        lines[start - 1].visible += "`" + child.value + "`";
-        continue;
-      }
-      const value = depth ? "\0" : prose(child);
+      const value = depth ? "\0" : draftText(child, lines[start - 1].visible, source);
       const parts = physicalLines(value);
       if (parts.length > position.end.line - start + 1) continue;
       for (const [offset, part] of parts.entries()) {
@@ -44,6 +40,14 @@ export function draftLines(source: string) {
     }
   }
   return lines;
+}
+
+function draftText(node: PhrasingContent, prefix: string, source: string): string {
+  if (node.type === "inlineCode" && prefix === "Docs unaffected: ") return "`" + node.value + "`";
+  if (node.type === "delete" && prefix.includes("#/") && node.children.every(child => child.type === "text") && node.position) {
+    return source.slice(node.position.start.offset, node.position.end.offset);
+  }
+  return prose(node);
 }
 
 function htmlDepth(value: string, depth: number) {
