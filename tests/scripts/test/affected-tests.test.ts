@@ -168,7 +168,39 @@ describe("affected integration tests", () => {
     const head = commit();
 
     expect(() => createAffectedTestsPlanner(root)(base, head))
-      .toThrow('Unresolved fixture path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
+      .toThrow('Unresolved child-process path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
+  });
+
+  it("selects the tests that start a script whose runtime import graph reaches the changed module", () => {
+    const { root, write, commit } = fixture();
+    write("src/model.ts", "export const value = 1;");
+    write("scripts/bench/run.ts", 'import { value } from "../../src/model.js"; console.log(value);');
+    write("scripts/bench/other.ts", 'import "./run.js";');
+    write("tests/scripts/bench/run.integration.test.ts", 'const entry = new URL("../../../scripts/bench/run.ts", import.meta.url);');
+    write("tests/scripts/bench/other.integration.test.ts", 'const entry = join(process.cwd(), "scripts", "bench", "other.ts");');
+    write("tests/unrelated.integration.test.ts", 'const text = "scripts/bench/run.ts";');
+    const base = commit();
+    write("src/model.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+      core: false,
+      shardCount: 1,
+      shards: [["tests/scripts/bench/run.integration.test.ts", "tests/scripts/bench/other.integration.test.ts"]],
+      ...nothingOmitted,
+    });
+  });
+
+  it("fails the planner with the path of a script reference that names no tracked script", () => {
+    const { root, write, commit } = fixture();
+    write("src/source.ts", "export const value = 1;");
+    write("tests/scripts/broken.integration.test.ts", 'const entry = new URL("../../scripts/bench/missing.ts", import.meta.url);');
+    const base = commit();
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(() => createAffectedTestsPlanner(root)(base, head))
+      .toThrow('Unresolved child-process path "../../scripts/bench/missing.ts" in tests/scripts/broken.integration.test.ts');
   });
 
   it("reports reached native and serial integration tests even when no shard is scheduled", () => {
