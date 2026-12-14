@@ -13,7 +13,7 @@ function probe(mode: string, release = async () => {}) {
     readyMs: 5000,
     stopMs: 200,
     async ready(child, signal) {
-      const [data]: unknown[] = await once(child.stdout, "data", { signal });
+      const data: unknown = (await once(child.stdout, "data", { signal }))[0];
       expect(String(data)).toBe("ready");
     },
     release,
