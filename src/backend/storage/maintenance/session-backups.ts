@@ -37,9 +37,15 @@ export type SessionBackups = Readonly<{
 
 type VerifiedManifest = Readonly<{ name: string; createdAt: string; authorityGeneration: number }>;
 
+function backupEntry(path: string) {
+  const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (stats !== undefined && (path.endsWith(".sqlite") || path.endsWith(ManifestSuffix))
+    && (!stats.isFile() || stats.nlink !== 1n)) throw new Error("session-backup-entry-unsafe");
+  return stats;
+}
+
 function fileIdentity(path: string): string {
-  const readIdentity = /\.(?:timeline|dashboard)\.db(?:-wal|-shm|-journal)?$/u.test(path) ? lstatSync : statSync;
-  const stats = readIdentity(path, { bigint: true, throwIfNoEntry: false });
+  const stats = backupEntry(path);
   return stats === undefined ? "missing" : `${String(stats.dev)}:${String(stats.ino)}:${String(stats.size)}:${String(stats.mtimeNs)}:${String(stats.ctimeNs)}`;
 }
 
@@ -59,8 +65,8 @@ function readManifest(path: string): { state: "valid"; manifest: AuthorityBackup
 }
 
 async function backupBytesMatch(path: string, manifest: AuthorityBackupManifest): Promise<boolean> {
-  const stats = statSync(path, { throwIfNoEntry: false });
-  if (stats === undefined || !stats.isFile() || stats.size !== manifest.byteSize) return false;
+  const stats = backupEntry(path);
+  if (stats === undefined || stats.size !== BigInt(manifest.byteSize)) return false;
   const hash = createHash("sha256");
   await pipeline(createReadStream(path), hash);
   if (hash.digest("hex") !== manifest.sha256) return false;

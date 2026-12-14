@@ -76,17 +76,24 @@ function hasThreeNewerBackups(checked: readonly CheckedShutdownBackup[], older: 
   return checked.filter(value => isProvenNewer(value.manifest, older)).length >= 3;
 }
 
-async function retireLogs(admission: RuntimeAdmission, directory: string, backupPath: string, logFiles: NonNullable<AuthorityBackupManifest["logFiles"]>) {
-  for (const name of LOG_DATABASE_NAMES) {
-    const companion = `${backupPath}.${name}.db`;
-    if (!existsSync(companion)) continue;
-    const before = inventoryFileIdentity(companion);
-    await verifyBackupLogFile(companion, logFiles[name]);
-    assertFilesUnchanged([before]);
-    admission.upgrade.assertAuthorityBackupWrite(directory);
-    removeExactPath(companion, { device: before.device, inode: before.inode }, false, "shutdown-backup-retirement-changed");
-    fsyncPath(directory);
+async function retirementMembers(backupPath: string, manifest: AuthorityBackupManifest, known: readonly CheckedShutdownBackup[]) {
+  const members: CheckedShutdownBackup["files"] = [];
+  if (manifest.logFiles !== undefined) {
+    for (const name of LOG_DATABASE_NAMES) {
+      const companion = `${backupPath}.${name}.db`;
+      if (fileStatus(companion, true) === undefined) continue;
+      members.push(inventoryFileIdentity(companion));
+      await verifyBackupLogFile(companion, manifest.logFiles[name]);
+    }
   }
+  if (fileStatus(backupPath, true) !== undefined) {
+    const before = inventoryFileIdentity(backupPath);
+    if (before.directory) throw new Error("shutdown-backup-retirement-unsafe");
+    const listed = known.find(value => value.backupPath === backupPath && canonicalJsonStringify(value.manifest) === canonicalJsonStringify(manifest));
+    if (listed === undefined || canonicalJsonStringify(listed.files[1]) !== canonicalJsonStringify(before)) await verifyBackupBytesAtPath(backupPath, manifest);
+    members.push(before);
+  }
+  return members;
 }
 
 function retirementManifest(admission: RuntimeAdmission, path: string, current: CheckedShutdownBackup[]) {
@@ -109,21 +116,17 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
     const current = await shutdownBackups(admission, known);
     const { file, manifest } = retirementManifest(admission, path, current);
     const backupPath = join(directory, manifest.backupFileName);
-    if (manifest.logFiles !== undefined) await retireLogs(admission, directory, backupPath, manifest.logFiles);
-    if (existsSync(backupPath)) {
-      const before = inventoryFileIdentity(backupPath);
-      if (before.directory) throw new Error("shutdown-backup-retirement-unsafe");
-      const listed = known.find(value => value.backupPath === backupPath && canonicalJsonStringify(value.manifest) === canonicalJsonStringify(manifest));
-      if (listed === undefined || canonicalJsonStringify(listed.files[1]) !== canonicalJsonStringify(before)) await verifyBackupBytesAtPath(backupPath, manifest);
+    const members = await retirementMembers(backupPath, manifest, known);
+    assertFilesUnchanged(members);
+    for (const member of members) {
       checkRetirementFile(path, file);
-      assertFilesUnchanged([before]);
       for (const value of current) assertFilesUnchanged(value.files);
+      assertFilesUnchanged([member]);
       admission.upgrade.assertAuthorityBackupWrite(directory);
-      removeExactPath(backupPath, { device: before.device, inode: before.inode }, false, "shutdown-backup-retirement-changed");
+      removeExactPath(member.path, member, false, "shutdown-backup-retirement-changed");
       fsyncPath(directory);
     }
-    const after = readPrivateFile(path, { label: "lock", maxBytes: 64_000 });
-    if (after === undefined || !after.bytes.equals(file.bytes)) throw new Error("shutdown-backup-retirement-changed");
+    checkRetirementFile(path, file);
     for (const value of current) assertFilesUnchanged(value.files);
     admission.upgrade.assertAuthorityBackupWrite(directory);
     removeExactPath(path, file.identity, false, "shutdown-backup-retirement-changed"); fsyncPath(directory);
