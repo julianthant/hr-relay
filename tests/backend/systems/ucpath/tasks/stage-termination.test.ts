@@ -1,9 +1,17 @@
+import { readJobSummaryTask } from "../../../../../src/backend/systems/ucpath/tasks/read-job-summary.js";
+import { stagePendingTerminationSweepTask } from "../../../../../src/backend/systems/ucpath/tasks/stage-pending-termination-sweep.js";
+import { ucpathDriver } from "../../../../../src/backend/systems/ucpath/driver-declaration.js";
+import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
+import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { stageTerminationTask } from "../../../../../src/backend/systems/ucpath/tasks/stage-termination.js";
 import { createDeterministicUcpathSmartHrDriver } from "../../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
 import { UcpathStageTermination } from "../../../../../src/models/systems/ucpath/stage-termination.js";
-import { UcpathEmploymentRecordMismatchError, UcpathTerminationStagingSchema, UcpathTerminationTargetSchema, UcpathTransactionScanSchema } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import {
+  UCPATH_SMART_HR_DISPLAYED_PERSON_NAME, UcpathCommitRefusedError, UcpathEmplIdNotRecognizedError, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON,
+  UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_CONTINUE_BUTTON,
+  UcpathEmploymentRecordMismatchError, UcpathTerminationStagingSchema, UcpathTerminationTargetSchema, UcpathTransactionScanSchema } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { TaskError } from "../../../../../src/workflow-kit/errors.js";
 
 const staging = UcpathTerminationStagingSchema.parse({ ...UcpathStageTermination.example, observedEmplRecord: "4" });
@@ -48,7 +56,12 @@ describe("termination task employment record boundary", () => {
   });
   it("accepts the approved employment record", async () => {
     const h = run("4");
-    assert.equal((await h.result).observedEmplRecord, "4");
+    const prepared = await h.result;
+    assert.equal(prepared.observedEmplRecord, "4");
+    assert.deepEqual(prepared, staging);
+    for (const field of ["transactionDate", "observedName", "lastDateWorked", "stagedPageState"]) {
+      assert.throws(() => UcpathTerminationStagingSchema.parse({ ...prepared, [field]: undefined }));
+    }
     assert.equal(h.recorded.length, 1);
     assert.deepEqual(h.recorded, [[
       { direction: "read", field: "observedName", value: staging.observedName },
@@ -66,4 +79,59 @@ describe("termination task employment record boundary", () => {
       { direction: "read", field: "observedAt", value: staging.observedAt },
     ]]);
   });
+});
+
+function commitFixture(commitPerformed = true) {
+  const scan = UcpathTransactionScanSchema.parse({ state: "read", emplId: staging.emplId, rows: [],
+    scannedRowCount: 0, observedAt: staging.observedAt });
+  return createDeterministicUcpathSmartHrDriver({ staging, scan, commitPerformed });
+}
+
+function capability(remaining = 500) {
+  return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => remaining);
+}
+
+it("restricts commits to submission and sweep controls", async () => {
+  const driver = commitFixture();
+  for (const id of [UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON]) {
+    await assert.rejects(() => Reflect.apply(driver.click, driver, [id]), /no registered non-commit click/u);
+    assert.deepEqual(await driver.commit(id, capability()), { elementId: id, effect: "external-commit", performed: true });
+  }
+  await assert.rejects(driver.commit(UCPATH_SMART_HR_CONTINUE_BUTTON, capability()), /no commit element/u);
+});
+
+it("shares a single driver declaration across UCPath families", () => {
+  assert.equal(stageTerminationTask.driver, ucpathDriver);
+  assert.equal(stagePendingTerminationSweepTask.driver, ucpathDriver);
+  assert.equal(readJobSummaryTask.driver, ucpathDriver);
+});
+
+it("rejects cloned and expired commit capabilities", async () => {
+  const driver = commitFixture();
+  const minted = capability();
+  await assert.rejects(driver.commit(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, { ...minted }), /not minted/u);
+  await assert.rejects(driver.commit(UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability(0)), /deadline expired/u);
+});
+
+it("maps rejected employee ids before staging", async () => {
+  const failure = new UcpathEmplIdNotRecognizedError({ emplId: input.emplId, detail: "unresolved" });
+  const h = run("4", failure);
+  await assert.rejects(h.result, (error: unknown) => error instanceof TaskError && error.code === "emplid-not-recognized");
+  assert.deepEqual(h.recorded, []);
+});
+
+it("throws a typed post-click refusal instead of an action proof", async () => {
+  const driver = commitFixture(false);
+  const id = UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON;
+  await assert.rejects(driver.commit(id, capability()), (error: unknown) =>
+    error instanceof UcpathCommitRefusedError && error.elementId === id && error.refusal.includes("after the click"));
+});
+
+
+it("reads the displayed Page B name independently of the input", async () => {
+  const scan = UcpathTransactionScanSchema.parse({ state: "read", emplId: staging.emplId, rows: [],
+    scannedRowCount: 0, observedAt: staging.observedAt });
+  const driver = createDeterministicUcpathSmartHrDriver({ staging, scan, displayedName: "Other Person" });
+  assert.notEqual(input.expectedName, "Other Person");
+  assert.equal(await driver.read(UCPATH_SMART_HR_DISPLAYED_PERSON_NAME), "Other Person");
 });
