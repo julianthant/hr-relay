@@ -21,10 +21,12 @@ import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createWriteRecoveryTestWorld } from "../../../support/helpers/backend/write-recovery-world.js";
 import { ManualScheduler, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { UUID_5, UUID_6, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { buildWriteFixtureRegistry, WriteFixtureProbe, WRITE_FIXTURE_EID, WRITE_FIXTURE_FINGERPRINT,
-  WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, unknownProbeVerdict,
-  writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode,
-  writeFixtureSessions, writeFixtureSessionManager } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { buildWriteFixtureRegistry, writeFixtureSessions, writeFixtureSessionManager } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  WriteFixtureProbe, WRITE_FIXTURE_EID, WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID,
+  WRITE_FIXTURE_WORKFLOW_ID, unknownProbeVerdict,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profiles = createProfileFixtureSet();
 const world = createWriteRecoveryTestWorld(profiles.create);

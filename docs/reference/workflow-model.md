@@ -625,7 +625,8 @@ Missing context is refused, not replaced with an empty object or contract exampl
 
 ### 5.5 Freshness and provenance
 
-`src/models/workflow/checkpoint.ts` owns `reachableCommits`, `auditCheckpointFreshness`, and
+`src/models/workflow/checkpoint.ts` re-exports three checks from `checkpoint-freshness.ts`
+called `reachableCommits`, `auditCheckpointFreshness`, and
 `assertCheckpointFreshness`. The walk follows static dependency edges and branch or parallel
 targets. It checks each replayed fact that can reach a transaction scheduled in this run.
 A derived fact ages from `originalObservedAt`, not the time its transformation ran.
@@ -780,7 +781,7 @@ cannot replace the stored result.
 `group(step, { manual })` declares a typed form and `produces` map beside that step's entries.
 `validateOmissions` in `workflow-entry-graph.ts` permits producers only for task entries. It
 refuses an outside entry that depends on an omitted member the form cannot rebuild.
-`src/models/workflow/step-omission.ts` owns `planStepOmissions`.
+`src/models/workflow/step-omission.ts` exports `planStepOmissions` from `omission-plan.ts`.
 
 An omitted step executes no entry, including gates and transactions. Mandatory verification
 belongs outside an omittable step. Rebuilt task outputs are complete schema-valid operator

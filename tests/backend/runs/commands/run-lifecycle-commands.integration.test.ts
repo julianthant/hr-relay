@@ -72,7 +72,6 @@ import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workboo
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, ManualScheduler, recordingLogger, sessionFactoryHarness, sessionManagerFor } from "../../../support/helpers/phase1f-executor-harness.js";
 import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
-
 const composed = vi.hoisted((): {
   kernels: { deps: CommandKernelDependencies; kernel: ReturnType<typeof createCommandKernel> }[];
   preflights: RuntimePreflight[];
@@ -266,7 +265,8 @@ async function seedFinishedEmergencyContactBatch(env: Awaited<ReturnType<typeof 
   const tasks = entries.flatMap(store => Object.values(store.tasks));
   const stores = defineTaskStoreRegistry(entries, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
   const sessions = sessionFactoryHarness({ onbase: filing.session(() => clock), ucpath: createUcpathSession(rejectBoth), crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
-  const manager = await sessionManagerFor(sessions, clock, undefined, undefined, duoCeremonyGatesOver(database, clock), { capture: async captureContext => { assert.equal(captureContext.screenshot.state, "available"); } });
+  const manager = await sessionManagerFor(sessions, clock, undefined, { duoCeremony: duoCeremonyGatesOver(database, clock),
+    screenshotCapture: { capture: async captureContext => { assert.equal(captureContext.screenshot.state, "available"); } } });
   try {
     const scheduler = new ManualScheduler(clock, 0);
     const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });

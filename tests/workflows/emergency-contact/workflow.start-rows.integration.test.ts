@@ -34,6 +34,8 @@ describe("Emergency Contact Start run rows", () => {
     assert.equal(memberRow.kind, "switch");
     assert.equal(memberRow.off, "values");
     assert.ok(memberRow.manual);
+    assert.ok(memberRow.manual.form.fields.length > 0);
+    assert.equal(projectStartRows(descriptor).some(row => row.target?.step === "contact-plan"), false);
     const parentRow = projectStartRows(descriptor).find(row => row.key === "read-existing-contacts");
     assert.ok(parentRow);
     assert.deepEqual(parentRow.target, { step: "members" });
