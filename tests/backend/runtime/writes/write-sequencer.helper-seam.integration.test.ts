@@ -111,6 +111,7 @@ describe("bounded task through the sequencer", () => {
     assert.ok(batch?.t === "data.observed");
     assert.deepEqual(batch.points.map(point => point.field), ["state", "eid", "secretCanary"]);
     assert.equal(batch.observedAt, windowReads[0]);
+    assert.deepEqual(h.world.events, ["probe"]);
     assert.equal(batch.ts, windowReads[0]);
     assert.equal(intentByKey(h.database), undefined);
   });

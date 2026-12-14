@@ -460,6 +460,7 @@ describe("write-resolution binding — what a parked write may survive", () => {
 
   it("stays resolvable after an unrelated edit anywhere in the contract closure", async () => {
     const binding = await evaluate(writeFixtureDescriptorAfterUnrelatedEdit);
+    assert.equal(writeFixtureDescriptorAfterUnrelatedEdit.version, writeFixtureDescriptor.version);
     assert.ok(binding.state === "compatible", "an incidental closure move is not a semantic move");
     assert.equal(binding.storedContractFingerprint, writeFixtureDescriptor.contractFingerprint);
     assert.equal(binding.currentContractFingerprint, WRITE_FIXTURE_MOVED_FINGERPRINT);
@@ -513,6 +514,8 @@ describe("write-resolution binding — what a parked write may survive", () => {
 
   it("refuses a declared version bump and never re-derives it away", async () => {
     const binding = await evaluate(writeFixtureDescriptorAtVersion2);
+    assert.equal(writeFixtureDescriptorAtVersion2.version, 2);
+    assert.notEqual(writeFixtureDescriptorAtVersion2.contractFingerprint, writeFixtureDescriptor.contractFingerprint);
     assert.ok(binding.state === "incompatible");
     assert.equal(binding.moved, "descriptor-version");
     assert.ok(binding.message.includes("a version bump declares that semantics moved"));
@@ -540,6 +543,7 @@ describe("write-resolution binding — what a parked write may survive", () => {
 
   it("classifies missing dependency evidence separately from schema failure", async () => {
     const missing = await evaluate(writeFixtureDescriptorWithDependencyAfterUnrelatedEdit);
+    assert.equal(writeFixtureDescriptorWithDependencyAfterUnrelatedEdit.contractFingerprint, WRITE_FIXTURE_MOVED_FINGERPRINT);
     assert.ok(missing.state === "incompatible");
     const missingCheck = missing.checks.find((check) => check.check === "permanent-key-identity");
     assert.equal(missingCheck?.rederiveFailure?.category, "missing-evidence");

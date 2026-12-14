@@ -5,7 +5,7 @@ import { afterEach, describe, it, vi } from "vitest";
 import { clickWithMutationCapability } from "../../../../src/backend/systems/browser-shared/mutation-click.js";
 import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import {
-  absentProbeEvidence, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
+  absentProbeEvidence, WriteFixtureSaveCommit, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
   WRITE_FIXTURE_WORKFLOW_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
@@ -205,6 +205,7 @@ describe("beat ⑤/⑥ — post-fence uncertainty durably parks (never done, nev
     assert.ok(h.world.events.includes("commit-click:ucpath.write-fixture.save-submit"));
     assert.equal(intentByKey(h.database)?.status, "parked");
     assert.equal(JSON.stringify(h.emitter.events()).includes("RAW_UNDECLARED_COMMIT"), false);
+    assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   });
 
   it("parks with the commit error first when post-settlement fence emission also throws", async () => {
@@ -294,6 +295,8 @@ describe("beat ⑤/⑥ — post-fence uncertainty durably parks (never done, nev
       proof: { transactionId: "T123456" },
     });
     assert.ok(h.world.events.includes("verify"));
+    assert.deepEqual(h.world.events.slice(-2), ["commit-click:ucpath.write-fixture.save", "verify"]);
+    assert.equal(WriteFixtureSaveCommit.writeSafety.idempotency.recoveryAbsence.kind, "operator-only");
 
     const h2 = await harness();
     const second = claimRunning(h2.database, h2.clock);

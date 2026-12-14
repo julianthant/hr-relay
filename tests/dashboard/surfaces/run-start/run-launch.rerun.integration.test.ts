@@ -77,6 +77,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
         throw new Error("fixture: the cancel stops Confirm filing"); };
       await h.execute(queued); delete h.world.onRead;
       assert.equal(reads, 3);
+      assert.equal(h.world.events.filter(event => event.startsWith("read:")).length, 2);
       const source = h.fresh(queued);
       assert.ok(source.lifecycle.state === "terminal" && source.lifecycle.outcome === "cancelled", JSON.stringify(source.lifecycle));
       assert.equal(h.database.authority.writeIntents.listByRun(source.envelope.runId).filter(intent => intent.status === "committed").length, 1);

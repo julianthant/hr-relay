@@ -145,6 +145,7 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
         );
       };
       h.world.onCommitClick = () => {
+        assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
         const fenced = h.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
         assert.ok(fenced && fenced.status === "attempting", "the fence is durable BEFORE the click");
         assertSequencerMintedMutationCapability(h.world.lastCapability, {
