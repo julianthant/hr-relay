@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { matchesGlob } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { hasTimingArtifact, registeredTimingWorkflows, timingRunIds } from "../../../scripts/test/ci-plan.js";
+import { readTestSettings } from "../../../scripts/test/test-settings.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import { dialogsShareShape } from "../../support/helpers/dashboard/smoke/state-rules.js";
 import {
@@ -213,11 +215,28 @@ describe("separate event and admitted proof workflows", () => {
     }
   });
 
+  it("loads the memory and time scale from the runner's settings file in every test job", () => {
+    const loader = "node --import tsx scripts/test/test-settings.ts";
+    expect(readTestSettings(fileURLToPath(new URL("../../..", import.meta.url)))).toEqual({ RELAY_TEST_RAM_MB: "2048", RELAY_TEST_TIME_SCALE: "2.5" });
+    for (const [name, workflow] of Object.entries(workflowSources)) expect(workflow, name).not.toMatch(/RELAY_TEST_(?:RAM_MB|TIME_SCALE):/u);
+    expect(checks.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);
+    const loads = [
+      ...["static", "red-on-base", "ubuntu", "macos", "perf", "smoke"].map(name => [name, job(checks, name), "test-settings"] as const),
+      ["windows", job(development, "windows"), loader] as const,
+    ];
+    for (const [name, body, step] of loads) {
+      const at = body.indexOf(step);
+      expect(at, name).toBeGreaterThan(body.indexOf("run: npm ci"));
+      expect(body.indexOf("run: npm ci"), name).toBeGreaterThan(-1);
+      for (const use of ["ram-tmp.sh", "ci-run.sh", "npm test", "npm run test:", "red-on-base.ts --prove"]) {
+        if (body.includes(use)) expect(at, `${name} ${use}`).toBeLessThan(body.indexOf(use));
+      }
+    }
+  });
+
   it("retains explicit budgets and complete inner/outer fences without nested admission", () => {
     for (const workflow of [checks]) {
       expect(workflow).not.toContain("group: ci-runners");
-      expect(workflow).toContain('RELAY_TEST_RAM_MB: "2048"');
-      expect(workflow).toContain('RELAY_TEST_TIME_SCALE: "2.5"');
       expect(job(workflow, "changes")).toContain("scripts/test/ci-plan.ts', 'plan'");
       expect(job(workflow, "unit")).toContain("!cancelled()");
       expect(job(workflow, "unit")).not.toContain("train");
