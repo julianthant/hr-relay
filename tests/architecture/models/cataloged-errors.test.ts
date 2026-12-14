@@ -23,6 +23,11 @@ const MAPPERS = {
 
 const plants = [
   { name: "literal", text: 'class XError extends Error { readonly code = "DASHBOARD_READ_FAILED"; }' },
+  { name: "accessor", text: 'class XError extends Error { get code(): "DASHBOARD_READ_FAILED" { return "DASHBOARD_READ_FAILED"; } }' },
+  { name: "quoted", text: 'class XError extends Error { readonly "code" = "DASHBOARD_READ_FAILED"; }' },
+  { name: "computed", text: 'class XError extends Error { readonly ["code"] = "DASHBOARD_READ_FAILED"; }' },
+  { name: "widened", text: 'class XError extends Error { code: string = "DASHBOARD_READ_FAILED"; }' },
+  { name: "computed alias", text: 'const key = "code"; class XError extends Error { [key] = "DASHBOARD_READ_FAILED"; }' },
   { name: "catalog", text: `import type { ErrorCatalogCode } from "./models/failures/error-catalog.js";
     class XError extends Error { constructor(readonly code: ErrorCatalogCode) { super(code); } }` },
   { name: "union", text: `type Code = "READ_SUPERSEDED" | "READ_LANE_RESTARTED";
@@ -188,6 +193,16 @@ describe("catalogued errors", () => {
     assert.deepEqual(auditBranches(path, text, allowed), []);
     const [message] = auditBranches(path, `${text}\nexport const planted = (error: unknown) => error instanceof PlantedError;\n`, allowed);
     assert.match(String(message), /instanceof PlantedError.*CatalogedError/u);
+  });
+
+  it.each(Object.entries(MAPPERS))("rejects an extra occurrence of an approved branch in %s", (path, allowed) => {
+    const target = allowed[1];
+    const text = readFileSync(path, "utf8");
+    const extra = `export const duplicate = (error: unknown) => error instanceof ${target};`;
+    const findings = auditBranches(path, `${text}\n${extra}`, allowed);
+    assert.equal(findings.length, 1);
+    assert.ok(findings[0].includes(`instanceof ${target}`));
+    assert.match(findings[0], /CatalogedError/u);
   });
 
   it("requires a status for every error disposition", () => {

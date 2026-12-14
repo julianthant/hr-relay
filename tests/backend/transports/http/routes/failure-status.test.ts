@@ -1,5 +1,5 @@
 import { StartupCrashRecoveryRefusedError } from "../../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
-import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
+import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../../src/models/failures/error-catalog.js";
 
 import assert from "node:assert/strict";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
@@ -285,49 +285,56 @@ it("returns the defined crash cleanup refusal without disclosing its private pro
   });
 });
 
-const catalogedCases: readonly { name: string; error: CatalogedError | CatalogedAggregateError | CredentialMaintenanceHold; status: number; retryable: boolean }[] = [
-  { name: "credential hold", error: new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING"), status: 409, retryable: false },
-  { name: "OCR source refusal", error: new OcrSourceRefusedError(), status: 409, retryable: false },
-  { name: "OCR review refusal", error: new OcrReviewRefusedError(), status: 409, retryable: false },
-  { name: "startup crash recovery refusal", error: new StartupCrashRecoveryRefusedError(new Error("private")), status: 409, retryable: false },
-  { name: "assistant authorization refusal", error: new AssistantAuthorizationError("private", "ASSISTANT_SUBJECT_MISMATCH"), status: 409, retryable: false },
-  { name: "default assistant authorization refusal", error: new AssistantAuthorizationError("private"), status: 409, retryable: false },
-  { name: "reused command id", error: new CommandIdReusedError("cccccccc-0005-4000-8000-000500000000"), status: 400, retryable: false },
-  { name: "sample run refusal", error: new SampleRunRefusedError(), status: 409, retryable: false },
-  { name: "Logs identity refusal", error: new LogIdentityRefusedError("private"), status: 409, retryable: false },
-  { name: "Logs display refusal", error: new LogDisplayRefusedError(), status: 409, retryable: false },
-  { name: "busy command browser", error: new CommandBrowserError("COMMAND_BROWSER_BUSY"), status: 409, retryable: false },
-  { name: "cancelled command browser", error: new CommandBrowserError("COMMAND_BROWSER_CANCELLED"), status: 409, retryable: false },
-  { name: "unproved command browser closure", error: new CommandBrowserClosureError([new Error("private")]), status: 500, retryable: false },
-  { name: "stale profile session", error: new ProfileSessionRefusedError("PROFILE_SESSION_STALE"), status: 409, retryable: false },
-  { name: "profile session browser closure", error: new ProfileSessionRefusedError("BROWSER_CLOSURE_UNPROVED"), status: 409, retryable: false },
-  { name: "profile upgrade hold", error: new ProfileSessionRefusedError("STORAGE_PROFILE_UPGRADE_REFUSED"), status: 409, retryable: false },
-  { name: "profile browser root refusal", error: new ProfileBrowserRootRefusalError(), status: 409, retryable: false },
-  { name: "profile runtime start failure", error: new ProfileRuntimeStartFailedError({ cause: new Error("private") }), status: 500, retryable: false },
-  { name: "superseded read", error: new ReadSupersededError(), status: 409, retryable: false },
-  { name: "restarted read lane", error: new ReadLaneRestartedError(), status: 409, retryable: true },
-  { name: "changed storage snapshot", error: new AuthoritySnapshotChangedError(), status: 503, retryable: true },
-  { name: "overtaken dashboard snapshot", error: new DashboardSnapshotOvertakenError(), status: 503, retryable: true },
-  { name: "failed dashboard read", error: new DashboardReadFailedError(new Error("private")), status: 500, retryable: false },
-  { name: "expired activity snapshot", error: new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"), status: 409, retryable: false },
-  { name: "invalid activity range", error: new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID"), status: 400, retryable: false },
-  { name: "invalid activity browse", error: new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID"), status: 400, retryable: false },
-  { name: "mismatched activity source", error: new ActivityPopulationError("ACTIVITY_POPULATION_SOURCE_MISMATCH"), status: 500, retryable: false },
-  { name: "unavailable activity page", error: new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE"), status: 409, retryable: false },
-  { name: "missing workbook", error: new WorkbookLibraryError("WORKBOOK_NOT_FOUND"), status: 404, retryable: false },
-  { name: "unavailable workbook revision", error: new WorkbookLibraryError("WORKBOOK_REVISION_UNAVAILABLE"), status: 404, retryable: false },
-  { name: "invalid workbook", error: new WorkbookLibraryError("WORKBOOK_INVALID"), status: 400, retryable: false },
-  { name: "workbook name conflict", error: new WorkbookLibraryError("WORKBOOK_NAME_EXISTS"), status: 409, retryable: false },
-  { name: "corrupt workbook storage", error: new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT"), status: 500, retryable: false },
-  { name: "unsupported SharePoint link", error: new SharePointDownloadError("SHAREPOINT_LINK_UNSUPPORTED"), status: 400, retryable: false },
-  { name: "failed SharePoint download", error: new SharePointDownloadError("SHAREPOINT_DOWNLOAD_FAILED"), status: 409, retryable: false },
-  { name: "SharePoint sign-in failure", error: new BrowserLoginError("sharepoint", "verify-landing", "private", { observedUrl: "https://relay-audit-fixture-two-1.sharepoint.com/" }), status: 409, retryable: false },
+const catalogedCases: readonly { name: string; code: ErrorCatalogCode; error: CatalogedError | CatalogedAggregateError | CredentialMaintenanceHold; status: number; retryable: boolean }[] = [
+  { name: "credential hold", error: new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING"), code: "CREDENTIAL_OPERATION_PENDING", status: 409, retryable: false },
+  { name: "OCR source refusal", error: new OcrSourceRefusedError(), code: "OCR_SOURCE_REFUSED", status: 409, retryable: false },
+  { name: "OCR review refusal", error: new OcrReviewRefusedError(), code: "OCR_REVIEW_REFUSED", status: 409, retryable: false },
+  { name: "startup crash recovery refusal", error: new StartupCrashRecoveryRefusedError(new Error("private")), code: "STARTUP_CRASH_RECOVERY_REFUSED", status: 409, retryable: false },
+  { name: "assistant authorization refusal", error: new AssistantAuthorizationError("private", "ASSISTANT_SUBJECT_MISMATCH"),
+    code: "ASSISTANT_SUBJECT_MISMATCH", status: 409, retryable: false },
+  { name: "default assistant authorization refusal", error: new AssistantAuthorizationError("private"), code: "ASSISTANT_BINDING_STALE", status: 409, retryable: false },
+  { name: "reused command id", error: new CommandIdReusedError("cccccccc-0005-4000-8000-000500000000"), code: "COMMAND_ID_REUSED", status: 400, retryable: false },
+  { name: "sample run refusal", error: new SampleRunRefusedError(), code: "SAMPLE_RUN_REFUSED", status: 409, retryable: false },
+  { name: "Logs identity refusal", error: new LogIdentityRefusedError("private"), code: "LOGS_IDENTITY_REFUSED", status: 409, retryable: false },
+  { name: "Logs display refusal", error: new LogDisplayRefusedError(), code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED", status: 409, retryable: false },
+  { name: "busy command browser", error: new CommandBrowserError("COMMAND_BROWSER_BUSY"), code: "COMMAND_BROWSER_BUSY", status: 409, retryable: false },
+  { name: "cancelled command browser", error: new CommandBrowserError("COMMAND_BROWSER_CANCELLED"), code: "COMMAND_BROWSER_CANCELLED", status: 409, retryable: false },
+  { name: "unproved command browser closure", error: new CommandBrowserClosureError([new Error("private")]), code: "COMMAND_BROWSER_CLOSURE_UNPROVED", status: 500, retryable: false },
+  { name: "stale profile session", error: new ProfileSessionRefusedError("PROFILE_SESSION_STALE"), code: "PROFILE_SESSION_STALE", status: 409, retryable: false },
+  { name: "profile session browser closure", error: new ProfileSessionRefusedError("BROWSER_CLOSURE_UNPROVED"), code: "BROWSER_CLOSURE_UNPROVED", status: 409, retryable: false },
+  { name: "profile upgrade hold", error: new ProfileSessionRefusedError("STORAGE_PROFILE_UPGRADE_REFUSED"), code: "STORAGE_PROFILE_UPGRADE_REFUSED", status: 409, retryable: false },
+  { name: "profile browser root refusal", error: new ProfileBrowserRootRefusalError(), code: "PROFILE_BROWSER_ROOT_REFUSED", status: 409, retryable: false },
+  { name: "profile runtime start failure", error: new ProfileRuntimeStartFailedError({ cause: new Error("private") }),
+    code: "PROFILE_RUNTIME_START_FAILED", status: 500, retryable: false },
+  { name: "superseded read", error: new ReadSupersededError(), code: "READ_SUPERSEDED", status: 409, retryable: false },
+  { name: "restarted read lane", error: new ReadLaneRestartedError(), code: "READ_LANE_RESTARTED", status: 409, retryable: true },
+  { name: "changed storage snapshot", error: new AuthoritySnapshotChangedError(), code: "STORAGE_SNAPSHOT_CHANGED", status: 503, retryable: true },
+  { name: "overtaken dashboard snapshot", error: new DashboardSnapshotOvertakenError(), code: "DASHBOARD_SNAPSHOT_OVERTAKEN", status: 503, retryable: true },
+  { name: "failed dashboard read", error: new DashboardReadFailedError(new Error("private")), code: "DASHBOARD_READ_FAILED", status: 500, retryable: false },
+  { name: "expired activity snapshot", error: new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"),
+    code: "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED", status: 409, retryable: false },
+  { name: "invalid activity range", error: new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID"), code: "ACTIVITY_POPULATION_RANGE_INVALID", status: 400, retryable: false },
+  { name: "invalid activity browse", error: new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID"),
+    code: "ACTIVITY_POPULATION_BROWSE_INVALID", status: 400, retryable: false },
+  { name: "mismatched activity source", error: new ActivityPopulationError("ACTIVITY_POPULATION_SOURCE_MISMATCH"),
+    code: "ACTIVITY_POPULATION_SOURCE_MISMATCH", status: 500, retryable: false },
+  { name: "unavailable activity page", error: new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE"),
+    code: "ACTIVITY_POPULATION_PAGE_UNAVAILABLE", status: 409, retryable: false },
+  { name: "missing workbook", error: new WorkbookLibraryError("WORKBOOK_NOT_FOUND"), code: "WORKBOOK_NOT_FOUND", status: 404, retryable: false },
+  { name: "unavailable workbook revision", error: new WorkbookLibraryError("WORKBOOK_REVISION_UNAVAILABLE"), code: "WORKBOOK_REVISION_UNAVAILABLE", status: 404, retryable: false },
+  { name: "invalid workbook", error: new WorkbookLibraryError("WORKBOOK_INVALID"), code: "WORKBOOK_INVALID", status: 400, retryable: false },
+  { name: "workbook name conflict", error: new WorkbookLibraryError("WORKBOOK_NAME_EXISTS"), code: "WORKBOOK_NAME_EXISTS", status: 409, retryable: false },
+  { name: "corrupt workbook storage", error: new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT"), code: "WORKBOOK_STORAGE_CORRUPT", status: 500, retryable: false },
+  { name: "unsupported SharePoint link", error: new SharePointDownloadError("SHAREPOINT_LINK_UNSUPPORTED"), code: "SHAREPOINT_LINK_UNSUPPORTED", status: 400, retryable: false },
+  { name: "failed SharePoint download", error: new SharePointDownloadError("SHAREPOINT_DOWNLOAD_FAILED"), code: "SHAREPOINT_DOWNLOAD_FAILED", status: 409, retryable: false },
+  { name: "SharePoint sign-in failure", error: new BrowserLoginError("sharepoint", "verify-landing", "private", { observedUrl: "https://relay-audit-fixture-two-1.sharepoint.com/" }),
+    code: "SHAREPOINT_SIGN_IN_FAILED", status: 409, retryable: false },
 ];
 
 describe("failureStatus maps catalogued errors through the catalog HTTP table", () => {
-  it.each(catalogedCases)("keeps the status, code, text and retry flag of a $name", ({ error, status, retryable }) => {
+  it.each(catalogedCases)("keeps the status, code, text and retry flag of a $name", ({ error, code, status, retryable }) => {
     assert.deepEqual(failureStatus(error), {
-      status, body: { state: "error", code: error.code, message: ERROR_CATALOG[error.code].text, retryable },
+      status, body: { state: "error", code, message: ERROR_CATALOG[code].text, retryable },
     });
   });
 
@@ -341,16 +348,16 @@ describe("failureStatus maps catalogued errors through the catalog HTTP table", 
   });
 
   it.each([
-    new ProtectedSubjectDisplayRefusedError(),
-    new SampleRunRefusedError(),
-    new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"),
-    new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE"),
-    new WorkbookLibraryError("WORKBOOK_NAME_EXISTS"),
-  ])("preserves the public message for $code", (error) => {
+    { error: new ProtectedSubjectDisplayRefusedError(), code: "PROTECTED_SUBJECT_DISPLAY_REFUSED" },
+    { error: new SampleRunRefusedError(), code: "SAMPLE_RUN_REFUSED" },
+    { error: new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"), code: "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED" },
+    { error: new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE"), code: "ACTIVITY_POPULATION_PAGE_UNAVAILABLE" },
+    { error: new WorkbookLibraryError("WORKBOOK_NAME_EXISTS"), code: "WORKBOOK_NAME_EXISTS" },
+  ])("preserves the public message for $code", ({ error, code }) => {
     error.message = "Public refusal detail";
     assert.equal(error.wireText, "message");
     assert.deepEqual(failureStatus(error), {
-      status: 409, body: { state: "error", code: error.code, message: error.message, retryable: false },
+      status: 409, body: { state: "error", code, message: "Public refusal detail", retryable: false },
     });
   });
 
@@ -358,7 +365,7 @@ describe("failureStatus maps catalogued errors through the catalog HTTP table", 
     const error = new ProfileSessionRefusedError("DASHBOARD_READ_MODEL_UNAVAILABLE");
     assert.deepEqual(failureStatus(error), {
       status: 409,
-      body: { state: "error", code: error.code, message: ERROR_CATALOG[error.code].text, retryable: false },
+      body: { state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE", message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: false },
     });
   });
 
@@ -371,7 +378,7 @@ describe("failureStatus maps catalogued errors through the catalog HTTP table", 
   it("keeps a SharePoint sign-in failure wrapped in another error a conflict", () => {
     const login = new BrowserLoginError("sharepoint", "verify-landing", "private", { observedUrl: "https://relay-audit-fixture-two-1.sharepoint.com/" });
     assert.deepEqual(failureStatus(new Error("outer", { cause: login })), {
-      status: 409, body: { state: "error", code: login.code, message: ERROR_CATALOG[login.code].text, retryable: false },
+      status: 409, body: { state: "error", code: "SHAREPOINT_SIGN_IN_FAILED", message: ERROR_CATALOG.SHAREPOINT_SIGN_IN_FAILED.text, retryable: false },
     });
   });
 });
