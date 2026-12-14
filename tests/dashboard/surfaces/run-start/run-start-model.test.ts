@@ -2,20 +2,9 @@
 import assert from "node:assert/strict";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { describe,it } from "vitest";
-import {
-START_DOOR_ABSENCE,
-inputRunFieldLabel,
-runControlGroups,
-startRequestFingerprint,
-previewRunInput,
-planRefusalNotice,
-typedInputDefaults,
-typedInputMode,
-typedControlAvailable,
-restoreTypedInput,
-changeTypedInput,
-type StartRequestShape,
-} from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { START_DOOR_ABSENCE, runControlGroups, startRequestFingerprint, planRefusalNotice, type StartRequestShape } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { inputRunFieldLabel, previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
+import { typedInputDefaults, typedInputMode, typedControlAvailable, restoreTypedInput, changeTypedInput } from "../../../../src/dashboard/surfaces/run-start/run-start-typed-draft.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 
 describe("canonical Person Lookup launch input", () => {

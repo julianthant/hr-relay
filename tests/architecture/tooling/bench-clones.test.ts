@@ -15,6 +15,22 @@ const restricted = new Set([
   "mkdtempDisposable", "mkdtempDisposableSync", "cpSync",
 ]);
 
+const storeOperation = /^(?:acquireEntrypointAdmission|openReadOnlyDatabase|openLogDatabases|openReadLane|openPreviewReadLane|openObserved|openDatabase|openStore)$/u;
+
+function storeAccess(node: ts.Node): boolean {
+  if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
+  if (storeOperation.test(node.text)) return true;
+  if (node.text === "open") {
+    const member = node.parent;
+    return ((ts.isPropertyAccessExpression(member) && member.name === node) || (ts.isElementAccessExpression(member) && member.argumentExpression === node))
+      && (ts.isCallExpression(member.parent) || ts.isVariableDeclaration(member.parent) || member.expression.getText() === "AuthorityDatabase");
+  }
+  if (node.text !== "DatabaseSync") return false;
+  if (ts.isImportSpecifier(node.parent)) return node.parent.propertyName !== undefined;
+  if (ts.isTypeReferenceNode(node.parent)) return false;
+  return !(ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === "prototype");
+}
+
 const localAddress = /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+/iu;
 
 function fixedPort(node: ts.Node): boolean {
@@ -31,11 +47,12 @@ function fixedPort(node: ts.Node): boolean {
 }
 
 function audit(path: string, source: string): string[] {
-  if (path === lifecycle || path === launcher) return [];
+  const ownsStore = path === lifecycle || path === "scripts/bench/bench-store.ts" || path === "scripts/bench/bench-sqlite.ts";
   const failures = new Set<string>();
   const visit = (node: ts.Node) => {
-    if (ts.isStringLiteralLike(node) && /^(?:node:)?child_process$/u.test(node.text)) failures.add("child_process");
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && restricted.has(node.text)) failures.add(node.text);
+    if (path !== launcher && ts.isStringLiteralLike(node) && /^(?:node:)?child_process$/u.test(node.text)) failures.add("child_process");
+    if (!ownsStore && storeAccess(node)) failures.add("store open");
+    if (path !== lifecycle && path !== launcher && (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && restricted.has(node.text)) failures.add(node.text);
     if (fixedPort(node)) failures.add("fixed local port");
     ts.forEachChild(node, visit);
   };
@@ -65,6 +82,25 @@ it.each([
   'import child = require("node:child_process")',
 ])("rejects direct benchmark access through %s", source => {
   expect(audit("scripts/bench/nested/profile-launch.ts", source)).toEqual(["child_process"]);
+});
+
+it.each([
+  ["probe", "withBenchClone(profile, read)", 'import { DatabaseSync as Store } from "node:sqlite"; new Store(path)'],
+  ["probe", "withBenchClone(profile, read)", "new DatabaseSync(path)"],
+  ["probe", "withBenchClone(profile, read)", "new sqlite.DatabaseSync(path)"],
+  ["probe", "withBenchClone(profile, read)", 'db["open"](path)'],
+  ["probe", "withBenchClone(profile, read)", "AuthorityDatabase.open(admission, options)"],
+  ["probe", "withBenchClone(profile, read)", "openReadOnlyDatabase(path, 250)"],
+  ["probe", "withBenchClone(profile, read)", 'import { openReadOnlyDatabase as open } from "./storage.js"'],
+  ["probe", "withBenchClone(profile, read)", "acquireEntrypointAdmission(workspace, mode, lock)"],
+  ["probe", "withBenchClone(profile, read)", "openLogDatabases(path, root)"],
+  ["probe", "withBenchClone(profile, read)", "openReadLane(lane, 5000)"],
+  ["probe", "document.querySelector(open.click)", "db.open(path)"],
+  ["probe", "history.pushState(state, string, open.url)", "const read = db.open"],
+])("enforces clone-scoped store access in %s for %s versus %s", (file, valid, invalid) => {
+  const path = `scripts/bench/${file}.ts`;
+  expect(audit(path, valid)).toEqual([]);
+  expect(audit(path, invalid)).toEqual(["store open"]);
 });
 
 it.each([

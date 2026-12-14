@@ -27,7 +27,7 @@ import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-f
 import { sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
 import * as notificationHealthOwner from "../../../../src/backend/app/composition/dashboard/notification-health.js";
 import { readNotificationHealth } from "../../../../src/backend/app/composition/dashboard/notification-health.js";
-import { StartupObservationSchema, startupObservations } from "../../../../src/backend/app/composition/dashboard/startup-observation.js";
+import { notificationFirstPasses } from "../../../support/helpers/dashboard/notification-first-passes.js";
 
 vi.mock("../../../../src/backend/app/composition/dashboard/notification-health.js", async importOriginal => {
   const actual = await importOriginal<typeof notificationHealthOwner>();
@@ -127,17 +127,6 @@ async function routeFixture() {
   onTestFinished(() => application.stop());
   const base = `http://127.0.0.1:${application.port}`;
   return { f, base };
-}
-
-function notificationFirstPasses() {
-  const waiters: ((outcome: string) => void)[] = [];
-  const observe = (message: unknown) => {
-    const { phase, outcome } = StartupObservationSchema.parse(message);
-    if (phase === "notification-observer") for (const resolve of waiters.splice(0)) resolve(outcome);
-  };
-  startupObservations.subscribe(observe);
-  onTestFinished(() => { startupObservations.unsubscribe(observe); });
-  return () => new Promise<string>(resolve => { waiters.push(resolve); });
 }
 
 function holdStorageHealthReads() {

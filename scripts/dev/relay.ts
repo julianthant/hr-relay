@@ -58,7 +58,6 @@ function launcherLockPort(options: RelayLauncherOptions): number {
   return options.lockPort ?? profileLauncherPort();
 }
 
-/** Opens the window of the launcher that holds the bind, waiting for it to publish its broker. */
 async function openLiveRelay(directory: string): Promise<void> {
   const deadline = Date.now() + LIVE_WAIT_MS;
   for (;;) {
@@ -77,7 +76,6 @@ function publishBroker(directory: string, bytes: Buffer): void {
   if (!publishExclusive(directory, "broker.json", bytes)) throw new Error("relay-launcher-publication-failed");
 }
 
-/** Publishes a complete private file under name, or returns false when the name already exists. */
 function publishExclusive(directory: string, name: string, bytes: Buffer): boolean {
   const stage = join(directory, `broker.${randomBytes(16).toString("hex")}.stage`);
   writePrivateStage(stage, bytes);
@@ -138,12 +136,8 @@ export async function openRelayWindow(directory: string, port: number = rebuildR
 export interface RelayLauncherOptions {
   readonly directory?: string;
   readonly lockPort?: number;
-  /** The profile bind this process already holds; the launcher owns and closes it from here. */
   readonly bind?: Server;
-  /** The bundle folder whose backend this start runs; the shared dist/backend by default. */
-  readonly outdir?: string;
   readonly backendArguments?: readonly string[];
-  /** Runs while this start holds the profile bind, which it receives, before the backend starts. */
   readonly prepare?: (bind: Server) => Promise<void>;
   readonly openWindow?: (directory: string) => Promise<void>;
   readonly signals?: EventEmitter;
@@ -151,7 +145,6 @@ export interface RelayLauncherOptions {
   readonly writeError?: (message: string) => void;
 }
 
-/** Opens a live launcher's window; false, touching nothing, when no live launcher owns the broker. relay.cmd serializes it with startup. */
 async function reopenRelay(directory: string): Promise<boolean> {
   const broker = readBroker(directory);
   if (broker === undefined || !sameOwner(broker.value.pid, broker.value.identity)) return false;
@@ -160,7 +153,6 @@ async function reopenRelay(directory: string): Promise<boolean> {
   return true;
 }
 
-/** Reopen's answer when no live launcher owns the broker. */
 export const RELAY_NOT_RUNNING = 3;
 
 export async function startRelay(options: RelayLauncherOptions = {}): Promise<number> {
@@ -248,10 +240,9 @@ async function runLauncher(directory: string, options: RelayLauncherOptions, bin
     signals.on("SIGINT", stop);
     signals.on("SIGTERM", stop);
     try {
-      // Runs only in the bind owner, never in a start that lost the bind.
       await options.prepare?.(bind);
       child = spawn(process.execPath, options.backendArguments
-        ?? (options.outdir === undefined ? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))] : [join(options.outdir, "relay-backend.js")]),
+        ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = child;
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
@@ -346,12 +337,10 @@ export async function stopRelay(directory = controlDirectory()): Promise<z.infer
 export async function runRelayCommand(args: readonly string[] = process.argv.slice(2), options: RelayLauncherOptions = {}): Promise<number> {
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   try {
-    // relay.cmd passes its own arguments after reopen, so the probe accepts exactly what start accepts.
     const reopen = args[0] === "reopen";
     const command = reopen ? args.slice(1) : args;
     if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "serve", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
     if (reopen) return await reopenRelay(options.directory ?? controlDirectory()) ? 0 : RELAY_NOT_RUNNING;
-    // npm run dashboard:prod serves without the Edge window: each start, including a second one, prints the address.
     if (args[0] === "serve") return await startRelay({ openWindow: async () => { write(`Relay is serving http://127.0.0.1:${String(rebuildRuntimeIsolation.backendPort)}.`); }, ...options });
     if (args[0] !== "stop") return await startRelay(options);
     write("Relay is stopping; waiting for active work to drain.");

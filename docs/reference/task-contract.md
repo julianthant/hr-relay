@@ -289,7 +289,7 @@ The runtime registry derives its task corpus from registered stores.
 ### 2.6 Bounded execution
 
 `src/backend/runtime/execution/run-execution-task.ts` parses bound input, runs a read under the injected
-monotonic `taskDeadlineMs` and run signal, validates provenance, and parses output before checkpointing.
+monotonic `taskDeadlineMs` and run signal, and passes the output to `task-evidence.ts` for provenance validation and checkpoint construction.
 Browser reads acquire their driver through `WorkerSessionManager.withDriver`.
 The write sequencer bounds transaction-role invocations and retains post-fence settlement ownership.
 
@@ -319,7 +319,7 @@ The timecard driver returns observed page identity, applied range, raw rows, and
 
 `readVirtualizedGrid` in `src/backend/systems/new-kronos/driver/grid-scroll.ts` collects virtualized
 rows and refuses incomplete or out-of-window coverage. Both collection and the pure fold use
-`timecardRangeCoverage` in `src/rules/kronos/separation-timecard.ts`.
+`timecardRangeCoverage` in `src/rules/kronos/timecard-range.ts`.
 A widget reaching its scroll limit does not prove a complete set.
 
 `driver/interpreter.ts` reads headers from the same data container as the body cells,

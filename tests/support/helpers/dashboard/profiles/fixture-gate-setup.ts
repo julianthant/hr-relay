@@ -9,7 +9,6 @@ import {
 } from "../../../../../src/rules/separations/index.js";
 import { jobRowFromCells } from "../../ucpath-job-rows.js";
 
-export function createFixtureGateSetup() {
   const FIXTURE_GATE_CHECKED_EID = "10688204";
 
   function packetOf(input: Readonly<{ documentName: string; observedAt: string }>): IdentityEvidencePacket {
@@ -90,15 +89,16 @@ hdh: false,
     ];
   }
 
+export function createFixtureGateSetup() {
   function buildFixtureIdentityGate(input: Readonly<{
     runId: string;
     label: string;
     parkedAt: string;
-    /** the log cursor of the gate.opened timeline event */
+
     order: number;
     expectedVersion: number;
     observedAt: string;
-    /** the document's own spelling of the name — what decides the ceremony */
+
     documentName: string;
   }>): IdentityGateDetailWire {
     const packet = packetOf({ documentName: input.documentName, observedAt: input.observedAt });

@@ -8,7 +8,7 @@ import { CommandResultSchema, type CommandRequest } from "../../../src/rules/com
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { personLookupQueuedRun } from "./phase1f-executor-harness.js";
 
-export function inMemorySessionClaims(): AssistantSessionClaims & { all(): readonly Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }>[] } {
+function inMemorySessionClaims(): AssistantSessionClaims & { all(): readonly Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }>[] } {
   const rows = new Map<string, { claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }>();
   return {
     claim(input) {
@@ -57,7 +57,8 @@ export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boo
     },
     browserMode: () => "headless", fullAccessAllowed: () => fullAccess, current: options.current ?? (() => owner), clock: manualClock(new Date(at)), actorId: "local-operator" };
   const authorization = createAssistantSessionAuthorization(ports);
-  const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], mode: AssistantApprovalMode = "ask", assertCurrent = () => {}) =>
+  const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], { mode = "ask",
+    assertCurrent = () => {} }: { mode?: AssistantApprovalMode; assertCurrent?: () => void } = {}) =>
     authorization.start(accepted, { workflowId, entries }, { approvalMode: mode, signal: new AbortController().signal, assertCurrent });
   return { owner, claims, submitted, plans, authorization, start, setFullAccess(next: boolean) { fullAccess = next; } };
 }

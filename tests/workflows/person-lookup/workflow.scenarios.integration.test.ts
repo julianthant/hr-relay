@@ -24,7 +24,7 @@ import type { PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver
 import { searchPersonMatchWithPort } from "../../../src/backend/systems/ucpath/driver/person-match-operation.js";
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { PersonLookupInput } from "../../../src/models/workflows/person-lookup/input.js";
-import { previewRunInput } from "../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { previewRunInput } from "../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { SearchPersonMatchOutputSchema } from "../../../src/models/systems/ucpath/search-person-match.js";
 import { CrmDiscoveredRecordSchema } from "../../../src/models/systems/crm/search-onboarding-records.js";
@@ -386,7 +386,11 @@ describe("approved Person Lookup scenarios", () => {
     const factory = { ...harness.sessions.factory, async open(input: Parameters<typeof harness.sessions.factory.open>[0]) {
       const resource = await harness.sessions.factory.open(input);
       if (input.system !== (system === "crm" ? "crm" : "ucpath")) return resource;
-      return { ...resource, authentication: { authenticate: async () => { recordBrowserAction("session", `${input.system}.login`); if (system === "duo") throw new DuoTerminalRefusalError("ucpath", "synthetic rejection", "https://example.invalid/login"); throw new BrowserLoginError(input.system, "sso-submit", "synthetic rejection", "https://example.invalid/login"); } } };
+      return { ...resource, authentication: { authenticate: async () => {
+        recordBrowserAction("session", `${input.system}.login`);
+        if (system === "duo") throw new DuoTerminalRefusalError("ucpath", "synthetic rejection", "https://example.invalid/login");
+        throw new BrowserLoginError(input.system, "sso-submit", "synthetic rejection", { observedUrl: "https://example.invalid/login" });
+      } } };
     } };
     const events: unknown[] = [];
     const sessions = new (await import("../../../src/backend/runtime/workers/worker-sessions.js")).WorkerSessionManager({

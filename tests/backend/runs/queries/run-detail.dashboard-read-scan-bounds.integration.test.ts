@@ -337,13 +337,13 @@ describe("a logs GET opens only its run partitions", () => {
         }),
       resume: (runId: string, snapshotId: string) => inner.resume(runId, snapshotId),
     };
-    const first = buildRunSection(observedDepsOf(w, [SEARCH_ORIGIN]), uuidOf(1), "logs", undefined, cache);
+    const first = buildRunSection(observedDepsOf(w, [SEARCH_ORIGIN]), uuidOf(1), "logs", { noteScanCache: cache });
     assert.equal(first.section, "logs");
     assert.ok(first.payload.rows !== undefined);
     assert.equal(first.payload.rows.length, 200);
     assert.equal(first.payload.nextCursor.state, "present");
     if (first.payload.nextCursor.state !== "present") throw new Error("first combined page must continue");
-    const second = buildRunSection(observedDepsOf(w, [SEARCH_ORIGIN]), uuidOf(1), "logs", first.payload.nextCursor.value, cache);
+    const second = buildRunSection(observedDepsOf(w, [SEARCH_ORIGIN]), uuidOf(1), "logs", { cursorInput: first.payload.nextCursor.value, noteScanCache: cache });
     assert.equal(second.section, "logs");
     assert.ok(second.payload.rows !== undefined);
     assert.equal(second.payload.rows.length, 1);
@@ -387,7 +387,7 @@ describe("a logs GET opens only its run partitions", () => {
     if (first.payload.nextCursor.state !== "present") throw new Error("first combined page must continue");
 
     fencedEvent(w, instantOffsetOf(0, 10));
-    const second = buildRunSection(deps, uuidOf(1), "logs", first.payload.nextCursor.value);
+    const second = buildRunSection(deps, uuidOf(1), "logs", { cursorInput: first.payload.nextCursor.value });
 
     assert.equal(second.section, "logs");
     assert.ok(second.payload.rows !== undefined);

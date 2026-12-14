@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { metadataGitDir } from "../../support/fixtures/docs-existence.js";
+import { metadataHistory } from "../ci/names-check-metadata.js";
 import {
   expression, filters, job, jobNames, load, planFor, portableResults, selectUsingAdapter, summary, workflowSources,
 } from "../../support/helpers/scripts/workflow-steps.js";
@@ -14,14 +14,14 @@ describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
     expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
-    expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "mac-update-pair", "development"]);
+    expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "mac-update-pair", "windows", "development"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
     expect(call).toContain("kind: fast");
     expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(null);
     const gate = job(development, "development");
     expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
-    expect(gate).toContain("needs: [checks, docs, package-paths, mac-package, mac-update-pair]");
+    expect(gate).toContain("needs: [checks, docs, package-paths, mac-package, mac-update-pair, windows]");
     expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
@@ -176,7 +176,7 @@ describe("development pull requests", () => {
     const script = step?.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
     assert.ok(script);
     const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-      env: { ...process.env, GIT_DIR: metadataGitDir(), NAMES_BASE: "development", NAMES_HEAD: head, NAMES_TITLE: title, PR_BODY: body }, encoding: "utf8",
+      env: { ...process.env, ...metadataHistory(head), NAMES_BASE: "development", NAMES_HEAD: head, NAMES_TITLE: title, PR_BODY: body }, encoding: "utf8",
     });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(error ? 1 : 0);

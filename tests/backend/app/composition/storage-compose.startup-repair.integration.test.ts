@@ -30,7 +30,7 @@ function signIn(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClo
   return { attempt: () => runtime.storage.session.signIn(fields(email, clock)), async close() { await runtime.logout.close("shutdown"); machine.release(); } };
 }
 
-async function assertHeld(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock, email: string, code: string): Promise<void> {
+async function assertHeld({ workspace, lifetime }: { workspace: string; lifetime: RuntimeLifetimeLock }, clock: TestClock, email: string, code: string): Promise<void> {
   const session = signIn(workspace, lifetime, clock, email);
   try { assert.throws(session.attempt, { code }); } finally { await session.close(); }
 }
@@ -61,7 +61,55 @@ const held = {
   "recovery-refusal": "STARTUP_CRASH_RECOVERY_REFUSED",
 } as const;
 
-for (const state of ["damaged", "projection-missing", "projection-missing-attachment", ...Object.keys(held) as (keyof typeof held)[]] as const) it(`restores only SQLite-damaged startup authority and holds everything else: ${state}`, async () => {
+function changeAttachmentBytes(native: DatabaseSync, attachmentId: string) {
+  const trigger = native.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='assistant_attachments_accept_only'").get();
+  assert.ok(trigger && typeof trigger.sql === "string");
+  native.exec("DROP TRIGGER assistant_attachments_accept_only");
+  try { assert.equal(native.prepare("UPDATE assistant_attachments SET bytes=? WHERE id=?").run(new TextEncoder().encode("Retained bytes"), attachmentId).changes, 1); }
+  finally { native.exec(trigger.sql); }
+  assert.throws(() => inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION, false, true), /assistant-attachment-bytes-invalid/);
+}
+
+function damageAuthority(native: DatabaseSync, state: RepairState, attachmentId: string) {
+  native.exec("PRAGMA foreign_keys=ON");
+  if (state === "foreign") {
+    const foreign = randomUUID(), trigger = native.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='database_states_binding_immutable'").get();
+    assert.ok(trigger && typeof trigger.sql === "string");
+    native.exec("DROP TRIGGER database_states_binding_immutable");
+    try { native.prepare("UPDATE database_states SET profile_id=? WHERE id=1").run(foreign); }
+    finally { native.exec(trigger.sql); }
+  } else if (state === "future" || state === "unsupported") {
+    const version = state === "future" ? CURRENT_AUTHORITY_SCHEMA_VERSION + 1 : 7;
+    native.exec(`BEGIN EXCLUSIVE; UPDATE database_states SET schema_version=${version} WHERE id=1; PRAGMA user_version=${version}; COMMIT`);
+  } else if (state === "unpublished-assistant26" || state === "unpublished-assistant26-projection-missing") {
+    native.exec("DROP TABLE workflow_workbook_selections; UPDATE database_states SET schema_version=26; PRAGMA user_version=26");
+    if (state === "unpublished-assistant26-projection-missing") native.exec("DROP TABLE run_search");
+  } else if (state === "unknown-record-field") {
+    assert.equal(native.prepare("UPDATE settings SET payload_json=json_set(payload_json,'$.fieldFromANewerBuild',true) WHERE id='current'").run().changes, 1);
+  } else if (state !== "recovery-refusal") {
+    native.exec(state === "critical-fence-missing" ? "DROP TABLE write_attempts" : "DROP TABLE run_search");
+    if (state === "attachment-bytes-changed") changeAttachmentBytes(native, attachmentId);
+    if (state === "projection-missing-attachment") {
+      assert.ok(inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION, false, true));
+      return nonProjectionRows(native);
+    }
+  }
+  return undefined;
+}
+
+function assertRepairedDatabase(path: string, retainedRows: ReturnType<typeof nonProjectionRows> | undefined) {
+  const readback = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(readback.prepare("PRAGMA quick_check").get()?.quick_check, "ok"); assert.ok(readback.prepare("SELECT name FROM sqlite_master WHERE name='run_search'").get());
+    if (retainedRows) assert.deepEqual(nonProjectionRows(readback), retainedRows, "repair retains bytes, metadata, authority generation and every nonprojection column");
+  }
+  finally { readback.close(); }
+}
+
+const repairStates = ["damaged", "projection-missing", "projection-missing-attachment", ...Object.keys(held) as (keyof typeof held)[]] as const;
+type RepairState = typeof repairStates[number];
+
+for (const state of repairStates) it(`restores only SQLite-damaged startup authority and holds everything else: ${state}`, async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const profileId = f.admission.profileBinding.profileId, registryPath = join(f.machine.stateRoot, "machine", "profiles.json");
   const registry = f.machine.readProfileRegistry(), protectedPath = join(f.stateRoot, "credentials", "protected.json"), protectedBytes = readFileSync(protectedPath);
@@ -70,64 +118,9 @@ for (const state of ["damaged", "projection-missing", "projection-missing-attach
   const directory = join(f.stateRoot, "backups", "authority");
   const projectionMissing = state === "projection-missing" || state === "projection-missing-attachment";
   const attachmentId = randomUUID();
-  let retainedRows: ReturnType<typeof nonProjectionRows> | undefined;
   const transport = vi.spyOn(globalThis, "fetch").mockImplementation(() => { throw new Error("transport forbidden during startup repair"); });
   const restore = vi.spyOn(OfflineAuthorityRestoreService.prototype, "restoreNewest");
-  try {
-    if (state === "unknown-record-field") database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    if (state === "projection-missing-attachment" || state === "attachment-bytes-changed") {
-      const history = database.authority.assistantHistory, conversationId = randomUUID(), messageId = randomUUID(), now = clock.now().toISOString();
-      assert.equal(history.apply({ operation: "create", conversationId, title: "Retained attachment" }, now).state, "saved");
-      history.stage({ id: attachmentId, conversationId, mediaType: "text/plain", name: "retained.txt", bytes: new TextEncoder().encode("retained bytes"), now });
-      const conversation = history.conversation(conversationId, now); assert.ok(conversation);
-      database.bindAssistantEpoch(() => 1);
-      const accepted = history.accept({ conversationId, expectedRevision: conversation.revision, messageId, text: "Read", modelText: "Read", subjectRef: null, attachments: [attachmentId], proposalAnswer: null, now });
-      if (accepted.state !== "accepted") assert.fail("turn not accepted");
-      assert.equal(typeof history.settle(accepted, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-        reply: { id: randomUUID(), kind: "answer", parts: [{ kind: "text", runs: [{ kind: "plain", text: "Accepted." }] }], modelText: "Accepted." } }, now), "number");
-      const attachment = history.attachment(conversationId, attachmentId, now); assert.ok(attachment);
-      assert.equal(attachment.messageId, messageId); assert.equal(attachment.ordinal, 1); assert.ok(attachment.expiresAt > now);
-      assert.deepEqual(attachment.bytes, new TextEncoder().encode("retained bytes"));
-    }
-    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
-    const manifest = backup.manifests[0]; assert.ok(manifest);
-    database.close();
-    const native = new DatabaseSync(f.path);
-    try {
-      native.exec("PRAGMA foreign_keys=ON");
-      if (state === "foreign") {
-        const foreign = randomUUID(), trigger = native.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='database_states_binding_immutable'").get();
-        assert.ok(trigger && typeof trigger.sql === "string");
-        native.exec("DROP TRIGGER database_states_binding_immutable");
-        try { native.prepare("UPDATE database_states SET profile_id=? WHERE id=1").run(foreign); }
-        finally { native.exec(trigger.sql); }
-      } else if (state === "future" || state === "unsupported") {
-        const version = state === "future" ? CURRENT_AUTHORITY_SCHEMA_VERSION + 1 : 7;
-        native.exec(`BEGIN EXCLUSIVE; UPDATE database_states SET schema_version=${version} WHERE id=1; PRAGMA user_version=${version}; COMMIT`);
-      } else if (state === "unpublished-assistant26" || state === "unpublished-assistant26-projection-missing") {
-        native.exec("DROP TABLE workflow_workbook_selections; UPDATE database_states SET schema_version=26; PRAGMA user_version=26");
-        if (state === "unpublished-assistant26-projection-missing") native.exec("DROP TABLE run_search");
-      } else if (state === "unknown-record-field") {
-        assert.equal(native.prepare("UPDATE settings SET payload_json=json_set(payload_json,'$.fieldFromANewerBuild',true) WHERE id='current'").run().changes, 1);
-      } else if (state !== "recovery-refusal") {
-        native.exec(state === "critical-fence-missing" ? "DROP TABLE write_attempts" : "DROP TABLE run_search");
-        if (state === "attachment-bytes-changed") {
-          const trigger = native.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='assistant_attachments_accept_only'").get();
-          assert.ok(trigger && typeof trigger.sql === "string");
-          native.exec("DROP TRIGGER assistant_attachments_accept_only");
-          try { assert.equal(native.prepare("UPDATE assistant_attachments SET bytes=? WHERE id=?").run(new TextEncoder().encode("Retained bytes"), attachmentId).changes, 1); }
-          finally { native.exec(trigger.sql); }
-          assert.throws(() => inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION, false, true), /assistant-attachment-bytes-invalid/);
-        }
-        if (state === "projection-missing-attachment") {
-          assert.ok(inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION, false, true));
-          retainedRows = nonProjectionRows(native);
-        }
-      }
-    } finally { native.close(); }
-    const startBytes = readFileSync(f.path);
-    writeFileSync(join(directory, "invalid-newer.manifest.json"), "invalid manifest", { mode: 0o600 });
-    f.admission.release(); f.machine.release(); clock.advanceWall(1000);
+  async function startWithClassification() {
     const classify = state === "damaged" ? vi.spyOn(AuthorityDatabase.stopped, "classifyStartupFailure").mockReturnValueOnce({ kind: "damaged" })
       : state === "projection-missing-attachment" || state === "attachment-bytes-changed" ? vi.spyOn(AuthorityDatabase.stopped, "classifyStartupFailure") : undefined;
     const recovery = state === "recovery-refusal"
@@ -141,6 +134,41 @@ for (const state of ["damaged", "projection-missing", "projection-missing-attach
       }
     }
     finally { classify?.mockRestore(); recovery?.mockRestore(); }
+  }
+
+  function seedAttachment() {
+    const history = database.authority.assistantHistory, conversationId = randomUUID(), messageId = randomUUID(), now = clock.now().toISOString();
+    assert.equal(history.apply({ operation: "create", conversationId, title: "Retained attachment" }, now).state, "saved");
+    history.stage({ id: attachmentId, conversationId, mediaType: "text/plain", name: "retained.txt", bytes: new TextEncoder().encode("retained bytes"), now });
+    const conversation = history.conversation(conversationId, now); assert.ok(conversation);
+    database.bindAssistantEpoch(() => 1);
+    const accepted = history.accept({ conversationId, expectedRevision: conversation.revision, messageId,
+      text: "Read", modelText: "Read", subjectRef: null, attachments: [attachmentId], proposalAnswer: null, now });
+    if (accepted.state !== "accepted") assert.fail("turn not accepted");
+    assert.equal(typeof history.settle(accepted, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      reply: { id: randomUUID(), kind: "answer", parts: [{ kind: "text", runs: [{ kind: "plain", text: "Accepted." }] }], modelText: "Accepted." } }, now), "number");
+    const attachment = history.attachment(conversationId, attachmentId, now); assert.ok(attachment);
+    assert.equal(attachment.messageId, messageId); assert.equal(attachment.ordinal, 1); assert.ok(attachment.expiresAt > now);
+    assert.deepEqual(attachment.bytes, new TextEncoder().encode("retained bytes"));
+  }
+
+  try {
+    if (state === "unknown-record-field") database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    if (state === "projection-missing-attachment" || state === "attachment-bytes-changed") {
+      seedAttachment();
+    }
+    const backup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({
+      trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+    const manifest = backup.manifests[0]; assert.ok(manifest);
+    database.close();
+    const native = new DatabaseSync(f.path);
+    let retainedRows: ReturnType<typeof nonProjectionRows> | undefined;
+    try { retainedRows = damageAuthority(native, state, attachmentId); }
+    finally { native.close(); }
+    const startBytes = readFileSync(f.path);
+    writeFileSync(join(directory, "invalid-newer.manifest.json"), "invalid manifest", { mode: 0o600 });
+    f.admission.release(); f.machine.release(); clock.advanceWall(1000);
+    await startWithClassification();
     const after = JSON.parse(readFileSync(registryPath, "utf8")) as { activeProfileId: string | null; sessionGeneration: number };
     if (state === "damaged") {
       assert.equal(restore.mock.calls.length, 1);
@@ -158,19 +186,14 @@ for (const state of ["damaged", "projection-missing", "projection-missing-attach
     }
     assert.equal(existsSync(join(f.workspace, ".tracker", "control", "journal.json")), false);
     if (state === "damaged" || projectionMissing) {
-      const readback = new DatabaseSync(f.path, { readOnly: true });
-      try {
-        assert.equal(readback.prepare("PRAGMA quick_check").get()?.quick_check, "ok"); assert.ok(readback.prepare("SELECT name FROM sqlite_master WHERE name='run_search'").get());
-        if (retainedRows) assert.deepEqual(nonProjectionRows(readback), retainedRows, "repair retains bytes, metadata, authority generation and every nonprojection column");
-      }
-      finally { readback.close(); }
+      assertRepairedDatabase(f.path, retainedRows);
       if (projectionMissing) assert.equal(searchState(f.path), "ready");
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       assert.deepEqual(JSON.parse(readFileSync(registryPath, "utf8")), after);
       assert.equal(restore.mock.calls.length, state === "damaged" ? 1 : 0);
     } else {
       if (state !== "recovery-refusal") assert.deepEqual(readFileSync(f.path), startBytes);
-      await assertHeld(f.workspace, f.lifetime, clock, "fixture@ucsd.edu", held[state]);
+      await assertHeld(f, clock, "fixture@ucsd.edu", held[state]);
       const boot = readLocalDebugLog(join(f.workspace, rebuildRuntimeIsolation.stateRoot));
       assert.equal(boot.state, "present");
       const areas = boot.records.flatMap(record => record.payload.kind === "debug" ? [record.payload.event.area] : []);
@@ -188,11 +211,8 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
     const original = readFileSync(f.path);
     const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      for (const damage of ["not-a-database", "malformed-pages"] as const) {
-        const bytes = Buffer.from(original);
-        if (damage === "not-a-database") bytes.fill(0x5a, 0, 100);
-        else bytes.fill(0xff, 4096);
-        writeFileSync(f.path, bytes);
+      for (const [value, start, end] of [[0x5a, 0, 100], [0xff, 4096, original.length]] as const) {
+        writeFileSync(f.path, Buffer.from(original).fill(value, start, end));
         assert.deepEqual(AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId), { kind: "damaged" });
       }
     } finally { writeFileSync(f.path, original); machine.release(); }
@@ -228,7 +248,7 @@ for (const selected of ["held", "none", "healthy"] as const) it(`holds one perso
       try { const result = other.attempt(); assert.ok(result.state === "refused" && result.code === "PROFILE_TRANSITION_BLOCKED", JSON.stringify(result)); }
       finally { await other.close(); }
       assert.deepEqual(JSON.parse(readFileSync(registryPath, "utf8")), after);
-    } else await assertHeld(first.workspace, first.lifetime, clock, "second@ucsd.edu", "STORAGE_PROFILE_FORMAT_UNSUPPORTED");
+    } else await assertHeld(first, clock, "second@ucsd.edu", "STORAGE_PROFILE_FORMAT_UNSUPPORTED");
     const session = signIn(first.workspace, first.lifetime, clock, "fixture@ucsd.edu");
     try { const result = session.attempt(); assert.equal(result.state, "active", JSON.stringify(result)); } finally { await session.close(); }
   } finally { await first.close(); }

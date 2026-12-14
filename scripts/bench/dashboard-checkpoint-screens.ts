@@ -1,9 +1,8 @@
-import { writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { CDPSession, Page, Request } from "playwright";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { requestCapture, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
+import { requestCapture, saveProfile, type Ledger } from "./dashboard-checkpoint-captures.js";
 import type { BenchBrowserSession } from "./clone-browser.js";
 
 export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
@@ -20,7 +19,6 @@ export type ScreenRead = { screen: CheckpointScreen; read: "first" | "warm"; ms:
 const LongTasksSchema = z.array(z.strictObject({ atEpochMs: z.number(), ms: z.number() }));
 const longTaskKey = "relayCheckpointLongTasks";
 const readyTimeoutMs = 60_000;
-const traceCategories = ["devtools.timeline", "v8.execute", "disabled-by-default-devtools.timeline", "disabled-by-default-v8.cpu_profiler"];
 
 export function timeScreenOpen({ open, ready, absent, timeout }: ScreenOpen): Promise<number> {
   const started = performance.now();
@@ -62,56 +60,31 @@ export function checkpointSteps({ data, logs, review }: CheckpointTargets): read
   ];
 }
 
-export function saveCheckpointTrace(path: string, events: readonly unknown[], completion: { dataLossOccurred: boolean }): void {
-  if (completion.dataLossOccurred !== false) throw new Error("checkpoint-trace-data-loss");
-  writeFileSync(path, JSON.stringify({ traceEvents: events }), { mode: 0o600, flag: "wx" });
-}
-
-async function endTrace(cdp: CDPSession, signal: AbortSignal, name: string) {
-  const complete = Promise.withResolvers<{ dataLossOccurred: boolean }>();
+async function stopProfile(cdp: CDPSession, signal: AbortSignal, name: string) {
   const interrupted = Promise.withResolvers<never>();
-  const stop = () => { interrupted.reject(new Error(`checkpoint-trace-incomplete: ${name}`)); };
+  const stop = () => { interrupted.reject(new Error(`checkpoint-screen-profile-incomplete: ${name}`)); };
   const timer = setTimeout(stop, readyTimeoutMs);
   signal.addEventListener("abort", stop, { once: true });
-  cdp.once("Tracing.tracingComplete", complete.resolve);
   try {
     if (signal.aborted) stop();
-    const [, completion] = await Promise.race([
-      Promise.all([cdp.send("Tracing.end"), complete.promise]), interrupted.promise,
-    ]);
-    return completion;
+    return await Promise.race([cdp.send("Profiler.stop"), interrupted.promise]);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
-    cdp.off("Tracing.tracingComplete", complete.resolve);
   }
 }
 
-async function traced(cdp: CDPSession, path: string, run: () => Promise<void>, options: { captures: Ledger; signal: AbortSignal }): Promise<void> {
+export async function profileFirstRead(cdp: CDPSession, path: string, run: () => Promise<void>, options: { captures: Ledger; signal: AbortSignal }): Promise<void> {
   const { captures, signal } = options;
   const entry = requestCapture(captures, basename(path));
-  const chunks: Capture[] = [];
-  const events: unknown[] = [];
-  const collect = (chunk: { value: unknown[] }) => {
-    const part = requestCapture(captures, `${entry.name} chunk ${String(chunks.length + 1)}`, "trace chunk");
-    part.data = chunk.value;
-    chunks.push(part);
-    events.push(...chunk.value);
-  };
-  cdp.on("Tracing.dataCollected", collect);
-  try {
-    await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: traceCategories } }, { timeout: readyTimeoutMs, signal });
-    let completion;
-    try { await run(); } finally { completion = await endTrace(cdp, signal, entry.name); }
-    saveCheckpointTrace(path, events, completion);
-    for (const chunk of chunks) chunk.state = "measured";
-    entry.state = "measured";
-  } finally {
-    cdp.off("Tracing.dataCollected", collect);
-  }
+  await cdp.send("Profiler.enable", undefined, { timeout: readyTimeoutMs, signal });
+  await cdp.send("Profiler.start", undefined, { timeout: readyTimeoutMs, signal });
+  let reply;
+  try { await run(); } finally { reply = await stopProfile(cdp, signal, entry.name); }
+  saveProfile(dirname(path), entry, reply.profile);
 }
 
-export const checkpointTraceFile = (screen: CheckpointScreen) => `trace-${screen.toLowerCase().replaceAll(" ", "-")}.json`;
+export const checkpointProfileFile = (screen: CheckpointScreen) => `${screen.toLowerCase().replaceAll(" ", "-")}.cpuprofile`;
 
 async function loadQueue(page: Page, url: string, ready: string): Promise<number> {
   const started = systemClock.monotonicMs();
@@ -150,7 +123,7 @@ async function closeAssistant(page: Page): Promise<void> {
 }
 
 type WalkOptions = {
-  captures: Ledger; warmReads: number; traceDirectory?: string; afterQueue?: () => Promise<void>;
+  captures: Ledger; warmReads: number; profileDirectory?: string; afterQueue?: () => Promise<void>;
 };
 
 export async function walkCheckpointScreens(session: BenchBrowserSession, targets: CheckpointTargets, options: WalkOptions) {
@@ -166,7 +139,7 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
       for (const entry of list.getEntries()) tasks.push({ atEpochMs: performance.timeOrigin + entry.startTime, ms: entry.duration });
     }).observe({ type: "longtask", buffered: true });
   }, longTaskKey);
-  const cdp = options.traceDirectory === undefined ? undefined : await context.newCDPSession(page);
+  const cdp = options.profileDirectory === undefined ? undefined : await context.newCDPSession(page);
   const reads: ScreenRead[] = [];
   let dayStream: DayStreamTiming | undefined;
   const readStream = watchQueueStream(page);
@@ -179,8 +152,8 @@ export async function walkCheckpointScreens(session: BenchBrowserSession, target
       if (screen === "Queue" && read === "first") dayStream = readStream(endEpochMs);
       reads.push({ screen, read, ms, startEpochMs, endEpochMs });
     };
-    if (cdp !== undefined && options.traceDirectory !== undefined && read === "first") {
-      await traced(cdp, join(options.traceDirectory, checkpointTraceFile(screen)), measure, { captures: options.captures, signal: session.signal });
+    if (cdp !== undefined && options.profileDirectory !== undefined && read === "first") {
+      await profileFirstRead(cdp, join(options.profileDirectory, checkpointProfileFile(screen)), measure, { captures: options.captures, signal: session.signal });
     } else await measure();
   };
   const steps = checkpointSteps(targets);

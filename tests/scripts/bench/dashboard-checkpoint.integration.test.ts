@@ -3,14 +3,31 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
+import { HeapProfileSchema } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { parseCpuProfile } from "../../../scripts/bench/dashboard-checkpoint-report.js";
+import { CHECKPOINT_SCREENS, checkpointProfileFile } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
+import { CheckpointProbeSchema } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
+
+function checkProfiles(output: string) {
+  const files = readdirSync(output);
+  expect(files).toEqual(expect.arrayContaining([
+    ...CHECKPOINT_SCREENS.map(checkpointProfileFile), "heap-ready-main.heapprofile", "heap-quit-main.heapprofile",
+    expect.stringMatching(/-worker-.*\.heapprofile$/u),
+  ]));
+  for (const file of files) {
+    if (file.endsWith(".cpuprofile")) parseCpuProfile(JSON.parse(readFileSync(join(output, file), "utf8")));
+    if (file.endsWith(".heapprofile")) HeapProfileSchema.parse(JSON.parse(readFileSync(join(output, file), "utf8")));
+  }
+}
 
 const run = promisify(execFile);
-const entry = join(import.meta.dirname, "../../../scripts/bench/dashboard-checkpoint.ts");
+const entry = fileURLToPath(new URL("../../../scripts/bench/dashboard-checkpoint.ts", import.meta.url));
 const leftovers = (root: string) => readdirSync(root).filter(name => /^relay-(?:bench-seeded|checkpoint-(?:timed|profiled))-/u.test(name));
 
 async function withOwnedTemp(use: (root: string) => Promise<void>): Promise<void> {
@@ -25,6 +42,12 @@ function checkpoint(root: string, args: readonly string[], snapshot?: string) {
   return run(process.execPath, ["--import", "tsx", entry, "--seeded", "--warm", "1", ...args], {
     env: { ...process.env, TMPDIR: root, [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: snapshot },
     timeout: 470_000, maxBuffer: 64 * 1024 * 1024,
+  }).catch((error: unknown) => {
+    if (error instanceof Error && "stderr" in error && typeof error.stderr === "string" && error.stderr.includes("RUNTIME_CUSTODY_UNCERTAIN")) {
+      const shape = args.includes("--tsx") ? "tsx" : "bundle";
+      process.stderr.write(`Error: seeded checkpoint ${shape} RUNTIME_CUSTODY_UNCERTAIN\n`);
+    }
+    throw error;
   });
 }
 
@@ -34,7 +57,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
   writeFileSync(join(snapshot, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
   const output = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-test-"));
   try {
-    expect(readdirSync(output)).not.toContain("trace-ocr-review.json");
+    expect(readdirSync(output)).not.toContain("ocr-review.cpuprofile");
     const sourceFlag = shape === "bundle" ? [] : ["--tsx"];
     const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
     const header = stdout.split("\n").find(line => line.startsWith("Dashboard checkpoint on "));
@@ -42,10 +65,10 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
     expect(header).toContain(`backend ${shape},`);
     expect(stdout).toContain("| Launch to backend ready | ms |");
     expect(stdout).toContain("Run Detail with Logs reads end at the first log row;");
-    expect(readdirSync(output)).toContain("trace-ocr-review.json");
+    expect(readdirSync(output)).toContain("ocr-review.cpuprofile");
     const report = z.object({ dataMode: z.string(), runDetailReady: z.string(), seeded: z.object({ runs: z.number(), pausedRuns: z.number() }),
       measures: z.array(z.object({ name: z.string(), runs: z.number(), p95: z.number().optional() })),
-      launches: z.array(z.object({ kind: z.string(), finisherMs: z.number().nonnegative() })) })
+      launches: z.array(z.object({ kind: z.string(), probe: CheckpointProbeSchema, finisherMs: z.number().nonnegative() })) })
       .parse(JSON.parse(readFileSync(join(output, "report.json"), "utf8")));
     for (const read of ["first", "warm"]) {
       const measure = report.measures.find(row => row.name === `OCR review ${read} read`);
@@ -54,8 +77,11 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
       expect(stdout).toContain(`| OCR review ${read} read | ms |`);
     }
     expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
-    expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile"]));
+    expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile", "queue.cpuprofile"]));
     expect(report.launches.map(launch => launch.kind)).toEqual(["first-use", "timed", "relaunch", "profiled"]);
+    const heaps = report.launches.flatMap(({ probe }) => [probe.heapReady, probe.heapPeak, probe.heapGrowth]);
+    expect(heaps.some(heap => heap && heap.workers.length > 0)).toBe(true);
+    checkProfiles(output);
     expect(readdirSync(snapshot)).toEqual([DISPOSABLE_PROFILE_CLONE_MARKER]);
   } finally { rmSync(output, { recursive: true, force: true }); }
 }), 480_000);
