@@ -64,7 +64,6 @@ function reenrolStages(w: Active) {
 function writeStage(directory: string, w: Active, owner: string, target: "head" | "duo") {
   writeFileSync(join(directory, `.${w.profileId}.${owner}.reenrol-${target}.canonical.tmp`), randomBytes(48), { mode: 0o600 });
 }
-/** Fails the one rename into `target`, leaving the operation's real stage with its real bytes: the on-disk prefix of a crash just before it. */
 function crashBeforeRename(target: string, operation: () => unknown): string {
   const rename = fs.renameSync;
   let stage: string | undefined;
@@ -189,6 +188,7 @@ it("refuses staging, staged counters and discard for a sign-up draft that holds 
     assert.throws(() => store.stage(row.credentialId, row.scope), { code: "DUO_CREDENTIAL_CONFLICT" });
     assert.throws(() => store.discardDraft(account), { code: "DUO_CREDENTIAL_CONFLICT" });
     assert.throws(() => store.prepareReenrolCommit(account), { code: "DUO_CREDENTIAL_CONFLICT" });
+    assert.throws(() => store.enroll({ ...material(randomUUID()), reenrol: true }), { code: "DUO_CREDENTIAL_CONFLICT" });
     assert.deepEqual(storageTree(f.workspace), before);
   } finally { await f.close(); }
 });
@@ -217,9 +217,11 @@ it("reserves a staged counter only for its exact staged scope and never for a re
     const first = await w.store.signStagedForScope(signRequest(key), key.scope);
     assert.equal((await w.store.signStagedForScope(signRequest(key), key.scope)).signCount, first.signCount + 1);
     assert.equal((await w.store.signStagedForScope(signRequest(second), second.scope)).signCount, w.clock.nowMs() / 1000);
+    const beforeRefusal = head(w);
     assert.throws(() => owner.reserveStagedDuoCounter(key.credentialId, randomUUID(), { ...key.scope, tabId: 9 }), { code: "CREDENTIAL_UNAVAILABLE" });
     assert.throws(() => owner.reserveStagedDuoCounter(key.credentialId, randomUUID(), second.scope), { code: "CREDENTIAL_UNAVAILABLE" });
     assert.throws(() => owner.reserveStagedDuoCounter(w.old[0].credentialId, randomUUID(), w.old[0].scope), { code: "CREDENTIAL_UNAVAILABLE" });
+    assert.deepEqual(head(w), beforeRefusal);
     const request = randomUUID();
     owner.reserveStagedDuoCounter(key.credentialId, request, key.scope);
     assert.throws(() => owner.reserveStagedDuoCounter(key.credentialId, request, key.scope), { code: "CREDENTIAL_CONFLICT" });
@@ -242,6 +244,7 @@ it("keeps the generic replace refusing removal and leaves staged rows unchangeab
       record.credentials.filter(row => row.credentialId !== stagedRow.credentialId),
       record.credentials.map(row => row === stagedRow ? { ...fields, state: "ready" as const, confirmedAt: provedAt } : row),
       record.credentials.map(row => row === stagedRow ? { ...fields, state: "pending" as const, reenrol: true as const } : row),
+      record.credentials.map(row => row === stagedRow ? { ...row, scope: { ...row.scope, tabId: 7 } } : row),
       [...record.credentials, addedRow],
     ]) assert.throws(() => owner.replaceRecord("duo", frame.revision, { credentials }), { code: "CREDENTIAL_CONFLICT" });
     assert.deepEqual(storageTree(w.f.workspace), before);
@@ -280,6 +283,7 @@ it("refuses to commit a draft whose ids an interrupted discard retired, before t
     const intent = w.store.prepareReenrolCommit(w.reenrolAccount), identity = w.store.identity();
     const owner = createCanonicalCredentials(w.f.admission, { afterReplace(kind) { if (kind === "head") throw new Error("synthetic crash after discard head"); } });
     assert.throws(() => owner.discardDuoDraft(w.reenrolAccount), { code: "CREDENTIAL_UNCERTAIN" });
+    assert.ok(w.fresh.every(row => head(w).retired.includes(row.credentialId)));
     const interrupted = storageTree(w.f.workspace);
     assert.throws(() => w.store.prepareReenrolCommit(w.reenrolAccount), { code: "DUO_CREDENTIAL_CONFLICT" });
     assert.deepEqual(w.store.inspectReenrolCommit(intent), { head: "not-applied", record: "unprovable" });
@@ -362,7 +366,9 @@ it("commits staged rows as ready after their arm window has passed and retires t
     w.store.enroll(stray);
     const before = w.store.identity(), provedAt = w.clock.now().toISOString();
     w.clock.advanceWall(3_600_000);
+    const beforePrepare = storageTree(w.f.workspace);
     const intent = w.store.prepareReenrolCommit(w.reenrolAccount);
+    assert.deepEqual(storageTree(w.f.workspace), beforePrepare);
     assert.deepEqual(DuoReenrolCommitIntentSchema.parse(intent), intent);
     assert.deepEqual(intent.stagedIds, w.fresh.map(row => row.credentialId));
     assert.deepEqual(intent.retireIds, w.active);
@@ -499,6 +505,7 @@ it("holds an unreadable record or head unprovable and keeps a discard refused on
     assert.throws(() => w.store.commitReenrol(intent), { code: "DUO_CREDENTIAL_UNCERTAIN" });
     assert.deepEqual(storageTree(w.f.workspace), corrupt);
     writeFileSync(recordPath, bytes);
+    assert.deepEqual(w.store.inspectReenrolCommit(intent), { head: "applied", record: "not-applied" });
     const headBytes = readFileSync(w.headPath);
     writeFileSync(w.headPath, headBytes.subarray(0, headBytes.length - 16));
     const unreadableHead = storageTree(w.f.workspace);
@@ -511,19 +518,43 @@ it("holds an unreadable record or head unprovable and keeps a discard refused on
   } finally { await w.f.close(); }
 });
 
+async function installPlatformRow(w: Active) {
+  const [kept, platform] = w.old;
+  await w.store.sign(signRequest(platform));
+  rewriteAuthenticatedCredentialFixture(w.f.machine.stateRoot, w.profileId, value => ({ credentials: DuoCredentialRecordSchema.parse(value).credentials
+    .map(row => row.credentialId === platform.credentialId ? { ...row, authenticator: { ...row.authenticator, transport: "internal" } } : row) }), "duo");
+  return { kept, platform };
+}
+
 it("discards a re-enrolment draft from a record that still holds a platform row by dropping that row first", async () => {
   const w = await activeProfile();
   try {
-    const [kept, platform] = w.old;
-    rewriteAuthenticatedCredentialFixture(w.f.machine.stateRoot, w.profileId, value => ({ credentials: DuoCredentialRecordSchema.parse(value).credentials
-      .map(row => row.credentialId === platform.credentialId ? { ...row, authenticator: { ...row.authenticator, transport: "internal" } } : row) }), "duo");
+    const { kept, platform } = await installPlatformRow(w);
     const store = createDuoCredentialStore(w.f.admission, w.clock);
     store.discardDraft(w.reenrolAccount);
     assert.deepEqual(Object.keys(Object.fromEntries(store.read().credentials.map(row => [row.credentialId, row.state]))),
       w.active.filter(id => id !== platform.credentialId));
     const current = head(w);
     for (const id of [platform.credentialId, ...w.fresh.map(row => row.credentialId)]) assert.ok(current.retired.includes(id));
+    assert.equal(current.counters.some(row => row.credentialId === platform.credentialId), false);
+    assert.deepEqual(reenrolStages(w), []);
     assert.equal(current.retired.includes(kept.credentialId), false);
     assert.equal((await store.sign(signRequest(kept))).transport, "usb");
+  } finally { await w.f.close(); }
+});
+
+it("stages platform retirement under the migration owner before replacing the Duo record", async () => {
+  const w = await activeProfile();
+  try {
+    const { kept, platform } = await installPlatformRow(w);
+    const path = join(w.duoDirectory, `${w.profileId}.json`), before = readFileSync(path);
+    const stage = crashBeforeRename(path, () => createDuoCredentialStore(w.f.admission, w.clock).credentials());
+    assert.equal(stage, `.${w.profileId}.00000000-0000-4000-8000-0000000000d0.reenrol-duo.canonical.tmp`);
+    assert.deepEqual(reenrolStages(w), [stage]);
+    assert.deepEqual(readFileSync(path), before);
+    const current = head(w);
+    assert.ok(current.retired.includes(platform.credentialId));
+    assert.equal(current.retired.includes(kept.credentialId), false);
+    assert.equal(current.counters.some(row => row.credentialId === platform.credentialId), false);
   } finally { await w.f.close(); }
 });
