@@ -29,7 +29,7 @@ describe("cross-date search authority read", () => {
 
   it("authenticates complete retained actor sources and keeps frozen actors through genuine ordinary pruning", async () => {
     const clock=manualClock(new Date("2026-11-01T16:00:00.000Z"));
-    const opened=await openBoundDatabaseFixture("search-actor-test",clock,1000);
+    const opened=await openBoundDatabaseFixture("search-actor-test",clock,{ busyTimeoutMs: 1000 });
     const path=opened.path;
     const database=opened.database;
     const raw=new DatabaseSync(path);

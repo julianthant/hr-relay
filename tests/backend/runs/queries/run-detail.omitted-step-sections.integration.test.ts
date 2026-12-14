@@ -19,7 +19,6 @@ const CATEGORIES: NonNullable<RunDetailDescriptorView["timeline"]> = [
 
 const TERMINAL_DONE = { state: "terminal", outcome: "done", endedAt: instantOffsetOf(0, 5_000) } as const;
 const OMITTED_STEP = "kronos-timecard";
-/** What the operator typed for the omitted step. It never crosses this wire. */
 const TYPED_FACT = "09/30/2026";
 
 
@@ -35,8 +34,8 @@ function omittedRun(w: DashboardWorld): void {
     },
   }));
   taskEventsOf(w, 1, "document", "done");
-  taskEventsOf(w, 1, "timecard", "skipped", "operator-asserted");
-  taskEventsOf(w, 1, "reconcile", "skipped", "step-omitted");
+  taskEventsOf(w, 1, "timecard", { outcome: "skipped", notRunReason: "operator-asserted" });
+  taskEventsOf(w, 1, "reconcile", { outcome: "skipped", notRunReason: "step-omitted" });
 }
 
 function detailOf(w: DashboardWorld) {
@@ -71,7 +70,6 @@ describe("run detail under step omission", () => {
       step.members.map((member) => [member.label, member.state, member.notRunReason]),
       [["Timecard", "skipped", "operator-asserted"], ["Reconcile", "skipped", "step-omitted"]],
     );
-    // The per-event strip carries the same two reasons, from the same spans.
     const events = new Map(detailOf(w).timeline.events.map((event) => [event.label, event.notRun]));
     assert.deepEqual(events.get("timecard"), { state: "present", reason: "operator-asserted" });
     assert.deepEqual(events.get("reconcile"), { state: "present", reason: "step-omitted" });
@@ -106,9 +104,8 @@ describe("run detail under step omission", () => {
     const w = await world();
     queuedEventOf(w, { seed: 1, lifecycle: TERMINAL_DONE });
     claimEventOf(w, 1);
-    taskEventsOf(w, 1, "timecard", "skipped", "operator-asserted");
+    taskEventsOf(w, 1, "timecard", { outcome: "skipped", notRunReason: "operator-asserted" });
 
-    // The emit schema rejects contradictory reasons; retained fold data can still contain them.
     const fold = w.projection.runFold(uuidOf(1));
     const span = fold?.taskSpans.find((entry) => entry.name === "timecard");
     assert.ok(span !== undefined, "the fixture must have folded a timecard span");

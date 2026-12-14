@@ -7,7 +7,7 @@ import { ErrorCatalogCodeSchema } from "../../failures/error-catalog.js";
 import { OcrFormTypeSchema } from "../../ocr/form-registry.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../start-plan.js";
 import { AssistantAcceptedTurnSchema, AssistantApprovalModeSchema } from "./edits.js";
-import { ReplyLabelSchema } from "./shared.js";
+import { ReplyLabelSchema } from "./vocabulary.js";
 
 import { AssistantRunActionSchema } from "../../run/lifecycle-command.js";
 

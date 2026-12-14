@@ -10,21 +10,21 @@ import type * as FixtureDetailTypes from "../../../fixtures/dashboard/fixture-de
 import type * as FixtureIdentityTypes from "../../../fixtures/dashboard/fixture-identity.js";
 import type * as FixtureQueueTypes from "../../../fixtures/dashboard/fixture-queue.js";
 
+type Setup = {
+  FIXTURE_RUN_DETAILS: typeof FixtureDetailTypes.FIXTURE_RUN_DETAILS;
+  FIXTURE_DESCRIPTOR_HASH: typeof FixtureIdentityTypes.FIXTURE_DESCRIPTOR_HASH;
+  FIXTURE_DAY_WIRE: typeof FixtureQueueTypes.FIXTURE_DAY_WIRE;
+  FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
+};
 
-export function createFixtureRunCapturesSetup({ FIXTURE_RUN_DETAILS, FIXTURE_DESCRIPTOR_HASH, FIXTURE_DAY_WIRE, FIXTURE_IDS }: {
-FIXTURE_RUN_DETAILS: typeof FixtureDetailTypes.FIXTURE_RUN_DETAILS;
-FIXTURE_DESCRIPTOR_HASH: typeof FixtureIdentityTypes.FIXTURE_DESCRIPTOR_HASH;
-FIXTURE_DAY_WIRE: typeof FixtureQueueTypes.FIXTURE_DAY_WIRE;
-FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
-}) {
+const RUN_CAPTURE_FULL_RECEIPT_ID = "00000000-0000-4000-8000-00000000c201";
+
+function captureArtifacts({ FIXTURE_IDS }: Setup) {
   const RUN_CAPTURE_FIXTURE_IDS = deepFreeze({
     png: "00000000-0000-4000-8000-00000000c101",
     jpeg: "00000000-0000-4000-8000-00000000c102",
     data: "00000000-0000-4000-8000-00000000c103",
   });
-
-  const RUN_CAPTURE_FULL_RECEIPT_ID = "00000000-0000-4000-8000-00000000c201";
-
   const bytesById = new Map([
     [RUN_CAPTURE_FIXTURE_IDS.png, Buffer.from(TRUECOLOUR_PNG_BASE64, "base64")],
     [RUN_CAPTURE_FIXTURE_IDS.jpeg, Buffer.from(BASELINE_JPEG_BASE64, "base64")],
@@ -65,20 +65,10 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
     [FIXTURE_IDS.doneRun, [captureOf(RUN_CAPTURE_FIXTURE_IDS.jpeg, "image/jpeg", operator),
       captureOf(RUN_CAPTURE_FIXTURE_IDS.data, "application/json", operator)]],
   ]);
+  return { RUN_CAPTURE_FIXTURE_IDS, runCaptureFixtureBytes, artifactsByRun };
+}
 
-  const FIXTURE_RUN_CAPTURE_DETAILS: Readonly<Record<string, RunDetailWire>> = deepFreeze(Object.fromEntries(
-    [...artifactsByRun].map(([runId, artifacts]) => {
-      const base = FIXTURE_RUN_DETAILS[runId];
-      if (base === undefined) throw new Error(`The run-capture fixture has no original run ${runId}`);
-      return [runId, RunDetailWireSchema.parse({ ...base, captures: { state: "available", artifactCount: artifacts.length },
-        availableSections: [...base.availableSections, "captures"] })];
-    }),
-  ));
-
-  const FIXTURE_RUN_CAPTURE_SECTIONS: Readonly<Record<string, RunDetailSectionResponse>> = deepFreeze(Object.fromEntries(
-    [...artifactsByRun].map(([runId, artifacts]) => [runId, RunDetailSectionResponseSchema.parse({ section: "captures", payload: { runId, artifacts } })]),
-  ));
-
+function captureReceipts({ FIXTURE_DESCRIPTOR_HASH, FIXTURE_IDS }: Setup) {
   const FIXTURE_RUN_CAPTURE_RECEIPTS: Readonly<Record<string, RunDetailSectionResponse>> = deepFreeze({
     [FIXTURE_IDS.doneRun]: RunDetailSectionResponseSchema.parse({
       section: "receipt",
@@ -110,7 +100,26 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
       },
     }),
   });
+  return FIXTURE_RUN_CAPTURE_RECEIPTS;
+}
 
+export function createFixtureRunCapturesSetup(setup: Setup) {
+  const { FIXTURE_RUN_DETAILS, FIXTURE_DAY_WIRE } = setup;
+  const { RUN_CAPTURE_FIXTURE_IDS, runCaptureFixtureBytes, artifactsByRun } = captureArtifacts(setup);
+  const FIXTURE_RUN_CAPTURE_DETAILS: Readonly<Record<string, RunDetailWire>> = deepFreeze(Object.fromEntries(
+    [...artifactsByRun].map(([runId, artifacts]) => {
+      const base = FIXTURE_RUN_DETAILS[runId];
+      if (base === undefined) throw new Error(`The run-capture fixture has no original run ${runId}`);
+      return [runId, RunDetailWireSchema.parse({ ...base, captures: { state: "available", artifactCount: artifacts.length },
+        availableSections: [...base.availableSections, "captures"] })];
+    }),
+  ));
+
+  const FIXTURE_RUN_CAPTURE_SECTIONS: Readonly<Record<string, RunDetailSectionResponse>> = deepFreeze(Object.fromEntries(
+    [...artifactsByRun].map(([runId, artifacts]) => [runId, RunDetailSectionResponseSchema.parse({ section: "captures", payload: { runId, artifacts } })]),
+  ));
+
+  const FIXTURE_RUN_CAPTURE_RECEIPTS = captureReceipts(setup);
   const FIXTURE_RUN_CAPTURE_REFS = deepFreeze(Object.fromEntries(
     [...artifactsByRun.values()].flat().map(capture => [capture.artifact.artifactId, capture.artifact]),
   ));

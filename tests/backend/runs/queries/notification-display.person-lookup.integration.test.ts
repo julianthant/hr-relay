@@ -42,7 +42,7 @@ it.each(["active", "not-found"] as const)("uses the same declared Person Lookup 
   assert.ok(row);
   assert.equal(display.subject, row.title);
   assert.equal(display.workflow, personLookupDescriptor.label);
-  const projected = notificationWireOf(f.record, f.w.clock.nowMs(), display);
+  const projected = notificationWireOf(f.record, f.w.clock.nowMs(), { context: display });
   assert.ok(projected && "context" in projected);
   assert.deepEqual(projected.context, display);
 });
@@ -112,7 +112,7 @@ it.each(["failed", "verified-done"] as const)("keeps resolved-person display out
   const before = JSON.stringify(record), display = notificationDisplayContext(record, f.deps);
   assert.ok(display.state === "available");
   assert.notEqual(display.subject, FICTIONAL_PERSON.eid);
-  const wire = notificationWireOf(record, f.w.clock.nowMs(), display);
+  const wire = notificationWireOf(record, f.w.clock.nowMs(), { context: display });
   assert.ok("context" in wire);
   assert.deepEqual(wire.context, display);
   assert.equal(JSON.stringify(record), before);

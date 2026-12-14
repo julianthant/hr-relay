@@ -22,34 +22,40 @@ async function setup() {
     backfillGaps: { detected: input => Promise.resolve({ published: false, gap: BackfillGapObservationSchema.parse(input) }) },
     notificationPublications: { subscribe: callback => inbox.onPublication(callback), project: publication => {
       const wire = NotificationPublicationWireSchema.parse({ sourceId: publication.sourceId, actorId: publication.notification.actorId, durable: publication.durable,
-        notification: notificationWireOf(publication.notification, world.clock.nowMs(), { state: "not-applicable" }, notificationSourceEventOf(publication.notification, { actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false })) });
+        notification: notificationWireOf(publication.notification, world.clock.nowMs(), {
+          context: { state: "not-applicable" },
+          sourceEvent: notificationSourceEventOf(publication.notification, {
+            actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false,
+          }),
+        }) });
       return { publication: wire, listed: wire.notification };
     }, target: () => ({ kind: "storage" }) },
-  }); hubs.push(hub);
+  });
+  hubs.push(hub);
   queuedEventOf(world, { seed: 1 });
   claimEventOf(world, 1);
   const first = await hub.connect({ day: DAY });
   const snapshot = first.initial.find(envelope => envelope.type === "snapshot");
   assert(snapshot?.type === "snapshot");
   first.close();
-  // More retained entries above the held cursor than the live bound admits, a publication among them.
   for (let step = 0; step < MAX_PENDING; step += 1) taskEventsOf(world, 1, `retained-${String(step)}`);
   await inbox.publish(event, { identity: "b".repeat(64), occurredAt: world.clock.now().toISOString() });
   taskEventsOf(world, 1, "retained-last");
-  // The reader stays paused: nothing calls next() until the test drains.
+  const head = world.projection.cursor();
   const resumed = await hub.connect({ day: DAY, lastEventId: snapshot.cursor, lastProjectionGeneration: world.projection.generation() });
-  return { world, held: snapshot, resumed };
+  return { world, held: snapshot, head, resumed };
 }
 
-// The hello names the head at connect, so ordering starts after it.
 const cursorOf = (envelope: DashboardStreamEnvelope): number | undefined => "cursor" in envelope ? Number(envelope.cursor.slice(3)) : undefined;
 
 describe("dashboard stream retained replay", () => {
   it("hands a paused reconnect its retained entries on demand, in cursor order, and converges to a fresh read", async () => {
-    const { world, held, resumed } = await setup();
+    const { world, held, head, resumed } = await setup();
+    const hello = resumed.initial[0];
+    assert.ok(hello?.type === "hello");
+    assert.equal(hello.cursor, head);
     assert.equal(resumed.initial.length, 1 + MAX_PENDING, "the hello and at most maxPending replayed envelopes go out before demand");
     assert(resumed.pending > 0, "the rest of the replay waits for demand");
-    // Live arrivals within the bound queue behind the held replay without a reset.
     for (let step = 0; step < 2; step += 1) taskEventsOf(world, 1, `live-${String(step)}`);
 
     const delivered = [...resumed.initial];
