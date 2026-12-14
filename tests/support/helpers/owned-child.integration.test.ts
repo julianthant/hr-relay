@@ -1,0 +1,78 @@
+import { once } from "node:events";
+import { expect, it, vi } from "vitest";
+import { probePath } from "../processes/owned-child-probe.js";
+import { startOwnedChild } from "./owned-child.js";
+
+function probe(mode: string, release = async () => {}) {
+  return startOwnedChild({
+    command: process.execPath,
+    args: [probePath, mode],
+    readyMs: 5000,
+    stopMs: 200,
+    async ready(child, signal) {
+      const [data] = await once(child.stdout, "data", { signal });
+      expect(String(data)).toBe("ready");
+    },
+    release,
+  });
+}
+
+it("aborts readiness and reaps the whole group before releasing a timed-out start", async () => {
+  let group = 0;
+  let aborted = false;
+  const release = vi.fn();
+  await expect(startOwnedChild({
+    command: "sh",
+    args: ["-c", 'trap "wait; exit 0" TERM; "$1" "$2" silent & echo $!; wait', "probe", process.execPath, probePath],
+    readyMs: 1000,
+    stopMs: 500,
+    async ready(child, signal) {
+      group = Number(child.pid);
+      signal.addEventListener("abort", () => { aborted = true; });
+      await once(child.stdout, "data", { signal });
+      await once(child.stdout, "data", { signal });
+    },
+    release,
+  })).rejects.toMatchObject({ name: "ChildReadinessTimeoutError" });
+  expect(aborted).toBe(true);
+  expect(group).toBeGreaterThan(0);
+  expect(() => process.kill(-group, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it("escalates an ignored graceful stop once within the fixed kill grace", async () => {
+  const release = vi.fn();
+  const owned = await probe("ignore", release);
+  const ignored = once(owned.child.stdout, "data");
+  const start = performance.now();
+  await Promise.all([owned.stop(), owned.stop()]);
+  expect(performance.now() - start).toBeLessThan(200 + 2000);
+  expect(performance.now() - start).toBeGreaterThanOrEqual(199);
+  expect(String((await ignored)[0])).toBe("ignored");
+  expect(owned.child.signalCode).toBe("SIGKILL");
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it("keeps a failed exit primary and attaches folder release failure", async () => {
+  const failure = new Error("folder release failed");
+  const owned = await probe("fail", async () => { throw failure; });
+  await expect(owned.stop()).rejects.toMatchObject({
+    name: "ChildExitError",
+    exitCode: 23,
+    cause: expect.any(AggregateError),
+  });
+  await expect(owned.stop()).rejects.toMatchObject({ cause: { errors: [failure] } });
+});
+
+it("preserves the original readiness failure through cleanup", async () => {
+  const failure = new Error("invalid handshake");
+  await expect(startOwnedChild({
+    command: process.execPath,
+    args: [probePath, "silent"],
+    readyMs: 5000,
+    stopMs: 200,
+    ready: async () => { throw failure; },
+    release: async () => { throw new Error("cleanup"); },
+  })).rejects.toBe(failure);
+  expect(failure.cause).toBeInstanceOf(AggregateError);
+});
