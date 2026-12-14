@@ -11,12 +11,16 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
 import { composeNotificationReads, createHistoryNotificationTarget, createProjectionDependencies, notificationDescriptors } from "./notification-wiring.js";
 
-function renderNotifications(native: AuthorityDatabase, history: AuthorityDatabase, notices: readonly ServedNotificationRecord[], now: number) {
+function renderNotifications(native: AuthorityDatabase, history: AuthorityDatabase, notices: readonly ServedNotificationRecord[],
+  { now, checkClosing }: { now: number; checkClosing: (() => void) | undefined }) {
   const reader = createRunReadLaneReader(history), actor = LOCAL_OPERATOR_ACTOR_ID;
   const records = native === history ? notices : composeNotificationReads(native, history).list(actor);
   const target = createHistoryNotificationTarget(history, reader, notificationDescriptors);
   const deps = createProjectionDependencies({ database: history, lifecycle: reader, descriptors: notificationDescriptors });
-  const targets = new Map<string, ReturnType<typeof target>>(records.map(({ notificationId }) => [notificationId, NotificationTargetSchema.parse(target(notificationId, actor))]));
+  const targets = new Map<string, ReturnType<typeof target>>(records.map(({ notificationId }) => {
+    checkClosing?.();
+    return [notificationId, NotificationTargetSchema.parse(target(notificationId, actor))] as const;
+  }));
   const collections = new Map(NotificationCollectionOperationSchema.options.map(op => [op, notificationCollectionTarget(notices, actor, op)]));
   let until = Infinity;
   for (const record of notices) {
@@ -26,6 +30,7 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
   }
   const standing = new Set<string>();
   const list = notificationListProjection(records, now, deps(), (record, at, dependencies) => {
+    checkClosing?.();
     const row = notificationProjection(record, at, dependencies);
     if (row.kind !== "backfill-gap" && row.standing) standing.add(row.notificationId);
     return row;
@@ -40,9 +45,9 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
 }
 
 const modelLists = new WeakMap<object, ReturnType<typeof renderNotifications>>();
-export function notificationInboxView(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase) {
+export function notificationInboxView(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, checkClosing?: () => void) {
   const now = systemClock.nowMs(), prior = modelLists.get(entities);
-  const current = prior && prior.from <= now && now < prior.until ? prior : renderNotifications(native, history, entities.globals.notices, now);
+  const current = prior && prior.from <= now && now < prior.until ? prior : renderNotifications(native, history, entities.globals.notices, { now, checkClosing });
   modelLists.set(entities, current);
   return current.view;
 }
@@ -53,9 +58,9 @@ export const notificationView = {
     if (dirty) modelLists.delete(entities);
     return dirty;
   },
-  render(entities, native, history, key) {
+  render(entities, native, history, { key, checkClosing }) {
     if (key === "notifications") return notificationCandidates(entities, native);
-    const view = notificationInboxView(entities, native, history);
+    const view = notificationInboxView(entities, native, history, checkClosing);
     if (key === "notification-list") return view.list;
     if (key.startsWith("notification-publication:")) {
       const id = key.slice("notification-publication:".length);
