@@ -168,7 +168,7 @@ it.each([
             await waitForAuthenticatedLanding("ucpath", context, token, { landed: url => url === APP, timeoutMs: 3_000 });
           });
           return "logged-in";
-        } } }, undefined, undefined, DuoLoadFactory).open({ ...input, duoCeremony: gate });
+        } } }, { factory: DuoLoadFactory }).open({ ...input, duoCeremony: gate });
       try {
         await assert.rejects(resource.authentication.authenticate("ucpath", {}), (error: unknown) => {
           assert.ok(error instanceof BrowserLandingStallError);

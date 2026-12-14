@@ -114,13 +114,7 @@ export function putCheckpoint(w: DashboardWorld, input: unknown): { record: RunC
   const run = w.authority.getRun(RUN_ID);
   if (run === undefined) throw new Error("identity checkpoint fixture run was not seeded");
   w.authority.putCheckpoint(record);
-  const eventId = deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(
-    record.workflowId,
-    record.itemId,
-    record.nodeId,
-    record.attempt,
-    record.claimGeneration,
-  ));
+  const eventId = deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(record));
   const events = checkpointEvents.get(w);
   if (events === undefined) throw new Error("identity checkpoint timeline fixture was not initialized");
   events.set(eventId, {

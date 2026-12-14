@@ -9,9 +9,7 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { withStoppedProfileMaintenanceSync, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-import {
-  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_IMPL_FINGERPRINT, WriteFixtureProofSchema,
-} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_IMPL_FINGERPRINT, WriteFixtureProofSchema } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
@@ -502,7 +500,7 @@ try {
     const operation = WriteIntentRecordSchema.parse(nativeOrdinaryRecordFromRow("write_intents", db.prepare("SELECT * FROM write_intents WHERE id=?").get(intent.writeIntentId)));
     return { runId: run.envelope.runId, version: run.version, lifecycle: run.lifecycle.state, claimGeneration: run.claimGeneration,
       attempt, attemptId: attempt.writeAttemptId, outcome: attempt.outcome.state, outcomeCode: attempt.outcome.state === "parked" ? attempt.outcome.code : undefined, operationStatus: operation.status,
-      checkpoint: db.prepare("SELECT 1 FROM run_checkpoints WHERE id=?").get(checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, run.claimGeneration)) !== undefined,
+      checkpoint: db.prepare("SELECT 1 FROM run_checkpoints WHERE id=?").get(checkpointLookupKey({ ...checkpoint, claimGeneration: run.claimGeneration })) !== undefined,
       events: db.prepare("SELECT * FROM run_evidence ORDER BY cursor").all().map(timelineEventFromRow).map(record => record.payload.kind === "span" ? record.payload.event.t : record.payload.kind) };
   }, 500);
   const before = inspect(p.authorityPath);

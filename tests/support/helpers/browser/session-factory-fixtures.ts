@@ -248,14 +248,14 @@ export function createBrowserSessionFactoryFixtures(
     config: Config,
     harness: FakeContextHarness,
     bindings: BrowserSystemBindings,
-    ...[scheduler = NEVER_SCHEDULER, protectedSecrets = protectedSecretSource({
+    { scheduler = NEVER_SCHEDULER, protectedSecrets = protectedSecretSource({
       ucpathUserId: "fixture-user", ucpathPassword: "fixture-value",
-    }), Factory = PlaywrightWorkerSessionFactory, duo = fixtureDuoSigningSource()]: [
-      scheduler?: BrowserDeadlineScheduler,
-      secrets?: ProtectedSecretSource,
-      factory?: typeof PlaywrightWorkerSessionFactory,
-      duo?: DuoSigningSource,
-    ]
+    }), factory: Factory = PlaywrightWorkerSessionFactory, duo = fixtureDuoSigningSource() }: {
+      scheduler?: BrowserDeadlineScheduler;
+      protectedSecrets?: ProtectedSecretSource;
+      factory?: typeof PlaywrightWorkerSessionFactory;
+      duo?: DuoSigningSource;
+    } = {},
   ): PlaywrightWorkerSessionFactory {
     return new Factory({
       ...mockBrowserRootPort(), config,

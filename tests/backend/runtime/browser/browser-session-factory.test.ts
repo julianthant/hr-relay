@@ -317,7 +317,7 @@ it("opens credential-free before a ceremony and refuses restored-page signing wi
     const source = fixtureDuoSigningSource({ async sign() { signs++; throw new Error("must not sign outside a lease"); } });
     const harness = fakeLauncher({ serviceWorker: broker.worker });
     const resource = await factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, harness,
-      recordingBindings(), undefined, undefined, undefined, source).open(input);
+      recordingBindings(), { duo: source }).open(input);
     assert.equal(signs, 0); assert.equal(harness.contextClosed(), false);
     broker.request({ id: randomUUID(), request: { requestId: randomUUID(), origin: "https://test.duosecurity.com", rpId: "duosecurity.com",
       challenge: "AQID", allowCredentials: ["AQID"], accountNames: ["fixture-user"] } });
@@ -338,7 +338,7 @@ it("drains the broker before closing its worker context without extending the pr
     const scheduler = { schedule: (deadline: number) => { deadlines.push(deadline); return { cancel() {} }; } };
     const harness = fakeLauncher({ serviceWorker: broker.worker });
     const local = createBrowserSessionFactoryFixtures(testClock, "00000000-0000-4000-8000-000000000001", scheduler);
-    const resource = await local.factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, harness, recordingBindings(), scheduler).open(input);
+    const resource = await local.factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, harness, recordingBindings(), { scheduler }).open(input);
     const closing = resource.close({ reason: "worker-stop" });
     await entered;
     assert.equal(harness.page.closed, false); assert.equal(harness.contextClosed(), false);
@@ -378,7 +378,7 @@ it("bounds a nonsettling broker stop while still proving native context closure"
     const deadlines: (() => void)[] = [];
     const scheduler = { schedule: (_deadline: number, expire: () => void) => { deadlines.push(expire); return { cancel() {} }; } };
     const harness = fakeLauncher({ serviceWorker: broker.worker });
-    const factory = factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, harness, recordingBindings(), scheduler);
+    const factory = factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, harness, recordingBindings(), { scheduler });
     const resource = await factory.open(input);
     const close = resource.close({ reason: "worker-stop" });
     const rejected = assert.rejects(close, error => {

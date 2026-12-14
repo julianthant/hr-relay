@@ -70,8 +70,7 @@ describe("worker browser session factory", () => {
         config,
         harness,
         recordingBindings(),
-        NEVER_SCHEDULER,
-        protectedSecretSource(),
+        { scheduler: NEVER_SCHEDULER, protectedSecrets: protectedSecretSource() },
       );
       const manager = new WorkerSessionManager({
         workerId: WORKER_ID,

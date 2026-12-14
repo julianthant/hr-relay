@@ -8,7 +8,7 @@ type Reads = Omit<AuthorityRepositories["runCheckpoints"], "insert">;
 type DecodeCheckpoint = (row: Record<string, SQLOutputValue>) => RunCheckpointRecord;
 
 function checkpointRowByKey(database: DatabaseSync, { workflowId: workflow, itemId: item, nodeId: node, attempt, claimGeneration: generation, runId }: Parameters<Reads["get"]>[0]) {
-  const key = checkpointLookupKey(workflow, item, node, attempt, generation);
+  const key = checkpointLookupKey({ workflowId: workflow, itemId: item, nodeId: node, attempt, claimGeneration: generation });
   const owner = runId === undefined ? null : RunIdSchema.parse(runId);
   const [row, duplicate] = database.prepare("SELECT * FROM run_checkpoints WHERE id=? AND (? IS NULL OR run_id=?) LIMIT 2").all(key, owner, owner);
   if (duplicate !== undefined) throw new Error("isolated-history-checkpoint-owner-required");

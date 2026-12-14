@@ -12,11 +12,11 @@ export function createRunClaimFixtures(
   CLOCK: Clock,
   roots: string[],
   databases: AuthorityDatabase[],
-  ...[, WORKER_ID, profileFixture = createBoundProfileFixture]: [
-    request: typeof WORKER_START_REQUEST,
-    workerId: string,
-    profileFixture?: () => Promise<BoundProfileStorageFixture>,
-  ]
+  { workerId: WORKER_ID, profileFixture = createBoundProfileFixture }: {
+    request: typeof WORKER_START_REQUEST;
+    workerId: string;
+    profileFixture?: () => Promise<BoundProfileStorageFixture>;
+  },
 ) {
   const profiles: BoundProfileStorageFixture[] = [];
   async function openDatabase(): Promise<AuthorityDatabase> {

@@ -420,7 +420,7 @@ describe("a retry re-executes an always-rerun node without colliding", () => {
     );
 
     assert.equal(
-      checkpointLookupKey(WORKFLOW_ID, itemId, "live-probe", 1, 1),
+      checkpointLookupKey({ workflowId: WORKFLOW_ID, itemId, nodeId: "live-probe", attempt: 1, claimGeneration: 1 }),
       [WORKFLOW_ID, itemId, "live-probe", "1", "1"].join("\u0000"),
     );
   });

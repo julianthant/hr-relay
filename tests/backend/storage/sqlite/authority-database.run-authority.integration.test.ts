@@ -38,7 +38,7 @@ const LATER = "2026-07-31T17:05:00.000Z";
 const MUCH_LATER = "2026-07-31T18:00:00.000Z";
 
 const { openDatabase, claimOne, cleanup: cleanupClaims } =
-  createRunClaimFixtures(CLOCK, roots, databases, WORKER_START_REQUEST, WORKER_ID);
+  createRunClaimFixtures(CLOCK, roots, databases, { request: WORKER_START_REQUEST, workerId: WORKER_ID });
 
 function siblingRun(overrides: Readonly<Record<string, unknown>>, envelope: Readonly<Record<string, unknown>> = {}) {
   return {
