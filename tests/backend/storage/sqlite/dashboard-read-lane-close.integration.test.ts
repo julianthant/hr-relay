@@ -181,7 +181,7 @@ it("keeps the module load visible when close overlaps the load or its checkpoint
 it.each([
   { phase: "targets", stopAt: 2 },
   { phase: "rows", stopAt: 5 },
-])("closes during notification-list $phase without publishing a partial frame", async ({ stopAt }) => {
+])("closes during notification-list $phase without publishing a partial frame", async ({ phase, stopAt }) => {
   const fixture = await openBoundDatabaseFixture("model-close");
   cleanups.push(() => fixture.close());
   for (const seed of [1, 2, 3]) {
@@ -196,6 +196,7 @@ it.each([
   const worker = { postMessage: (message: unknown) => port1.postMessage(message), terminate: async () => { throw new Error("unexpected forced close"); } };
   const frames: unknown[] = [];
   const forced: Error[] = [];
+  let interrupted = "";
   let checks = 0;
   let started = 0;
   let closing: Promise<void> | undefined;
@@ -211,6 +212,7 @@ it.each([
       if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
       return notificationView.render(entities, native, history, { ...read, checkClosing() {
         if (++checks === stopAt) {
+          interrupted = readLaneActivity(activity);
           started = performance.now();
           closing = closeReadLane({ name: "model", worker, ready: true, exited, activity }, error => { forced.push(error); });
         }
@@ -225,6 +227,7 @@ it.each([
   assert.ok(performance.now() - started < 2_000);
   assert.deepEqual(forced, []);
   assert.equal(checks, stopAt);
+  assert.match(interrupted, new RegExp(`notification-list ${phase} [0-9]+ ms ${stopAt - 1} checks`, "u"));
   assert.equal(Atomics.load(gate, 1 + lanes.indexOf("model")), 0);
   assert.equal(readLaneActivity(activity), "closed");
 });
