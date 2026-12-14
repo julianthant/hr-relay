@@ -126,13 +126,36 @@ export function changedProofs(files: readonly Change[]): Proof[] {
 
 const noneMarker = /^none(?: \||$)/u;
 
-interface Citation {
-  compact: boolean;
-  reference: string;
+interface Entry {
+  rule: Obligation;
+  count: number;
+  matches: string[];
 }
 
-function citations(rules: readonly Obligation[], draft: string, review: string[]) {
-  const entries = new Map<string, Citation[]>();
+function obligationEntries(rules: readonly Obligation[]): Entry[] {
+  const entries = new Map<string, Entry>();
+  for (const rule of rules) {
+    const key = JSON.stringify([rule.location, rule.text]);
+    const entry = entries.get(key);
+    if (entry) entry.count++;
+    else entries.set(key, { rule, count: 1, matches: [] });
+  }
+  return [...entries.values()];
+}
+
+function fullCitation(located: Entry[], payload: string, references: ReadonlySet<string>) {
+  const options = located.flatMap(entry => {
+    const prefix = `${entry.rule.text} | `;
+    return payload.startsWith(prefix) ? [{ entry, reference: payload.slice(prefix.length) }] : [];
+  });
+  if (!options.length) return "unknown deleted obligation sentence";
+  if (options.length === 1) return options[0];
+  const valid = options.filter(option => !referenceProblem(option.reference, references));
+  if (valid.length > 1) return "ambiguous deleted obligation sentence and reference";
+  return valid[0] ?? "no matching sentence with a valid enforcement reference";
+}
+
+function citations(entries: Entry[], draft: string, review: string[], references: ReadonlySet<string>) {
   const errors: string[] = [];
   for (const line of draft.split(/\r?\n/u)) {
     if (!/^(?:Obligation|Proof):/u.test(line)) continue;
@@ -144,29 +167,30 @@ function citations(rules: readonly Obligation[], draft: string, review: string[]
     const [, form, location, payload] = match;
     const compact = form === "Proof";
     if (compact && noneMarker.test(payload)) review.push(line);
-    const located = rules.filter(item => item.location === location);
-    if (located.length > 1) continue;
-    const rule = located[0];
-    if (!rule) {
+    const located = entries.filter(entry => entry.rule.location === location);
+    if (!located.length) {
       errors.push(`${location}: unknown deleted obligation location`);
       continue;
     }
-    const prefix = compact ? "" : `${rule.text} | `;
-    if (!payload.startsWith(prefix)) {
-      errors.push(`${location}: unknown deleted obligation sentence`);
+    const count = located.reduce((sum, entry) => sum + entry.count, 0);
+    if (compact && count > 1) {
+      errors.push(`${location}: location names ${count} deleted obligations. Use Obligation: <location> | <exact deleted text> | <reference>`);
       continue;
     }
-    const matches = entries.get(location) ?? [];
-    matches.push({ compact, reference: payload.slice(prefix.length) });
-    entries.set(location, matches);
+    const citation = compact ? { entry: located[0], reference: payload } : fullCitation(located, payload, references);
+    if (typeof citation === "string") {
+      errors.push(`${location}: ${citation}`);
+      continue;
+    }
+    if (!compact && noneMarker.test(citation.reference)) review.push(line);
+    citation.entry.matches.push(citation.reference);
   }
-  return { entries, errors };
+  return errors;
 }
 
-function referenceProblem({ compact, reference }: Citation, references: ReadonlySet<string>): string | undefined {
+function referenceProblem(reference: string, references: ReadonlySet<string>): string | undefined {
   if (!reference.trim()) return "missing enforcement reference";
   if (noneMarker.test(reference)) {
-    if (!compact) return "use Proof: for a no-behaviour declaration";
     const reason = reference.startsWith("none | ") ? reference.slice("none | ".length) : "";
     if (!reason.trim()) return "empty reason";
     if ([...reason].length > 200) return "reason exceeds 200 characters";
@@ -177,14 +201,12 @@ function referenceProblem({ compact, reference }: Citation, references: Readonly
 
 export function missingProofs(rules: Obligation[], candidates: Proof[], draft?: string, review: string[] = []): string[] {
   if (draft === undefined) return candidates.length ? [] : rules.map(rule => rule.message);
-  const { entries, errors } = citations(rules, draft, review);
+  const entries = obligationEntries(rules);
   const references = new Set(candidates.map(proof => proof.reference));
-  const problems = rules.flatMap(rule => {
-    const count = rules.filter(other => other.location === rule.location).length;
-    if (count > 1) return [`${rule.message} (location names ${count} deleted obligations)`];
-    const matches = entries.get(rule.location) ?? [];
+  const errors = citations(entries, draft, review, references);
+  const problems = entries.flatMap(({ rule, matches }) => {
     if (matches.length > 1) return [`${rule.message} (multiple enforcement references)`];
-    const problem = matches[0] ? referenceProblem(matches[0], references) : "missing enforcement reference";
+    const problem = referenceProblem(matches[0] ?? "", references);
     return problem ? [`${rule.message} (${problem})`] : [];
   });
   return problems.concat(errors);

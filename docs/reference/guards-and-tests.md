@@ -86,6 +86,23 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Pass the readiness signal to pending waits and await `stop()` before the next case.
+Elapsed time determines readiness and release timeouts, including late rejections.
+A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
+`errors[0]` hold the original failure, followed by the other failures in `errors`.
+The helper owns the direct child and its POSIX process group. Descendants that leave the
+group or start a new session are outside its scope. Shutdown sends TERM, then KILL at the
+stop deadline if needed. It requires `ESRCH` from a group existence check before releasing
+files. An unconfirmed group or an expired deadline prevents release and fails shutdown.
+Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
+`stopMs` from the remaining time. In `release(signal, assertActive)`, pass the signal to
+cancellable operations and call `assertActive()` after waits before changing files. It checks
+elapsed time even when the abort timer has yet to run. Keep folders unique to each case.
+The [import guard](../../tests/architecture/tooling/child-process-imports.test.ts) caps direct
+`child_process` imports at the recorded count for each existing importer and zero for new files.
+Lower the baseline when removing imports and delete entries when their last import disappears.
+
 Shared reusable fixtures, helpers, and executable child entrypoints live under
 `tests/support/{fixtures,helpers,processes}/`. Architecture fixtures and helpers may sit beside
 their guard owner. `tests/architecture/tooling/test-data-ownership.test.ts` checks shared-data
@@ -606,23 +623,27 @@ verify the linked evidence and approval. CI checks URL format offline.
 The same scan checks removed requirements, including deleted files, block comments and
 consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
-the Task PR body. Use the original block's starting line. Each location must identify exactly
-one deleted obligation. Cite it once. Unknown or shared locations, malformed lines and
-duplicates fail, including a full and compact citation for the same location.
+the Task PR body. Use the original block's starting line. Cite each deleted sentence once.
+Unknown locations, mismatched sentences, malformed lines and duplicate citations fail.
 
-Start a full citation with `Obligation:` and include the exact deleted sentence with whitespace
-collapsed. Start a compact citation with `Proof:` and omit the sentence. The prefix determines
-the form even when a sentence or test title contains a vertical bar or the word `none`.
+When several sentences share a location, use `Obligation:` for each one. Include the exact
+deleted sentence with whitespace collapsed. Cite repeated copies of the same sentence at
+that location once. If several sentences match the start of a citation, exactly one must
+leave a valid reference. The compact form `Proof:` can omit the sentence only when the
+location has a single occurrence. Both forms accept test, type, lint and `none`
+references. The prefix determines the form even when a sentence or test title contains a
+vertical bar or the word `none`.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
 Proof: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
 Proof: src/report.ts:5 | none | Records the reviewer's clearance.
-Proof: src/list.ts:7 | none | Names an alias for the same registration.
+Obligation: src/list.ts:7 | Alias only. | none | Names an alias for the same registration.
+Obligation: src/list.ts:7 | Example only. | none | Describes sample data.
 ```
 
-If the scanner flags a note that states no behaviour, use `Proof: <location> | none | <reason>`.
+If the scanner flags a note that states no behaviour, use `none | <reason>` as the reference.
 Give a nonblank reason of at most 200 characters on one line. Draft and closing-line checks
 list these declarations under “No-behaviour declarations for review”.
 

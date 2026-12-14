@@ -1,7 +1,7 @@
 import type { MessagePort } from "node:worker_threads";
 import { z } from "zod";
 import { LaneDataSchema, laneGate, RequestSchema, type LaneReply } from "../dashboard-read-protocol.js";
-import { noteLaneActivity } from "../dashboard-read-lane-close.js";
+import { modelCloseRequested, noteLaneActivity } from "../dashboard-read-lane-close.js";
 import { admitReadLane, openReadLane } from "../read-lane-admission.js";
 import { ModelRequestSchema, type ModelFrame, type ModelRequest } from "./model-protocol.js";
 import { createModelReplica, type NotificationView } from "./model-replica.js";
@@ -30,14 +30,16 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
-  const model = createModelReplica({ database: native, history, notifications, emit: frame => { outbox.push(frame); } });
+  const model = createModelReplica({ closing: () => modelCloseRequested(activity),
+    activity: phase => noteLaneActivity(activity, `read model ${phase}`),
+    database: native, history, notifications, emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
   const leave = () => { Atomics.store(gate, reading, 0); Atomics.notify(gate, reading); };
   function step() {
     work = undefined;
-    if (closed) return;
+    if (closed || modelCloseRequested(activity)) return;
     Atomics.store(gate, reading, 1);
     if (Atomics.load(gate, laneGate.GATE_FLAG) !== 0) {
       leave();
