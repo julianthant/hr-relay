@@ -108,7 +108,11 @@
     "reason": "Existing Error classes with their own code are pinned until migration to a catalogued error base."
   },
   "src/backend/storage/admission/lifetime-lock.ts": {
-    "count": 3,
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/admission/listener-lifetime.ts": {
+    "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
   },
   "src/backend/storage/admission/process-root.ts": {
@@ -119,7 +123,11 @@
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
   },
-  "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": {
+  "src/backend/storage/admission/worker-lifetime-lock.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/artifacts/stored-artifact.ts": {
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
   },
