@@ -1,4 +1,3 @@
-import { traceWriter } from "./log-writer-trace.js";
 import { parentPort, workerData } from "node:worker_threads";
 import { openLogDatabases } from "../sqlite/profile-local-databases.js";
 import { LogWriterRequestSchema, LogWriterStartSchema, type LogAppendResult, type LogWriterRequest } from "./log-mutations.js";
@@ -17,13 +16,11 @@ function run(port: NonNullable<typeof parentPort>) {
   const rows: { sequence: number; eventId: string; result: LogAppendResult }[] = [];
   let notes: TimelineEventRecord[] = [];
   const acknowledge = (through: number) => {
-    traceWriter("ack", through, rows.length);
     port.postMessage({ kind: "committed", through, rows, notes });
     rows.length = 0;
     notes = [];
   };
   const batch = createLogWriterBatch<Extract<LogWriterRequest, { kind: "append" }>>(maxWaitMs, entries => {
-    traceWriter("apply", last, entries.length);
     const committed = databases.apply(entries.map(({ mutation }) => mutation));
     for (const [index, { mutation, sequence }] of entries.entries()) {
       if (mutation.kind !== "append") continue;
@@ -40,7 +37,7 @@ function run(port: NonNullable<typeof parentPort>) {
       return;
     }
     if (request.sequence !== last + 1) throw new Error("log-writer-sequence-gap");
-    last = request.sequence; traceWriter(request.kind, last, rows.length);
+    last = request.sequence;
     if (request.kind === "append") {
       const { mutation } = request;
       // A prune or purge must follow the commit for any append it can remove.

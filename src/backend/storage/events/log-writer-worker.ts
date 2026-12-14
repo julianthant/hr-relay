@@ -1,4 +1,3 @@
-import { traceWriter } from "./log-writer-trace.js";
 import { Worker, type WorkerOptions } from "node:worker_threads";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
@@ -53,10 +52,7 @@ export function observeWriterThread(worker: Worker, ports: {
     void worker.terminate().catch(() => {});
   };
   const send: SendLogRequest = request => {
-    try {
-      if (request.kind !== "state-version") traceWriter("send", request.sequence, 0);
-      worker.postMessage(request);
-    }
+    try { worker.postMessage(request); }
     catch (error) { interrupt(error); }
   };
   worker.on("error", recordFault);
