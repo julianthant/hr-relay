@@ -4,7 +4,54 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
+import { missingProofs } from "../../../scripts/ci/names-check-obligations.js";
 import { git, initRepo } from "../../support/helpers/names-check-cases.js";
+
+const saveRule = { location: "src/a.ts:4", text: "Save before loading.", message: "src/a.ts:4: deleted obligation: Save before loading." };
+const orderRule = { location: "src/a.ts:4", text: "Never load twice.", message: "src/a.ts:4: deleted obligation: Never load twice." };
+const onlyRule = { location: "src/b.ts:2", text: "Only use known profiles.", message: "src/b.ts:2: deleted obligation: Only use known profiles." };
+const saves = { reference: "test tests/a.test.ts | saves first", code: "it()" };
+const profile = { reference: "type src/b.ts | Profile", code: "type Profile = string;" };
+
+it.each([
+  { label: "compact line for a unique location", rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.ts | Profile", problems: [] },
+  { label: "full line", rules: [onlyRule], draft: "Obligation: src/b.ts:2 | Only use known profiles. | type src/b.ts | Profile", problems: [] },
+  {
+    label: "full lines at a shared location",
+    rules: [saveRule, orderRule],
+    draft: "Obligation: src/a.ts:4 | Save before loading. | test tests/a.test.ts | saves first\nObligation: src/a.ts:4 | Never load twice. | test tests/a.test.ts | saves first",
+    problems: [],
+  },
+  {
+    label: "compact line at an unknown location",
+    rules: [onlyRule], draft: "Obligation: src/b.ts:3 | type src/b.ts | Profile",
+    problems: [`${onlyRule.message} (missing enforcement reference)`],
+  },
+  {
+    label: "compact line with an unresolved reference",
+    rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.ts | Profiles",
+    problems: [`${onlyRule.message} (unresolved or unchanged enforcement reference: type src/b.ts | Profiles)`],
+  },
+  {
+    label: "compact line duplicating a full line",
+    rules: [onlyRule],
+    draft: "Obligation: src/b.ts:2 | type src/b.ts | Profile\nObligation: src/b.ts:2 | Only use known profiles. | type src/b.ts | Profile",
+    problems: [`${onlyRule.message} (multiple enforcement references)`],
+  },
+  {
+    label: "compact line at a location shared by two obligations",
+    rules: [saveRule, orderRule], draft: "Obligation: src/a.ts:4 | test tests/a.test.ts | saves first",
+    problems: [saveRule, orderRule].map(rule => `${rule.message} (location names 2 deleted obligations; cite the sentence)`),
+  },
+  {
+    label: "stale full line beside the cited one",
+    rules: [onlyRule],
+    draft: "Obligation: src/b.ts:2 | Only use known profiles. | type src/b.ts | Profile\nObligation: src/b.ts:2 | Use profiles. | type src/b.ts | Profile",
+    problems: [],
+  },
+])("cites deleted obligations by $label", ({ rules, draft, problems }) => {
+  expect(missingProofs(rules, [saves, profile], draft)).toEqual(problems);
+});
 
 it("rejects missing combined failure enforcement from #2758 at 9830c17c77 and accepts the corrected draft", () => {
   const root = mkdtempSync(join(tmpdir(), "names-check-damage-"));
@@ -136,6 +183,12 @@ it("gives draft mode the same deleted-obligation verdict as the closing-line che
     expect(pre.stderr).toBe(ci.stderr);
     expect(closing(`Closes #2758\n${proof}`).status).toBe(0);
     expect(draft(`Closes #2758\n${proof}`).status).toBe(0);
+    const compact = proof.replace(` ${rule} |`, "");
+    expect(closing(`Closes #2758\n${compact}`).status).toBe(0);
+    expect(draft(`Closes #2758\n${compact}`).status).toBe(0);
+    expect(draft(`Closes #2758\n${compact.replace(":1 |", ":2 |")}`).stderr)
+      .toBe(closing(`Closes #2758\n${compact.replace(":1 |", ":2 |")}`).stderr);
+    expect(closing(`Closes #2758\n${compact.replace(":1 |", ":2 |")}`).stderr).toContain("(missing enforcement reference)");
     expect(draft(`Closes #2758\n${proof.replace("rejects", "accepts")}`).stderr)
       .toBe(closing(`Closes #2758\n${proof.replace("rejects", "accepts")}`).stderr);
   } finally {
