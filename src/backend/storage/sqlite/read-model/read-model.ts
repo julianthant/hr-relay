@@ -1,4 +1,4 @@
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../../models/failures/cataloged-error.js";
 import { createModelBodyCache } from "./body-cache.js";
 import type { ModelFrame, ModelRequest, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
 
@@ -15,9 +15,11 @@ export interface ReadModel {
   open(view: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string>;
 }
 
-const failureCode = "DASHBOARD_READ_MODEL_UNAVAILABLE";
-function unavailable(cause?: unknown): Error {
-  return Object.assign(new Error(ERROR_CATALOG[failureCode].text, { cause }), { name: "DashboardReadModelError", code: failureCode });
+class DashboardReadModelError extends CatalogedError<"DASHBOARD_READ_MODEL_UNAVAILABLE"> {
+  constructor(cause?: unknown) {
+    super("DASHBOARD_READ_MODEL_UNAVAILABLE", { disposition: "unavailable", retryable: true, wireText: "catalog" }, undefined, { cause });
+    this.name = "DashboardReadModelError";
+  }
 }
 
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
@@ -52,12 +54,12 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
     const finish = () => { host.pending.delete(settle); signal.removeEventListener("abort", abort); };
     const abort = () => {
       finish();
-      reject(unavailable(signal.reason));
+      reject(new DashboardReadModelError(signal.reason));
     };
     const settle = (refused?: ReadonlySet<number>) => {
       if (host.position.state === "degraded" || refused?.has(mine) === true) {
         finish();
-        reject(unavailable());
+        reject(new DashboardReadModelError());
         return;
       }
       const current = request.kind === "model-open" ? host.opens.get(request.key)?.get(mine) : mine;
@@ -73,7 +75,7 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
       settle();
     } catch (error) {
       finish();
-      reject(unavailable(error));
+      reject(new DashboardReadModelError(error));
     }
   });
 }
