@@ -11,8 +11,9 @@ import { auditCountAllowlist, gitVisibleFiles, REPO_ROOT, type CountAllowlist } 
 
 const BASELINE_PATH = "tests/architecture/tooling/helpers/cataloged-errors-baseline.json";
 const MAPPERS = {
-  "src/backend/transports/http/routes/failure-status.ts": ["AggregateError", "CredentialMaintenanceHold", "MalformedCommandJsonError", "PreflightAdmissionRefusal",
-    "PreflightObservationChangedError", "PreflightObservationChangedError", "RerunRefusedError", "z.ZodError"],
+  "src/backend/transports/http/routes/failure-status.ts": ["AggregateError", "CanonicalCredentialError", "CredentialMaintenanceHold",
+    "MalformedCommandJsonError", "PreflightAdmissionRefusal", "PreflightObservationChangedError",
+    "PreflightObservationChangedError", "RerunRefusedError", "z.ZodError"],
   "src/backend/transports/http/routes/service-failure.ts": ["DiagnosticBundleBytesMissingError", "DiagnosticBundleCorruptError",
     "ProjectionDegradedError", "ProtectedSubjectDisplayRefusedError", "RequestIdentityRefusedError", "SectionUnavailableError",
     "StartStepOmissionRefusedError", "TargetNotFoundError"],

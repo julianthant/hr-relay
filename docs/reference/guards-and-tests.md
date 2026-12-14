@@ -649,7 +649,9 @@ missing disposition.
 Classes that predate the rule are pinned at exact counts in
 [`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
 The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
-failures that carry no catalog code and to `CredentialMaintenanceHold`, which uses the refused disposition.
+failures that carry no catalog code and the two credential store exceptions. `CredentialMaintenanceHold`
+uses the refused disposition. `CanonicalCredentialError` uses the failed disposition. Both use
+catalog text and set the retry flag to false.
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
