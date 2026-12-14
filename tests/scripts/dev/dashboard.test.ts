@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { ChildProcess,SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/con
 import { initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const viteRoot = fileURLToPath(new URL("../../../node_modules/vite", import.meta.url));
-const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => ChildProcess>() }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => Child>() }));
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(), spawn: mocks.spawn,
 }));
@@ -37,12 +37,15 @@ async function launch(checkout?: string) {
   vi.resetModules();
   const children: Child[] = [];
   mocks.spawn.mockReset().mockImplementation(() => {
-    const child = new Child(); children.push(child); return child as unknown as ChildProcess;
+    const child = new Child();
+    children.push(child);
+    return child;
   });
   const signals = new EventEmitter();
   const output: string[] = [];
   const module = await import("../../../scripts/dev/dashboard.js");
   const options = checkout === undefined ? {} : module.launchOptionsFromArguments([], checkout);
+  assert.ok(!("scenario" in options));
   const done = module.runDevDashboard({ ...options, signals, writeError: message => output.push(message) });
   return { children, signals, output, done };
 }
@@ -190,7 +193,7 @@ describe("dashboard launcher", () => {
     vi.resetModules();
     mocks.spawn.mockReset();
     const module = await import("../../../scripts/dev/dashboard.js");
-    assert.throws(() => module.runDevDashboard(module.launchOptionsFromArguments(args)),
+    assert.throws(() => module.launchOptionsFromArguments(args),
       { code: "ERR_PARSE_ARGS_UNKNOWN_OPTION" });
     assert.equal(mocks.spawn.mock.calls.length, 0);
   });
