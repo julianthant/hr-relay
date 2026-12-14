@@ -18,7 +18,7 @@ import { StartCommandRequestSchema } from "../../../../src/rules/commands/comman
 import { deriveTraceId } from "../../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";

@@ -5,9 +5,10 @@ import { defineWorkerSessionProvider } from "../../../src/workflow-kit/session.j
 import { defineBrowserStore, defineTaskStoreRegistry, type TaskStoreRegistry } from "../../../src/workflow-kit/task-registry.js";
 import { defineTask } from "../../../src/workflow-kit/task.js";
 import {
-  absentProbeEvidence, WRITE_FIXTURE_SCENARIO, WRITE_FIXTURE_STAGED_STATE, WriteFixtureCommit, writeFixtureDriverDeclaration,
-  WriteFixturePrepare, WriteFixtureProbe, WriteFixtureProofSchema, type WriteFixtureWorld,
-} from "./write-sequencer-fixtures.js";
+  absentProbeEvidence, WRITE_FIXTURE_SCENARIO, WRITE_FIXTURE_STAGED_STATE, WriteFixtureCommit,
+  WriteFixturePrepare, WriteFixtureProbe, WriteFixtureProofSchema,
+} from "./write-sequencer-contracts.js";
+import { writeFixtureDriverDeclaration, type WriteFixtureWorld } from "./write-sequencer-fixtures.js";
 
 const protectedDocumentSession = defineWorkerSessionProvider("ucpath");
 

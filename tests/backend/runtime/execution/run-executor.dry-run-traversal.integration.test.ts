@@ -21,7 +21,8 @@ import { deriveItemId } from "../../../../src/rules/identity/logical-item.js";
 import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
 import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
 import { RunDryRunPreviewResultSchema } from "../../../../src/models/run/result.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, writeFixtureTraversalDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureTraversalDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { join } from "node:path";
 import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
@@ -123,6 +124,7 @@ describe("publication preview boundary", () => {
     assert.ok(stored);
     const preview = z.looseObject({ kind: z.string(), steps: z.array(z.looseObject({ nodeId: z.string(), state: z.string() })) }).parse(stored.result.value);
     assert.equal(preview.kind, "publication-dry-run-preview");
+    assert.deepEqual(database.authority.writeIntents.listByRun(RUN_ID), []);
     assert.deepEqual(preview.steps.map(step => [step.nodeId, step.state]), [["extract", "publication-preview"], ["after", "unavailable"]]);
     assert.equal(calls, 0);
     assert.ok(logs.some(log => log.level === "step" && log.message === PREVIEW_LOG));

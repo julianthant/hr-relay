@@ -17,6 +17,7 @@
   },
   "guards": [
     {"name": "exception-growth", "file": "tests/architecture/tooling/exception-growth.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To catch unauthorized exception growth and ceiling workarounds, compare pins and shape changes with development and reconcile architecture and CI guards with this inventory."},
+    {"name": "cataloged-errors", "file": "tests/architecture/models/cataloged-errors.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To give every catalogued failure its own HTTP status and retry flag, require Error instances with their own code to use a catalogued error base, pin pre-existing ones at exact counts, and refuse new instanceof branches in the failure mappers."},
     {"name": "one-home-enums", "file": "tests/architecture/models/one-home-enums.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To keep process and wire schemas in sync, reject repeated literal enum sets across modules unless the declarations are individually exempted."},
     {"name": "test-layout", "file": "tests/architecture/test-layout.test.ts", "owner": "docs/reference/codebase-structure.md", "invariant": "To make test ownership discoverable, require each canonical test path to mirror its source or belong to a dedicated test tree."},
     {"name": "module-interface-lock", "file": "tests/architecture/tooling/module-interface-lock.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To stop a split from widening what callers must know, refuse outside imports of a deepened module's private files and new files that only re-export."},
@@ -28,6 +29,7 @@
     {"name": "shape-lint", "file": "tests/architecture/tooling/shape-lint.test.ts", "owner": "docs/reference/codebase-structure.md#tests-and-evidence", "invariant": "To keep new shape violations out of the checkout and remove frozen ones as they are fixed, audit Oxlint and source scanner counts by file and rule and compare frozen counts with development. Reject zero and empty-array fallbacks that can hide missing benchmark samples or incomplete test runs."},
     {"name": "shape-arms", "file": "tests/architecture/tooling/shape-arms.test.ts", "owner": "docs/reference/codebase-structure.md#tests-and-evidence", "invariant": "To keep files focused and discoverable, pin the value export budget, its exemptions, and the rejection of generic file names."},
     {"name": "dead-code", "file": "tests/architecture/tooling/dead-code.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To freeze existing dead code and require reductions as it is removed, audit Knip counts for unused files, exports, types and dependencies and compare frozen counts with development."},
+    {"name": "child-process-imports", "file": "tests/architecture/tooling/child-process-imports.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To keep test child lifetimes bounded and preserve the first failure, route new process imports through the owned child helper and cap existing imports per file."},
     {"name": "bench-clones", "file": "tests/architecture/tooling/bench-clones.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To keep benchmarks off shared profiles and backends, restrict child process imports to the launcher, reserve store opens for clone-scoped readers and the lifecycle, and reject fixed local ports."},
     {"name": "duplication", "file": "tests/architecture/tooling/duplication.test.ts", "owner": "docs/reference/guards-and-tests.md", "invariant": "To stop copied blocks from growing, count lines covered by jscpd clones in each file and compare the frozen counts with development."},
     {"name": "clock-single-source", "file": "tests/architecture/workflow-kit/clock-single-source.test.ts", "owner": "docs/reference/clock-config-secrets.md", "invariant": "To keep time deterministic in tests, route all rebuild wall-clock and monotonic reads through the clock adapter."},
@@ -166,7 +168,7 @@
     },
     {
       "name": "span-task-namespace-parity",
-      "command": "npx vitest run --project unit tests/models/events/types.test.ts",
+      "command": "npx vitest run --project unit tests/models/events/timeline.span-wire.test.ts",
       "owner": "docs/reference/task-contract.md",
       "invariant": "Reason: the persisted span task grammar omitted the existing workbooks namespace and rejected native workbook task observations. Require identical canonical and span task grammars, exercise every browser/service namespace, and refuse invalid namespaces and operations in both."
     },

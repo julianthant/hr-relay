@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
-import { WRITE_FIXTURE_KEY, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_KEY } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 describe("crash recovery routes probe-first with evidence-qualified settlement", () => {
   async function recoveryWorld() {

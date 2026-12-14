@@ -31,7 +31,7 @@ import { derivePersistedSettingsFingerprint } from "../../../src/models/config/s
 
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { deriveSettingsCommandFingerprint } from "../../../src/rules/commands/commands.js";
-import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-command-fixtures.js";
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { HASH_A } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { NOW } from "../../support/fixtures/phase1c-contract-fixtures.js";

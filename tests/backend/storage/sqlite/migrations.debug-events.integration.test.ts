@@ -11,7 +11,7 @@ import { DEBUG_EVENTS_MIGRATION, timelineEventColumns } from "../../../../src/ba
 import { TimelineEventRecordSchema, type TimelineAppend, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { restoreSchema38DebugEvents } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema38DebugEvents } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const PREDECESSOR = 56;

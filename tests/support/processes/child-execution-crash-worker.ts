@@ -11,7 +11,8 @@ import { composeWorkerRuntime } from "../../../src/backend/app/composition/worke
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { childExecutionModules, childExecutionRoot, childExecutionStores } from "../fixtures/child-execution-workflows.js";
 import { childCrashWriteModules, childCrashWriteRoot } from "../fixtures/child-execution-write-workflow.js";
-import { absentProbeEvidence, createWriteFixtureWorld, writeFixtureSessions } from "../fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../fixtures/write-sequencer-contracts.js";
+import { createWriteFixtureWorld, writeFixtureSessions } from "../fixtures/write-sequencer-fixtures.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 
 import { createWorkflowRegistry } from "../../../src/backend/app/registries/workflow-registry.js";

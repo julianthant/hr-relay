@@ -7,10 +7,7 @@ import { SeparationsVerifyIdentityApproval } from "../../../src/models/workflows
 import { IdentityApprovalResultSchema } from "../../../src/rules/separations/index.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import type { RuntimeFlowNode } from "../../../src/models/workflow/graph.js";
-import {
-  writeFixtureDescriptor,
-  writeFixtureSaveDescriptor,
-} from "../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../support/fixtures/write-sequencer-descriptors.js";
 
 const SEPARATION_CLASS_PATTERN = /separation|termination|offboard/iu;
 const IDENTITY_AUTHORITY_TASK_ID = String(SeparationsVerifyIdentityApproval.id);

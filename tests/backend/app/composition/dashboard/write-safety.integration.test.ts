@@ -11,7 +11,7 @@ import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest } from "../..
 import type { AnyWorkflowDescriptor } from "../../../../../src/workflow-kit/workflow.js";
 import { WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
-import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../../support/fixtures/write-sequencer-descriptors.js";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 
 const WORKFLOWS = ["emergency-contact-member", "onbase"] as const;
