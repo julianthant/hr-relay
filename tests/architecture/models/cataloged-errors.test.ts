@@ -29,10 +29,17 @@ const plants = [
     readonly code: string;
     constructor() { super(); this.code = "DASHBOARD_READ_FAILED"; }
   }` },
-  { name: "inherited assignment", text: `declare const Parent: new () => Error & { code: string };
-    class XError extends Parent { constructor() { super(); this.code = "noncatalog"; } }` },
-  { name: "element assignment", text: `declare const Parent: new () => Error & { code: string };
-    class XError extends Parent { constructor() { super(); this["code"] = "other"; } }` },
+  ...[
+    ["inherited assignment", 'this.code = "noncatalog"'],
+    ["element assignment", 'this["code"] = "other"'],
+    ["non-null receiver", 'this!.code = "DASHBOARD_READ_FAILED"'],
+    ["object assignment", '({ code: this.code } = { code: "DASHBOARD_READ_FAILED" })'],
+    ["nested default", '({ values: [(this as ParentType)!.code = "fallback"] } = { values: [] })'],
+    ["array assignment", '[((<ParentType>this) satisfies ParentType)["code"]] = ["other"]'],
+    ["loop assignment", 'for (this.code of ["other"]) {}'],
+  ].map(([name, write]) => ({ name, text: `type ParentType = Error & { code: string };
+    declare const Parent: new () => ParentType;
+    class XError extends Parent { constructor() { super(); ${write}; } }` })),
   { name: "structural", text: 'class XError { name = "X"; message = "failure"; code = 1; }' },
   { name: "noncatalog", text: 'class XError extends Error { readonly code = "target-not-found"; }' },
   { name: "computed alias", text: 'const key = "code"; class XError extends Error { [key] = "DASHBOARD_READ_FAILED"; }' },
@@ -72,7 +79,9 @@ function buildScan() {
   virtual.set(plantPath("unrelated"), `class Other { code = "DASHBOARD_READ_FAILED"; }
     class StaticOnly extends Error { static code = "DASHBOARD_READ_FAILED"; }
     declare const Parent: new () => Error & { code: string };
-    class Inherited extends Parent { constructor() { super(); void this.code; } }`);
+    class Inherited extends Parent {
+      constructor() { super(); void this.code; const { code } = this; const [copy] = [this!.code]; }
+    }`);
   virtual.set(plantPath("catalogued"), `import { CatalogedError as Base } from "./models/failures/cataloged-error.js";
     class Middle extends Base {}
     class XError extends Middle { override readonly code = "DASHBOARD_READ_FAILED"; }`);
