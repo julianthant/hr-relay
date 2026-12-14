@@ -27,7 +27,7 @@ const ReadbackSchema = z.strictObject({
   rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: DisplayNameSchema })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
   search: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), dryRun: z.boolean(), subject: z.string() })),
-  marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
+  loginCleared: z.boolean().nullable(), marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
 });
 
 function needsYouSentences(notices: readonly unknown[]) {
@@ -51,7 +51,8 @@ async function seedAndRead(name: string) {
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
-  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate } = await seedAndRead(name);
+  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, loginCleared } = await seedAndRead(name);
+  expect(loginCleared).toBe(name === "signed-out" ? null : true);
   expect(marker).toBe(name);
   expect(environment).toEqual({ kind: "installed", profile: "development" });
   expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));

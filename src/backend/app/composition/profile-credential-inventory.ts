@@ -152,9 +152,12 @@ function inspectMembership(input: ControlInput, admission: RuntimeAdmission, sou
     : facts.settingsAuthority.record.saved?.settings ?? facts.settingsAuthority.record.initialization.settings.settings;
   const config = resolveConfigWithProvenance(settings, input.hostFacts, input.clock,
     { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot }).config;
-  const browserPlan = source.browserPlan() ?? planStoppedBrowserRoots(admission, input.claim, 1, 1, input.clock);
+  const browserPlan = source.browserPlan() ?? planStoppedBrowserRoots(admission, input.claim, { nextGeneration: 1, nextHandle: 1, clock: input.clock });
   if (browserPlan.roots.some(row => row.profileId === source.binding.profileId && (row.launch.state !== "closed" || row.native?.phase !== "observed"))) throw new Error("profile-control-upgrade-browser-closure-unproved");
-  const membership = enumerateProfileCredentialMembership(admission, facts, config.paths.browserProfileRoot, profileBrowserClosure, undefined, stages);
+  const membership = enumerateProfileCredentialMembership(admission, facts, config.paths.browserProfileRoot, {
+    workerDirectory: directory => profileBrowserClosure.workerDirectory(directory),
+    ownedCredentialStages: stages,
+  });
   const backups = membership.manifests.map(path => verifyStoppedBackupManifestAtPath(admission, path));
   const expectedBackupFiles = new Set(backups.flatMap(verifiedBackupFiles));
   if (membership.backupPaths.length !== expectedBackupFiles.size || membership.backupPaths.some(path => !expectedBackupFiles.has(path))) throw new Error("credential-maintenance-backup-membership-unproved");

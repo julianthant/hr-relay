@@ -81,7 +81,7 @@ describe("read-only admission across builds", () => {
     assert.equal((await h.execute(next)).state, "done");
     assert.equal(canonicalJsonStringify(h.fresh(source)), canonicalJsonStringify(source));
     assert.equal(canonicalJsonStringify(h.database.authority.runCheckpoints.get(
-      checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration,
+      { workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId, attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration },
     )), frozen);
   });
 

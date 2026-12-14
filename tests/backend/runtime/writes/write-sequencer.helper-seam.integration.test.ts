@@ -265,8 +265,7 @@ async function typedRecheck(
       world.scanTerminationTransactions({ ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID }) }
     : world;
   const sessions: TransactionSessionHost = {
-    async withDriver(...args) {
-      const [need, , , operation, owner] = args;
+    async withDriver(need, _instance, _signal, { operation, screenshotOwner: owner }) {
       leases.push({ access: need.access, owner: owner === undefined ? undefined
         : { taskId: owner.taskId, nodeId: owner.nodeId, attempt: owner.attempt } });
       return await operation(driver, async () => {
@@ -378,7 +377,7 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
     try {
       await withBoundRunConfigFingerprint(manager, run.envelope.configFingerprint, () => sequencer.executeTransaction({
         ...contextFor(run, claim), node, scope: { input: { eid: WRITE_FIXTURE_EID, documentNumber }, outputs: {} } }),
-      "headless", { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
+      { browserMode: "headless", screenshotContext: { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint } });
     } finally { await manager.closeAll("worker-stop"); }
   }
   const intent = h.database.authority.writeIntents.findByPermanentKey("ucpath", key);
@@ -411,7 +410,7 @@ function captureSettlementReplays() {
             checkpoint === undefined ? checkpoint : { ...checkpoint, implFingerprint: "f".repeat(64) };
           work(overlay(repositories, {
             runCheckpoints: overlay(repositories.runCheckpoints, {
-              get: (...args: Parameters<typeof repositories.runCheckpoints.get>) => drifted(repositories.runCheckpoints.get(...args)) }),
+              get: (key: Parameters<typeof repositories.runCheckpoints.get>[0]) => drifted(repositories.runCheckpoints.get(key)) }),
             writeIntents: overlay(repositories.writeIntents, {
               getPublication: (...args: Parameters<typeof repositories.writeIntents.getPublication>) => {
                 const publication = repositories.writeIntents.getPublication(...args);

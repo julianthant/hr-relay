@@ -63,8 +63,8 @@ function ordinaryCalls(stateRoot: string, processLockRoot: string, profileId: st
     { manifestPath: "backups/authority/fixture.sqlite.manifest.json", sha256: "e".repeat(64), authorityGeneration: 0 });
   return {
     "upgrade.forStoppedProfileUpgrade": [],
-    "upgrade.forStoppedProfileLayout": [null, profileId, null, null, hostFacts],
-    "upgrade.forStartupProfileUpgrade": [null, profileId, null, null, hostFacts],
+    "upgrade.forStoppedProfileLayout": [{ browserClosure: null, profileId, restore: null, clock: null, hostFacts }],
+    "upgrade.forStartupProfileUpgrade": [{ browserClosure: null, profileId, restore: null, clock: null, hostFacts }],
     "upgrade.assertStoppedAuthorityBackup": [path, processLockRoot],
     "checks.isFlatBackup": [],
     "checks.isInstallation": [],
@@ -288,12 +288,12 @@ it("grants a ready predecessor's stopped upgrade, migration and authority backup
   const operation = fixture.acquireRestore();
   let owner: RuntimeAdmission | undefined;
   try {
-    const ready = await fixture.machine.upgrade.forStoppedProfileUpgrade(browserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const ready = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     owner = ready;
     assert.equal(ready.upgrade.assertReadyStoppedProfileUpgradeOwner(fixture.machine), "manual");
     assert.throws(() => ready.upgrade.assertReadyStoppedProfileLayoutOwner(fixture.machine), { message: stoppedUpgradeOwnerRequired });
     assert.equal(ready.upgrade.profileMaintenanceSchemaVersion(), 8);
-    const source = AuthorityDatabase.stopped.inspectStoppedUpgrade(ready, fixture.path, fixture.processLockRoot, systemClock);
+    const source = AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: ready, path: fixture.path, processLockRoot: fixture.processLockRoot, clock: systemClock });
     assert.equal(ready.upgrade.assertProfileMigration(fixture.path, 8, source.authorityContentFingerprint), "ready");
     ready.upgrade.assertStoppedProfileUpgrade(fixture.path, fixture.processLockRoot);
     ready.upgrade.assertStoppedAuthorityBackup(fixture.path, fixture.processLockRoot);
@@ -313,7 +313,7 @@ it("grants startup and layout owners their own stopped profile purposes", async 
   const machine = RuntimeAdmission.issue.fromInstallationLease(lease);
   try {
     await withOfflineMaintenance(machine, async operation => {
-      const startup = await machine.upgrade.forStartupProfileUpgrade(browserClosure, id, operation, systemClock, hostFacts);
+      const startup = await machine.upgrade.forStartupProfileUpgrade({ browserClosure, profileId: id, restore: operation, clock: systemClock, hostFacts });
       try {
         assert.equal(startup.upgrade.assertReadyStoppedProfileUpgradeOwner(machine), "startup");
         startup.upgrade.assertStartupUpgradeLease(lease);
@@ -322,7 +322,7 @@ it("grants startup and layout owners their own stopped profile purposes", async 
         await startup.upgrade.completeStartupUpgradeLogout();
       } finally { startup.release(); }
       await assert.rejects(startup.upgrade.completeStartupUpgradeLogout(), { message: releasedAdmission });
-      const layout = await machine.upgrade.forStoppedProfileLayout(browserClosure, id, operation, systemClock, hostFacts);
+      const layout = await machine.upgrade.forStoppedProfileLayout({ browserClosure, profileId: id, restore: operation, clock: systemClock, hostFacts });
       try {
         layout.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
         assert.throws(() => layout.upgrade.assertReadyStoppedProfileUpgradeOwner(machine), { message: stoppedUpgradeOwnerRequired });
@@ -358,8 +358,8 @@ it("admits stopped profile reads, backup, repair, and protected settings only fr
       try {
         settings.upgrade.assertStoppedProtectedSettingsUpgrade();
         assert.throws(() => settings.upgrade.assertStoppedProtectedSettingsWrite(), { message: "protected-settings-upgrade-verified-backup-required" });
-        const closure = await prepareStoppedBackupClosure(browserClosure, settings, operation, systemClock, processLockRoot);
-        const report = await backupStoppedAuthority(closure, settings, fixture.stateRoot, systemClock, processLockRoot, operation, "schema-migration");
+        const closure = await prepareStoppedBackupClosure(browserClosure, settings, operation, { clock: systemClock, processLockRoot });
+        const report = await backupStoppedAuthority(closure, settings, { stateRoot: fixture.stateRoot, clock: systemClock, processLockRoot, restore: operation, trigger: "schema-migration" });
         const manifest = report.manifests.at(-1);
         assert.ok(manifest);
         const manifestPath = `backups/authority/${manifest.backupFileName}.manifest.json`;

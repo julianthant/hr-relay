@@ -122,7 +122,7 @@ export function accountOcrPages(
   manifest: OcrSourceManifest,
   readingId: z.input<typeof ItemIdSchema>,
   outcomes: readonly OcrPageOutcome[],
-  ...[formType = "emergency-contact", extractWithOcr]: [formType?: OcrFormType, extractWithOcr?: boolean]
+  { formType = "emergency-contact", extractWithOcr }: { formType?: OcrFormType; extractWithOcr?: boolean } = {},
 ): OcrPageAccounting {
   return deepFreeze(OcrPageAccountingSchema.parse({ formType, manifest, readingId, outcomes,
     ...(extractWithOcr === false ? { manualEntry: true } : {}) }));

@@ -79,7 +79,7 @@ it("upgrades actual populated prior Settings rows with exact preference conversi
   try {
     const emptyCustody = { slots: [], verificationProfiles: [], browsers: [], configSnapshots: [], controls: [] };
     const beforeRootRefusal = storageTree(f.root);
-    assert.throws(() => retainedBrowserProfiles(f.root, emptyCustody, join(f.root, "..", "foreign-browsers"), profileBrowserClosure));
+    assert.throws(() => retainedBrowserProfiles(f.root, emptyCustody, join(f.root, "..", "foreign-browsers"), { browserClosure: profileBrowserClosure }));
     assert.deepEqual(storageTree(f.root), beforeRootRefusal);
     const raw = new DatabaseSync(f.path);
     try {

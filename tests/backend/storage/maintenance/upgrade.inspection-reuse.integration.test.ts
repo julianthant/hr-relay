@@ -21,7 +21,7 @@ it("fully verifies an unchanged READY source once while qualifying and planning 
   const fixture = await readyBoundEight();
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
   try {
-    const report = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { plan: true, hostFacts }, systemClock);
+    const report = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { input: { plan: true, hostFacts }, clock: systemClock });
     assert.equal(report.state, "planned");
     assert.equal(sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length, 1);
   } finally {
@@ -126,14 +126,15 @@ it("announces inspection before checking current-schema registration twice with 
 it("shares full inspection across backup publication while verifying the manifest binding and backup bytes on each read", async () => {
   const fixture = await readyBoundEight(), operation = fixture.acquireRestore();
   try {
-    const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     try {
-      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
+      const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, { clock: systemClock, processLockRoot: fixture.processLockRoot });
       const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
       const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
       try {
         await AuthorityDatabase.stopped.withUpgradeInspections(async () => {
-          const backup = await backupStoppedAuthority(closure, owner, fixture.stateRoot, systemClock, fixture.processLockRoot, operation, "schema-migration");
+          const backup = await backupStoppedAuthority(closure, owner, { stateRoot: fixture.stateRoot,
+            clock: systemClock, processLockRoot: fixture.processLockRoot, restore: operation, trigger: "schema-migration" });
           const manifest = backup.manifests[0];
           assert.ok(manifest);
           const path = join(fixture.stateRoot, "backups", "authority", manifest.backupFileName);

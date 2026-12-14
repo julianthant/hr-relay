@@ -64,14 +64,14 @@ describe("capture client", () => {
       return true;
     });
   });
-  it("forwards the optional fourth abort signal to the lazy request", async () => {
+  it("forwards the optional abort signal to the lazy request", async () => {
     const controller = new AbortController();
     let received: AbortSignal | null | undefined;
     let path: unknown;
     const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => {
       path = input; received = init?.signal; return Response.json(SECTION);
     } });
-    await client.runSection(RUN, "captures", undefined, controller.signal);
+    await client.runSection(RUN, "captures", { signal: controller.signal });
     assert.equal(received, controller.signal);
     assert.equal(String(path), `http://fixture.test/api/v1/runs/${RUN}/captures`);
   });

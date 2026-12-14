@@ -37,7 +37,7 @@ export async function withPage(body: string, check: (page: Page, resource: Worke
     }
     const factory = fixtures.factoryFor(
       { ...config, paths: { ...config.paths, browserProfileRoot: join(root, "profiles") } },
-      harness, fixtures.recordingBindings({ verify: fixtures.verifierFor({ authenticated }).verify }), undefined, undefined, ObservedFactory,
+      harness, fixtures.recordingBindings({ verify: fixtures.verifierFor({ authenticated }).verify }), { factory: ObservedFactory },
     );
     const resource = await factory.open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod", configFingerprint: FingerprintSchema.parse("ab".repeat(32)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: await fixtureDuoCeremonyGate("ucpath", workerId, clock) });
     try { await check(page, resource, retries); }

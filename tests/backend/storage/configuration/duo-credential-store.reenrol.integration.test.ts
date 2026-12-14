@@ -327,8 +327,13 @@ it("removes a draft write's stage at boot so sign-in and the active set survive 
   const w = await activeProfile();
   const binding = w.f.admission.profileBinding, identity = w.store.identity();
   w.clock.advanceWall(1000);
-  crashBeforeRename(join(w.duoDirectory, `${w.profileId}.json`), () => w.store.stage(w.fresh[0].credentialId, w.fresh[0].scope));
+  const target = join(w.duoDirectory, `${w.profileId}.json`);
+  const before = readFileSync(target);
+  const stage = crashBeforeRename(target, () => w.store.stage(w.fresh[0].credentialId, w.fresh[0].scope));
   assert.equal(reenrolStages(w).length, 1);
+  assert.deepEqual(reenrolStages(w), [stage]);
+  assert.deepEqual(readFileSync(target), before);
+  assert.notDeepEqual(readFileSync(join(w.duoDirectory, stage)), before);
   await w.f.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(w.f.workspace, "exclusive", lifetime);

@@ -481,8 +481,8 @@ afterEach(_afterEachFixture0);
       deleteRun(database, run.envelope.runId, UUID_5);
       expect(database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId)?.status).toBe("committed");
       const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
-      expect(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId,
-        checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();
+      expect(database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId,
+        attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration })).toBeUndefined();
       expect(database.authority.timelineEvents.page({})).toEqual([]);
       const history = createTransactionHistory(database.authority).query({ from: "2000-01-01", to: "2100-01-01" });
       expect(history.rows).toHaveLength(1);
@@ -495,8 +495,8 @@ afterEach(_afterEachFixture0);
       expect({ intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId),
         attempt: database.authority.writeAttempts.get(WRITE_ATTEMPT.writeAttemptId),
         publication: database.authority.writeIntents.getPublication(WRITE_INTENT_ATTEMPTING.writeIntentId) }).toEqual(permanent);
-      expect(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId,
-        checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();
+      expect(database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId,
+        attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration })).toBeUndefined();
       expect(database.authority.deletedRuns.get(run.envelope.runId)).toBeDefined();
       expect(database.authority.deletedRuns.get(retry.envelope.runId)?.removed.find((entry) => entry.table === "run_checkpoints")).toBeUndefined();
     } finally { database.close(); }

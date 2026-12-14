@@ -24,7 +24,6 @@ import { writeStoppedProfileControlPredecessor } from "../../../support/fixtures
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
-// Admit only fixture adapters that stand in for a stopped control inventory grant.
 const adaptedAdmissions = vi.hoisted(() => new WeakSet<RuntimeAdmission>());
 vi.mock("../../../../src/backend/storage/admission/admission-identity.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/admission/admission-identity.js")>();
@@ -130,8 +129,8 @@ async function legacyFixture() {
             });
             adaptedAdmissions.add(owner);
           },
-          prepare: (input: Parameters<typeof prepareStoppedCanonicalCredentials>[3] = records) =>
-            prepareStoppedCanonicalCredentials(owner, claim, source.conversionOperationId, input, []),
+          prepare: (input: Parameters<typeof prepareStoppedCanonicalCredentials>[3]["records"] = records) =>
+            prepareStoppedCanonicalCredentials(owner, claim, source.conversionOperationId, { records: input, retired: [] }),
           async close() {
             vi.restoreAllMocks();
             try { admission.release(); control.release(); }
@@ -152,7 +151,6 @@ function changedPlan(plan: CanonicalCredentialConversionPlan, change: Partial<Ca
   return { operation, digest: digest(encode(operation)) };
 }
 
-// The caller normally proves durable plan and backup ownership before entering this seam.
 function grantPlan(f: LegacyFixture, plan: CanonicalCredentialConversionPlan) {
   const assertGrant = (id: string, hash: string) => {
     assert.equal(id, f.source.conversionOperationId);
@@ -181,7 +179,7 @@ it("prepares and inspects a stopped conversion without writes, then publishes an
     assert.equal(f.nativeKey.getPassword(), null);
     grantPlan(f, plan);
     assert.deepEqual(inspectStoppedCanonicalConversion(f.admission, f.claim, plan), records);
-    assert.deepEqual(inspectStoppedCanonicalConversionCopy(f.admission, f.claim, plan, "protected", planFrame(plan)), records.protected);
+    assert.deepEqual(inspectStoppedCanonicalConversionCopy(f.admission, f.claim, plan, { kind: "protected", bytes: planFrame(plan) }), records.protected);
     assert.deepEqual(contents(f.paths), before);
     publishStoppedCanonicalCredentials(f.admission, f.claim, plan);
     assert.deepEqual(readObject(readFileSync(f.paths.head)), plan.operation.head);
@@ -201,7 +199,7 @@ it("requires a stopped conversion owner before inspecting a plan or a copy", asy
     const plan = f.prepare();
     const owner = /profile-control-upgrade-conversion-owner-mismatch/u;
     refused(f.paths, () => inspectStoppedCanonicalConversion(f.admission, f.claim, plan), owner);
-    refused(f.paths, () => inspectStoppedCanonicalConversionCopy(f.admission, f.claim, plan, "protected", planFrame(plan)), owner);
+    refused(f.paths, () => inspectStoppedCanonicalConversionCopy(f.admission, f.claim, plan, { kind: "protected", bytes: planFrame(plan) }), owner);
     refused(f.paths, () => publishStoppedCanonicalCredentials(f.admission, f.claim, plan), owner);
   } finally { await f.close(); }
 });
@@ -221,7 +219,7 @@ it.each([
   try {
     const plan = f.prepare(), tampered = change(plan);
     grantPlan(f, tampered);
-    refused(f.paths, () => inspectStoppedCanonicalConversionCopy(f.admission, f.claim, tampered, "protected", planFrame(plan)), unavailable);
+    refused(f.paths, () => inspectStoppedCanonicalConversionCopy(f.admission, f.claim, tampered, { kind: "protected", bytes: planFrame(plan) }), unavailable);
   } finally { await f.close(); }
 });
 
@@ -231,7 +229,7 @@ it.each(["profileId", "generation", "keyId", "kind", "tag"] as const)("refuses a
     const plan = f.prepare(), frame = readObject(planFrame(plan));
     const changed = { profileId: randomUUID(), generation: plan.operation.head.generation + 1, keyId: randomUUID(), kind: "duo", tag: Buffer.alloc(16).toString("base64") };
     grantPlan(f, plan);
-    refused(f.paths, () => inspectStoppedCanonicalConversionCopy(f.admission, f.claim, plan, "protected", encode({ ...frame, [field]: changed[field] })),
+    refused(f.paths, () => inspectStoppedCanonicalConversionCopy(f.admission, f.claim, plan, { kind: "protected", bytes: encode({ ...frame, [field]: changed[field] }) }),
       field === "tag" ? /authenticate data/u : unavailable);
   } finally { await f.close(); }
 });
@@ -282,7 +280,6 @@ it.each([
 ] as const)("refuses to prepare a conversion with %s", async (_name, change) => {
   const f = await legacyFixture();
   try {
-    // Keep the admitted witness while changing its physical source.
     f.useSource({ ...f.source, revalidateSource: f.assertHeld });
     change(f);
     refused(f.paths, f.prepare, unsupported);
@@ -587,7 +584,6 @@ it.each(["chatgpt", "protected", "duo"] as const)("refuses incomplete capture wi
     if (kind === "duo") {
       const file = privateFiles.readPrivateFile(f.paths.duo, { label: "protected.json", maxBytes: 4096 });
       assert.ok(file);
-      // Seed the frame under the test-owned key while keeping the source head and other frames intact.
       const frame = readObject(file.bytes), { tag: _tag, ciphertext: _ciphertext, ...metadata } = frame;
       const revision = 1, key = f.nativeKey.getPassword();
       assert.ok(key);

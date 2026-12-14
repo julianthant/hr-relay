@@ -5,7 +5,7 @@ import { WriteIntentRecordSchema, deriveWriteBindingProofDigest } from "../../..
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../fixtures/phase1c-contract-fixtures.js";
 
-export function assertDelegationWriteRecoveryRefusals(native: typeof admitDelegation, ...[dependencies, batch, plans, lifecycle]: Parameters<typeof admitDelegation>) {
+export function assertDelegationWriteRecoveryRefusals({ native, args: [dependencies, batch, plans, lifecycle] }: { native: typeof admitDelegation, args: Parameters<typeof admitDelegation> }) {
   const database = dependencies.database;
   const run = batch.run;
   const bindingProof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId: run.envelope.runId };

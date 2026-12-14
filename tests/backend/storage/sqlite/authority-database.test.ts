@@ -44,7 +44,7 @@ it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while
     const path = join(admission.artifactRoot, `${shared.ref.sha256}.artifact`), before = readFileSync(path);
     const databaseBytes = readFileSync(profile.path);
     const report = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission,
-      { stateRoot: admission.stateRoot, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false }, clock, operation));
+      { stateRoot: admission.stateRoot, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false }, { clock, restore: operation }));
     assert.deepEqual(report.diagnostics, { reclaimedStages: 2, retainedStages: 0, capacityWarning: false });
     assert.deepEqual(readFileSync(path), before);
     assert.deepEqual(readFileSync(profile.path), databaseBytes);
@@ -78,13 +78,14 @@ credentials: unchanged`, exitCode: 0 });
     const before = readdirSync(artifactRoot).sort();
     const databasePath = join(stateRoot, "state.db"), databaseBytes = readFileSync(databasePath);
     const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, databasePath);
-    const plan = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, { ...input, plan: true }, clock, operation));
+    const plan = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, { ...input, plan: true }, { clock, restore: operation }));
     assert.equal(plan.state, "planned"); assert.equal(plan.diagnostics, undefined);
     assert.deepEqual(readdirSync(artifactRoot).sort(), before); assert.deepEqual(readFileSync(databasePath), databaseBytes);
     const live = admission.machine.acquireOfflineMaintenance(); live.consume();
-    try { await assert.rejects(upgradeStorage(profileBrowserClosure, admission, input, clock, live), /offline-maintenance-already-consumed/u); assert.deepEqual(readdirSync(artifactRoot).sort(), before); }
+    try { await assert.rejects(upgradeStorage(profileBrowserClosure, admission, input, { clock, restore: live }), /offline-maintenance-already-consumed/u);
+      assert.deepEqual(readdirSync(artifactRoot).sort(), before); }
     finally { live.release(); }
-    const report = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, input, clock, operation));
+    const report = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, input, { clock, restore: operation }));
     assert.deepEqual(report.diagnostics, { reclaimedStages: 1, retainedStages: 1, capacityWarning: true });
     assert.equal(existsSync(join(artifactRoot, `${ordinary.ref.sha256}.artifact`)), false);
     assert.equal(existsSync(join(artifactRoot, `${pinned.ref.sha256}.artifact`)), true);
@@ -108,7 +109,8 @@ diagnostic stages: 0 reclaimed, 1 retained; retained evidence remains budget-acc
     try {
       const shared = sharedMachine.profiles.admitProfile(profileId);
       sharedOwners.admission = shared;
-      await assert.rejects(withOfflineMaintenance(shared, operation => upgradeStorage(profileBrowserClosure, shared, input, clock, operation)), /exclusive installation authority required/u);
+      await assert.rejects(withOfflineMaintenance(shared, operation => upgradeStorage(profileBrowserClosure,
+        shared, input, { clock, restore: operation })), /exclusive installation authority required/u);
     } catch (error) { sharedPrimary = { error }; sharedOwners.primary = error; }
     if (!(sharedPrimary?.error instanceof AuthoritySourceClosureUnprovedError)) {
       try { sharedOwners.admission?.release(); sharedMachine.release(); }

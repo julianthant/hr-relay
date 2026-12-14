@@ -48,8 +48,8 @@ for (const format of [2, 3] as const) {
     try {
       maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
       const before = storageTree(f.workspace), keys = keySnapshot();
-      await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock,
-        composeStoppedControlCredentialInventory, createNativeBrowserProbe), error => containsCode(error, "CREDENTIAL_CONVERSION_UNSUPPORTED"));
+      await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }), error => containsCode(error, "CREDENTIAL_CONVERSION_UNSUPPORTED"));
       assert.deepEqual(storageTree(f.workspace), before); assert.equal(keySnapshot(), keys);
       assert.equal(z.looseObject({ schemaVersion: z.number().int() }).parse(JSON.parse(readFileSync(f.protectedPath, "utf8"))).schemaVersion, format);
     } finally { maintenance?.release(); await f.close(); }
@@ -62,8 +62,8 @@ it("holds an explicitly unsupported historical wiped row before publishing a can
   try {
     const before = storageTree(f.workspace), keys = keySnapshot();
     maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-    await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock,
-      composeStoppedControlCredentialInventory, createNativeBrowserProbe), error => containsCode(error, "CREDENTIAL_CONVERSION_UNSUPPORTED"));
+    await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, { clock: systemClock,
+      composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }), error => containsCode(error, "CREDENTIAL_CONVERSION_UNSUPPORTED"));
     assert.deepEqual(storageTree(f.workspace), before); assert.equal(keySnapshot(), keys);
   } finally { maintenance?.release(); await f.close(); }
 });
