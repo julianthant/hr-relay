@@ -316,4 +316,10 @@ it.each(["none | reason", "title | none | reason"])("keeps %s inside the test ti
     expect(missingProofs([onlyRule], [proof], draft, review)).toEqual([]);
   }
   expect(review).toEqual([]);
+
+  const noteRule = { location: "src/a.ts:1", text: "Review only.", message: "src/a.ts:1: deleted obligation: Review only." };
+  const declaration = "Obligation: src/a.ts:1 | none | reason";
+  const mixed = `Obligation: src/b.ts:2 | ${proof.reference}\n${declaration}\n${stale}`;
+  expect(missingProofs([onlyRule, noteRule], [proof], mixed, review)).toEqual([]);
+  expect(review).toEqual([declaration]);
 });
