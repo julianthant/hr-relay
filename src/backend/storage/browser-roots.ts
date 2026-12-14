@@ -1,3 +1,6 @@
+import type { ChildProcess } from "node:child_process";
+import type { AuthorityDatabase } from "./sqlite/authority-database.js";
+import type { BrowserRootOwner } from "./browser-root-contract.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { deepFreeze } from "../../rules/validation/immutability.js";
@@ -5,16 +8,22 @@ import type { RuntimeAdmission } from "./admission/admission.js";
 import { requireRuntimeAdmission } from "./admission/admission-identity.js";
 import { BrowserRootUnavailableError } from "./browser-root-launch.js";
 import { probeUnusedRoots } from "./browser-root-batch.js";
-import { ProfileCustodyUnavailableError, runNativeBrowserProbe, profileReservations, assertPrivateProfilePath, type BrowserProfileProbeOptions } from "./browser-profile-paths.js";
+import { profileCustodyUnavailableText, ProfileCustodyUnavailableError, runNativeBrowserProbe, profileReservations, assertPrivateProfilePath, type BrowserProfileProbeOptions } from "./browser-profile-paths.js";
 import { registryStorage } from "./browser-root-registry.js";
 import { type BrowserRootLaunchInput, type SignupBrowserRootInput, type BrowserRootLaunch, registryOwners } from "./browser-root-owners.js";
 import { allocateLaunch } from "./browser-root-allocation.js";
 import { bindUnused } from "./browser-root-exclusion.js";
 
 export { BrowserRootUnavailableError, captureWorkflowHostDirectory } from "./browser-root-launch.js";
-export * from "./browser-profile-paths.js";
+export const PROFILE_CUSTODY_UNAVAILABLE_TEXT = profileCustodyUnavailableText;
+export { ProfileCustodyUnavailableError, workerProfileDirectory, onboardingProfileDirectory, runNativeBrowserProbe,
+  profileReservations, assertPrivateProfilePath, type BrowserProfileProbeOptions, type BrowserProfileProbeFactory } from "./browser-profile-paths.js";
 export * from "./stopped-browser-roots.js";
-export { commandProfileDirectory, admitCommandBrowser, type BrowserLaunchOwner, type CommandBrowserCapability,
+export type BrowserLaunchOwner = Readonly<{ kind: "worker"; database: AuthorityDatabase; workerId: string; stoppedProcess?: ChildProcess }>
+  | Readonly<Extract<BrowserRootOwner, { kind: "signup" | "workflow-host" }> | { kind: 'command'; capability: CommandBrowserCapability }>;
+declare const commandBrowserBrand: unique symbol;
+export interface CommandBrowserCapability { readonly [commandBrowserBrand]: true }
+export { commandProfileDirectory, admitCommandBrowser,
   type BrowserRootLaunchInput, type SignupBrowserRootInput, type BrowserRootLaunch } from "./browser-root-owners.js";
 
 function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {

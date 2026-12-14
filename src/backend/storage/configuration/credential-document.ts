@@ -2,10 +2,9 @@ import { z } from "zod";
 import { CredentialEraseInputSchema } from "../../../models/config/credential-store.js";
 import { ProtectedSettingsApplyInputSchema, ProtectedSettingsLastAppliedSchema, ProtectedSettingsNameSchema, ProtectedSettingsHistoryNameSchema, ProtectedStoreRecordSchema, PROTECTED_SETTINGS_SET_MARKER, initialProtectedStoreRecord, markProtectedSettingsPatch, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { encodePrivate, privateEqual as privateEqualBounded } from "../../../rules/validation/private-equal.js";
+import { privateEqual as privateEqualBounded } from "../../../rules/validation/private-equal.js";
 
 const MAX_PRIVATE_REQUEST_BYTES = 64_000;
-const MAX_CREDENTIAL_DOCUMENT_BYTES = 16 * 1024 * 1024;
 
 const SetValueIdsSchema = z.strictObject({
   ucpathUserId: z.uuid().optional(),
@@ -116,26 +115,22 @@ function sameValueIds(left: Map<string, string>, right: Map<string, string>): bo
   return left.size === right.size && [...left].every(([name, valueId]) => right.get(name) === valueId);
 }
 
-export function authenticateDocument(input: unknown): CredentialDocument {
-  const parsed = CredentialDocumentSchema.safeParse(input);
-  if (!parsed.success) throw new Error("credential store protected.json is malformed");
-  const erased = new Set(parsed.data.retiredLegacy.valueIds);
+export function validateDocumentHistory(document: CredentialDocument) {
+  const erased = new Set(document.retiredLegacy.valueIds);
   let replayed: Map<string, string>;
   try {
-    replayed = new Map([...credentialHistoryValueIds(parsed.data.history, parsed.data.historyBaseRevision)].filter(([, valueId]) => !erased.has(valueId)));
+    replayed = new Map([...credentialHistoryValueIds(document.history, document.historyBaseRevision)].filter(([, valueId]) => !erased.has(valueId)));
   } catch {
     throw new Error("credential store protected.json has malformed identity history");
   }
-  const actual = recordValueIds(parsed.data.record);
+  const actual = recordValueIds(document.record);
   if ([...actual.values()].some((valueId) => erased.has(valueId))
     || !sameValueIds(replayed, actual)
-    || parsed.data.record.revision !== parsed.data.historyBaseRevision + parsed.data.history.length
-    || !Number.isSafeInteger(parsed.data.record.revision)) {
+    || document.record.revision !== document.historyBaseRevision + document.history.length
+    || !Number.isSafeInteger(document.record.revision)) {
     throw new Error("credential store protected.json disagrees with its identity history");
   }
-  validateLatestRequest(parsed.data);
-  if (encodePrivate(parsed.data).byteLength > MAX_CREDENTIAL_DOCUMENT_BYTES) throw new Error("document-too-large: credential store protected.json exceeds its private bound");
-  return deepFreeze(parsed.data);
+  validateLatestRequest(document);
 }
 
 function validateLatestRequest(document: CredentialDocument) {

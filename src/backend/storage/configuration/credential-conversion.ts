@@ -12,11 +12,14 @@ import { encodePrivate } from "../../../rules/validation/private-equal.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { StoppedControlProfileInventory } from "../admission/installation.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
-import { PhysicalWitnessSchema, StoppedDuoDocumentEnvelopeSchema, stoppedDuoConversionRecord } from "./stopped-duo-document.js";
+import { StoppedDuoStoredCredentialSchema, StoppedDuoSignReservationSchema, StoppedDuoCredentialDocumentSchema,
+  PhysicalWitnessSchema, StoppedDuoDocumentEnvelopeSchema, stoppedDuoConversionRecord } from "./stopped-duo-document.js";
 
 type CredentialDocument = ReturnType<typeof inspectProtectedSettingsSource>;
-export { StoppedDuoStoredCredentialSchema, type StoppedDuoStoredCredential, StoppedDuoSignReservationSchema, type StoppedDuoSignReservation,
-  StoppedDuoCredentialDocumentSchema, type StoppedDuoCredentialDocument, StoppedDuoContinuityRowSchema, type StoppedDuoContinuityRow,
+export type StoppedDuoStoredCredential = z.infer<typeof StoppedDuoStoredCredentialSchema>;
+export type StoppedDuoSignReservation = z.infer<typeof StoppedDuoSignReservationSchema>;
+export type StoppedDuoCredentialDocument = z.infer<typeof StoppedDuoCredentialDocumentSchema>;
+export { StoppedDuoStoredCredentialSchema, StoppedDuoSignReservationSchema, StoppedDuoCredentialDocumentSchema, StoppedDuoContinuityRowSchema, type StoppedDuoContinuityRow,
   StoppedDuoDocumentEnvelopeSchema, stoppedDuoConversionRecord } from "./stopped-duo-document.js";
 
 export const StoppedCredentialKeyWitnessSchema = z.strictObject({ keyId: z.uuid(),

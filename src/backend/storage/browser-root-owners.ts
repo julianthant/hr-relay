@@ -1,5 +1,5 @@
 import { BrowserRootOwnerSchema, type BrowserRootOwner } from "./browser-root-contract.js";
-import type { ChildProcess } from "node:child_process";
+import type { BrowserLaunchOwner, CommandBrowserCapability } from "./browser-roots.js";
 import { AbsolutePathSchema } from "../../models/config/schema.js";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -13,10 +13,6 @@ import type { BrowserProfileProbeOptions } from "./browser-profile-paths.js";
 import type { RegistryStorage } from "./browser-root-registry.js";
 
 const [WorkerOwner, SignupOwner, CommandOwner, WorkflowHostOwner] = BrowserRootOwnerSchema.options;
-export type BrowserLaunchOwner = Readonly<{ kind: "worker"; database: AuthorityDatabase; workerId: string; stoppedProcess?: ChildProcess }>
-  | Readonly<z.infer<typeof SignupOwner> | z.infer<typeof WorkflowHostOwner> | { kind: 'command'; capability: CommandBrowserCapability }>;
-declare const commandBrowserBrand: unique symbol;
-export interface CommandBrowserCapability { readonly [commandBrowserBrand]: true }
 const commandCapabilities = new WeakMap<CommandBrowserCapability, Readonly<{ admission: RuntimeAdmission;
   binding: ReturnType<RuntimeAdmission['browserRegistry']['captureBrowserRegistryContext']>; owner: z.infer<typeof CommandOwner>; profileRoot: string; profileDirectory: string }>>();
 export function commandProfileDirectory(profileRoot: string): string { return resolve(AbsolutePathSchema.parse(profileRoot), 'commands', 'sharepoint'); }

@@ -13,9 +13,14 @@ function assertPriorLaunch(prior: BrowserRoot | undefined, input: BrowserRootLau
     if (fileStatus(input.profileDirectory, true) !== undefined) throw new BrowserRootUnavailableError();
     return;
   }
+  assertReusableLaunch(prior, input, owner, profileRoot);
+}
+
+function assertReusableLaunch(prior: BrowserRoot, input: BrowserRootLaunchInput, owner: BrowserRootOwner, profileRoot: string) {
   const commandRotation = prior.owner.kind === 'command' && owner.kind === 'command' && prior.profileId === input.profileId && prior.profileRoot === profileRoot;
   if (prior.native !== undefined || prior.launch.state !== "closed" || prior.profileId !== input.profileId
-    || !commandRotation && !same(prior.owner, owner) || prior.profileRoot !== profileRoot || prior.credentialFingerprint !== null && prior.credentialFingerprint !== input.credentialFingerprint
+    || !commandRotation && !same(prior.owner, owner) || prior.profileRoot !== profileRoot) throw new BrowserRootUnavailableError();
+  if (prior.credentialFingerprint !== null && prior.credentialFingerprint !== input.credentialFingerprint
       && !(commandRotation && fileStatus(input.profileDirectory, true) === undefined)) throw new BrowserRootUnavailableError();
 }
 

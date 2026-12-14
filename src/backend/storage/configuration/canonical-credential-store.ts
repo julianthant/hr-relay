@@ -62,9 +62,10 @@ function chatTransaction({ read, replace, locked, translate }: CredentialWrites,
 function chatLease(writes: CredentialWrites, chatLeasePath: string, bytes: Buffer) {
   const { directory, ancestry, assertCurrent, locked, readHead, epoch } = writes;
   let identity: DirectoryIdentity | undefined;
-  const lease = { active: false };
+  let active = false;
+  function revoke() { active = false; }
   function assertLease(): void {
-    if (!lease.active) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
+    if (!active) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     assertCurrent();
     const file = readPrivateFile(chatLeasePath, { label: "lock", maxBytes: 4096 });
     if (identity === undefined || file === undefined || !sameDirectory(file.identity, identity)
@@ -78,7 +79,7 @@ function chatLease(writes: CredentialWrites, chatLeasePath: string, bytes: Buffe
         if (file === undefined || !file.bytes.equals(bytes)) return false;
         identity = file.identity; return true;
       })) throw new CanonicalCredentialError("CREDENTIAL_BUSY");
-      lease.active = true; epoch.value++;
+      active = true; epoch.value++;
     });
   }
   function release() {
@@ -88,7 +89,7 @@ function chatLease(writes: CredentialWrites, chatLeasePath: string, bytes: Buffe
     if (file === undefined || !file.bytes.equals(bytes)) throw new CanonicalCredentialError("CREDENTIAL_UNCERTAIN");
     removeExactPath(chatLeasePath, identity, false, "credential-operation-lease-changed"); fsyncPath(directory);
   }
-  return Object.assign(lease, { assertLease, acquire, release, identity: () => identity });
+  return { assertLease, acquire, revoke, release, identity: () => identity };
 }
 
 function bindChatOperation(writes: CredentialWrites) {
@@ -108,7 +109,7 @@ function bindChatOperation(writes: CredentialWrites) {
         try { operation.assertLease(); } catch (error) { translate(error); }
         outcome = { result };
       } catch (error) { outcome = { error }; }
-      operation.active = false;
+      operation.revoke();
       if ("error" in outcome && hasUnprovedSourceClosure(outcome.error)) {
         admission.retainSourceClosure(outcome.error);
         retainUnprovedSourceOwners(outcome.error, { admission, processLock: { path: chatLeasePath, identity: operation.identity(), bytes } });
@@ -123,7 +124,7 @@ function bindChatOperation(writes: CredentialWrites) {
       if ("error" in outcome) { settledBodyError = { error: outcome.error }; throw outcome.error; }
       return outcome.result;
     } catch (error) {
-      operation.active = false;
+      operation.revoke();
       const identity = operation.identity();
       if (hasUnprovedSourceClosure(error)) {
         admission.retainSourceClosure(error);

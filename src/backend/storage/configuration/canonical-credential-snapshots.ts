@@ -9,7 +9,7 @@ import type { ProfilePublicationRead } from "../admission/installation.js";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { sameDirectory, fileIdentityObservation, noSymlinkAncestry, readPrivateFile, type DirectoryIdentity } from "./credential-safe-file.js";
-import { Digest, CanonicalCredentialPublicationSourceSchema, Binding, Counter, type Head, maxBytes } from "./canonical-credential-format.js";
+import { Digest, type CanonicalCredentialPublicationSource, CanonicalCredentialPublicationSourceSchema, Binding, Counter, type Head, maxBytes } from "./canonical-credential-format.js";
 import { digest, parse, authenticateHead, open } from "./canonical-credential-crypto.js";
 import { kinds, activeHeadOf, canonicalPaths, fixedCanonicalPaths } from "./canonical-credential-paths.js";
 import { inspectCanonicalNamespace } from "./canonical-credential-namespace.js";
@@ -60,7 +60,7 @@ function captureRecordWitness({ paths, head, key, records, headFile, assertCurre
   paths: ReturnType<typeof fixedCanonicalPaths>; head: Head; key: Buffer;
   records: Partial<Record<CanonicalCredentialKind, CanonicalCredentialRecord | undefined>>;
   headFile: NonNullable<ReturnType<typeof readPrivateFile>>; assertCurrent: () => void;
-}) {
+}): CanonicalCredentialPublicationSource {
   const files = [];
   for (const kind of kinds) {
     assertCurrent(); const file = readPrivateFile(paths.records[kind], { label: "protected.json", maxBytes });

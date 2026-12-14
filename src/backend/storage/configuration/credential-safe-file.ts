@@ -161,7 +161,7 @@ function acquirePrivateFileLock(directory: string, name: string) {
     if (systemClock.monotonicMs() > deadline) throw new PrivateFileLockUnavailableError();
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
   }
-  return { held, path, identity, deactivate() { active = false; } };
+  return { held, path, identity, deactivate: () => { active = false; } };
 }
 
 export function withPrivateFileLock<T>(directory: string, name: string, body: (held: PrivateFileLock) => T): T {

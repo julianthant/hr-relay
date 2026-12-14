@@ -4,14 +4,25 @@ import { z } from "zod";
 import type { CredentialEntryWriter, CredentialStore, CredentialStoreApplyOutcome } from "../../../models/config/credential-store.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, ProtectedSettingsNameSchema, markProtectedSettingsPatch, type ProtectedSettingsApplyInput, type ProtectedSettingsName, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { SettingsApplyRefusalSchema, type SettingsApplyRejectionCode } from "../../../models/config/settings.js";
+import { encodePrivate } from "../../../rules/validation/private-equal.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
-import { type CredentialDocument, privateEqual, lastApplied, authenticateDocument } from "./credential-document.js";
+import { type CredentialDocument, privateEqual, lastApplied, CredentialDocumentSchema, validateDocumentHistory } from "./credential-document.js";
 
-export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialHistoryEntry, type CredentialDocument, credentialHistoryValueIds, authenticateDocument, initialDocument } from "./credential-document.js";
+export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialHistoryEntry, type CredentialDocument, credentialHistoryValueIds, initialDocument } from "./credential-document.js";
+
+const MAX_CREDENTIAL_DOCUMENT_BYTES = 16 * 1024 * 1024;
+
+export function authenticateDocument(input: unknown): CredentialDocument {
+  const parsed = CredentialDocumentSchema.safeParse(input);
+  if (!parsed.success) throw new Error("credential store protected.json is malformed");
+  validateDocumentHistory(parsed.data);
+  if (encodePrivate(parsed.data).byteLength > MAX_CREDENTIAL_DOCUMENT_BYTES) throw new Error("document-too-large: credential store protected.json exceeds its private bound");
+  return deepFreeze(parsed.data);
+}
 
 const ProtectedSettingsApplyPreflightSchema = ProtectedSettingsApplyInputSchema
   .omit({ entries: true })

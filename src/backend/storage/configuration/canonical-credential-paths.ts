@@ -3,18 +3,18 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { credentialHeadStateOf, type CredentialHeadInconsistency, type CredentialHeadRefusal, type CredentialOperationFile } from "../../../rules/storage/credential-head.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { Digest, Binding, ActiveHead, ErasedHeadBody, ErasedHead, CanonicalCredentialHeadSchema, type Head, type CanonicalCredentialHead } from "./canonical-credential-format.js";
+import { CredentialKind, Digest, Binding, ActiveHead, ErasedHeadBody, ErasedHead, CanonicalCredentialHeadSchema, type Head, type CanonicalCredentialHead } from "./canonical-credential-format.js";
 import { CanonicalCredentialError, CredentialMaintenanceHold } from "./canonical-credential-errors.js";
 
-export const kinds = ["protected", "duo", "chatgpt"] as const;
+export const kinds = CredentialKind.options;
 export const PriorFile = z.discriminatedUnion("state", [z.strictObject({ state: z.literal("absent") }),
   FileIdentitySchema.extend({ state: z.literal("present"), digest: Digest })]);
-const PlannedFile = z.strictObject({ kind: z.enum(kinds), digest: Digest, prior: PriorFile,
+const PlannedFile = z.strictObject({ kind: CredentialKind, digest: Digest, prior: PriorFile,
   bytes: z.string().max(34 * 1024 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/u) });
 export const CreateOperation = Binding.extend({ schemaVersion: z.literal(1), kind: z.literal("create"), operationId: z.uuid(),
   head: ActiveHead, priorHead: PriorFile, files: z.array(PlannedFile).length(3) });
 
-const EraseFile = FileIdentitySchema.extend({ kind: z.enum(kinds), digest: Digest });
+const EraseFile = FileIdentitySchema.extend({ kind: CredentialKind, digest: Digest });
 export const ErasePlan = Binding.extend({ schemaVersion: z.literal(1), kind: z.literal("erase"), operationId: z.uuid(),
   priorHead: ActiveHead, priorHeadFile: EraseFile.omit({ kind: true }), head: ErasedHeadBody, files: z.array(EraseFile).length(3) });
 export const EraseOperation = ErasePlan.extend({ head: ErasedHead });

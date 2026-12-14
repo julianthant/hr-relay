@@ -6,10 +6,10 @@ import { dirname, resolve, sep } from "node:path";
 import { BrowserSystemIdSchema, PositiveIntSchema, type BrowserSystemId } from "../../rules/identity/ids.js";
 import { privatePathRejects } from "./private-path.js";
 
-export const PROFILE_CUSTODY_UNAVAILABLE_TEXT = "Browser profile custody is unavailable. The browser cannot open until its current profile revision is admitted.";
+export const profileCustodyUnavailableText = "Browser profile custody is unavailable. The browser cannot open until its current profile revision is admitted.";
 export class ProfileCustodyUnavailableError extends Error {
   readonly code = "browser-profile-custody-unavailable";
-  constructor() { super(PROFILE_CUSTODY_UNAVAILABLE_TEXT); this.name = "ProfileCustodyUnavailableError"; }
+  constructor() { super(profileCustodyUnavailableText); this.name = "ProfileCustodyUnavailableError"; }
 }
 
 export function workerProfileDirectory(input: Readonly<{ profileRoot: string; slotOrdinal: number; system: BrowserSystemId }>): string {

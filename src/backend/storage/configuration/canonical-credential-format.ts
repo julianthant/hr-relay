@@ -4,9 +4,10 @@ import { DuoKeyChangeReceiptSchema } from "../../../models/config/duo-credential
 
 const Revision = z.number().int().safe().nonnegative();
 export const Digest = z.string().regex(/^[a-f0-9]{64}$/u);
+export const CredentialKind = z.enum(["protected", "duo", "chatgpt"]);
 const PublicationFile = FileIdentitySchema.extend({ digest: Digest });
 export const CanonicalCredentialPublicationSourceSchema = z.strictObject({ head: PublicationFile,
-  files: z.array(PublicationFile.extend({ kind: z.enum(["protected", "duo", "chatgpt"]) })).length(3) });
+  files: z.array(PublicationFile.extend({ kind: CredentialKind })).length(3) });
 export type CanonicalCredentialPublicationSource = z.infer<typeof CanonicalCredentialPublicationSourceSchema>;
 export const Binding = z.strictObject({ installationId: z.uuid(), profileId: z.uuid() });
 export const NativeKey = Binding.extend({ schemaVersion: z.literal(2), keyId: z.uuid(), keyDigest: Digest });
@@ -25,7 +26,7 @@ export const ErasedHeadBody = Binding.extend({ schemaVersion: z.literal(1), stat
   counters: z.array(Counter).max(1000), retired: z.array(z.string().min(1)).max(100_000) });
 export const ErasedHead = ErasedHeadBody.extend({ planDigest: Digest });
 export const CanonicalCredentialHeadSchema = z.discriminatedUnion("state", [ActiveHead, ErasedHead]);
-export const Frame = Binding.extend({ schemaVersion: z.literal(1), kind: z.enum(["protected", "duo", "chatgpt"]),
+export const Frame = Binding.extend({ schemaVersion: z.literal(1), kind: CredentialKind,
   generation: z.number().int().safe().positive(), keyId: z.uuid(), revision: Revision,
   nonce: z.string().regex(/^[A-Za-z0-9+/]{16}$/u), tag: z.string().regex(/^[A-Za-z0-9+/]{22}==$/u),
   ciphertext: z.string().min(4).max(24 * 1024 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/u) });

@@ -19,13 +19,11 @@ export const StoppedDuoStoredCredentialSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("pending"), ...CredentialFields }),
   z.strictObject({ state: z.literal("ready"), ...CredentialFields, confirmedAt: TimestampSchema }),
 ]);
-export type StoppedDuoStoredCredential = z.infer<typeof StoppedDuoStoredCredentialSchema>;
 
 export const StoppedDuoSignReservationSchema = z.strictObject({
   attemptId: z.uuid(), credentialId: CredentialIdSchema, count: CountSchema,
   reservedAt: TimestampSchema,
 });
-export type StoppedDuoSignReservation = z.infer<typeof StoppedDuoSignReservationSchema>;
 
 export const StoppedDuoCredentialDocumentSchema = z.strictObject({
   schemaVersion: z.literal(1), installationId: z.uuid(), profileId: z.uuid(), revision: RevisionSchema,
@@ -53,15 +51,13 @@ export const StoppedDuoCredentialDocumentSchema = z.strictObject({
   }
 });
 
-function invalidEventOrder(credential: StoppedDuoStoredCredential) {
+function invalidEventOrder(credential: z.infer<typeof StoppedDuoStoredCredentialSchema>) {
   return Date.parse(credential.createdAt) < Date.parse(credential.scope.armedAt)
       || Date.parse(credential.createdAt) >= Date.parse(credential.scope.expiresAt)
       || credential.state === "pending" && credential.highWater !== 0
       || credential.state === "ready" && (Date.parse(credential.confirmedAt) < Date.parse(credential.createdAt)
         || Date.parse(credential.confirmedAt) >= Date.parse(credential.scope.expiresAt));
 }
-
-export type StoppedDuoCredentialDocument = z.infer<typeof StoppedDuoCredentialDocumentSchema>;
 
 export const PhysicalWitnessSchema = FileIdentitySchema.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/u) });
 export const StoppedDuoContinuityRowSchema = z.discriminatedUnion("state", [
