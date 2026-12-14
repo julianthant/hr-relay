@@ -24,14 +24,21 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
     read?.checkClosing();
     return [notificationId, NotificationTargetSchema.parse(target(notificationId, actor))] as const;
   }));
-  read?.phase("collections");
-  const collections = new Map(NotificationCollectionOperationSchema.options.map(op => [op, notificationCollectionTarget(notices, actor, op)]));
+  const collections = new Map(NotificationCollectionOperationSchema.options.map(op => {
+    read?.phase(`collections ${op}`);
+    read?.checkClosing();
+    return [op, notificationCollectionTarget(notices, actor, op)] as const;
+  }));
+  read?.phase("snooze expiry");
+  read?.checkClosing();
   let until = Infinity;
   for (const record of notices) {
     if (record.snooze.state !== "snoozed") continue;
     const expiry = Date.parse(record.snooze.until);
     if (expiry > now) until = Math.min(until, expiry);
   }
+  read?.phase("row preparation");
+  read?.checkClosing();
   const standing = new Set<string>();
   const list = notificationListProjection(records, now, deps(), (record, at, dependencies) => {
     read?.phase("rows");
