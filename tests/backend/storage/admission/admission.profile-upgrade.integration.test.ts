@@ -61,7 +61,7 @@ it.each([6, 7])("keeps pending setup database-only until canonical binding, then
     assert.deepEqual(readFileSync(path), before);
     assert.throws(() => AuthorityDatabase.open(setup, { path, busyTimeoutMs: 250, migrationOwner: "test" }), /profile-bound-authority-required/u);
     const input = { stateRoot: setup.stateRoot, processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot), plan: false };
-    const upgraded = await withOfflineMaintenance(setup, operation => upgradeStorage(profileBrowserClosure, setup, input, systemClock, operation));
+    const upgraded = await withOfflineMaintenance(setup, operation => upgradeStorage(profileBrowserClosure, setup, input, { clock: systemClock, restore: operation }));
     assert.equal(upgraded.state, "upgraded");
     assert.equal(upgraded.fromSchemaVersion, version);
     assert.equal(upgraded.toSchemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);

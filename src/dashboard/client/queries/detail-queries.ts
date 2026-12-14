@@ -19,7 +19,7 @@ function runIdentityError(context: string, code: string, requestedRunId: string)
 export interface DetailQueries {
   runDetail(runId: string, signal?: AbortSignal): Promise<RunDetailWire>;
   runPanels(runIds: readonly string[], signal?: AbortSignal): Promise<ReturnType<typeof RunPanelBatchSchema.parse>>;
-  runSection(runId: string, section: string, cursor?: string, signal?: AbortSignal, hostedRunIds?: readonly string[]): Promise<RunDetailSectionResponse>;
+  runSection(runId: string, section: string, page?: RunSectionPage): Promise<RunDetailSectionResponse>;
   searchRunLogs?(runId: string, query: string, signal: AbortSignal): Promise<RunLogSearchResponse>;
   itemAttemptHistory(
     runId: string,
@@ -31,7 +31,7 @@ export interface DetailQueries {
   resumeCommandResult(commandId: string, signal?: AbortSignal): Promise<ResumeCommandResultWire>;
 }
 
-type RunSectionPage = [cursor?: string, signal?: AbortSignal, hostedRunIds?: readonly string[]];
+type RunSectionPage = { cursor?: string; signal?: AbortSignal; hostedRunIds?: readonly string[] };
 type AttemptHistoryOptions = Readonly<{ limit?: number; cursor?: string; signal?: AbortSignal }>;
 
 const signalInit = (signal: AbortSignal | undefined): RequestInit | undefined => signal === undefined ? undefined : { signal };
@@ -64,7 +64,7 @@ async function readRunPanels(transport: DashboardTransport, runIds: readonly str
 }
 
 async function readRunSection(transport: DashboardTransport, runId: string, section: string, page: RunSectionPage): Promise<RunDetailSectionResponse> {
-  const [cursor, signal, hostedRunIds = []] = page;
+  const { cursor, signal, hostedRunIds = [] } = page;
   const query = cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`;
   const context = `GET /api/v1/runs/${runId}/${section}`;
   const response = parseOrThrow(
@@ -157,7 +157,7 @@ export function createDetailQueries(transport: DashboardTransport): DetailQuerie
   const queries: DetailQueries = {
     runDetail: (runId, signal) => readRunDetail(transport, runId, signal),
     runPanels: (runIds, signal) => readRunPanels(transport, runIds, signal),
-    runSection: (runId, section, ...page: RunSectionPage) => readRunSection(transport, runId, section, page),
+    runSection: (runId, section, page: RunSectionPage = {}) => readRunSection(transport, runId, section, page),
     searchRunLogs: (runId, query, signal) => searchRunLogs(transport, runId, query, signal),
     itemAttemptHistory: (runId, options) => readItemAttemptHistory(transport, runId, options),
     diagnosticBundleManifestUrl: bundleId => diagnosticBundleManifestUrl(transport, bundleId),

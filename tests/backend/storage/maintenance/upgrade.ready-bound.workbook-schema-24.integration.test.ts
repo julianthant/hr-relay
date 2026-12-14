@@ -39,7 +39,7 @@ it.each(workbookFormats.flatMap(format => (['terminal-run', 'plan', 'consumed-pl
   try {
     const originalFingerprint = replantOlderBuildAuthority(f.path, 24);
     const before = rawEight(f.path, 24);
-    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
+    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     assert.deepEqual(result, { state: 'upgraded', fromSchemaVersion: 24, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: 'unchanged' });
     const after = rawEight(f.path, CURRENT_AUTHORITY_SCHEMA_VERSION);
     for (const [table, rows] of Object.entries(before)) {
@@ -78,7 +78,7 @@ it.each(workbookFormats)(
     const before = rawEight(f.path, 24);
     const queued = before.runs?.[0];
     assert.ok(queued && typeof queued.id === 'string');
-    await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock),
+    await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: systemClock }),
       { message: `workbook-no-versions-historical-reference-unresolvable: ${queued.id} (queued). The captured workbook version is unavailable or cannot be read.` });
     assert.deepEqual(rawEight(f.path, 24), before);
     assertHistoricalBackup(f.stateRoot, before, originalFingerprint);

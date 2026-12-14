@@ -64,7 +64,7 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
     const expectedGeneration = baseline + (liveWal ? 1 : 0);
     assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration, expectedGeneration);
     assert.equal(AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, path).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, path, () => {}).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectTimelineReadOnly({ admission, path, visit: () => {} }).authorityGeneration, expectedGeneration);
     assert.equal(AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admission, path, []).authorityGeneration, expectedGeneration);
     assert.equal(inspectAuthorityBackupReadOnly(admission, path).authorityGeneration, expectedGeneration);
     await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,

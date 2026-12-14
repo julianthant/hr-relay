@@ -109,15 +109,16 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const managerA = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     const managerB = managerFor({ workerId: WORKER_B, factory: b.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
-    const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => {
+    const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => {
       events.push("A:verifier-returned+driver");
       return "a";
-    });
+    } });
     await flush();
-    const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, async () => {
+    const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => {
       events.push("B:driver");
       return "b";
-    });
+    } });
+    const workers = Promise.allSettled([runA, runB]);
     await flush();
     for (let i = 0; i < 8; i += 1) await advance(clock, scheduler, POLL_MS);
     assert.deepEqual(events, ["A:ceremony-begin"]);
@@ -126,8 +127,9 @@ describe("two workers, one credential, one ceremony at a time", () => {
 
     holdA.resolve();
     await flush();
-    assert.equal(await runA, "a");
     await advance(clock, scheduler, POLL_MS);
+    await workers;
+    assert.equal(await runA, "a");
     assert.equal(await runB, "b");
     assert.deepEqual(events, [
       "A:ceremony-begin",
@@ -153,9 +155,9 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const managerA = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     const managerB = managerFor({ workerId: WORKER_B, factory: b.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
-    const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => "a");
+    const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "a" });
     await flush();
-    const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, async () => "b");
+    const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "b" });
     const refusal = runB.then(() => undefined, (error: unknown) => error);
     await flush();
     await advance(clock, scheduler, BUDGET_MS - POLL_MS);
@@ -195,12 +197,12 @@ describe("two workers, one credential, one ceremony at a time", () => {
     const managerA = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     const managerB = managerFor({ workerId: WORKER_B, factory: waitingFactory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
 
-    const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, async () => "b");
+    const runB = managerB.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "b" });
     const outcome = runB.then(value => value, (error: unknown) => error);
     await flush();
     assert.ok(extend !== undefined, "the manager hands the factory its acquisition extension");
     for (let step = 0; step < 4; step += 1) { await advance(clock, scheduler, FIXTURE_SESSION_ACQUIRE_MS / 2); extend(); }
-    const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, async () => "a");
+    const runA = managerA.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "a" });
     await flush();
     assert.equal(leaseRow(database).holder.workerId, WORKER_A);
     leaseWait.resolve();
@@ -283,9 +285,9 @@ describe("two workers, one credential, one ceremony at a time", () => {
     });
     const manager = managerFor({ workerId: WORKER_A, factory: browser.factory, clock, scheduler, duoCeremony: gates });
     let usedDriver = false;
-    const result = manager.withDriver(NEED, "prod", new AbortController().signal, async () => {
+    const result = manager.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => {
       usedDriver = true;
-    }).catch((error: unknown) => error);
+    } }).catch((error: unknown) => error);
     try {
       await flush();
       assert.equal(leaseRow(database).state, "held");
@@ -314,7 +316,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
     });
     const manager = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     await assert.rejects(
-      manager.withDriver(NEED, "prod", new AbortController().signal, async () => "never"),
+      manager.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "never" }),
       /the SSO form never rendered \(fixture\)/,
     );
     assert.deepEqual(a.discards(), []);

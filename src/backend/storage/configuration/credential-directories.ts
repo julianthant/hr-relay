@@ -84,9 +84,9 @@ export function ensureChildDirectory(
   parent: string,
   child: string,
   label: string,
-  ...modes: [creationMode: number, requiredMode?: typeof CREDENTIAL_DIRECTORY_MODE]
+  modes: Readonly<{ creationMode: number; requiredMode?: typeof CREDENTIAL_DIRECTORY_MODE }>
 ): void {
-  const [creationMode, requiredMode] = modes;
+  const { creationMode, requiredMode } = modes;
   statDirectory(parent, `${label} parent`);
   try {
     createPrivateDirectory(child, { mode: creationMode });

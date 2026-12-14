@@ -183,13 +183,14 @@ export interface FreshnessWalkInput {
 }
 
 export function checkpointLookupKey(
-  ...key: [workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number]
+  { workflowId, itemId, nodeId, attempt, claimGeneration }: Readonly<{
+    workflowId: string; itemId: string; nodeId: string; attempt: number; claimGeneration: number;
+  }>,
 ): string {
-  const [workflowId, itemId, nodeId, attempt, claimGeneration] = key;
   const base = [workflowId, itemId, nodeId, String(attempt)];
   return [...base, String(PositiveIntSchema.parse(claimGeneration))].join("\u0000");
 }
 
 export function checkpointRecordKey(record: RunCheckpointRecord): string {
-  return checkpointLookupKey(record.workflowId, record.itemId, record.nodeId, record.attempt, record.claimGeneration);
+  return checkpointLookupKey(record);
 }

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireStoppedProfileControlUpgrade, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "../../../../src/backend/storage/admission/installation.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { publishStoppedCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
@@ -55,14 +56,14 @@ async function stopAfterReceipt(workspace: string, lifetime: RuntimeLifetimeLock
   try {
     const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
-      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createProbe),
+      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } },
+        { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe }),
         /fixture stopped after the receipt/u);
     } finally { stopped.release(); }
   } finally { fault.mockRestore(); syncBuiltinESMExports(); }
   assert.equal(fired, true);
 }
 
-/** An empty installation whose schema-5 machine control upgrade stopped right after writing a receipt in `phase`. */
 async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true } = {}) {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "control-upgrade-steps-")));
   const held: { lifetime: RuntimeLifetimeLock } = { lifetime: await RuntimeLifetimeLock.acquire(0) };
@@ -87,7 +88,6 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   return { workspace, held, intent, archives, receipt, prefix, registry, control, browsers, retained };
 }
 
-/** One registered schema-1 predecessor profile whose upgrade stopped after the publishing receipt, so its authority backup is verified. */
 async function profileStoppedAtPublishing() {
   const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
   cleanups.push(() => f.close());
@@ -128,7 +128,10 @@ function refuses(stopped: Stopped, expected: string | ((error: unknown) => boole
 
 describe("stopped control-upgrade receipt refusals", () => {
   it.each(["preparing", "backing-up", "publishing"] as const)("admits an untampered %s receipt", async phase => {
-    admits(await stoppedAt(phase));
+    const stopped = await stoppedAt(phase);
+    assert.deepEqual(read(stopped.registry).profiles, []);
+    assert.equal(read(stopped.control).schemaVersion, 5);
+    admits(stopped);
   });
 
   it("refuses a receipt from an unsupported schema version", async () => {
@@ -314,8 +317,40 @@ describe("stopped control-upgrade receipt refusals", () => {
       refuses(stopped, error => error instanceof z.ZodError);
     });
 
+  it("requires the durable conversion plan and verified backup before stopped credential publication", async () => {
+    const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
+    cleanups.push(() => f.close());
+    writeStoppedProfileControlPredecessor(f, 1);
+    new FakeKeyringEntry("Relay", f.nativeKeyAccount).deletePassword();
+    const intent = join(f.workspace, ".tracker", "control", "profile-control-upgrade.json");
+    await stopAfterReceipt(f.workspace, f.lifetime, intent, "backing-up", createNativeBrowserProbe);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    try {
+      const control = stopped.machine.beginStoppedMachineControlUpgrade(stopped.machine.maintenanceOperation());
+      try {
+        const claim = control.profileInventory(f.profileId);
+        const inventory = RuntimeAdmission.issue.forStoppedControlInventory(claim);
+        try {
+          const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
+          const plan = source.pendingPlan();
+          assert.ok(plan);
+          source.assertCanonicalConversion(source.conversionOperationId, plan.digest);
+          const operation = { ...plan.operation, head: { ...plan.operation.head, mac: "0".repeat(64) } };
+          const changed = { operation, digest: sha256(Buffer.from(canonicalJsonStringify(operation))) };
+          assert.throws(() => publishStoppedCanonicalCredentials(inventory, claim, changed), /profile-control-upgrade-conversion-owner-mismatch/u);
+          assert.throws(() => publishStoppedCanonicalCredentials(inventory, claim, plan), /profile-control-upgrade-verified-backup-required/u);
+        } finally { inventory.release(); }
+      } finally { control.release(); }
+    } finally { stopped.release(); }
+  });
+
   it("admits an untampered publishing receipt with a verified backup", async () => {
-    admits(await profileStoppedAtPublishing());
+    const stopped = await profileStoppedAtPublishing();
+    assert.equal(stopped.receipt.phase, "publishing");
+    assert.equal(z.object({ schemaVersion: z.number() }).parse(stopped.receipt.prior).schemaVersion, 1);
+    assert.equal(stopped.receipt.backups.length, 1);
+    assert.ok(existsSync(join(stopped.directory, stopped.backup.verifiedBackup.manifest.backupFileName)));
+    admits(stopped);
   });
 
   it("refuses a verified backup in a directory not named for its operation and person", async () => {

@@ -76,7 +76,7 @@ describe("gate correction plan", () => {
     assert.ok(stored !== undefined && rerun !== undefined);
     const uncertain = { ...h.database.authority, writeIntents: { ...h.database.authority.writeIntents,
       listAttemptingByItem: () => [{ writeIntentId: "attempting" }] } } as unknown as AuthorityRepositories;
-    assert.throws(() => buildRerunPlan(uncertain, h.descriptor, rerun.source, stored.planned), refusedWith("invalid-state"));
+    assert.throws(() => buildRerunPlan(uncertain, h.descriptor, rerun.source, { planned: stored.planned }), refusedWith("invalid-state"));
   });
 });
 

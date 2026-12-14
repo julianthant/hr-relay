@@ -43,7 +43,7 @@ type Extraction = ReturnType<typeof buildExtraction>;
 type Jobs = ReturnType<typeof readJobs>;
 type Timecard = ReturnType<typeof buildTimecard>;
 type Identity = ReturnType<typeof buildIdentity>;
-type Upstream = [extraction: Extraction, jobs: Jobs, timecard: Timecard, identity: Identity];
+type Upstream = { extraction: Extraction, jobs: Jobs, timecard: Timecard, identity: Identity };
 
 export const PENDING_TERMINATION_STEP = defineWorkflowStep({
   key: "pending-termination",
@@ -189,7 +189,7 @@ function authorPendingSweep({ task, transaction }: Author, approval: Identity["a
   return { pendingSet, clearPending };
 }
 
-export function buildTermination(author: Author, ...[extraction, jobs, timecard, identity]: Upstream) {
+export function buildTermination(author: Author, { extraction, jobs, timecard, identity }: Upstream) {
   const { task, transaction, group } = author;
   const { terminationType } = extraction, { employment } = jobs, { dates } = timecard, { approval } = identity;
   const { pendingSet, clearPending } = authorPendingSweep(author, approval);

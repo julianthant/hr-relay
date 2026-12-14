@@ -29,7 +29,7 @@ type OpenLayoutSource = (path: string, clock: Clock) => Readonly<{
   fingerprint: () => string;
 }>;
 type StoppedSource = Readonly<{ admission: RuntimeAdmission; path: string; processLockRoot: string; clock: Clock }>;
-type InspectStopped = (admission: RuntimeAdmission, path: string, processLockRoot: string, clock: Clock) => ReturnType<typeof inspectStoppedUpgrade>;
+type InspectStopped = (source: StoppedSource) => ReturnType<typeof inspectStoppedUpgrade>;
 
 export function inspectStoppedUpgrade(input: StoppedSource & { snapshotLifetime?: "operation" | "reader" }) {
   const { admission, path, processLockRoot, clock, snapshotLifetime = "operation" } = input;
@@ -42,7 +42,7 @@ export function inspectStoppedUpgrade(input: StoppedSource & { snapshotLifetime?
 export function upgradeStopped(input: StoppedSource & { expectedFingerprint?: string | undefined; backup?: VerifiedBackup | undefined; verifyBackup?: VerifyBackup | undefined }, inspect: InspectStopped) {
   const { admission, path, processLockRoot, clock, expectedFingerprint, backup, verifyBackup } = input;
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
-  const before = inspect(admission, path, processLockRoot, clock);
+  const before = inspect({ admission, path, processLockRoot, clock });
   if (before.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return before;
   const database = new DatabaseSync(existingDatabaseLocation(path), { enableForeignKeyConstraints: true, timeout: 250 });
   let result: ReturnType<typeof migrateStoppedAuthority> | undefined;
@@ -57,8 +57,6 @@ export function upgradeStopped(input: StoppedSource & { expectedFingerprint?: st
   return result;
 }
 
-// Returns the pages a committed upgrade freed to the file system. A store with no free pages is left alone (undefined).
-// A failed compaction leaves a larger file, not an unproved store, so it is reported and never retried.
 export function compactStopped(input: StoppedSource & { expected: Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }> },
   inspect: InspectStopped): "compacted" | "failed" | undefined {
   const { admission, path, processLockRoot, clock, expected } = input;
@@ -77,7 +75,7 @@ export function compactStopped(input: StoppedSource & { expected: Readonly<{ aut
   if (failures.length !== 0) throw retainAuthoritySourceClosure(primary === undefined ? failures : [primary.error, ...failures], { database });
   if (primary !== undefined) throw primary.error;
   if (outcome === undefined) return undefined;
-  const after = inspect(admission, path, processLockRoot, clock);
+  const after = inspect({ admission, path, processLockRoot, clock });
   if (after.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || after.authorityGeneration !== expected.authorityGeneration
     || after.authorityContentFingerprint !== expected.authorityContentFingerprint) throw new Error("profile-stopped-compaction-authority-changed");
   return outcome;

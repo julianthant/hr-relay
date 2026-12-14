@@ -24,7 +24,7 @@ type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefine
 
 function assertPublishedCheckpoint(repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) {
   const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
-    checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration)), owner.envelope.runId);
+    checkpointLookupKey(checkpoint)), owner.envelope.runId);
   const wrongCheckpoint = () => checkpoint.runId !== owner.envelope.runId || checkpoint.workflowId !== owner.envelope.workflow
     || checkpoint.itemId !== owner.envelope.itemId || checkpoint.nodeId !== nodeId || checkpoint.attempt !== owner.envelope.attempt
     || checkpoint.descriptorVersion !== owner.envelope.descriptorVersion || checkpoint.contractFingerprint !== owner.envelope.contractFingerprint;

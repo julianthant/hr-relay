@@ -49,7 +49,7 @@ export async function probeRetainedBrowsersClosed(input: Readonly<{
 }>): Promise<void> {
   input.admission.assertLive();
   await input.browserClosure.probeClosed({ profiles: retainedBrowserProfiles(input.admission.stateRoot, input.custody, input.config.paths.browserProfileRoot,
-    input.browserClosure, registryMembership(input.admission)),
+    { browserClosure: input.browserClosure, registry: registryMembership(input.admission) }),
     timing: { launchTimeoutMs: input.config.timeouts.sessionAcquireMs, closeProofMs: input.config.browser.closeProofMs },
     clock: input.clock, signal: input.signal, owner: input.admission });
   input.admission.assertLive();
@@ -97,7 +97,7 @@ export function assertSetupRootDraft(value: unknown, root: Readonly<{ profileId:
 
 export function stoppedBrowserProfiles(admission: RuntimeAdmission, custody: BrowserProfileCustody, savedBrowserRoot: string,
   { browserClosure, registry = registryMembership(admission) }: Readonly<{ browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">; registry?: BrowserRegistryMembership }>): RetainedBrowserProfile[] {
-  const profiles = retainedBrowserProfiles(admission.stateRoot, custody, savedBrowserRoot, browserClosure, registry);
+  const profiles = retainedBrowserProfiles(admission.stateRoot, custody, savedBrowserRoot, { browserClosure, registry });
   if (!admission.upgrade.preservesUnfinishedProfileState() || registry === undefined) return profiles;
   for (const row of registry.roots) {
     if (row.profileId !== registry.profileId || row.owner.kind !== "signup") continue;
@@ -110,7 +110,7 @@ export function stoppedBrowserProfiles(admission: RuntimeAdmission, custody: Bro
 }
 
 export async function probeRestoreProfileBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
-  restore: OfflineMaintenanceOperation, ...[clock, browserClosure]: [clock: Clock, browserClosure: ProfileBrowserClosure]): Promise<void> {
+  restore: OfflineMaintenanceOperation, { clock, browserClosure }: Readonly<{ clock: Clock; browserClosure: ProfileBrowserClosure }>): Promise<void> {
   const owner = admission;
   admission = owner.stopped.forStoppedMaintenance(restore);
   let retain = false;
@@ -230,7 +230,7 @@ export function restoreBrowserMembershipDigest(admission: RuntimeAdmission): str
 }
 
 export async function probeAutomaticRestoreBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
-  restore: OfflineMaintenanceOperation, ...[clock, browserClosure]: [clock: Clock, browserClosure: ProfileBrowserClosure]): Promise<void> {
+  restore: OfflineMaintenanceOperation, { clock, browserClosure }: Readonly<{ clock: Clock; browserClosure: ProfileBrowserClosure }>): Promise<void> {
   await probeUnreadableRestoreBrowsersClosed(admission, processLockRoot, restore, { clock, browserClosure, scope: "browser-roots" });
 }
 

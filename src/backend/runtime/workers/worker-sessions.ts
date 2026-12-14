@@ -136,10 +136,10 @@ export class WorkerSessionManager {
 
   async withDriver<Result>(
     needInput: SessionNeed, instance: string | undefined, signal: AbortSignal,
-    ...[operation, screenshotOwner]: [
+    { operation, screenshotOwner }: {
       operation: (driver: BrowserDriver, captureScreenshot: (boundary?: "step" | "before-submit" | "after-submit") => Promise<void>) => Promise<Result>,
       screenshotOwner?: ScreenshotOwner,
-    ]
+    }
   ): Promise<Result> {
     const need = SessionNeedSchema.parse(needInput);
     return this.#withDriverLease({ need, instance, signal }, (driver, captureScreenshot) => waitForOperation(
@@ -151,10 +151,10 @@ export class WorkerSessionManager {
 
   async withTransactionDriver<Result>(
     needInput: SessionNeed, instance: string | undefined, signal: AbortSignal,
-    ...[operation, screenshotOwner]: [
+    { operation, screenshotOwner }: {
       operation: (driver: BrowserDriver, ownership: TransactionDriverLeaseOwnership, captureScreenshot: (boundary?: "step" | "before-submit" | "after-submit") => Promise<void>) => Promise<Result>,
       screenshotOwner?: ScreenshotOwner,
-    ]
+    }
   ): Promise<Result> {
     const need = SessionNeedSchema.parse(needInput);
     if (need.access !== "transaction") {

@@ -74,7 +74,7 @@ export function readSaveDecisionBinding(repositories: SaveRepositories,
   if (transactionNumber === undefined) return "unbound";
   if (selections.size !== 1) return "conflict";
   const { node } = requireWriteResolutionBinding({ arm: "recheck", descriptor: parked.descriptor, run, intent, repositories });
-  const input = UcpathTerminationTargetSchema.parse(rebuildCommitInput(repositories, parked.descriptor, node, run, intent, "recheck"));
+  const input = UcpathTerminationTargetSchema.parse(rebuildCommitInput(repositories, parked.descriptor, node, { run, intent, arm: "recheck" }));
   return { target: { runId: envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
     writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest }, occurrenceKeyDigest: intent.idempotencyKeyDigest,
     input: UcpathExactTransactionInput.parse({ emplId: input.emplId, transactionNumber }), parkedAt: lifecycle.parkedAt,

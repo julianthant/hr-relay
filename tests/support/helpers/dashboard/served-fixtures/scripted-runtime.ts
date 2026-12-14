@@ -176,7 +176,7 @@ function executionFor(context: RuntimeContext, script: ScriptedWorkflow, worker:
       { ...common, descriptor: target, writeSequencer, providers, artifacts, artifactProjector,
         publishCheckpoint: createOcrCheckpointPublication(lifecycle, claimed, resolveDescriptor) },
       { run: claimed, claim: { workerId: WorkerIdSchema.parse(slot.workerId), claimGeneration: claimed.claimGeneration }, signal: new AbortController().signal },
-    ), claimed.envelope.browserMode, { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint })
+    ), { browserMode: claimed.envelope.browserMode, screenshotContext: { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint } })
       .then(outcome => ({ run: claimed, outcome }))
       .finally(() => { deps.reportWorker(slot.workerId, WorkerActivitySchema.parse({ state: "idle" })); });
   };

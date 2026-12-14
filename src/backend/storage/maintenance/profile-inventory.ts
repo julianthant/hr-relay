@@ -71,7 +71,7 @@ function stoppedBackupBrowserCensus(admission: RuntimeAdmission, operation: Offl
 }
 
 export async function prepareStoppedBackupClosure(browserClosure: ProfileBrowserClosure, admission: RuntimeAdmission,
-  operation: OfflineMaintenanceOperation, ...[clock, processLockRoot]: [clock: Clock, processLockRoot: string]): Promise<StoppedBackupClosure> {
+  operation: OfflineMaintenanceOperation, { clock, processLockRoot }: Readonly<{ clock: Clock; processLockRoot: string }>): Promise<StoppedBackupClosure> {
   const held = () => {
     admission.machine.assertOfflineMaintenance(operation);
     assertOfflineMaintenanceForProcessRoot(operation, processLockRoot);

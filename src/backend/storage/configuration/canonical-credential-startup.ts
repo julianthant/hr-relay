@@ -42,8 +42,8 @@ export function takeCanonicalCredentialStartupStageRepairs(lifetime: RuntimeLife
 }
 
 export function captureCanonicalCredentialStartupLocks(lifetime: RuntimeLifetimeLock, workspace: string,
-  machineRoot: string, ...installation: [installationId: string, abandonable: (profileId: string) => boolean]): readonly (() => void)[] {
-  const [installationId, abandonable] = installation;
+  machineRoot: string, installation: Readonly<{ installationId: string; abandonable: (profileId: string) => boolean }>): readonly (() => void)[] {
+  const { installationId, abandonable } = installation;
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
   const assertCurrent = () => lifetime.assertStartupWorkspace(workspace);
   const directory = join(machineRoot, "machine", "credential-keys"), operations = join(machineRoot, "machine", "credential-operations");

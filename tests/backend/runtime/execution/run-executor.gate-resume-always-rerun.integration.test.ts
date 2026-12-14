@@ -42,7 +42,6 @@ afterEach(async () => {
 const SIGNAL = new AbortController().signal;
 const WORKFLOW_ID = "gate-resume-fixture";
 
-/* ── the 6b shape: reads → always-rerun → GATE → a node past the gate ────── */
 
 const GateInput = z.strictObject({ emplId: EidSchema });
 const GateCanonicalInput = defineCanonicalInput(
@@ -124,7 +123,6 @@ const gateResumeDescriptor = defineWorkflowDescriptor({
   flow: gateResumeFlow,
 });
 
-/* ── harness ─────────────────────────────────────────────────────────────── */
 
 async function harness(): Promise<Readonly<{
   database: AuthorityDatabase;
@@ -191,7 +189,6 @@ function claim(database: AuthorityDatabase, now: string) {
   };
 }
 
-/** The command service's resolve-gate arm, reduced to the rows it writes. */
 function approve(database: AuthorityDatabase, version: number, now: string): void {
   const result = { schemaHash: deriveSchemaHash(ApprovalSchema, "output"), value: { approved: true } };
   database.authority.gateResults.insert({ nodeId: "approval",
@@ -211,7 +208,6 @@ describe("a gate resume re-executes an always-rerun node without colliding", () 
     const h = await harness();
     h.database.authority.runs.enqueue(queuedRun());
 
-    /* ── first claim: the read chain, then the park ───────────────────────── */
     const first = claim(h.database, h.now());
     const parked = await executeClaimedRun(h.deps, { ...first, signal: SIGNAL });
     assert.deepEqual(parked, { state: "parked-gate", runId: RUN_ID, gateId: "approval" });
@@ -221,7 +217,6 @@ describe("a gate resume re-executes an always-rerun node without colliding", () 
     const resumeAt = parkedRun.lifecycle.state === "parked-gate" ? parkedRun.lifecycle.resumeAt : undefined;
     assert.equal(resumeAt, "after-approval", "the resume starts at the node AFTER the gate");
 
-    /* ── the real approval, then the resume ───────────────────────────────── */
     approve(h.database, parkedRun.version, h.now());
     const resumed = h.database.authority.runs.resume({
       runId: RUN_ID,
@@ -234,15 +229,12 @@ describe("a gate resume re-executes an always-rerun node without colliding", () 
 
     h.clock.advanceWall(90_000);
     const second = claim(h.database, h.now());
-    // The attempt did NOT move — this is the same attempt, re-claimed. That is
-    // exactly the condition run 00419600 died under.
     assert.equal(second.run.envelope.attempt, first.run.envelope.attempt);
     assert.equal(second.claim.claimGeneration, first.claim.claimGeneration + 1);
 
     const outcome = await executeClaimedRun(h.deps, { ...second, signal: SIGNAL });
     assert.deepEqual(outcome, { state: "done", runId: RUN_ID });
 
-    /* ── both executions are durable, and they are DIFFERENT rows ─────────── */
     const executions = h.database.authority.runCheckpoints.listByAttempt(
       WORKFLOW_ID,
       second.run.envelope.itemId,
@@ -259,7 +251,6 @@ describe("a gate resume re-executes an always-rerun node without colliding", () 
     assert.equal(executions[0]?.runId, RUN_ID);
     assert.equal(executions[1]?.runId, RUN_ID);
 
-    /* ── the node that did NOT re-run has exactly ONE row, replayed ───────── */
     const searching = h.database.authority.runCheckpoints.listByAttempt(
       WORKFLOW_ID,
       second.run.envelope.itemId,
@@ -335,11 +326,11 @@ describe("a gate resume re-executes an always-rerun node without colliding", () 
     assert.equal(latest?.claimGeneration, second.claim.claimGeneration);
     assert.equal(
       h.database.authority.runCheckpoints.get(
-        WORKFLOW_ID,
-        second.run.envelope.itemId,
-        "live-status",
-        second.run.envelope.attempt,
-        dependency.checkpoint.claimGeneration,
+        { workflowId: WORKFLOW_ID,
+        itemId: second.run.envelope.itemId,
+        nodeId: "live-status",
+        attempt: second.run.envelope.attempt,
+        claimGeneration: dependency.checkpoint.claimGeneration },
       )?.claimGeneration,
       second.claim.claimGeneration,
     );

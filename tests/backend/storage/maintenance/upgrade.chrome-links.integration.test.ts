@@ -30,7 +30,7 @@ for (const link of ["chrome-version", "outside-target", "nested-target", "elsewh
     prepareUnenrolledPredecessor(profile.machine, profileId);
     profile.admission.release();
     { using raw = new DatabaseSync(profile.path); restoreSchema42AssistantStorage(raw); }
-    const upgrade = upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, systemClock);
+    const upgrade = upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock: systemClock });
     if (link === "chrome-version") {
       assert.deepEqual(await upgrade, { state: "upgraded", fromSchemaVersion: 42, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
       assert.ok(probe.mock.calls.length > 0);
