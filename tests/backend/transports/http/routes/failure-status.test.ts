@@ -3,7 +3,7 @@ import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../../src/models/
 
 import assert from "node:assert/strict";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
-import { CredentialMaintenanceHold } from "../../../../../src/backend/storage/configuration/canonical-credential-store.js";
+import { CanonicalCredentialError, CredentialMaintenanceHold } from "../../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { describe,it } from "vitest";
 import { z } from "zod";
 import {
@@ -285,8 +285,16 @@ it("returns the defined crash cleanup refusal without disclosing its private pro
   });
 });
 
-const catalogedCases: readonly { name: string; code: ErrorCatalogCode; error: CatalogedError | CatalogedAggregateError | CredentialMaintenanceHold; status: number; retryable: boolean }[] = [
+const catalogedCases: readonly { name: string; code: ErrorCatalogCode; error: CatalogedError | CatalogedAggregateError | CanonicalCredentialError | CredentialMaintenanceHold; status: number; retryable: boolean }[] = [
   { name: "credential hold", error: new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING"), code: "CREDENTIAL_OPERATION_PENDING", status: 409, retryable: false },
+  { name: "busy credential store", error: new CanonicalCredentialError("CREDENTIAL_BUSY"),
+    code: "CREDENTIAL_BUSY", status: 500, retryable: false },
+  { name: "credential conflict", error: new CanonicalCredentialError("CREDENTIAL_CONFLICT"),
+    code: "CREDENTIAL_CONFLICT", status: 500, retryable: false },
+  { name: "uncertain credential state", error: new CanonicalCredentialError("CREDENTIAL_UNCERTAIN"),
+    code: "CREDENTIAL_UNCERTAIN", status: 500, retryable: false },
+  { name: "unavailable credential store", error: new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE"),
+    code: "CREDENTIAL_UNAVAILABLE", status: 500, retryable: false },
   { name: "OCR source refusal", error: new OcrSourceRefusedError(), code: "OCR_SOURCE_REFUSED", status: 409, retryable: false },
   { name: "OCR review refusal", error: new OcrReviewRefusedError(), code: "OCR_REVIEW_REFUSED", status: 409, retryable: false },
   { name: "startup crash recovery refusal", error: new StartupCrashRecoveryRefusedError(new Error("private")), code: "STARTUP_CRASH_RECOVERY_REFUSED", status: 409, retryable: false },
