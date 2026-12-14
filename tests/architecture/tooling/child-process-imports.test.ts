@@ -31,6 +31,7 @@ function audit(path: string, text: string, limits: Readonly<Record<string, numbe
 
 it.each([
   direct,
+  String.raw`import "node:child\u005fprocess"`,
   'export * from "child_process"',
   'const child = await import("node:child_process")',
   'const child = require("child_process")',
