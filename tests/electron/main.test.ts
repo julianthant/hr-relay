@@ -1,7 +1,9 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { afterEach, expect, it, vi } from "vitest";
 
 it("keeps default Chromium user data inside Relay/electron under appData", async () => {
   const root = mkdtempSync(join(tmpdir(), "relay-app-data-"));
@@ -22,4 +24,98 @@ it("keeps default Chromium user data inside Relay/electron under appData", async
     vi.doUnmock("electron");
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+afterEach(() => {
+  vi.doUnmock("electron");
+  vi.doUnmock("node:child_process");
+  vi.doUnmock("node:fs");
+  vi.doUnmock("../../scripts/build/output-lock.js");
+  vi.restoreAllMocks();
+  vi.resetModules();
+});
+
+async function shell(failed = false) {
+  const app = Object.assign(new EventEmitter(), {
+    setName: vi.fn(), commandLine: { hasSwitch: () => true }, getPath: () => tmpdir(),
+    requestSingleInstanceLock: () => true, exit: vi.fn(), whenReady: () => Promise.resolve(),
+  });
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(), pid: failed ? undefined : 12345, connected: true, send: vi.fn(), kill: vi.fn(),
+  });
+  const loadURL = vi.fn<(url: string) => void>();
+  const question = vi.fn(async () => ({ response: 0 }));
+  const kill = vi.spyOn(process, "kill").mockReturnValue(true);
+  const remove = vi.fn();
+  const spawn = vi.fn(() => child);
+  const generation = join(tmpdir(), "selected-generation");
+  const pin = vi.fn(async (_dir: string, start: (path: string) => typeof child) => {
+    const started = start(generation);
+    if (failed) started.emit("error", new Error("spawn refused"));
+    return { child: started, pin: "shell-pin" };
+  });
+  class Window extends EventEmitter {
+    loadURL = loadURL;
+    show = vi.fn();
+    isDestroyed = () => false;
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: vi.fn(), session: { webRequest: { onSendHeaders: vi.fn() } },
+    });
+  }
+  vi.doMock("electron", () => ({ app, BrowserWindow: Window, dialog: { showMessageBox: question } }));
+  vi.doMock("node:child_process", () => ({ spawn }));
+  vi.doMock("node:fs", () => ({ mkdirSync: vi.fn(), createWriteStream: () => new PassThrough(), rmSync: remove, realpathSync: vi.fn() }));
+  vi.doMock("../../scripts/build/output-lock.js", () => ({ currentGeneration: () => "initial", startPinned: pin }));
+  await import("../../electron/main.js");
+  await vi.waitFor(() => { expect(child.listenerCount("exit")).toBe(1); });
+  return { app, child, question, loadURL, kill, pin, spawn, remove, generation };
+}
+
+it("waits for backend exit after a confirmed quit and a clean receipt", async () => {
+  const { app, child } = await shell();
+  app.emit("window-all-closed");
+  await vi.waitFor(() => { expect(child.send).toHaveBeenCalledWith({ type: "relay-dashboard-stop" }); });
+  child.emit("message", { type: "relay-dashboard-stopped", state: "clean" });
+  expect(app.exit).not.toHaveBeenCalled();
+  child.emit("exit", 0, null);
+  await vi.waitFor(() => { expect(app.exit).toHaveBeenCalledExactlyOnceWith(0); });
+});
+
+it("starts the checkout sidecar from the locked selection and releases its pin on exit", async () => {
+  const { child, spawn, pin, remove, generation } = await shell();
+  expect(pin).toHaveBeenCalledOnce();
+  expect(spawn).toHaveBeenCalledExactlyOnceWith("node", [join(generation, "relay-backend.js")], expect.objectContaining({ detached: true }));
+  expect(remove).not.toHaveBeenCalled();
+  child.emit("exit", 1, null);
+  expect(remove).toHaveBeenCalledExactlyOnceWith("shell-pin", { force: true });
+});
+
+it("replays a spawn failure raised before the backend watcher attaches", async () => {
+  const { loadURL } = await shell(true);
+  expect(loadURL).toHaveBeenCalledTimes(2);
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend could not start: spawn refused");
+});
+
+it("releases a failed spawn without waiting for an exit event", async () => {
+  const { app, remove, child } = await shell(true);
+  expect(remove).toHaveBeenCalledWith("shell-pin", { force: true });
+  app.emit("window-all-closed");
+  await vi.waitFor(() => { expect(app.exit).toHaveBeenCalledWith(0); });
+  expect(child.send).not.toHaveBeenCalled();
+});
+
+it.each([0, 1])("reaps the backend group after exit code %i", async code => {
+  const { child, kill } = await shell();
+  if (code === 0) child.emit("message", { type: "relay-dashboard-stopped", state: "clean" });
+  child.emit("exit", code, null);
+  expect(kill).toHaveBeenCalledExactlyOnceWith(-12345, "SIGKILL");
+});
+
+it("asks about unknown activity when no backend session can report a count", async () => {
+  const { app, question, child } = await shell();
+  app.emit("window-all-closed");
+  await vi.waitFor(() => { expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    message: "Relay could not confirm that no run is active.", defaultId: 1,
+  })); });
+  child.emit("exit", 1, null);
 });
