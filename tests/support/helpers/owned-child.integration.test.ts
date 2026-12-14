@@ -79,3 +79,19 @@ it("preserves the original readiness failure through cleanup", async () => {
   })).rejects.toBe(failure);
   expect(failure.cause).toBeInstanceOf(AggregateError);
 });
+
+it("keeps a frozen readiness error as the cause when release also fails", async () => {
+  const failure = Object.freeze(new Error("invalid handshake"));
+  const cleanup = new Error("release failed");
+  const start = startOwnedChild({
+    command: process.execPath,
+    args: [probePath, "silent"],
+    readyMs: 5000,
+    stopMs: 200,
+    ready: async () => { throw failure; },
+    release: async () => { throw cleanup; },
+  });
+  await expect(start).rejects.toBeInstanceOf(AggregateError);
+  await expect(start).rejects.toHaveProperty("cause", failure);
+  await expect(start).rejects.toHaveProperty("errors", [failure, cleanup]);
+});
