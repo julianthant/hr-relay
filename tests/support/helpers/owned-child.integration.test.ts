@@ -163,9 +163,10 @@ it.each(["exit", "during-stop"])("reaps a detached child after parent %s before 
     release,
   });
   if (mode === "exit") {
-    const exited = once(owned.child, "exit");
+    const exited = once(owned.child, "close");
     owned.child.stdin.end("exit");
     await exited;
+    expect(descendant).toBeGreaterThan(1);
     expect(process.kill(descendant, 0)).toBe(true);
   }
   await owned.stop();

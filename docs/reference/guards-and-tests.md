@@ -88,6 +88,9 @@ failing `node:assert` equality formats a jsdom node without bound and exhausts t
 
 Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
 Pass the readiness signal to pending waits and await `stop()` before the next case.
+Launch detached descendants through the same helper and retain the inherited `TMPDIR`.
+Each launch records its group in its private temporary directory so shutdown can find nested
+groups after their parents exit.
 Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
 `stopMs` from the remaining time. Pass its abort signal to cancellable operations and
 call `signal.throwIfAborted()` after waits before changing files. Keep folders unique to each case.
