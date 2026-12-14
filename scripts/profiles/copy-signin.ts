@@ -10,7 +10,7 @@ import { applicationDataWorkspace, disposableProfileWorkspace, rebuildRuntimeIso
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
 import { noSymlinkAncestry, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
-import { RuntimeProfileSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+import { BranchNameSchema, RuntimeProfileSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import type { CopyDuoScreen } from "../../src/models/profiles/profile.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -44,8 +44,13 @@ export function parseCopySigninLaunch(argv: readonly string[], checkout = fileUR
 }
 
 function selectCopyProfile(shape: SigninLaunchShape, checkout: string): Partial<CheckoutProfile> {
-  if (!shape.fromCheckout) return { profile: CopyProfileSchema.safeParse(shape.named).data };
-  const selected = resolveCheckoutProfile(checkout), name = selected.branch?.binding.branch ?? selected.profile;
+  const named = CopyProfileSchema.safeParse(shape.named).data;
+  if (!shape.fromCheckout) return { profile: named };
+  if (shape.named !== undefined && named === undefined && !BranchNameSchema.safeParse(shape.named).success) throw new CopySigninError(SIGNIN_USAGE);
+  let selected: CheckoutProfile;
+  try { selected = resolveCheckoutProfile(checkout, named); }
+  catch (error) { throw new CopySigninError(`copy-signin-checkout-refused: ${error instanceof Error ? error.message : String(error)}`); }
+  const name = selected.branch?.binding.branch ?? selected.profile;
   if (shape.named !== undefined && shape.named !== name) throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${name}`);
   return selected;
 }

@@ -75,9 +75,12 @@ refuses keychain changes and Duo signing.
 
 ## Sign in
 
-From the copy checkout, run `npx tsx scripts/profiles/copy-signin.ts`. The checkout branch
-selects the profile. A positional that names the other profile is refused. Stop any running copy
-dashboard before using this launcher.
+Stop any running copy dashboard before signing in. From a staging, development or registered
+branch checkout, run `npx tsx scripts/profiles/copy-signin.ts`. The checkout selects its own
+copy and refuses a different name. From an unregistered branch, name the installed copy
+with `npx tsx scripts/profiles/copy-signin.ts development` or substitute `staging`.
+Omitting the name on an unregistered branch returns `copy-signin-checkout-refused`.
+
 The command opens a dashboard window and keeps the copy running until you close the window
 or press Ctrl+C. Use the same command to resume that window's session when you haven't
 signed out.
