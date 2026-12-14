@@ -40,6 +40,8 @@ export async function profileGaps(work: () => Promise<void>) {
       clearInterval(timer);
       tick();
       const profile = parseCpuProfile((await session.post("Profiler.stop")).profile);
+      const inbox = topInclusive(profile, { checkout: process.cwd(), own: url => url.includes("/runs/notifications/inbox.ts") });
+      process.stderr.write(`[cpu3243] whole profile inbox ${JSON.stringify(inbox)}\n`);
       for (const window of windows) report(profile, { fromUs: profile.startUs + window.fromUs, toUs: profile.startUs + window.toUs });
     }
   } finally { session.disconnect(); }

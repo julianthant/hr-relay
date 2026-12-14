@@ -8,7 +8,7 @@ import { assertSeededNativeCounts, nativeStatePath } from "../../../../scripts/b
 import { bindSeededWorkspace } from "../../../../scripts/bench/seeded-store-binding.js";
 import { SeededStoreSizeSchema } from "../../../../scripts/bench/seeded-store-options.js";
 import { isDirectExecution } from "../../../../scripts/test/scope-files.js";
-import { GATE_PARK_WATCH_MS } from "../../../../src/backend/app/composition/dashboard/compose.js";
+import { GATE_PARK_WATCH_MS } from "../../../../src/backend/app/composition/dashboard/timeline.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
