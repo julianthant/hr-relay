@@ -30,17 +30,26 @@ describe("shape arms", () => {
         function four(a, b, c, d) {}
         const contextual: (a: A, b: B, c: C, d: D, e: E) => void = (...[a, , , , e]) => {};
         function inferred(a, ...[b, , d, e]) {}
+        function nested(...[a, b, c, d, ...[e]]) {}
+        function deep(a, ...[b, ...[, ...[d, e]]]) {}
+        function constrained<T extends [number, number, number, number, number]>(...args: T) {}
+        function choice<T extends [A] | [A, B, C, D?]>(first, ...args: T) {}
       `);
       writeFileSync(join(root, "allowed.ts"), `
         function fixed(a, ...[b, c, d]: [B, C, D]) {}
         const contextual: (a: A, b: B, c: C, d: D) => void = (...[a, , , d]) => {};
         function inferred(a, ...[b, , d]) {}
         function spread(...[a, b, c, d, ...tail]) {}
+        function nestedFour(...[a, b, ...[c, d, ...tail]]) {}
+        function nestedValue(...[a, b, c, [d, e]]) {}
+        function constrainedFour<T extends [A, B, C, D?]>(...args: T) {}
+        function array<T extends number[]>(...args: T) {}
         function many<T>(...args: T[]) {}
         function options({ a, b, c, d, e }: Options) {}
       `);
       assert.deepEqual(restTupleFindings(root, ["over.ts", "allowed.ts"]), {
         "over.ts#fixed": 1, "over.ts": 2, "over.ts#method": 1, "over.ts#forwarded": 1, "over.ts#inferred": 1,
+        "over.ts#nested": 1, "over.ts#deep": 1, "over.ts#constrained": 1, "over.ts#choice": 1,
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
