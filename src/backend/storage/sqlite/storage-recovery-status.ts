@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, readdirSync, type BigIntStats, type Stats } from "node:fs";
 import { join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { AuthorityRestoreJournalSchema,RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES } from "../admission/installation.js";
+import { AuthorityRestoreJournalSchema, RUNTIME_ROOT_AUTHORITY_ENTRY_NAMES } from "../admission/installation-recovery.js";
 import { isStartupReceiptFile } from "./startup-file-proof.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { AuthorityDatabase } from "./authority-database.js";

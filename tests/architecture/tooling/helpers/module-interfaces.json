@@ -3,10 +3,24 @@
     {
       "folder": "src/backend/storage/admission",
       "interfaces": [
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation-recovery.ts"
+      ],
+      "private": ["src/backend/storage/admission/installation-locator.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation-registry.ts",
+        "src/backend/storage/admission/installation-runtime.ts",
+        "src/backend/storage/admission/installation.ts",
+        "src/backend/storage/admission/installation-recovery.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": [
         "src/backend/storage/admission/installation.ts"
       ],
       "private": [
-        "src/backend/storage/admission/installation-locator.ts",
         "src/backend/storage/admission/installation-registry.ts",
         "src/backend/storage/admission/installation-runtime.ts"
       ],

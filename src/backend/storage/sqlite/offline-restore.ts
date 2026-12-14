@@ -7,7 +7,8 @@ import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { randomUUID } from "node:crypto";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
-import { authorityRestoreStageOf, readAuthorityRestoreJournal, type AuthorityRestoreInput } from "../admission/installation.js";
+import type { AuthorityRestoreInput } from "../admission/installation.js";
+import { authorityRestoreStageOf, readAuthorityRestoreJournal } from "../admission/installation-recovery.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
@@ -123,7 +124,6 @@ export class OfflineRestoreFailure extends Error {
     this.authorityState = authorityState;
   }
 }
-
 
 const DEFAULT_FILE_OPERATIONS: OfflineRestoreFileOperations = Object.freeze({
   copyFile: copyFileSync,

@@ -6,7 +6,7 @@ import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { admitLostStore } from "../admission/lost-store.js";
 import { inspectStartupStore } from "../admission/stopped-store-witness.js";
 import { acquireRecoveryRuntimeRestore, type RuntimeAdmission } from "../admission/admission.js";
-import { readAuthorityRestoreJournal } from "../admission/installation.js";
+import { readAuthorityRestoreJournal } from "../admission/installation-recovery.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { createCredentialStore } from "../configuration/credential-store.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
