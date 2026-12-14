@@ -32,6 +32,15 @@ function inventory(directory: string) {
   return files.map(file => ({ name: file.name, bytes: Buffer.from(file.bytes, "base64") }));
 }
 
+function assertStateBytesUnchanged(before: ReturnType<typeof inventory>, after: ReturnType<typeof inventory>): void {
+  for (const name of ["state.db", "state.db-wal"]) {
+    const original = before.find(file => file.name === name);
+    const current = after.find(file => file.name === name);
+    assert.equal(original === undefined, current === undefined, name);
+    if (original !== undefined && current !== undefined) assert.ok(original.bytes.equals(current.bytes), `${name} changed`);
+  }
+}
+
 function imageOwnerOf(owner: DatabaseSync, stats: { dev: number | bigint; ino: number | bigint }) {
   return {
     writeCommittedImage: (destination: string) => {
@@ -222,12 +231,7 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
         authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database.backup);
       const after = inventory(admission.stateRoot);
       assert.deepEqual(after.map(file => file.name), before.map(file => file.name));
-      for (const name of ["state.db", "state.db-wal"]) {
-        const original = before.find(file => file.name === name);
-        const current = after.find(file => file.name === name);
-        assert.equal(original === undefined, current === undefined, name);
-        if (original !== undefined && current !== undefined) assert.ok(original.bytes.equals(current.bytes), `${name} changed`);
-      }
+      assertStateBytesUnchanged(before, after);
     } finally { database.close(); }
   } catch (error) { failures.push(error); } finally {
     try { await fixture.close(); } catch (error) { failures.push(error); }
