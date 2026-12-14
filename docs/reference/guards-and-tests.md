@@ -640,6 +640,13 @@ as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
 names one declaration, its literal set and the reason it must stay independent or protected.
 
+`cataloged-errors` requires a class under `src/` that declares an error-catalog `code` to extend
+`CatalogedError` or `CatalogedAggregateError`, so `failureStatus` answers it from the catalog HTTP
+table in `failure-http.ts`. Classes that predate the rule are pinned at exact counts in
+[`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
+The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
+failures that carry no catalog code.
+
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
 

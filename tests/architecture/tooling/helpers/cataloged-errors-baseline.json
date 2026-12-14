@@ -1,0 +1,206 @@
+{
+  "src/backend/accounts/chatgpt-lifecycle.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/app/composition/profile-closure.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/app/config/launch-workspace.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/assistant/attachments.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/assistant/chain-execution.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/logs/duo-diagnostics.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/profiles/registry.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/runs/lifecycle/delegation-admission.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/runs/lifecycle/delegation-children.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/runs/lifecycle/ocr-checkpoint-publication.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/runtime/browser/browser-session-factory.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/runtime/workers/worker-ipc-router.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/runtime/workers/worker-pool-member.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/admission/admission/flat-store.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/admission/lifetime-lock.ts": {
+    "count": 3,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/admission/process-root.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/admission/stopped-store-witness.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/artifacts/content-addressed-artifact-writer.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/browser-root-launch.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/configuration/chatgpt-credential-repository.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/configuration/credential-key-custody.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/configuration/credential-safe-file.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/configuration/duo-credential-store.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/configuration/duo-signing.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/events/local-debug-log.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/events/log-mutations.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/account-deletion.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/custody-availability.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/existing-data-backup-files.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/fixed-layout.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/flat-browser-inventory.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/profile-browser-inventory.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/shutdown-backup-launch.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/startup-person-stores.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/startup-standing.ts": {
+    "count": 2,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/maintenance/startup-store-restore.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/sqlite/run-continuation.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/sqlite/run-store-contracts.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/backend/storage/windows-path-security.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/dashboard/client/errors.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/dashboard/state/run-log-identity.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/dashboard/surfaces/run-detail/logs/ucpath-found-model.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/run/result.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/systems/crm/read-onboarding-dates.ts": {
+    "count": 2,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/systems/crm/search-onboarding-records.ts": {
+    "count": 2,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/systems/i9/read-section2-signer.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/systems/onbase/import-document.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/systems/ucpath/search-person-match.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/ui/ucpath-emergency-contact.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/models/workflows/person-lookup/errors.ts": {
+    "count": 5,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  },
+  "src/workflow-kit/session.ts": {
+    "count": 1,
+    "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
+  }
+}
