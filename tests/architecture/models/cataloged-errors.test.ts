@@ -58,12 +58,10 @@ const plants = [
     class XError extends Base { readonly code = "BROWSER_CLOSURE_UNPROVED"; }` },
 ];
 
-function unwrap(expression: ts.Expression | undefined): ts.Expression | undefined {
-  let current = expression;
-  while (current && (ts.isAsExpression(current) || ts.isParenthesizedExpression(current) || ts.isSatisfiesExpression(current))) {
-    current = current.expression;
-  }
-  return current;
+function unwrap(expression: ts.Expression): ts.Expression {
+  if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)
+    || ts.isTypeAssertionExpression(expression) || ts.isNonNullExpression(expression)) return unwrap(expression.expression);
+  return expression;
 }
 
 const BaselineSchema = z.record(z.string().min(1), z.strictObject({
@@ -102,10 +100,23 @@ function context() {
 
 function writesCode(left: ts.Expression, checker: ts.TypeChecker): boolean {
   const target = unwrap(left);
-  if (!target || !(ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) return false;
-  if (unwrap(target.expression)?.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  if (ts.isObjectLiteralExpression(target)) {
+    return target.properties.some(property => {
+      if (ts.isPropertyAssignment(property)) return writesCode(property.initializer, checker);
+      return ts.isSpreadAssignment(property) && writesCode(property.expression, checker);
+    });
+  }
+  if (ts.isArrayLiteralExpression(target)) return target.elements.some(element => writesCode(element, checker));
+  if (ts.isSpreadElement(target)) return writesCode(target.expression, checker);
+  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) return writesCode(target.left, checker);
+  return isCodeAccess(target, checker);
+}
+
+function isCodeAccess(target: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return false;
+  if (unwrap(target.expression).kind !== ts.SyntaxKind.ThisKeyword) return false;
   if (ts.isPropertyAccessExpression(target)) return target.name.text === "code";
-  const key = checker.getTypeAtLocation(target.argumentExpression);
+  const key = checker.getTypeAtLocation(unwrap(target.argumentExpression));
   return key.isStringLiteral() && key.value === "code";
 }
 
@@ -118,6 +129,8 @@ function ownsCode(node: ts.ClassLikeDeclaration, instance: ts.Type, checker: ts.
     if (ts.isClassLike(child) || (ts.isFunctionLike(child) && !ts.isArrowFunction(child))) return false;
     if (ts.isBinaryExpression(child) && child.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
       && child.operatorToken.kind <= ts.SyntaxKind.LastAssignment && writesCode(child.left, checker)) return true;
+    if ((ts.isForOfStatement(child) || ts.isForInStatement(child)) && !ts.isVariableDeclarationList(child.initializer)
+      && writesCode(child.initializer, checker)) return true;
     return ts.forEachChild(child, assigned) ?? false;
   }
   return node.members.some(member => ts.isConstructorDeclaration(member) && member.body !== undefined && assigned(member.body));
