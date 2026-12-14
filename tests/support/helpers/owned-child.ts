@@ -8,6 +8,8 @@ interface StartOptions {
   env?: NodeJS.ProcessEnv;
   stdio?: "pipe" | "ipc";
   reportForcedStop?: boolean;
+  skipTerm?: boolean;
+  expectedExit?: number | NodeJS.Signals;
   readyMs: number;
   stopMs: number;
   signal?: AbortSignal;
@@ -47,8 +49,9 @@ async function waitForGroup(pid: number, deadline: number) {
   }
 }
 
-async function terminate(pid: number, deadline: number, cleanup: unknown[]) {
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+async function terminate(pid: number, deadline: number, cleanup: unknown[], force: boolean) {
+  const signals = force ? ["SIGKILL"] as const : ["SIGTERM", "SIGKILL"] as const;
+  for (const signal of signals) {
     try {
       signalGroup(pid, signal);
     } catch (error) {
@@ -112,6 +115,13 @@ async function releaseFolder({ release, stopMs }: StartOptions, deadline: number
   await beforeDeadline(releaseDeadline, error, controller, check => release(controller.signal, check));
 }
 
+const groupedFailures = new WeakMap<object, readonly unknown[]>();
+
+export function ownedChildFailures(error: unknown): readonly unknown[] {
+  if (typeof error === "object" && error !== null) return groupedFailures.get(error) ?? [error];
+  return [error];
+}
+
 async function finish(errors: unknown[], options: StartOptions, deadline: number, confirmed = true) {
   try {
     if (confirmed) await releaseFolder(options, deadline);
@@ -121,7 +131,9 @@ async function finish(errors: unknown[], options: StartOptions, deadline: number
   if (!errors.length) return;
   const [primary] = errors;
   if (errors.length === 1) throw primary;
-  throw new AggregateError(errors, "Child failed", { cause: primary });
+  const aggregate = new AggregateError(errors, "Child failed", { cause: primary });
+  groupedFailures.set(aggregate, errors);
+  throw aggregate;
 }
 
 function exitError(child: ChildProcess, ipc: boolean) {
@@ -180,20 +192,21 @@ function launch(options: StartOptions) {
   });
 }
 
-async function requestStop(child: ChildProcess, deadline: number, cleanup: unknown[]) {
+async function requestStop(child: ChildProcess, deadline: number, cleanup: unknown[], skipTerm = false) {
   try {
-    child.send("stop");
-    while (child.exitCode === null && child.signalCode === null) {
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) return;
-      await delay(Math.min(10, Math.ceil(remaining)));
-    }
+    if (child.connected) child.send("stop");
   } catch (error) {
     cleanup.push(error);
+    if (!skipTerm) return;
+  }
+  while (child.exitCode === null && child.signalCode === null) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return;
+    await delay(Math.min(10, Math.ceil(remaining)));
   }
 }
 
-function observeClose(child: ChildProcess) {
+function observeClose(child: ChildProcess, mode: "group" | "kill" | "direct") {
   let closed = false;
   const closure = new Promise<void>(resolve => {
     child.once("close", () => {
@@ -202,8 +215,8 @@ function observeClose(child: ChildProcess) {
     });
   });
   return async (deadline: number, cleanup: unknown[]) => {
-    if (child.pid !== undefined && process.platform !== "win32") {
-      if (!await terminate(child.pid, deadline, cleanup)) return false;
+    if (mode !== "direct" && child.pid !== undefined && process.platform !== "win32") {
+      if (!await terminate(child.pid, deadline, cleanup, mode === "kill")) return false;
     } else if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
       try { child.kill("SIGKILL"); } catch (error) { cleanup.push(error); }
     }
@@ -219,6 +232,21 @@ function observeClose(child: ChildProcess) {
   };
 }
 
+export function ownWorkerChild(child: ChildProcess) {
+  const stopAndConfirm = observeClose(child, "direct");
+  return async () => {
+    const errors: unknown[] = [];
+    await stopAndConfirm(performance.now() + killGraceMs, errors);
+    if (errors.length) throw new AggregateError(errors, "Worker closure failed");
+  };
+}
+
+function reportExit(child: ChildProcess, running: boolean, options: StartOptions) {
+  const status = child.signalCode ?? child.exitCode;
+  if (!status || status === options.expectedExit) return false;
+  return !running || options.reportForcedStop || (status !== "SIGTERM" && status !== "SIGKILL");
+}
+
 export async function startOwnedChild(options: StartOptions) {
   const errors: unknown[] = [];
   const readyDeadline = performance.now() + options.readyMs;
@@ -230,7 +258,7 @@ export async function startOwnedChild(options: StartOptions) {
     await finish([error], options, performance.now() + options.stopMs + killGraceMs);
     throw error;
   }
-  const stopAndConfirm = observeClose(child);
+  const stopAndConfirm = observeClose(child, options.skipTerm ? "kill" : "group");
   child.on("error", error => errors.push(error));
   let exit: Error | undefined;
   function childFailure() {
@@ -241,13 +269,12 @@ export async function startOwnedChild(options: StartOptions) {
     const deadline = performance.now() + options.stopMs + killGraceMs;
     const running = child.exitCode === null && child.signalCode === null;
     const cleanup: unknown[] = [];
-    if (running && options.stdio === "ipc" && child.connected) {
-      const termMs = process.platform === "win32" ? 0 : Math.min(100, options.stopMs / 2);
-      await requestStop(child, deadline - killGraceMs - termMs, cleanup);
+    if (running && options.stdio === "ipc" && (child.connected || options.skipTerm)) {
+      const termMs = options.skipTerm || process.platform === "win32" ? 0 : Math.min(100, options.stopMs / 2);
+      await requestStop(child, deadline - killGraceMs - termMs, cleanup, options.skipTerm);
     }
     const confirmed = await stopAndConfirm(deadline, cleanup);
-    const expectedSignal = running && (child.signalCode === "SIGTERM" || child.signalCode === "SIGKILL");
-    if ((!expectedSignal || options.reportForcedStop) && (child.signalCode || child.exitCode)) {
+    if (reportExit(child, running, options)) {
       const failure = childFailure();
       if (!errors.includes(failure)) errors.push(failure);
     }

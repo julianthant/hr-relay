@@ -169,8 +169,6 @@ jobs:
     if: needs.package-paths.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      RELAY_TEST_TIME_SCALE: "2.5"
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
@@ -179,6 +177,9 @@ jobs:
           persist-credentials: false
       - *task-merge
       - uses: ./.github/actions/setup-node
+      - name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Run Windows native and serial proofs
         shell: bash
         run: |

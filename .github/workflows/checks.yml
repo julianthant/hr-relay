@@ -23,10 +23,6 @@ permissions:
   actions: read
   pull-requests: read
 
-env:
-  RELAY_TEST_RAM_MB: "2048"
-  RELAY_TEST_TIME_SCALE: "2.5"
-
 jobs:
   changes:
     runs-on: ubuntu-slim
@@ -208,6 +204,10 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || github.event_name == 'push' && '0' || '1' }}
       - *task-merge
       - uses: ./.github/actions/setup-node
+      - &test-settings
+        name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Check added workflow files
         if: github.event_name == 'pull_request' && inputs.kind != 'fast'
         env:
@@ -248,6 +248,7 @@ jobs:
           persist-credentials: false
       - *task-merge
       - uses: ./.github/actions/setup-node
+      - *test-settings
       - name: Prove the changed cases fail on the base
         run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
 
@@ -273,6 +274,7 @@ jobs:
         if: matrix.suite == 'architecture'
         run: git config --local relay.sizeCeilingsBase "$SIZE_CEILINGS_BASE"
       - uses: ./.github/actions/setup-node
+      - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
@@ -322,6 +324,7 @@ jobs:
         run: sudo mdutil -a -i off
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
+      - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
@@ -455,6 +458,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node
+      - *test-settings
       - uses: ./.github/actions/browser-environment
         env:
           SUITE: integration
@@ -475,6 +479,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
       - *task-merge
       - uses: ./.github/actions/setup-node
+      - *test-settings
       - run: npm run build:observer-policy
       - uses: ./.github/actions/browser-environment
         env:

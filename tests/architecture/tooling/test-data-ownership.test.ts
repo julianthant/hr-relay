@@ -190,6 +190,10 @@ describe("test-data ownership", () => {
     assert.equal(childEntrypointBound(importer, `${prefix} function launch({ URL }: { URL: unknown }) { spawn(process.execPath, [fromUrl(${canonical})]); }`, file), false);
     assert.equal(childEntrypointBound(importer, `import { fileURLToPath as wrapper } from "node:url"; const holder = function wrapper() { spawn(wrapper(${canonical}), []); };`, file), false);
     assert.equal(childEntrypointBound(importer, `import { fileURLToPath as wrapper } from "node:url"; const holder = class wrapper { launch() { spawn(wrapper(${canonical}), []); } };`, file), false);
+    const owned = `import { startOwnedChild } from '../../../support/helpers/owned-child.js'; import { join } from 'node:path';`;
+    assert.equal(childEntrypointBound(importer, `${owned} startOwnedChild({ command: process.execPath, args: [join(process.cwd(), 'tests', 'support', 'processes', '${file}')] });`, file), true);
+    assert.equal(childEntrypointBound(importer, `${owned} startOwnedChild({ command: process.execPath, env: [join(process.cwd(), 'tests', 'support', 'processes', '${file}')] });`, file), false);
+    assert.equal(childEntrypointBound(importer, `import { startOwnedChild } from './elsewhere.js'; import { join } from 'node:path'; startOwnedChild({ args: [join(process.cwd(), 'tests', 'support', 'processes', '${file}')] });`, file), false);
 
   });
 

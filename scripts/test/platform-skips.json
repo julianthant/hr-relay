@@ -161,16 +161,6 @@
   },
   {
     "file": "tests/backend/storage/maintenance/process-closure.test.ts",
-    "title": "complete process and descriptor closure observations > re-reads only the processes left unresolved by a full census",
-    "platform": "darwin"
-  },
-  {
-    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
-    "title": "complete process and descriptor closure observations > accepts an unresolved process that exited before its re-read",
-    "platform": "darwin"
-  },
-  {
-    "file": "tests/backend/storage/maintenance/process-closure.test.ts",
     "title": "complete process and descriptor closure observations > refuses a re-read that fails, is empty on success, is truncated, matches a root or stays unavailable",
     "platform": "darwin"
   },

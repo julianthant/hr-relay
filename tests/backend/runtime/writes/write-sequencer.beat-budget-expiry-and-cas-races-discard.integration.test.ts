@@ -1,7 +1,9 @@
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
+import { z } from "zod";
 import { StagedPageDiscardedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
 
 const {harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
@@ -56,7 +58,10 @@ it("refuses an unclassified probe point before prepare", async () => {
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   h.world.recordUndeclaredProbeField = true;
   await assert.rejects(h.execute(contextFor(run, claim)), error =>
-    error instanceof Error && error.cause instanceof Error && /undeclaredProbeField/u.test(error.cause.message));
+    error instanceof WriteSafetyAuthorityError
+      && /refusing to fence or click/u.test(error.message)
+      && error.cause instanceof z.ZodError
+      && /no declared evidence classification.*undeclaredProbeField/u.test(error.cause.message));
   assert.deepEqual(h.world.events, ["probe"]);
   assert.equal(intentByKey(h.database), undefined);
 });

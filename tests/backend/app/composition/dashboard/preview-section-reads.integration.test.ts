@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { ownedChildFailures, startOwnedChild } from "../../../../support/helpers/owned-child.js";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -38,81 +38,87 @@ function storeFiles(root: string): Record<string, string> {
 const BoundPort = z.number().int().positive().max(65535);
 const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"), backendPort: BoundPort, lockPort: BoundPort });
 
-function monitorPreview(child: ChildProcess) {
-  let timer: NodeJS.Timeout | undefined;
-  let failure: Error | undefined;
-  const stopped = new Promise<number>((resolve, reject) => {
-    child.on("error", error => { failure ??= error; });
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      if (code === null) failure ??= new Error(`preview terminated by signal ${String(signal)}`);
-      else if (code !== 0) failure ??= new Error(`preview exited with code ${String(code)}`);
-      if (failure !== undefined) reject(failure);
-      else resolve(0);
-    });
-  });
-  const stop = () => {
-    if (timer === undefined && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-      timer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      }, 5_000);
-      try { if (child.connected) child.send("stop"); }
-      catch (error) { failure ??= thrown(error); }
-    }
-    return stopped;
-  };
-  return { stopped, stop };
-}
-
 const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
 
 type Cleanup = () => void | Promise<number>;
-type PreviewOptions = { entry?: string; reserve?: typeof reservePreviewFolders; remove?: (directory: string) => void };
+type PreviewOptions = { entry?: string; reserve?: typeof reservePreviewFolders; remove?: (directory: string) => void; seedLaunch?: typeof startOwnedChild };
+type Seed = (scenario: string, seedScript?: string) => Promise<void>;
 
 function removeSeed(directory: string) {
   rmSync(directory, { recursive: true, force: true });
 }
 
+function appendNewFailures(failures: unknown[], error: unknown) {
+  for (const failure of ownedChildFailures(error)) if (!failures.includes(failure)) failures.push(failure);
+}
+
 async function withPreview(
-  run: (start: () => ReturnType<typeof startPreview>, directory: string) => Promise<void>,
+  run: (start: () => ReturnType<typeof startPreview>, directory: string, seed: Seed) => Promise<void>,
   options: PreviewOptions = {},
 ) {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-reads-"));
-  const cleanups: Cleanup[] = [() => (options.remove ?? removeSeed)(directory)];
+  const cleanups: Cleanup[] = [];
+  const pending = new Set<symbol>();
+  cleanups.push(() => { if (!pending.size) (options.remove ?? removeSeed)(directory); });
   const failures: unknown[] = [];
-  try { await run(() => startPreview(directory, cleanups, options), directory); }
-  catch (error) { failures.push(error); }
+  const seed: Seed = (scenario, seedScript) => seedStore({ scenario, directory, seedScript, launch: options.seedLaunch }, { cleanups, pending });
+  try { await run(() => startPreview(directory, { cleanups, pending }, options), directory, seed); }
+  catch (error) { failures.push(...ownedChildFailures(error)); }
   for (const cleanup of cleanups.reverse()) {
     try { await cleanup(); }
-    catch (error) { if (!failures.includes(error)) failures.push(error); }
+    catch (error) { appendNewFailures(failures, error); }
   }
   if (failures.length) throw new AggregateError(failures, "preview case failed", { cause: failures[1] ?? failures[0] });
 }
 
-function launchPreview(directory: string, cleanups: Cleanup[], { entry = previewEntry, reserve = reservePreviewFolders }: PreviewOptions) {
+type PreviewCleanup = { cleanups: Cleanup[]; pending: Set<symbol> };
+
+async function launchPreview(directory: string, { cleanups, pending }: PreviewCleanup, { entry = previewEntry, reserve = reservePreviewFolders }: PreviewOptions) {
   validatePreviewStoreDirectory(directory);
   const env = { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
-  cleanups.push(reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID()));
-  const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory], {
-    env, stdio: ["ignore", "inherit", "inherit", "ipc"],
+  const release = reserve({ storeDirectory: directory, backendPort: 0, lockPort: 0, frontendPort: 0 }, randomUUID());
+  const token = Symbol();
+  pending.add(token);
+  cleanups.push(() => { if (!pending.has(token)) release(); });
+  let ports: z.infer<typeof PreviewReady> | undefined;
+  const owned = await startOwnedChild({
+    command: process.execPath, args: ["--conditions=development", "--import", "tsx", "--input-type=module", "-e", entry, directory],
+    env, stdio: "ipc", readyMs: 30_000, stopMs: 5_000, skipTerm: true, reportForcedStop: true,
+    async ready(child, signal) {
+      child.stdout.pipe(process.stdout, { end: false });
+      child.stderr.pipe(process.stderr, { end: false });
+      ports = PreviewReady.parse((await once(child, "message", { signal }))[0]);
+    },
+    release() { pending.delete(token); },
   });
-  const { stopped, stop } = monitorPreview(child);
+  const stop = async () => {
+    await owned.stop();
+    return 0;
+  };
   cleanups.push(stop);
-  const ready = Promise.race([
-    once(child, "message", { signal: AbortSignal.timeout(30_000) }).then(([message]: unknown[]) => PreviewReady.parse(message)),
-    stopped.then(code => { throw new Error(`preview stopped before readiness with code ${String(code)}`); }),
-  ]);
-  return { ready, stop };
+  assert.ok(ports);
+  return { ports, stop };
 }
 
-function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--conditions=development", "--import", "tsx", seedScript, scenario, directory], {
-      env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, stdio: ["ignore", "inherit", "inherit"] });
-    child.once("error", reject);
-    child.once("close", code => { if (code === 0) resolve(); else reject(new Error(`preview seed ${scenario} exited ${String(code)}`)); });
+type SeedRequest = { scenario: string; directory: string; seedScript?: string; launch?: typeof startOwnedChild };
+
+async function seedStore({ scenario, directory, seedScript = "scripts/seeds/scenarios.ts", launch = startOwnedChild }: SeedRequest, { pending }: PreviewCleanup): Promise<void> {
+  const token = Symbol();
+  pending.add(token);
+  const closed = Promise.withResolvers<void>();
+  const owned = await launch({
+    command: process.execPath, args: ["--conditions=development", "--import", "tsx", seedScript, scenario, directory],
+    env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, readyMs: 30_000, stopMs: 5_000,
+    async ready(child) {
+      child.stdout.pipe(process.stdout, { end: false });
+      child.stderr.pipe(process.stderr, { end: false });
+      child.once("close", () => closed.resolve());
+    },
+    release() { pending.delete(token); },
   });
+  await closed.promise;
+  await owned.stop();
 }
 
 async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: number; lockPort: number }) {
@@ -125,10 +131,9 @@ async function assertPreviewPortsHeld({ backendPort, lockPort }: { backendPort: 
   }
 }
 
-async function startPreview(directory: string, cleanups: Cleanup[], options: PreviewOptions) {
-  const { ready, stop } = launchPreview(directory, cleanups, options);
+async function startPreview(directory: string, cleanup: PreviewCleanup, options: PreviewOptions) {
   const deadline = Date.now() + 30_000;
-  const ports = await ready;
+  const { ports, stop } = await launchPreview(directory, cleanup, options);
   await assertPreviewPortsHeld(ports);
   const base = `http://127.0.0.1:${String(ports.backendPort)}`;
   const read = async (path: string) => {
@@ -202,6 +207,50 @@ function failingRelease(error: Error): typeof reservePreviewFolders {
   };
 }
 
+it("gives a silent preview five seconds after stop and retains its forced exit before removal", async () => {
+  const entry = `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    process.on("message", message => {
+      if (message === "stop") writeFileSync(join(process.argv[1], "stop"), String(Date.now()));
+    });
+  `;
+  let elapsed = 0;
+  await assert.rejects(withPreview(async start => { await start(); }, {
+    entry,
+    remove(directory) {
+      try { elapsed = Date.now() - Number(readFileSync(join(directory, "stop"), "utf8")); }
+      finally { removeSeed(directory); }
+    },
+  }), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.ok(error.errors[0] instanceof Error);
+    assert.ok(error.errors[1] instanceof Error);
+    assert.match(error.errors[1].message, /SIGKILL/u);
+    assert.equal(error.cause, error.errors[1]);
+    assert.ok(elapsed >= 4_950, String(elapsed));
+    return true;
+  });
+}, 60_000);
+
+it("preserves operation and fixture aggregates as individual failures", async () => {
+  const operation = new AggregateError([new Error("read")], "Child failed");
+  const fixture = new AggregateError([new Error("remove")], "Child failed");
+  await assert.rejects(withPreview(async () => { throw operation; }, {
+    remove(directory) {
+      removeSeed(directory);
+      throw fixture;
+    },
+  }), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.equal(error.errors[0], operation);
+    assert.equal(error.errors[1], fixture);
+    return true;
+  });
+});
+
 it.each(["exit", "stalled child", "exit and release failure"] as const)(
   "retains invalid readiness and the child exit status after IPC shutdown with %s", async scenario => {
     const entry = `
@@ -259,8 +308,8 @@ it("reports reservation release failure after both refused and successful spawn"
 });
 
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("everyday", directory);
+  withPreview(async (start, directory, seed) => {
+    await seed("everyday");
     const preview = await start();
     const before = storeFiles(directory);
     const { base, read } = preview;
@@ -331,16 +380,16 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
   }), 120_000);
 
 it("serves unknown browser mode for a historical run without recorded mode", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("everyday", directory, previewRerunSeedPath);
+  withPreview(async (start, directory, seed) => {
+    await seed("everyday", previewRerunSeedPath);
     const preview = await start();
     await assertRerunWithUnknownBrowserMode(preview.read);
     assert.equal(await preview.stop(), 0);
   }), 120_000);
 
 it("holds the Duo account read when a migration stage is pending and preserves the seed", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("everyday", directory);
+  withPreview(async (start, directory, seed) => {
+    await seed("everyday");
     const keys = join(directory, ".tracker", "data", "machine", "credential-keys");
     const head = readdirSync(keys).find(name => name.endsWith(".json"));
     assert.ok(head);
@@ -359,8 +408,8 @@ it("holds the Duo account read when a migration stage is pending and preserves t
   }), 120_000);
 
 it("accepts the signed-out preview scenario without signing up a person", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("signed-out", directory);
+  withPreview(async (start, directory, seed) => {
+    await seed("signed-out");
     const before = storeFiles(directory);
     const preview = await start();
     const profile = PublicProfileStateSchema.parse(await preview.read("/api/v1/profile/state"));
@@ -369,3 +418,19 @@ it("accepts the signed-out preview scenario without signing up a person", () =>
     assert.deepEqual(storeFiles(directory), before);
     assert.equal(await preview.stop(), 0);
   }), 60_000);
+
+it("keeps the store when a closed seed child withholds its release", async () => {
+  let removed = false;
+  let store: string | undefined;
+  const seedLaunch: typeof startOwnedChild = options => startOwnedChild({ ...options, release: undefined });
+  try {
+    await withPreview(async (_start, directory, seed) => {
+      store = directory;
+      await seed("signed-out");
+    }, { seedLaunch, remove() { removed = true; } });
+    assert.equal(removed, false);
+    assert.ok(store !== undefined && lstatSync(store).isDirectory());
+  } finally {
+    if (store !== undefined) removeSeed(store);
+  }
+}, 60_000);

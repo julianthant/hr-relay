@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, it } from "vitest";
 import { realWorkerProcessSpawner } from "../../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createNominatimGeocodeAdapter } from "../../../../../src/backend/processing/providers/geocode-adapters.js";
@@ -11,9 +14,9 @@ import { createDashboardChildTestWorld, type RealChildRecord } from "../../../..
 import { createDashboardPoolTestWorld } from "../../../../support/helpers/backend/dashboard-pool-world.js";
 import { releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 
-const pools = createDashboardPoolTestWorld();
 const children = createDashboardChildTestWorld(() => { releaseAdmissionFixtures(); }, root => { releaseAdmissionFixture(root); });
-afterEach(async () => { await pools.cleanup(); await children.cleanup(); }, 30_000);
+const pools = createDashboardPoolTestWorld(children);
+afterEach(pools.cleanup, 30_000);
 
 async function realHarness(mode: "obey" | "ignore-stop", logWriter?: Parameters<typeof realWorkerProcessSpawner>[2], sendFailure = (): Error | null => null) {
   const records: RealChildRecord[] = [];
@@ -167,10 +170,75 @@ describe("real worker processes under the composed pool", () => {
     const { h, records, output } = await realHarness("obey");
     await pools.planWorkers(h, 1);
     await children.waitFor(() => pools.view(h).state === "running", "a running member", output);
+    const record = records[0];
+    assert.ok(record);
+    const closed = once(record.child, "close");
     const stopped = h.workers.pool.stopAll("shutdown");
     const views = await stopped;
+    assert.deepEqual(await closed, [0, null]);
+    assert.ok(h.database.authority.workerPools.get(pools.WORKFLOW));
+    await pools.cleanup();
+    await children.cleanup();
     assert.deepEqual(views.map(view => [view.state, view.exit?.code, view.exit?.signal, view.exit?.outcome]), [["exited", 0, null, "stopped"]]);
     assert.equal(children.pidAlive(records[0]?.pid ?? 0), false);
+  }, 60_000);
+
+  it("holds both fixture stacks behind worker close when pool shutdown throws before stop", async () => {
+    const order: string[] = [];
+    children.cleanups.push(() => { order.push("fixture"); });
+    const { h, records, output } = await realHarness("obey");
+    await pools.planWorkers(h, 1);
+    await children.waitFor(() => pools.view(h).state === "running", "a running member", output);
+    const record = records[0];
+    assert.ok(record);
+    record.child.once("close", () => {
+      order.push(h.database.authority.workerPools.get(pools.WORKFLOW) ? "closed" : "missing");
+    });
+    const fault = new AggregateError([new Error("stop refused")], "Child failed");
+    children.cleanups.splice(-1, 1, () => { throw fault; });
+    await assert.rejects(pools.cleanup(), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length, 1);
+      assert.equal(error.errors[0], fault);
+      return true;
+    });
+    assert.deepEqual(order, ["closed", "fixture"]);
+    assert.equal(record.child.signalCode, "SIGKILL");
+  });
+
+  it("keeps an unconfirmed worker's fixtures while a later cleanup batch still stops its own worker", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "relay-held-close-"));
+    const holder = join(directory, "holder");
+    const order: string[] = [];
+    children.cleanups.push(() => { order.push("fixture"); });
+    const records: RealChildRecord[] = [];
+    let spawnWorker: ReturnType<typeof children.realStubSpawner> | undefined;
+    await pools.openControlHarness({}, lifetime => {
+      const record = children.realStubSpawner(records, lifetime);
+      spawnWorker = record;
+      return { launch: children.stubLaunch(lifetime), spawn: request => record(request) };
+    });
+    const spawn = children.required(spawnWorker, "the real worker spawner");
+    const held = () => Number(readFileSync(holder, "utf8"));
+    try {
+      spawn({ command: "sh", args: ["-c", 'sleep 60 & echo $! > "$1"; exec sleep 60', "held", holder], cwd: process.cwd(), environment: process.env });
+      await children.waitFor(() => existsSync(holder) && held() > 0, "the descendant holding the IPC channel", () => holder);
+      await assert.rejects(children.cleanup(), { message: "Worker closure unconfirmed" });
+      assert.deepEqual(order, []);
+      spawn({ command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], cwd: process.cwd(), environment: process.env });
+      const second = children.required(records[1], "the second batch worker");
+      await assert.rejects(children.cleanup(), { message: "Worker closure unconfirmed" });
+      assert.equal(second.child.signalCode, "SIGKILL");
+      assert.equal(children.pidAlive(children.required(second.pid, "the second worker pid")), false);
+      assert.deepEqual(order, []);
+      process.kill(held(), "SIGKILL");
+      await children.cleanup();
+      assert.deepEqual(order, ["fixture"]);
+    } finally {
+      const descendant = existsSync(holder) ? held() : 0;
+      if (descendant > 1 && children.pidAlive(descendant)) process.kill(descendant, "SIGKILL");
+      rmSync(directory, { recursive: true, force: true });
+    }
   }, 60_000);
 
   it("escalates a real child that ignores Stop and SIGTERM to SIGKILL and still finishes shutdown", async () => {
