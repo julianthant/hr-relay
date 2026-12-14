@@ -44,11 +44,15 @@ async function waitFor(predicate: () => boolean, what: string, diagnostics: () =
 
 type Cleanup = () => Promise<void> | void;
 
-async function closeWorkers(stops: (() => Promise<void>)[]) {
+async function closeWorkers(stops: (() => Promise<void>)[], unresolved: (() => Promise<void>)[]) {
   const failures: unknown[] = [];
-  while (stops.length) {
-    const results = await Promise.allSettled(stops.splice(0).map(stop => stop()));
-    for (const result of results) if (result.status === "rejected") failures.push(result.reason);
+  for (let batch = [...unresolved.splice(0), ...stops.splice(0)]; batch.length; batch = stops.splice(0)) {
+    const results = await Promise.allSettled(batch.map(stop => stop()));
+    for (const [index, result] of results.entries()) {
+      if (result.status === "fulfilled") continue;
+      failures.push(result.reason);
+      unresolved.push(...batch.slice(index, index + 1));
+    }
   }
   if (failures.length) throw new AggregateError(failures, "Worker closure unconfirmed");
 }
@@ -60,8 +64,8 @@ export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => vo
   const roots: string[] = [];
   const cleanups: Cleanup[] = [];
   const stops: (() => Promise<void>)[] = [];
-  let unconfirmed: Promise<void> | undefined;
-  const barrier = () => unconfirmed ??= closeWorkers(stops).then(() => { unconfirmed = undefined; });
+  const unresolved: (() => Promise<void>)[] = [];
+  const barrier = () => closeWorkers(stops, unresolved);
 
   let commandSequence = 0;
   function nextCommandId(): string {
@@ -92,16 +96,23 @@ export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => vo
     };
   }
 
+  function retain(errors: unknown[], error: unknown, steps: Cleanup[]): never {
+    cleanups.unshift(...steps);
+    throw new AggregateError(error === errors.at(-1) ? errors : [...errors, error], "Worker closure unconfirmed", { cause: error });
+  }
+
   async function cleanup() {
     const errors: unknown[] = [];
-    for (const step of cleanups.splice(0).reverse()) {
+    const pending = cleanups.splice(0);
+    for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
       try { await step(); }
       catch (error) {
         errors.push(error);
-        if (step === barrier) throw new AggregateError(errors, "Worker closure unconfirmed", { cause: error });
+        if (step === barrier) retain(errors, error, [...pending, step]);
       }
     }
-    await barrier();
+    try { await barrier(); }
+    catch (error) { retain(errors, error, []); }
     releaseAdmissionFixtures();
     for (const root of roots.splice(0)) { try { releaseAdmissionFixture(root); rmSync(root, { recursive: true, force: true }); } catch (error) { errors.push(error); } }
     if (errors.length > 0) throw new AggregateError(errors, `afterEach cleanup failed (${String(errors.length)} error(s))`);

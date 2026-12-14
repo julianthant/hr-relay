@@ -41,7 +41,8 @@ const PreviewReady = z.strictObject({ type: z.literal("hrauto-dashboard-ready"),
 const previewEntry = 'import { runEphemeralPreview } from "./src/backend/app/bootstrap/preview-dashboard.ts"; await runEphemeralPreview(process.argv[1]);';
 
 type Cleanup = () => void | Promise<number>;
-type PreviewOptions = { entry?: string; reserve?: typeof reservePreviewFolders; remove?: (directory: string) => void };
+type PreviewOptions = { entry?: string; reserve?: typeof reservePreviewFolders; remove?: (directory: string) => void; seedLaunch?: typeof startOwnedChild };
+type Seed = (scenario: string, seedScript?: string) => Promise<void>;
 
 function removeSeed(directory: string) {
   rmSync(directory, { recursive: true, force: true });
@@ -52,7 +53,7 @@ function appendNewFailures(failures: unknown[], error: unknown) {
 }
 
 async function withPreview(
-  run: (start: () => ReturnType<typeof startPreview>, directory: string) => Promise<void>,
+  run: (start: () => ReturnType<typeof startPreview>, directory: string, seed: Seed) => Promise<void>,
   options: PreviewOptions = {},
 ) {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-preview-reads-"));
@@ -60,7 +61,8 @@ async function withPreview(
   const pending = new Set<symbol>();
   cleanups.push(() => { if (!pending.size) (options.remove ?? removeSeed)(directory); });
   const failures: unknown[] = [];
-  try { await run(() => startPreview(directory, { cleanups, pending }, options), directory); }
+  const seed: Seed = (scenario, seedScript) => seedStore({ scenario, directory, seedScript, launch: options.seedLaunch }, { cleanups, pending });
+  try { await run(() => startPreview(directory, { cleanups, pending }, options), directory, seed); }
   catch (error) { failures.push(...ownedChildFailures(error)); }
   for (const cleanup of cleanups.reverse()) {
     try { await cleanup(); }
@@ -99,9 +101,13 @@ async function launchPreview(directory: string, { cleanups, pending }: PreviewCl
   return { ports, stop };
 }
 
-async function seedStore(scenario: string, directory: string, seedScript = "scripts/seeds/scenarios.ts"): Promise<void> {
+type SeedRequest = { scenario: string; directory: string; seedScript?: string; launch?: typeof startOwnedChild };
+
+async function seedStore({ scenario, directory, seedScript = "scripts/seeds/scenarios.ts", launch = startOwnedChild }: SeedRequest, { pending }: PreviewCleanup): Promise<void> {
+  const token = Symbol();
+  pending.add(token);
   const closed = Promise.withResolvers<void>();
-  const owned = await startOwnedChild({
+  const owned = await launch({
     command: process.execPath, args: ["--conditions=development", "--import", "tsx", seedScript, scenario, directory],
     env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, readyMs: 30_000, stopMs: 5_000,
     async ready(child) {
@@ -109,6 +115,7 @@ async function seedStore(scenario: string, directory: string, seedScript = "scri
       child.stderr.pipe(process.stderr, { end: false });
       child.once("close", () => closed.resolve());
     },
+    release() { pending.delete(token); },
   });
   await closed.promise;
   await owned.stop();
@@ -301,8 +308,8 @@ it("reports reservation release failure after both refused and successful spawn"
 });
 
 it("serves everyday settings, library, explorer, assistant, notices and rerun without writing", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("everyday", directory);
+  withPreview(async (start, directory, seed) => {
+    await seed("everyday");
     const preview = await start();
     const before = storeFiles(directory);
     const { base, read } = preview;
@@ -373,16 +380,16 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
   }), 120_000);
 
 it("serves unknown browser mode for a historical run without recorded mode", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("everyday", directory, previewRerunSeedPath);
+  withPreview(async (start, directory, seed) => {
+    await seed("everyday", previewRerunSeedPath);
     const preview = await start();
     await assertRerunWithUnknownBrowserMode(preview.read);
     assert.equal(await preview.stop(), 0);
   }), 120_000);
 
 it("holds the Duo account read when a migration stage is pending and preserves the seed", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("everyday", directory);
+  withPreview(async (start, directory, seed) => {
+    await seed("everyday");
     const keys = join(directory, ".tracker", "data", "machine", "credential-keys");
     const head = readdirSync(keys).find(name => name.endsWith(".json"));
     assert.ok(head);
@@ -401,8 +408,8 @@ it("holds the Duo account read when a migration stage is pending and preserves t
   }), 120_000);
 
 it("accepts the signed-out preview scenario without signing up a person", () =>
-  withPreview(async (start, directory) => {
-    await seedStore("signed-out", directory);
+  withPreview(async (start, directory, seed) => {
+    await seed("signed-out");
     const before = storeFiles(directory);
     const preview = await start();
     const profile = PublicProfileStateSchema.parse(await preview.read("/api/v1/profile/state"));
@@ -411,3 +418,19 @@ it("accepts the signed-out preview scenario without signing up a person", () =>
     assert.deepEqual(storeFiles(directory), before);
     assert.equal(await preview.stop(), 0);
   }), 60_000);
+
+it("keeps the store when a closed seed child withholds its release", async () => {
+  let removed = false;
+  let store: string | undefined;
+  const seedLaunch: typeof startOwnedChild = options => startOwnedChild({ ...options, release: undefined });
+  try {
+    await withPreview(async (_start, directory, seed) => {
+      store = directory;
+      await seed("signed-out");
+    }, { seedLaunch, remove() { removed = true; } });
+    assert.equal(removed, false);
+    assert.ok(store !== undefined && lstatSync(store).isDirectory());
+  } finally {
+    if (store !== undefined) removeSeed(store);
+  }
+}, 60_000);
