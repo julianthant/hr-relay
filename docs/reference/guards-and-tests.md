@@ -137,7 +137,7 @@ answers remain independent of the producer under test. Tests never rewrite track
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
-Only the operator runs `npm run speed:profile` under Fleet custody of `timing-window-mac2`.
+Only the operator runs `npm run speed:profile` on the main Mac under Fleet custody of `timing-window`.
 The [speed profile](../../scripts/bench/README.md#operator-speed-profile) reports each target
 on a private clone or seeded store. The `operator-speed-profile` architecture guard keeps the
 command out of workflows, tests, hooks, Fleet configuration and other npm scripts. Task CI
