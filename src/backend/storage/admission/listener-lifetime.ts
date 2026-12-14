@@ -35,7 +35,11 @@ export abstract class ListenerLifetime {
   readonly #childClosures = new WeakMap<ChildProcess, { closed: boolean; completion: Promise<void> }>();
   readonly #port: number;
   readonly #state: LifetimeState;
-  protected constructor(server: Server, port: number, state: LifetimeState) { this.#state = state; this.#server = server; this.#port = port; }
+  protected constructor(server: Server, port: number, state: LifetimeState) {
+    this.#state = state;
+    this.#server = server;
+    this.#port = port;
+  }
   get port(): number { return this.#port; }
   retainSourceClosure(error: unknown): void {
     if (rememberUnprovedSourceClosure(this.#state.sourceFailures, error)) this.#state.exclusiveOperation?.notifyChange();
@@ -46,17 +50,20 @@ export abstract class ListenerLifetime {
   }
 
   assertSourceCustody(): void {
-    this.assertHeld(); assertSourceClosuresProved(this.#state.sourceFailures);
+    this.assertHeld();
+    assertSourceClosuresProved(this.#state.sourceFailures);
   }
 
   assertRuntimeAvailable(): void {
-    this.assertHeld(); assertSourceClosuresProved(this.#state.sourceFailures);
+    this.assertHeld();
+    assertSourceClosuresProved(this.#state.sourceFailures);
     if (this.#state.closing !== undefined) throw new RuntimeLifetimeLockReleasedError();
     if (this.#state.exclusiveOperation !== undefined) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-busy");
   }
 
   share(child: ChildProcess): Promise<void> {
-    this.assertHeld(); assertSourceClosuresProved(this.#state.sourceFailures);
+    this.assertHeld();
+    assertSourceClosuresProved(this.#state.sourceFailures);
     if (this.#state.closing !== undefined) throw new Error("runtime-lifetime-closing");
     if (this.#state.startup !== "ready" || this.#state.workspace === undefined) throw new Error("runtime-lifetime-workspace-unproved");
     if (this.#state.exclusiveAdmission || this.#state.exclusiveOperation !== undefined) throw new Error("runtime-lifetime-exclusive-lease-held");
@@ -93,9 +100,11 @@ export abstract class ListenerLifetime {
   }
 
   async awaitOwnedChildrenClosed(): Promise<void> {
-    this.assertHeld(); assertSourceClosuresProved(this.#state.sourceFailures);
+    this.assertHeld();
+    assertSourceClosuresProved(this.#state.sourceFailures);
     while (this.#state.children.size !== 0) await Promise.all([...this.#state.children].map(child => new Promise<void>(resolve => { child.once("close", () => resolve()); })));
-    this.assertHeld(); assertSourceClosuresProved(this.#state.sourceFailures);
+    this.assertHeld();
+    assertSourceClosuresProved(this.#state.sourceFailures);
   }
 
   async abandonUnexitedChildren(cause: unknown): Promise<readonly (number | undefined)[]> {

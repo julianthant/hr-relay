@@ -133,30 +133,28 @@ async function readDestination(request: ArtifactSinkProjectionRequest, workbookP
 
 async function checkHead({ row, head }: ArtifactSinkProjectionRequest, options: RetentionOptions,
   { workbookPath, intended, stored }: WorkbookUpdate) {
-  if (stored.present && head !== undefined) {
-    const actual = contentSha256(stored.bytes);
-    if (actual !== head.contentSha256) {
-      const pendingPath = `${workbookPath}.pending-${String(row.outboxId)}.xlsx`;
-      const pendingBytes = await composeWorkbook([intended], options.view);
-      let published = false;
-      try {
-        await writeFile(pendingPath, pendingBytes, { flag: "wx", mode: 0o600 });
-        published = true;
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-      }
-      throw new ArtifactSinkConflictError({
-        sinkId: "xlsx-retention",
-        message: `workbook ${workbookPath} does not hash to the recorded head (recorded `
-          + `${head.contentSha256}, actual ${actual}); the operator or another process changed it, `
-          + (published ? `and the intended update is preserved at ${pendingPath}`
-            : `and the companion path is already occupied at ${pendingPath}`),
-        recordedSha256: head.contentSha256,
-        actualSha256: actual,
-        ...(published ? { preservedPendingPath: pendingPath } : {}),
-      });
-    }
+  if (!stored.present || head === undefined) return;
+  const actual = contentSha256(stored.bytes);
+  if (actual === head.contentSha256) return;
+  const pendingPath = `${workbookPath}.pending-${String(row.outboxId)}.xlsx`;
+  const pendingBytes = await composeWorkbook([intended], options.view);
+  let published = false;
+  try {
+    await writeFile(pendingPath, pendingBytes, { flag: "wx", mode: 0o600 });
+    published = true;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
   }
+  throw new ArtifactSinkConflictError({
+    sinkId: "xlsx-retention",
+    message: `workbook ${workbookPath} does not hash to the recorded head (recorded `
+      + `${head.contentSha256}, actual ${actual}); the operator or another process changed it, `
+      + (published ? `and the intended update is preserved at ${pendingPath}`
+        : `and the companion path is already occupied at ${pendingPath}`),
+    recordedSha256: head.contentSha256,
+    actualSha256: actual,
+    ...(published ? { preservedPendingPath: pendingPath } : {}),
+  });
 }
 
 async function verifyRetained(artifacts: ContentAddressedArtifactWriter, artifact: ArtifactRef, bytes: Buffer) {

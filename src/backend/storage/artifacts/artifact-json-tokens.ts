@@ -125,18 +125,21 @@ export async function readJsonString(
   let ascii = "";
   let collect = collectLimit > 0;
   let expectedIndex = 0;
-  let matchesExpected = expected === undefined ? undefined : true;
+  let matchesExpected = true;
   while (true) {
     const before = cursor.offset;
     const byte = await cursor.read();
     if (byte === undefined) throw new Error("stored artifact JSON has an unterminated string");
     if (byte === 0x22) {
-      if (matchesExpected === true && expectedIndex !== expected?.length) matchesExpected = false;
-      return { ascii: collect ? ascii : undefined, start, end: before, matchesExpected };
+      return {
+        ascii: collect ? ascii : undefined,
+        start, end: before,
+        matchesExpected: expected === undefined ? undefined : matchesExpected && expectedIndex === expected.length,
+      };
     }
     if (byte < 0x20) throw new Error("stored artifact JSON string contains an unescaped control byte");
     const codeUnit = byte === 0x5c ? await readEscape(cursor) : byte;
-    if (matchesExpected === true && codeUnit !== expected?.charCodeAt(expectedIndex)) matchesExpected = false;
+    if (matchesExpected && expected !== undefined) matchesExpected = codeUnit === expected.charCodeAt(expectedIndex);
     expectedIndex += 1;
     if (!collect) continue;
     if (codeUnit > 0x7f || ascii.length >= collectLimit) {

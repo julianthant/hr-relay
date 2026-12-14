@@ -7,7 +7,16 @@ import { z } from "zod";
 import type { StagedDiagnosticArtifact } from "../../../workflow-kit/artifacts.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { ArtifactPutMetadataSchema, ArtifactRefSchema, type ArtifactPutMetadata, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
-import { ARTIFACT_READ_FLAGS, StoredArtifactSchema, type ContentAddressedArtifactWriterOptions, initializeArtifactRoot, decodeStoredArtifact, syncDirectory, assertMatchingMediaType, diagnosticStageName } from "./stored-artifact.js";
+import {
+  ARTIFACT_READ_FLAGS,
+  StoredArtifactSchema,
+  type ContentAddressedArtifactWriterOptions,
+  initializeArtifactRoot,
+  decodeStoredArtifact,
+  syncDirectory,
+  assertMatchingMediaType,
+  diagnosticStageName,
+} from "./stored-artifact.js";
 
 export function syncArtifactDirectory(root: string): void {
   const descriptor = openSync(root, constants.O_RDONLY | constants.O_NOFOLLOW);

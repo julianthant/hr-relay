@@ -4,7 +4,17 @@ import { lstat, mkdir, open, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type ArtifactRef } from "../../../models/artifacts/artifacts.js";
-import { IO_CHUNK_BYTES, type ServerVerifiedArtifactReaderOptions, VerifiedArtifactOperationalError, VerifiedArtifactSourceMissingError, writeAll, operationalFailure, injectOperationalFault, primaryFirstAggregate, closeTransientHandle } from "./verified-artifact-io.js";
+import type { ServerVerifiedArtifactReaderOptions } from "./server-verified-artifact-reader.js";
+import {
+  IO_CHUNK_BYTES,
+  VerifiedArtifactOperationalError,
+  VerifiedArtifactSourceMissingError,
+  writeAll,
+  operationalFailure,
+  injectOperationalFault,
+  primaryFirstAggregate,
+  closeTransientHandle,
+} from "./verified-artifact-io.js";
 
 export interface ReaderRoots {
   readonly artifactRoot: string;

@@ -138,9 +138,14 @@ export class RuntimeLifetimeLock extends ListenerLifetime {
     try {
       const completed: unknown = startup();
       if (completed !== undefined) throw new Error("runtime-lifetime-startup-must-be-synchronous");
-      this.assertHeld(); this.#runtime.startup = "ready";
+      this.assertHeld();
+      this.#runtime.startup = "ready";
     }
-    catch (error) { this.retainSourceClosure(error); this.#runtime.startup = "failed"; throw error; }
+    catch (error) {
+      this.retainSourceClosure(error);
+      this.#runtime.startup = "failed";
+      throw error;
+    }
   }
 
   assertWorkspace(workspace: string): void {
@@ -195,7 +200,8 @@ export class RuntimeLifetimeLock extends ListenerLifetime {
   }
 
   assertOfflineMaintenance(operation: OfflineMaintenanceOperation, workspace: string): void {
-    this.assertHeld(); assertSourceClosuresProved(this.#runtime.sourceFailures);
+    this.assertHeld();
+    assertSourceClosuresProved(this.#runtime.sourceFailures);
     if (this.#runtime.workspace !== workspace || this.#runtime.exclusiveOperation?.operation !== operation
       || !StoppedMaintenance.ownedBy(operation, this, workspace)) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-unissued");
     if (this.#runtime.children.size !== 0) throw new Error("runtime-lifetime-owned-children-unclosed");

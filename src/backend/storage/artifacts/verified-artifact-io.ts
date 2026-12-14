@@ -1,47 +1,7 @@
 import { type FileHandle } from "node:fs/promises";
-import { type RuntimeAdmission } from "../admission/admission.js";
-import { type ArtifactRef } from "../../../models/artifacts/artifacts.js";
+import type { ServerVerifiedArtifactReaderOptions, VerifiedArtifactFaultPoint } from "./server-verified-artifact-reader.js";
 
 export const IO_CHUNK_BYTES = 64 * 1024;
-
-export type VerifiedArtifactIoKind = "source-read" | "snapshot-write" | "prepared-write" | "prepared-read";
-export type VerifiedArtifactMemoryPhase = "snapshot" | "parse-and-decode" | "prepared-verify" | "lease-read";
-export type VerifiedArtifactFaultPoint =
-  | "scratch-unlink"
-  | "source-read"
-  | "snapshot-write"
-  | "snapshot-sync"
-  | "prepared-write"
-  | "prepared-sync"
-  | "prepared-read"
-  | "source-close"
-  | "snapshot-close"
-  | "prepared-close"
-  | "lease-read"
-  | "lease-close";
-
-export interface ServerVerifiedArtifactReaderOptions {
-  readonly admission: RuntimeAdmission;
-  readonly observeIo?: (kind: VerifiedArtifactIoKind, bytes: number) => void;
-  readonly observeRetainedBytes?: (phase: VerifiedArtifactMemoryPhase, bytes: number) => void;
-  readonly injectFault?: (point: VerifiedArtifactFaultPoint) => void;
-  readonly observeLeaseClosed?: () => void;
-  readonly observeHandleClosed?: (
-    kind: "source" | "snapshot" | "prepared",
-    handle: FileHandle,
-  ) => void;
-}
-
-export interface VerifiedByteLease {
-  readonly ref: ArtifactRef;
-  takeBody(): Promise<ReadableStream<Uint8Array>>;
-  dispose(): Promise<void>;
-}
-
-export interface ServerVerifiedArtifactReader {
-  verify(ref: ArtifactRef, signal?: AbortSignal): Promise<void>;
-  prepare(ref: ArtifactRef, signal?: AbortSignal): Promise<VerifiedByteLease>;
-}
 
 export class VerifiedArtifactOperationalError extends Error {
   constructor(options?: ErrorOptions) {

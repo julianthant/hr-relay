@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { type FileHandle } from "node:fs/promises";
 import { ArtifactRefSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
-import { IO_CHUNK_BYTES, type ServerVerifiedArtifactReaderOptions, VerifiedArtifactOperationalError, writeAll, injectOperationalFault } from "./verified-artifact-io.js";
+import type { ServerVerifiedArtifactReaderOptions } from "./server-verified-artifact-reader.js";
+import { IO_CHUNK_BYTES, VerifiedArtifactOperationalError, writeAll, injectOperationalFault } from "./verified-artifact-io.js";
 import { ByteCursor, hexValue } from "./artifact-json-tokens.js";
 import { type PayloadSpan, parseEnvelope } from "./artifact-envelope.js";
 

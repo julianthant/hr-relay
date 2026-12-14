@@ -1,7 +1,14 @@
 import { type FileHandle } from "node:fs/promises";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { type ArtifactRef } from "../../../models/artifacts/artifacts.js";
-import { IO_CHUNK_BYTES, type ServerVerifiedArtifactReaderOptions, type VerifiedByteLease, VerifiedArtifactOperationalError, operationalFailure, injectOperationalFault, primaryFirstAggregate } from "./verified-artifact-io.js";
+import type { ServerVerifiedArtifactReaderOptions, VerifiedByteLease } from "./server-verified-artifact-reader.js";
+import {
+  IO_CHUNK_BYTES,
+  VerifiedArtifactOperationalError,
+  operationalFailure,
+  injectOperationalFault,
+  primaryFirstAggregate,
+} from "./verified-artifact-io.js";
 
 type LeaseHooks = {
   observeIo: ServerVerifiedArtifactReaderOptions["observeIo"];
@@ -65,7 +72,7 @@ export function createLease(
 }
 
 function leasePull(handle: FileHandle, ref: ArtifactRef, admission: RuntimeAdmission,
-  { observeIo, observeRetainedBytes, injectFault, dispose, closed }: LeaseHooks & { dispose(): Promise<void>; closed(): boolean }) {
+  { observeIo, observeRetainedBytes, injectFault, dispose, closed }: LeaseHooks & { dispose: () => Promise<void>; closed: () => boolean }) {
   let offset = 0;
   return async (controller: ReadableStreamDefaultController<Uint8Array>) => {
     try { admission.assertLive(); }

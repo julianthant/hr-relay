@@ -18,7 +18,7 @@ it("keeps the worker's listener reserved after abnormal controller shutdown unti
   try {
     const ready = once(child, "message");
     await lock.share(child);
-    assert.deepEqual(await ready, [true]);
+    assert.deepEqual(await ready, [true, undefined]);
     assert.deepEqual(await lock.abandonUnexitedChildren(new Error("drain failed")), [child.pid]);
     await assert.rejects(RuntimeLifetimeLock.acquire(lock.port), RuntimeAlreadyRunningError);
   } finally {
