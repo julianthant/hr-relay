@@ -18,6 +18,7 @@ ProjectionDegradedError,
 SectionUnavailableError,
 TargetNotFoundError,
 } from "../../../../../src/backend/runs/commands/refusals.js";
+import { ProtectedSubjectDisplayRefusedError } from "../../../../../src/backend/runs/start/protected-input.js";
 import { StartStepOmissionRefusedError } from "../../../../../src/backend/runs/start/step-selection.js";
 import { CommandIdReusedError } from "../../../../../src/rules/commands/commands.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
@@ -331,9 +332,33 @@ describe("failureStatus maps catalogued errors through the catalog HTTP table", 
   });
 
   it("answers an unbranched catalogued code with its table status and retry flag", () => {
-    assert.deepEqual(failureStatus(new CatalogedError("DASHBOARD_READ_MODEL_UNAVAILABLE", "private read-model detail")), {
+    assert.deepEqual(failureStatus(new CatalogedError("DASHBOARD_READ_MODEL_UNAVAILABLE", {
+      disposition: "unavailable", retryable: true, wireText: "catalog",
+    }, "private read-model detail")), {
       status: 503,
       body: { state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE", message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true },
+    });
+  });
+
+  it.each([
+    new ProtectedSubjectDisplayRefusedError(),
+    new SampleRunRefusedError(),
+    new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"),
+    new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE"),
+    new WorkbookLibraryError("WORKBOOK_NAME_EXISTS"),
+  ])("preserves the public message for $code", (error) => {
+    error.message = "Public refusal detail";
+    assert.equal(error.wireText, "message");
+    assert.deepEqual(failureStatus(error), {
+      status: 409, body: { state: "error", code: error.code, message: error.message, retryable: false },
+    });
+  });
+
+  it("uses the disposition of the error even when a different class uses the same code", () => {
+    const error = new ProfileSessionRefusedError("DASHBOARD_READ_MODEL_UNAVAILABLE");
+    assert.deepEqual(failureStatus(error), {
+      status: 409,
+      body: { state: "error", code: error.code, message: ERROR_CATALOG[error.code].text, retryable: false },
     });
   });
 

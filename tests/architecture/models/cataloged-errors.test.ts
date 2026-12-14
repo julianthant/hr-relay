@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { CATALOG_HTTP_STATUS } from "../../../src/backend/transports/http/routes/failure-http.js";
-import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../src/models/failures/error-catalog.js";
+import type { CatalogedError } from "../../../src/models/failures/cataloged-error.js";
+import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { auditCountAllowlist, gitVisibleFiles, type CountAllowlist } from "../support/helpers/guard-files.js";
 
 const BASELINE_PATH = "tests/architecture/tooling/helpers/cataloged-errors-baseline.json";
@@ -89,7 +90,7 @@ function auditPlainErrors(found: ReadonlyMap<string, number>, baseline: CountAll
 
 function auditBranches(path: string, text: string, allowed: readonly string[]): string[] {
   return instanceofTargets(path, text).filter(target => !allowed.includes(target))
-    .map(target => `${path}: new instanceof ${target} branch; extend CatalogedError and add its code to the catalog HTTP table instead.`);
+    .map(target => `${path}: new instanceof ${target} branch; extend CatalogedError and declare its disposition instead.`);
 }
 
 function scanSource(): Map<string, number> {
@@ -128,12 +129,12 @@ describe("catalogued errors", () => {
     assert.match(String(message), /instanceof PlantedError.*CatalogedError/u);
   });
 
-  it("keeps one catalog HTTP row for every catalog code", () => {
-    assert.deepEqual(Object.keys(CATALOG_HTTP_STATUS).sort(), Object.keys(ERROR_CATALOG).sort());
-    const { DASHBOARD_READ_FAILED: removed, ...withoutRow } = CATALOG_HTTP_STATUS;
-    // @ts-expect-error A table without a row for one catalog code must fail typecheck.
-    const incomplete: Record<ErrorCatalogCode, unknown> = withoutRow;
-    assert.equal(Object.hasOwn(incomplete, "DASHBOARD_READ_FAILED"), false);
-    assert.deepEqual(removed, { status: 500, retryable: false });
+  it("requires a status for every error disposition", () => {
+    assert.deepEqual(CATALOG_HTTP_STATUS, { refused: 409, invalid: 400, "not-found": 404, unavailable: 503, failed: 500 });
+    const { failed: removed, ...withoutRow } = CATALOG_HTTP_STATUS;
+    // @ts-expect-error A missing disposition must fail typecheck.
+    const incomplete: Record<CatalogedError["disposition"], unknown> = withoutRow;
+    assert.equal(Object.hasOwn(incomplete, "failed"), false);
+    assert.equal(removed, 500);
   });
 });
