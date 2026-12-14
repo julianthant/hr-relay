@@ -15,7 +15,7 @@ export function exceedsRestLimit(node: ts.SignatureDeclaration, checker: ts.Type
   const type = rest.type ? checker.getTypeFromTypeNode(rest.type) : checker.getTypeAtLocation(rest);
   const exceedsLimit = (variant: ts.Type): boolean => {
     if (variant.isUnion()) return variant.types.some(exceedsLimit);
-    if (variant.isTypeParameter()) {
+    if ((variant.flags & ts.TypeFlags.TypeParameter) !== 0) {
       const constraint = checker.getBaseConstraintOfType(variant);
       return constraint !== undefined && exceedsLimit(constraint);
     }

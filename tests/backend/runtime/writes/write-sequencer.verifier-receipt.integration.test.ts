@@ -14,10 +14,13 @@ import { ucpathPendingSweepIdempotencyKey } from "../../../../src/models/systems
 import { kualiFinalizationIdempotencyKey } from "../../../../src/models/systems/kuali/save-separation-finalization.js";
 import {
   compositionHarness, compositionClaimRunning, compositionContext, SWEEP_NODE, TERMINATION_NODE, FINALIZE_NODE,
-  COMPOSITION_EID, COMPOSITION_UCPATH_NAME, COMPOSITION_OTHER_NAME, COMPOSITION_OTHER_EID, COMPOSITION_DOCUMENT,
-  COMPOSITION_VARIABLES, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_EXISTING_COMMENTS, COMPOSITION_AS_OF_DATE,
-  COMPOSITION_TIMEKEEPER_INITIALS, SWEEP_IDEMPOTENCY_KEY, TERMINATION_IDEMPOTENCY_KEY, FINALIZATION_IDEMPOTENCY_KEY,
+  COMPOSITION_EID, COMPOSITION_UCPATH_NAME, COMPOSITION_OTHER_EID, COMPOSITION_DOCUMENT,
+  COMPOSITION_SCOPE_OUTPUTS, TERMINATION_IDEMPOTENCY_KEY, FINALIZATION_IDEMPOTENCY_KEY,
 } from "../../../support/helpers/separations-composition-fixtures.js";
+import {
+  COMPOSITION_VARIABLES, COMPOSITION_EXISTING_COMMENTS, COMPOSITION_AS_OF_DATE,
+  COMPOSITION_TIMEKEEPER_INITIALS, SWEEP_IDEMPOTENCY_KEY,
+} from "../../../support/helpers/separations-composition-data.js";
 import { createDeterministicUcpathDriverRow } from "../../../support/helpers/ucpath-pending-row-fixtures.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
@@ -100,7 +103,7 @@ it("matches the staged name across case and repeated spaces", async () => {
 });
 
 it.each([
-  [TERMINATION_NODE, { ucpathNameAfterStage: COMPOSITION_OTHER_NAME }, "ucpath", "stage:"],
+  [TERMINATION_NODE, { ucpathNameAfterStage: "Somebody Else" }, "ucpath", "stage:"],
   [FINALIZE_NODE, { kualiEidAfterStage: COMPOSITION_OTHER_EID }, "kuali", "stage-finalization:"],
 ] as const)("rejects a different person after staging %s", async (node, options, system, stage) => {
   const h = await compositionHarness(options);
