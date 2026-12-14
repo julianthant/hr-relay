@@ -560,6 +560,12 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
+and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
+and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
+when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
+
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
 child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
 fixed local ports. The [clone lifecycle](../../scripts/bench/profile-clone.ts) owns preparation.
