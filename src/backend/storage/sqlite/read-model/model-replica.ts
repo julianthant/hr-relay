@@ -95,7 +95,8 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
 }
 
 export interface NotificationView {
-  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read: { key: NotificationKey; phase(this: void, name: string): void; checkClosing(this: void): void }): unknown;
+  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase,
+    read: { key: NotificationKey; phase(this: void, name: string): void; checkClosing(this: void): void }): unknown;
   update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): boolean;
 }
 
