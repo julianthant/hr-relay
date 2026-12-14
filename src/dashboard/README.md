@@ -40,8 +40,8 @@ then imports `app/boot.tsx`. Boot mounts `DashboardApp` from `app/dashboard-app.
 
 Keep components, styles, and models beside their feature. Component `.tsx` files under `app/`
 and `surfaces/` export components only. Put hooks, calculations, constants, and vocabulary in
-sibling `.ts` models. `ds/ui.tsx` is the design-system barrel. Use `surfaces/shared/` only for
-behavior several features use.
+sibling `.ts` models. `ds/ui.tsx` is the design-system component barrel. Use `surfaces/shared/`
+only for behavior several features use.
 
 `client/index.ts` is the transport seam. `queries.ts` and `commands.ts` assemble implementations
 from their subfolders. Canonical wire contracts live under `src/models/dashboard/`; command rules

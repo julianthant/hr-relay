@@ -1,6 +1,8 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
-import { SearchInput, dsFocus, dsIcon, dsLayer, useToasts } from '../../../ds/ui.js';
+import { SearchInput } from '../../../ds/ui.js';
+import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
+import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { searchProps, type Field } from './sheets-v2-model.js';

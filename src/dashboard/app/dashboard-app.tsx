@@ -25,17 +25,15 @@ import { ViewNavigationProvider } from "./navigation/view-navigation.js";
 import {useCallback,useContext,useEffect,useMemo,useRef,useState } from "react";
 
 
-import { Button,FailureNotice,EmptyState,ToastProvider,TooltipProvider,useDemoTheme } from "../ds/ui.js";
+import { Button, FailureNotice, EmptyState, ToastProvider, TooltipProvider } from "../ds/ui.js";
+import { useDemoTheme } from "../ds/theme/theme.js";
 import { useDashboardClient } from "../state/client-context-model.js";
 import { useBootstrap } from "../state/use-bootstrap.js";
 
 
 
 
-import {
-type QueueOrder,
-type QueueSortKey,
-} from "../surfaces/queue/queue-model.js";
+import type { QueueOrder, QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
 
 
 

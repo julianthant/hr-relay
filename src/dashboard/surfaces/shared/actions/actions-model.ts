@@ -7,7 +7,7 @@ import {
   type ActionDescriptorWire,
   type ActionIntent,
 } from "../../../../models/dashboard/actions.js";
-import { dsFocus, dsMotion, dsRadius, dsText } from "../../../ds/ui.js";
+import { dsFocus, dsMotion, dsRadius, dsText } from "../../../ds/theme/tokens.js";
 
 /** The wire's seven intents, as colour only. These are NOT `Button` variants
  * a descriptor's intent is chosen by the server for a command, and mapping four */

@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
-import { BareButton, dsFocus, dsIcon, dsMotion, dsText } from "../../ds/ui.js";
+import { BareButton } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
-import {
-  canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup,
-  queueRowTitle, type OperationSurfaceWire, type QueueBatch, type QueueMemberLine, type QueueSurfaceWire,
-} from "./queue-model.js";
+import { canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueMemberLine } from "./queue-members-model.js";
+import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
+import type { QueueBatch } from "./queue-batches-model.js";
 import { linkedRunPresentation } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 

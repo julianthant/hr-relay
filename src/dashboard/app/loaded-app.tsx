@@ -34,10 +34,11 @@ import {Suspense,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef
 import { WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
 import { parseCommand, safeParseCommand } from "../../rules/commands/parse-command.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
-import {
-type FrontendBootstrapWire,
-} from "../../models/dashboard/bootstrap.js";
-import { Button,DelayedSpinner,FailureNotice,Notice,EmptyState,Panel,PanelBody,dsIcon,dsLayer,useDemoTheme,useToasts } from "../ds/ui.js";
+import { type FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
+import { Button, DelayedSpinner, FailureNotice, Notice, EmptyState, Panel, PanelBody } from "../ds/ui.js";
+import { dsIcon, dsLayer } from "../ds/theme/tokens.js";
+import { useDemoTheme } from "../ds/theme/theme.js";
+import { useToasts } from "../ds/primitives/toast-model.js";
 import { DashboardCommandBindingProvider } from "../state/client-context.js";
 import { useDashboardClient, useDashboardCommandExecutor } from "../state/client-context-model.js";
 import type { CommandOutcome, RetainedCommandRequest, CommandExecutionOptions, CommandExecutionScope } from "./commands/command-executor.js";
@@ -60,14 +61,13 @@ import { recoveryDetail, recoveryTitle, type CommandRecoveryEntry } from "../sur
 import { serverLocalDay } from "../surfaces/shell/date-navigation-model.js";
 import { formatTime } from "../lib/date-format.js";
 import { LogSample } from "../surfaces/run-detail/logs/log-sample.js";
-import { queueScopeWorkflow, queueKeyboardEntries, queueMemberKey, queueMemberSelection, queueRenameDraft } from "../surfaces/queue/queue-model.js";
-import type { QueueBatch, QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
-import {
-  attentionQueueKeys,
-visibleQueueKeys,
-type QueueOrder,
-type QueueSortKey,
-} from "../surfaces/queue/queue-model.js";
+import { queueScopeWorkflow } from "../surfaces/queue/queue-items-model.js";
+import { queueKeyboardEntries, attentionQueueKeys, visibleQueueKeys } from "../surfaces/queue/queue-keyboard-model.js";
+import { queueMemberKey, queueMemberSelection } from "../surfaces/queue/queue-members-model.js";
+import { queueRenameDraft } from "../surfaces/queue/queue-model.js";
+import type { QueueBatch } from "../surfaces/queue/queue-batches-model.js";
+import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
+import type { QueueOrder, QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
 import {
 BulkCommandFeedback,
 QuitDialog,
@@ -76,8 +76,7 @@ import { bulkResultNotice } from "../surfaces/queue/queue-toolbar-model.js";
 import { FocusQueueHeader } from '../surfaces/queue/queue-focus.js';
 import { QueueHeader } from '../surfaces/queue/queue-header.js';
 import { AssistantLauncher } from '../surfaces/shell/assistant-launcher.js';
-import type { QueueHandlers } from "../surfaces/queue/queue.js";
-import { QueuePanel,type QueueFilterScope } from "../surfaces/queue/queue.js";
+import { QueuePanel, type QueueFilterScope, type QueueHandlers } from "../surfaces/queue/queue.js";
 import type { PendingRename } from "../surfaces/run-detail/identity/run-identity.js";
 import { preloadable } from "../lib/preloadable.js";
 import { SessionPanel, SessionsProvider } from "../surfaces/sessions/session-panel.js";

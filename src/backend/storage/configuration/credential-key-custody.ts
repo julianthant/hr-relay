@@ -1,3 +1,4 @@
+import { runtimeBranch } from "../../app/config/launch-workspace.js";
 import { copySigninFixtureWorkspace, disposableProfileWorkspace, runtimeProfile } from "../../app/config/runtime-isolation.js";
 import type { RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { Entry } from "@napi-rs/keyring";
@@ -34,7 +35,7 @@ function keyBytes(secret: string): Buffer {
 }
 
 function assertKeychainWritable(): void {
-  if (disposableProfileWorkspace !== undefined) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_READ_ONLY");
+  if (disposableProfileWorkspace !== undefined || runtimeBranch !== undefined) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_READ_ONLY");
 }
 
 export const osCredentialSecretStore: CredentialSecretStore = {
@@ -48,7 +49,6 @@ function keychainMutationFailed(cause: unknown): never {
   throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_UNCERTAIN", hasUnprovedSourceClosure(cause) ? { cause } : undefined);
 }
 
-/** A bound copy sign-in fixture keeps its keys inside its own workspace, so fixture runs never touch the OS keychain. */
 export function fixtureCredentialSecretStore(workspace: string): CredentialSecretStore {
   const directory = join(workspace, ".tracker", "fixture-keychain");
   const file = (name: string) => join(directory, createHash("sha256").update(name).digest("hex"));

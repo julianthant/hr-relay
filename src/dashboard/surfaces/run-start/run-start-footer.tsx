@@ -1,6 +1,7 @@
 import { CircleAlert, Play } from "lucide-react";
-import { Button, DialogFooter, MetaLine, dsIcon } from "../../ds/ui.js";
-import type { RunDialogView } from "./run-dialog-model.js";
+import { Button, DialogFooter, MetaLine } from "../../ds/ui.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
+import type { RunDialogView } from "./run-dialog-view.js";
 import { pdfRunOcrFooter } from "./run-start-pdfs.js";
 import { includedRowCount } from "./run-steps-model.js";
 

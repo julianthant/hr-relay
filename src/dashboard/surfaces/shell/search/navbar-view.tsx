@@ -3,7 +3,8 @@ import { shortcutActionForEvent, shortcutLabel, useShortcutPreferences } from ".
 import { useContext, useEffect, useRef, useState } from "react";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { Search } from "lucide-react";
-import { Tooltip, dsFocus } from "../../../ds/ui.js";
+import { Tooltip } from "../../../ds/ui.js";
+import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
 import { SearchPalette } from "./search-palette.js";

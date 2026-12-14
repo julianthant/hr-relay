@@ -560,6 +560,12 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
+and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
+and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
+when removing uses. For Markdown, use `markdownBlocks` in [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Each block exposes its CommonMark and GFM node, text and whether it is a single plain paragraph line.
+
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
 child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
 fixed local ports. The [clone lifecycle](../../scripts/bench/profile-clone.ts) owns preparation.
@@ -615,8 +621,10 @@ change against the development merge base. Moving it within the file does not co
 Disabled tests and suites do not count. Reviewers judge whether the cited change enforces the requirement.
 
 The architecture check looks for changed candidates on push. The Task metadata check verifies
-each reference against those candidates. Run `npm run names:check -- --closing-line < pr-body.md`
-with a draft that includes the closing line. When passing a branch name locally, check out that
+each reference against those candidates. Draft mode (`npm run names:check -- --draft pr-body.md`)
+runs the same check against the merge base of `HEAD` with `origin/development`, so a passing draft
+gets the same verdict from the Task metadata check. `npm run names:check -- --closing-line < pr-body.md`
+also requires the closing line. When passing a branch name locally, check out that
 branch first. In a shallow PR merge checkout the command fetches the parents’ history first.
 Historical prose and descriptive table legends can use “before” or “after” without requiring enforcement.
 

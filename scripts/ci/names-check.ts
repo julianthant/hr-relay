@@ -272,7 +272,7 @@ async function main(): Promise<void> {
   if (request.closingLine || request.draft !== undefined) {
     const body = readFileSync(request.draft ?? 0, "utf8");
     checkDocsImpact(request, body);
-    if (request.closingLine) await checkObligations(request.branch, body);
+    await checkObligations(request.branch, body);
   }
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);

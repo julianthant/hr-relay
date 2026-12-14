@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { StatusDot, dsElev, dsSurface, dsText, type DsStatus } from "../../ds/ui.js";
+import { StatusDot, type DsStatus } from "../../ds/ui.js";
+import { dsElev, dsSurface, dsText } from "../../ds/theme/tokens.js";
 import "./analytics-charts.css";
 import { RUNS_CHART_HEIGHT, SMALL_LINE_HEIGHT, countScale } from "./analytics-model.js";
 
