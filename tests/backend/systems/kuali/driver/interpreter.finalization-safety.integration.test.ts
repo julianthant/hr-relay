@@ -188,7 +188,7 @@ async function stageSave(variables: ReturnType<typeof saveVariables>, query = SA
           headers: { "content-type": "application/json" },
           body: JSON.stringify(payload),
         });
-      } catch { /* The fixture observes forwarding at the server boundary. */ }
+      } catch { return; }
     };
     document.querySelector("button")?.addEventListener("click", () => { void submit(); });
   }, { graphqlUrl: GRAPHQL_URL, payload });
@@ -495,8 +495,10 @@ describe("Kuali finalization safety", () => {
   it("forwards one valid Save and still requires persisted values after reload", async () => {
     const variables = saveVariables();
     const fixture = await stageSave(variables);
+    assert.deepEqual(fixture.forwarded, []);
     assert.equal((await fixture.commit()).performed, true);
     assert.deepEqual(fixture.forwarded, [fixture.payload]);
     assert.equal(kualiFinalizationVerdict(TARGET, await fixture.driver.readSavedSeparationFinalization(TARGET)).state, "absent");
+    assert.deepEqual(fixture.forwarded, [fixture.payload]);
   });
 });

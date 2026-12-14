@@ -4,8 +4,9 @@ import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presenta
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
-import { WRITE_FIXTURE_EID, writeFixtureDescriptor, WriteFixturePrepare, WriteFixtureCommit,
-  buildWriteFixtureRegistry, type WriteFixtureWorld } from "./write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID, WriteFixturePrepare, WriteFixtureCommit } from "./write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "./write-sequencer-descriptors.js";
+import { buildWriteFixtureRegistry, type WriteFixtureWorld } from "./write-sequencer-fixtures.js";
 import { defineTaskStoreRegistry } from "../../../src/workflow-kit/task-registry.js";
 import { Plan1Input, Plan1CanonicalInput, Plan1Output, plan1Contract, plan1Leaf, plan1Stores } from "./plan1-operation-workflows.js";
 import { childExecutionNested } from "./child-execution-workflows.js";

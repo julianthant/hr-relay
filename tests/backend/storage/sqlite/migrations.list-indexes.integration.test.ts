@@ -5,7 +5,7 @@ import { describe, it } from "vitest";
 import { z } from "zod";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEXES, LIST_INDEX_MIGRATION, LIST_INDEX_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { restoreSchema39ListIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema39ListIndexes } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const AT = "2026-11-23T00:00:00.000Z";

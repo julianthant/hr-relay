@@ -27,6 +27,7 @@ afterEach(_afterEachFixture0);
       assert.deepEqual(selectActiveRunSettings(f.database.authority), oldActive);
     }
     const patch = { "paths.duoExtensionDir": { set: extension } };
+    assert.deepEqual(Object.keys(f.command(patch).payload.patch), ["paths.duoExtensionDir"]);
     const saved = f.save(patch); assert.equal(saved.state, "applied");
     if (saved.state !== "applied") return;
     assert.equal(saved.restartRequired, false);
@@ -69,7 +70,7 @@ try {
     const selected = other.withAuthorityTransaction((repos) => selectActiveRunSettings(repos));
     const next = f.create(); assert.notEqual(selected.configSnapshotId, old.envelope.configSnapshotId);
     assert.equal(next.envelope.configSnapshotId, selected.configSnapshotId);
-    other.withAuthorityTransaction(() => {}); // Valid positive control after lock release.
+    assert.doesNotThrow(() => other.withAuthorityTransaction(() => {}));
   } finally { other.close(); }
 
 } finally {

@@ -6,7 +6,8 @@ import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-lo
 import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { RunDryRunPreviewResultSchema } from "../../../../src/models/run/result.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { makeWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
 import { join } from "node:path";

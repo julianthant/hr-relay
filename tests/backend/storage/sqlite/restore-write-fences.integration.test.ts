@@ -18,7 +18,7 @@ import { detachBoundFixtureWorkers } from "../../../support/helpers/synthetic-da
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { atomicWriteCheckpoint, currentAtomicWriteFixture, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
-import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
 
 const capture = (database: DatabaseSync) => captureRestoreWriteFenceProof(read => read(database));
 

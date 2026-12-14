@@ -9,6 +9,11 @@ const DYNAMIC_TONE_FILES = new Set(["src/dashboard/app/workspace-main.tsx"]);
 export function consistencyViolations(path: string, text: string): readonly string[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: string[] = [];
+  function checkDialog(attr: (name: string) => string | undefined, where: string): void {
+    const size = /^\{?["']([^"']*)["']\}?$/u.exec(attr("size") ?? "")?.[1];
+    if (size !== undefined && !DIALOG_SIZES.has(size)) out.push(`${where}: dialog size "${size}"; use sm, md or lg`);
+    if (/\b(max-w-|w-\[)/u.test(attr("className") ?? "")) out.push(`${where}: dialog width override; use the size's shared width`);
+  }
   const visit = (node: ts.Node): void => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(source);
@@ -19,11 +24,7 @@ export function consistencyViolations(path: string, text: string): readonly stri
         if (/["'`]danger["'`]/u.test(tone)) out.push(`${where}: <${tag}> shows a danger tone; use FailureNotice`);
         else if (tone.startsWith("{") && !DYNAMIC_TONE_FILES.has(path)) out.push(`${where}: <${tag}> picks its tone from an expression; branch to FailureNotice for a failure`);
       }
-      if (tag === "DialogContent") {
-        const size = /^\{?["']([^"']*)["']\}?$/u.exec(attr("size") ?? "")?.[1];
-        if (size !== undefined && !DIALOG_SIZES.has(size)) out.push(`${where}: dialog size "${size}"; use sm, md or lg`);
-        if (/\b(max-w-|w-\[)/u.test(attr("className") ?? "")) out.push(`${where}: dialog width override; use the size's shared width`);
-      }
+      if (tag === "DialogContent") checkDialog(attr, where);
     }
     ts.forEachChild(node, visit);
   };
@@ -39,6 +40,9 @@ describe("dashboard consistency", () => {
   it("passes the clean fixture and fails the violating one", () => {
     assert.deepEqual(consistencyViolations("good.tsx", GOOD), []);
     assert.equal(consistencyViolations("bad.tsx", BAD).length, 5);
+    const worker = "src/dashboard/app/workspace-main.tsx";
+    assert.deepEqual(consistencyViolations(worker, '<Notice tone={busy ? "warning" : "info"} />'), []);
+    assert.match(consistencyViolations(worker, '<Notice tone={busy ? "warning" : "danger"} />')[0], /FailureNotice/u);
   });
   it("shows errors with FailureNotice, keeps tones literal and dialogs at sm, md or lg widths", () => {
     const files = dashboardFiles(DASHBOARD_ROOTS, [".tsx"]);

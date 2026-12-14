@@ -18,7 +18,7 @@ import { CommandResultSchema } from "../../../../../src/rules/commands/commands.
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
-import { WRITE_FIXTURE_EID } from "../../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID } from "../../../../support/fixtures/write-sequencer-contracts.js";
 import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 

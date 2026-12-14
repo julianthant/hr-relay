@@ -1,3 +1,4 @@
+import { samples } from "./log-scan-samples.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +25,6 @@ function rebuildViolations(): readonly string[] {
   return currentRebuildViolations;
 }
 
-/** file (relative to repo root) -> { count, reason }; empty = no reviewed exception. */
 const ALLOWLIST: CountAllowlist = {};
 
 describe("no secret values in logs", () => {
@@ -55,7 +55,6 @@ describe("no secret values in logs", () => {
   it("scans a non-vacuous rebuild tree that actually contains interpolated diagnostics", () => {
     const files = rebuildSources();
     assert.equal(files.length > 0, true, "src resolved zero scannable source files");
-
 
     const templates = files.filter((path) =>
       readFileSync(join(REPO_ROOT, path), "utf8").includes("${"));
@@ -96,23 +95,7 @@ describe("no secret values in logs", () => {
   });
 
   it("flags templates, person-secret values, property reads, and bare diagnostic arguments", () => {
-    const violations = findSecretInterpolations("src/core/leak.ts", [
-      "declare const log: { info(message: unknown): void };",
-      "export function leak(password: string, employeeName: string, timekeeperName: string,",
-      "  employeeNameSecretValue: string, timekeeperNameSecretValue: string,",
-      "  auth: { apiKey: string; secretValue: string }) {",
-      "  log.info(`login as ${password}`);",
-      "  log.info(`employee ${employeeName}`);",
-      "  log.info(`timekeeper ${timekeeperName}`);",
-      "  log.info(`employee ${employeeNameSecretValue}`);",
-      "  log.info(`timekeeper ${timekeeperNameSecretValue}`);",
-      "  log.info(`key ${auth.apiKey}`);",
-      '  log.info(`state ${auth["secretValue"]}`);',
-      "  log.info(password);",
-      "  console.error(auth.apiKey);",
-      "  throw new Error(`could not authenticate with ${password}`);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/leak.ts", samples.leak);
     assert.equal(violations.length, 10, violations.join("\n"));
     assert.equal(violations.filter((violation) => violation.includes("template interpolates")).length, 8);
     assert.equal(violations.filter((violation) => violation.includes("diagnostic sink receives")).length, 2);
@@ -152,66 +135,25 @@ describe("no secret values in logs", () => {
     ] as const;
     for (const binding of eidBindings) assert.equal(isSensitiveBindingName(binding), true, binding);
 
-    const violations = findSecretInterpolations("src/core/eid-leak.ts", [
-      "declare const log: { info(message: unknown): void };",
-      "export function leak(eid: string, input: { emplId: string; documentEid: string; employeeId: string; candidateEids: string[]; observedEmployeeId: string }) {",
-      "  log.info(`subject ${eid}`);",
-      "  throw new Error(`expected ${input.emplId}; document ${input.documentEid}`);",
-      "  console.error(input.employeeId);",
-      "  log.info(`candidates ${input.candidateEids.join(\", \")}`);",
-      "  log.info(`observed ${input.observedEmployeeId}`);",
-      "  log.info(`conditional ${eid.length === 8 ? eid : \"\"}`);",
-      "  log.info(`coerced ${String(input.emplId)}`);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/eid-leak.ts", samples.eidLeak);
     assert.equal(violations.length, 8, violations.join("\n"));
   });
 
   it("flags person values in a member logger's fields", () => {
-    const violations = findSecretInterpolations("src/core/field-leak.ts", [
-      "declare const deps: { log: { info(message: string, fields?: object): void } };",
-      "export function leak(ctx: typeof deps, output: { method: string; candidateEids: string[] }) {",
-      '  ctx.log.info("Identity cross-check", { method: output.method, candidateEids: output.candidateEids.join(", ") });',
-      '  deps.log.warn("Identity cross-check", { eids: output.candidateEids });',
-      '  ctx.log.info("Identity cross-check", { method: output.method, candidates: output.candidateEids.length });',
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/field-leak.ts", samples.fieldLeak);
     assert.equal(violations.length, 2, violations.join("\n"));
   });
 
   it("exempts only a canonical imported redaction helper, including an import alias", () => {
-    assert.deepEqual(findSecretInterpolations("src/core/safe.ts", [
-      'import { directIdentifierDigestReference as safeReference } from "../rules/redaction/redaction.js";',
-      "export function safe(eid: string) {",
-      "  throw new Error(`subject ${safeReference(eid)}`);",
-      "}",
-    ].join("\n")), []);
+    assert.deepEqual(findSecretInterpolations("src/core/safe.ts", samples.safe), []);
 
-    const localSpoof = findSecretInterpolations("src/core/spoof.ts", [
-      "function directIdentifierDigestReference(value: string): string { return value; }",
-      "export function leak(eid: string) {",
-      "  throw new Error(`subject ${directIdentifierDigestReference(eid)}`);",
-      "}",
-    ].join("\n"));
+    const localSpoof = findSecretInterpolations("src/core/spoof.ts", samples.spoof);
     assert.equal(localSpoof.length, 1, localSpoof.join("\n"));
 
-    const shadowedImport = findSecretInterpolations("src/core/shadow.ts", [
-      'import { directIdentifierDigestReference as safeReference } from "../rules/redaction/redaction.js";',
-      "export function leak(eid: string, safeReference: (value: string) => string) {",
-      "  throw new Error(`subject ${safeReference(eid)}`);",
-      "}",
-    ].join("\n"));
+    const shadowedImport = findSecretInterpolations("src/core/shadow.ts", samples.shadow);
     assert.equal(shadowedImport.length, 1, shadowedImport.join("\n"));
 
-    const mixedScopes = findSecretInterpolations("src/core/mixed-scopes.ts", [
-      'import { directIdentifierDigestReference as safeReference } from "../rules/redaction/redaction.js";',
-      "export function safe(eid: string) {",
-      "  throw new Error(`subject ${safeReference(eid)}`);",
-      "}",
-      "export function leak(eid: string, safeReference: (value: string) => string) {",
-      "  throw new Error(`subject ${safeReference(eid)}`);",
-      "}",
-    ].join("\n"));
+    const mixedScopes = findSecretInterpolations("src/core/mixed-scopes.ts", samples.mixedScopes);
     assert.equal(mixedScopes.length, 1, mixedScopes.join("\n"));
   });
 
@@ -304,163 +246,49 @@ describe("no secret values in logs", () => {
   });
 
   it("follows aliases into concatenation, join, Error, ctx.fail, and an aliased sink", () => {
-    const violations = findSecretInterpolations("src/core/alias-leak.ts", [
-      "export function leak(",
-      "  eid: string, expectedName: string, candidateEids: string[],",
-      "  ctx: { fail(code: string, message: string): never },",
-      ") {",
-      "  const alias = eid;",
-      "  const renamed = alias;",
-      "  const fail = ctx.fail;",
-      '  const concatenated = "subject " + renamed;',
-      '  const joined = candidateEids.join(", ");',
-      "  new Error(expectedName);",
-      "  new Error(concatenated);",
-      "  new Error(joined);",
-      "  Error(eid);",
-      '  ctx.fail("subject-mismatch", renamed);',
-      '  fail("subject-mismatch", expectedName);',
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/alias-leak.ts", samples.aliasLeak);
 
     assert.equal(violations.length, 6, violations.join("\n"));
   });
 
   it("follows destructured and aliased console/logger methods through call, apply, and bind", () => {
-    const violations = findSecretInterpolations("src/core/sink-method-leak.ts", [
-      "declare const logger: { warn(message: unknown): void };",
-      "export function leak(password: string) {",
-      "  const { error: emit } = console;",
-      "  const { warn } = logger;",
-      "  const sink = console.info;",
-      "  emit(password);",
-      "  warn(password);",
-      "  sink(password);",
-      "  emit.call(console, password);",
-      "  warn.apply(logger, [password]);",
-      "  const bound = console.error.bind(console);",
-      "  bound(password);",
-      "  const aliasedBound = emit.bind(console);",
-      "  aliasedBound(password);",
-      "  const call = warn.call;",
-      "  call(logger, password);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/sink-method-leak.ts", samples.sinkMethodLeak);
 
     assert.equal(violations.length, 8, violations.join("\n"));
   });
 
   it("follows diagnostic sinks through object and array packing and destructuring", () => {
-    const violations = findSecretInterpolations("src/core/packed-sink-leak.ts", [
-      "declare const logger: { warn(message: unknown): void };",
-      "export function leak(password: string, runtimeKey: string) {",
-      "  const payload = { emit: console.error };",
-      "  const list = [logger.warn];",
-      "  const { emit } = payload;",
-      "  const [warn] = list;",
-      "  payload.emit(password);",
-      "  list[0](password);",
-      "  emit(password);",
-      "  warn(password);",
-      "  payload[runtimeKey](password);",
-      "  const dynamicPayload = { [runtimeKey]: console.error };",
-      "  dynamicPayload.emit(password);",
-      "  const ordinary = { emit: (value: unknown) => void value };",
-      "  ordinary.emit(password);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/packed-sink-leak.ts", samples.packedSinkLeak);
 
     assert.equal(violations.length, 6, violations.join("\n"));
   });
 
   it("follows sensitive object payloads through direct, shorthand, computed, and spread forms", () => {
-    const violations = findSecretInterpolations("src/core/object-property-leak.ts", [
-      "declare const log: { info(message: unknown): void };",
-      "export function leak(password: string) {",
-      '  const envelope = { message: password, safe: "ok" };',
-      '  const computedEnvelope = { ["message"]: password };',
-      "  const shorthandEnvelope = { password };",
-      "  const spreadEnvelope = { ...envelope };",
-      "  const aliasedEnvelope = envelope;",
-      "  const { message: diagnostic } = aliasedEnvelope;",
-      "  log.info(envelope.message);",
-      '  throw new Error(aliasedEnvelope["message"]);',
-      "  console.error(diagnostic);",
-      "  console.error({ message: password });",
-      "  log.info(JSON.stringify({ message: password }));",
-      '  console.error({ ["message"]: password });',
-      "  console.error({ password });",
-      "  console.error({ ...envelope });",
-      "  console.error(computedEnvelope.message);",
-      "  console.error(shorthandEnvelope);",
-      "  console.error(spreadEnvelope);",
-      "  log.info(envelope.safe);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/object-property-leak.ts", samples.objectPropertyLeak);
 
     assert.equal(violations.length, 11, violations.join("\n"));
   });
 
   it("resolves aliased computed keys and fails closed on a dynamic read from a sensitive container", () => {
-    const violations = findSecretInterpolations("src/core/computed-property-leak.ts", [
-      "export function leak(password: string, runtimeKey: string) {",
-      '  const envelope = { message: password, safe: "ok" };',
-      '  const messageKey = "message";',
-      '  const safeKey = "safe";',
-      "  console.error(envelope[messageKey]);",
-      "  console.error(envelope[safeKey]);",
-      "  console.error(envelope[runtimeKey]);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/computed-property-leak.ts", samples.computedPropertyLeak);
 
     assert.equal(violations.length, 2, violations.join("\n"));
   });
 
   it("resolves aliased computed keys when sensitive containers are constructed", () => {
-    const violations = findSecretInterpolations("src/core/computed-construction-leak.ts", [
-      "export function leak(password: string, runtimeKey: string) {",
-      '  const messageKey = "message";',
-      '  const safeKey = "safe";',
-      '  const envelope = { [messageKey]: password, [safeKey]: "ok" };',
-      "  const dynamicEnvelope = { [runtimeKey]: password };",
-      "  console.error(envelope[messageKey]);",
-      "  console.error(envelope[safeKey]);",
-      "  console.error(dynamicEnvelope.message);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/computed-construction-leak.ts", samples.computedConstructionLeak);
 
     assert.equal(violations.length, 2, violations.join("\n"));
   });
 
   it("follows an authority-only natural key through a neutral alias into a diagnostic", () => {
-    const violations = findSecretInterpolations("src/core/key-leak.ts", [
-      "export function leak(idempotencyKey: string) {",
-      "  const key = idempotencyKey;",
-      "  throw new Error(`fenced ${key}`);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/key-leak.ts", samples.keyLeak);
 
     assert.equal(violations.length, 1, violations.join("\n"));
   });
 
   it("follows assignment, function, destructuring, context, and Error aliases", () => {
-    const violations = findSecretInterpolations("src/core/alias-families.ts", [
-      "export function leak(",
-      "  secretValue: string, targetEid: string, input: { personEid: string },",
-      "  ctx: { fail(code: string, message: string): never },",
-      ") {",
-      "  const secretName = secretValue;",
-      "  let assigned: string;",
-      "  assigned = targetEid;",
-      "  function currentIdentity() { return targetEid; }",
-      "  const { personEid: destructured } = input;",
-      "  const context = ctx;",
-      "  const reject = context.fail;",
-      "  const Failure = Error;",
-      "  throw new Failure(`${secretName} ${assigned} ${currentIdentity()} ${destructured}`);",
-      "  reject(\"identity-mismatch\", targetEid);",
-      "}",
-    ].join("\n"));
+    const violations = findSecretInterpolations("src/core/alias-families.ts", samples.aliasFamilies);
 
     assert.equal(violations.length, 5, violations.join("\n"));
   });
@@ -523,7 +351,6 @@ describe("no secret values in logs", () => {
     assert.equal(isSensitiveBindingName("credentialPath"), false);
     assert.equal(isSensitiveBindingName("credentialDependencyId"), false);
     assert.equal(isSensitiveBindingName("secretFamily"), false);
-    // Value-carrying names that merely LOOK structural stay sensitive.
     assert.equal(isSensitiveBindingName("apiKeys"), true);
     assert.equal(isSensitiveBindingName("secretKey"), true);
     assert.equal(isSensitiveBindingName("privateKey"), true);
@@ -547,7 +374,6 @@ describe("no secret values in logs", () => {
       "  return violations;",
       "}",
     ].join("\n")), []);
-
 
     assert.equal(findSecretInterpolations("src/domain/bad.ts", [
       "export function leak(pool: { apiKeys: string[] }) {",

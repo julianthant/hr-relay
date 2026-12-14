@@ -10,7 +10,6 @@ const RAW_BROWSER_MEMBERS = new Set([
   "newPage", "evaluate", "$", "$$", "$eval", "$$eval",
 ]);
 
-// Raw browser owners are drivers, session factories and shared browser adapters; tasks only consume leases.
 function isRawBrowserOwner(path: string): boolean {
   return /^src\/backend\/systems\/[a-z0-9-]+\/driver\//u.test(path)
     || /^src\/backend\/systems\/[a-z0-9-]+\/session\.ts$/u.test(path)
@@ -86,70 +85,94 @@ function installationLocator(checker: ts.TypeChecker, node: ts.PropertyAccessExp
   }) === true;
 }
 
+type BrowserAudit = { path: string; source: ts.SourceFile; checker: ts.TypeChecker; issues: string[] };
+
+function checkBrowserImports(node: ts.Node, { path, issues }: BrowserAudit): void {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    const module = stringLiteralValue(node.moduleSpecifier);
+    if (module?.startsWith("playwright") === true) issues.push(`${path}: Playwright import crosses the driver/session boundary`);
+  }
+  if (ts.isCallExpression(node)
+    && (node.expression.kind === ts.SyntaxKind.ImportKeyword
+      || ts.isIdentifier(node.expression) && node.expression.text === "require")) {
+    const module = stringLiteralValue(node.arguments[0]);
+    if (module?.startsWith("playwright") === true) issues.push(`${path}: dynamic Playwright import crosses the driver/session boundary`);
+  }
+  if (ts.isIdentifier(node) && RAW_BROWSER_TYPES.has(node.text)) {
+    issues.push(`${path}: raw browser type ${node.text} crosses the driver/session boundary`);
+  }
+}
+
+function checkBrowserMembers(node: ts.Node, { path, checker, issues }: BrowserAudit): void {
+  if (ts.isPropertyAccessExpression(node) && RAW_BROWSER_MEMBERS.has(node.name.text)
+    && !(node.name.text === "locator" && installationLocator(checker, node))) {
+    issues.push(`${path}: raw browser member .${node.name.text} crosses the driver/session boundary`);
+  }
+  if (ts.isElementAccessExpression(node)) {
+    const member = stringLiteralValue(node.argumentExpression);
+    if (member !== undefined && RAW_BROWSER_MEMBERS.has(member)
+      && !(member === "locator" && installationLocator(checker, node))) {
+      issues.push(`${path}: computed raw browser member ${member} crosses the driver/session boundary`);
+    }
+  }
+}
+
+function checkExtractedMember(node: ts.Node, { path, checker, issues }: BrowserAudit): void {
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    const name = node.propertyName ?? node.name;
+    const member = ts.isIdentifier(name) ? name.text : stringLiteralValue(name);
+    if (member !== undefined && RAW_BROWSER_MEMBERS.has(member)
+      && !(member === "locator" && installationLocator(checker, node))) {
+      issues.push(`${path}: extracted raw browser member ${member} crosses the driver/session boundary`);
+    }
+  }
+}
+
+function checkMint(node: ts.Node, { path, source, issues }: BrowserAudit): void {
+  if (path !== MUTATION_CAPABILITY_REGISTRY
+    && (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node))
+    && node.type.getText(source).includes("MutationCapability")) {
+    issues.push(`${path}: MutationCapability cannot be minted by type assertion`);
+  }
+  if (ts.isSatisfiesExpression(node) && node.type.getText(source).includes("MutationCapability")) {
+    issues.push(`${path}: MutationCapability cannot be minted by satisfies`);
+  }
+  if (path !== MUTATION_CAPABILITY_REGISTRY && path !== MUTATION_CAPABILITY_MINTER
+    && ts.isIdentifier(node) && node.text === "mintMutationCapability") {
+    issues.push(`${path}: mintMutationCapability has exactly one permitted caller`);
+  }
+}
+
+function implementsCommit(node: ts.Node, source: ts.SourceFile): boolean {
+  return (ts.isMethodDeclaration(node) && node.name.getText(source) === "commit"
+    && node.body !== undefined)
+    || (ts.isPropertyAssignment(node) && node.name.getText(source) === "commit"
+      && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)))
+    || (ts.isFunctionDeclaration(node) && node.name?.getText(source) === "commit" && node.body !== undefined);
+}
+
+function checkCommit(node: ts.Node, { path, source, issues }: BrowserAudit): void {
+  if (implementsCommit(node, source)
+    && !(DRIVER_OWNER_PATTERN.test(path) && source.getFullText().includes("assertMintedMutationCapability"))) {
+    issues.push(
+      `${path}: a commit implementation must live in a store driver owner and validate its `
+      + "MutationCapability before clicking",
+    );
+  }
+}
+
 function rawBrowserAstIssues(path: string, source: ts.SourceFile, checker: ts.TypeChecker): readonly string[] {
   const issues: string[] = [];
   const rawOwner = isRawBrowserOwner(path);
+  const audit = { path, source, checker, issues };
   function visit(node: ts.Node): void {
-    if (!rawOwner && (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) {
-      const module = stringLiteralValue(node.moduleSpecifier);
-      if (module?.startsWith("playwright") === true) issues.push(`${path}: Playwright import crosses the driver/session boundary`);
+    if (!rawOwner) {
+      checkBrowserImports(node, audit);
+      checkBrowserMembers(node, audit);
+      checkExtractedMember(node, audit);
     }
-    if (!rawOwner && ts.isCallExpression(node)
-      && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-        || ts.isIdentifier(node.expression) && node.expression.text === "require")) {
-      const module = stringLiteralValue(node.arguments[0]);
-      if (module?.startsWith("playwright") === true) issues.push(`${path}: dynamic Playwright import crosses the driver/session boundary`);
-    }
-    if (!rawOwner && ts.isIdentifier(node) && RAW_BROWSER_TYPES.has(node.text)) {
-      issues.push(`${path}: raw browser type ${node.text} crosses the driver/session boundary`);
-    }
-    if (!rawOwner && ts.isPropertyAccessExpression(node) && RAW_BROWSER_MEMBERS.has(node.name.text)
-      && !(node.name.text === "locator" && installationLocator(checker, node))) {
-      issues.push(`${path}: raw browser member .${node.name.text} crosses the driver/session boundary`);
-    }
-    if (!rawOwner && ts.isElementAccessExpression(node)) {
-      const member = stringLiteralValue(node.argumentExpression);
-      if (member !== undefined && RAW_BROWSER_MEMBERS.has(member)
-        && !(member === "locator" && installationLocator(checker, node))) {
-        issues.push(`${path}: computed raw browser member ${member} crosses the driver/session boundary`);
-      }
-    }
-    if (!rawOwner && ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
-      const name = node.propertyName ?? node.name;
-      const member = ts.isIdentifier(name) ? name.text : stringLiteralValue(name);
-      if (member !== undefined && RAW_BROWSER_MEMBERS.has(member)
-        && !(member === "locator" && installationLocator(checker, node))) {
-        issues.push(`${path}: extracted raw browser member ${member} crosses the driver/session boundary`);
-      }
-    }
-
-    if (path !== MUTATION_CAPABILITY_REGISTRY
-      && (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node))
-      && node.type.getText(source).includes("MutationCapability")) {
-      issues.push(`${path}: MutationCapability cannot be minted by type assertion`);
-    }
-    if (ts.isSatisfiesExpression(node) && node.type.getText(source).includes("MutationCapability")) {
-      issues.push(`${path}: MutationCapability cannot be minted by satisfies`);
-    }
-    // The minting FUNCTION has exactly one caller. Naming it anywhere else is
-    // a second minting point even though the assertion stayed in one file.
-    if (path !== MUTATION_CAPABILITY_REGISTRY && path !== MUTATION_CAPABILITY_MINTER
-      && ts.isIdentifier(node) && node.text === "mintMutationCapability") {
-      issues.push(`${path}: mintMutationCapability has exactly one permitted caller`);
-    }
-    // Browser commits require a capability-validating driver owner.
-    const commitImplementation = (ts.isMethodDeclaration(node) && node.name.getText(source) === "commit"
-      && node.body !== undefined)
-      || (ts.isPropertyAssignment(node) && node.name.getText(source) === "commit"
-        && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)))
-      || (ts.isFunctionDeclaration(node) && node.name?.getText(source) === "commit" && node.body !== undefined);
-    if (commitImplementation
-      && !(DRIVER_OWNER_PATTERN.test(path) && source.getFullText().includes("assertMintedMutationCapability"))) {
-      issues.push(
-        `${path}: a commit implementation must live in a store driver owner and validate its `
-        + "MutationCapability before clicking",
-      );
-    }
+    checkMint(node, audit);
+    checkCommit(node, audit);
     ts.forEachChild(node, visit);
   }
   visit(source);
@@ -160,8 +183,7 @@ const MUTATION_CAPABILITY_REGISTRY = "src/workflow-kit/mutation-capability.ts";
 const MUTATION_CAPABILITY_MINTER = "src/backend/runtime/writes/write-sequencer.ts";
 const DRIVER_OWNER_PATTERN = /^src\/backend\/systems\/[a-z0-9-]+\/driver\//u;
 
-export function auditTaskDriverBoundary(root: string): readonly string[] {
-  const issues: string[] = [];
+function browserSources(root: string) {
   const absoluteFiles = walkFiles(resolve(root, "src"), { missing: "planned-empty" });
   const parsed = new Map(absoluteFiles.map(absolute => {
     const path = relative(root, absolute).replaceAll("\\", "/");
@@ -195,6 +217,12 @@ export function auditTaskDriverBoundary(root: string): readonly string[] {
     }
     return [path, source] as const;
   }));
+  return { sources, checker };
+}
+
+export function auditTaskDriverBoundary(root: string): readonly string[] {
+  const issues: string[] = [];
+  const { sources, checker } = browserSources(root);
   const imports = new Map([...sources].map(([path, source]) => [
     path,
     importedModules(source).flatMap((specifier) => {

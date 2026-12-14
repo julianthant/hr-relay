@@ -8,7 +8,8 @@ import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/modu
 import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
 import { Plan1CanonicalInput, Plan1Input, Plan1Output, plan1ExpiringContract, plan1ExpiringFailureStores, plan1ExpiringLeaf } from "../../../support/fixtures/plan1-operation-workflows.js";
-import { WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare, absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare, absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";

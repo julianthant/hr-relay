@@ -5,7 +5,9 @@ export function i9SearchRow(overrides: Partial<{ lastName: string; firstName: st
   return [row.lastName, row.firstName, "Example Employer", "Example Worksite", row.profileId, row.i9Id, row.nextAction, "01/01/2030", "01/01/2030"];
 }
 
-export function fakeI9Page(options: Readonly<{
+type Target = "options" | "dialog" | "clear" | "search" | "grid" | "rows" | "row" | "gridcell" | "empty" | "restricted" | "heading" | "header" | "signed" | "field" | "settled";
+
+type SearchOptions = Readonly<{
   rows?: readonly (readonly string[])[];
   restricted?: boolean;
   signedRows?: number;
@@ -15,36 +17,43 @@ export function fakeI9Page(options: Readonly<{
   restrictedProbeFails?: boolean;
   routeAfterAudit?: string;
   onGoto?: () => void;
-}> = {}) {
+}>;
+
+function searchState(options: SearchOptions = {}) {
   let url = "https://wwwe.i9complete.com";
   let searched = false;
   let auditReady = false;
   const actions: string[] = [];
   const fields = new Map<string, string>();
   const rows = options.rows ?? [i9SearchRow()];
-  type Target = "options" | "dialog" | "clear" | "search" | "grid" | "rows" | "row" | "gridcell" | "empty" | "restricted" | "heading" | "header" | "signed" | "field" | "settled";
-  function locator(target: Target, index = 0, field = "") {
-    const count = (): number => {
-      if (target === "rows" || target === "row") return searched ? rows.length : 0;
-      if (target === "empty") return searched && rows.length === 0 && !options.missingResults ? 1 : 0;
-      if (target === "restricted") {
-        if (options.restrictedProbeFails) throw new Error("restriction probe detached");
-        return options.restricted ? 1 : 0;
-      }
-      if (target === "signed") {
-        if (!auditReady) throw new Error("audit was read before it was ready");
-        return options.signedRows ?? 1;
-      }
-      return 1;
-    };
-    const result = {
-      first: () => result,
-      last: () => result,
-      nth: (rowIndex: number) => locator("row", rowIndex),
-      or: () => locator("settled"),
-      count: async () => count(),
-      isVisible: async () => count() > 0,
-      waitFor: async (input: { state: string }) => {
+  const count = (target: Target): number => {
+    if (target === "rows" || target === "row") return searched ? rows.length : 0;
+    if (target === "empty") return searched && rows.length === 0 && !options.missingResults ? 1 : 0;
+    if (target === "restricted") {
+      if (options.restrictedProbeFails) throw new Error("restriction probe detached");
+      return options.restricted ? 1 : 0;
+    }
+    if (target === "signed") {
+      if (!auditReady) throw new Error("audit was read before it was ready");
+      return options.signedRows ?? 1;
+    }
+    return 1;
+  };
+  return { actions, fields, rows, count, get url() { return url; },
+    goto(destination: string) {
+      actions.push(`goto:${destination}`);
+      url = destination.includes("/summary/") ? (options.summaryRoute ?? destination) : destination;
+      searched = false;
+      auditReady = false;
+      options.onGoto?.();
+      return null;
+    },
+    click(target: Target) {
+        actions.push(`click:${target}`);
+        if (target === "clear") { searched = false; fields.clear(); }
+        if (target === "search") searched = true;
+    },
+    wait(target: Target, input: { state: string }) {
         actions.push(`wait:${target}:${input.state}`);
         if (target === "header") {
           if (options.missingAudit) throw new Error("audit table never rendered");
@@ -52,13 +61,24 @@ export function fakeI9Page(options: Readonly<{
           if (options.routeAfterAudit !== undefined) url = options.routeAfterAudit;
         }
         if (target === "settled" && options.missingResults) throw new Error("search results never rendered");
-        if (input.state === "hidden" && count() > 0) throw new Error("stale search results");
-      },
-      click: async () => {
-        actions.push(`click:${target}`);
-        if (target === "clear") { searched = false; fields.clear(); }
-        if (target === "search") searched = true;
-      },
+        if (input.state === "hidden" && count(target) > 0) throw new Error("stale search results");
+    },
+  };
+}
+
+function searchLocators(state: ReturnType<typeof searchState>) {
+  const { rows, fields } = state;
+  function locator(target: Target, index = 0, field = "") {
+    const count = () => state.count(target);
+    const result = {
+      first: () => result,
+      last: () => result,
+      nth: (rowIndex: number) => locator("row", rowIndex),
+      or: () => locator("settled"),
+      count: async () => count(),
+      isVisible: async () => count() > 0,
+      waitFor: async (input: { state: string }) => state.wait(target, input),
+      click: async () => state.click(target),
       fill: async (value: string) => { fields.set(field, value); },
       allTextContents: async () => {
         if (target === "gridcell") {
@@ -85,16 +105,16 @@ export function fakeI9Page(options: Readonly<{
     }
     return result;
   }
+  return locator;
+}
+
+export function fakeI9Page(options: SearchOptions = {}) {
+  const state = searchState(options);
+  const locator = searchLocators(state);
+  const { actions, fields } = state;
   const page = {
-    url: () => url,
-    goto: async (destination: string) => {
-      actions.push(`goto:${destination}`);
-      url = destination.includes("/summary/") ? (options.summaryRoute ?? destination) : destination;
-      searched = false;
-      auditReady = false;
-      options.onGoto?.();
-      return null;
-    },
+    url: () => state.url,
+    goto: async (destination: string) => state.goto(destination),
     locator: (selector: string) => {
       if (selector !== "#divSearchOptions") throw new Error(`unknown CSS recipe: ${selector}`);
       return locator("options");

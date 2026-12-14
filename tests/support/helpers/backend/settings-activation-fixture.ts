@@ -24,24 +24,37 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { QUEUED_RUN } from "../../fixtures/phase1f-run-fixtures.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
 
-export async function settingsFixture(isolateBrowser = false) {
-  const profile = await createBoundProfileFixture();
-  const root = profile.stateRoot;
-  const path = profile.path;
-  const clock = manualClock(new Date("2026-09-09T12:00:00.000Z"));
+function settingsResolver(root: string, clock: ReturnType<typeof manualClock>, isolateBrowser: boolean) {
   const host = hostConfigFacts({ HRAUTO_HOST_PRIMARY_DISPLAY: "2560x1440" });
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 10, migrationOwner: "settings-proof" }, clock);
   const resolveSettings = (value: unknown) => {
     const result = resolveConfigWithProvenance(value, host, clock);
     const configured = result;
     if (!isolateBrowser) return configured;
-    // A fixed process configuration for the synthetic launch target; these roots are
-    // deliberately not editable settings and never appear in the save patch.
     const config = { ...configured.config, paths: { ...configured.config.paths, browserProfileRoot: join(root, "profiles"),
       downloadsDir: join(root, "downloads"), duoExtensionDir: join(root, "extension") },
       features: { ...configured.config.features, duoWebAuthn: false } };
     return { ...configured, config, fingerprint: FingerprintSchema.parse(sha256Hex(canonicalJsonStringify(config))) };
   };
+  return { host, resolveSettings };
+}
+
+function settingsRunService(database: AuthorityDatabase, clock: ReturnType<typeof manualClock>) {
+  const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+  const published: string[] = [];
+  const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: (run) => {
+    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Settings proof" }));
+    database.afterAuthorityCommit(() => published.push(run.envelope.runId));
+  } });
+  return { service, published };
+}
+
+export async function settingsFixture(isolateBrowser = false) {
+  const profile = await createBoundProfileFixture();
+  const root = profile.stateRoot;
+  const path = profile.path;
+  const clock = manualClock(new Date("2026-09-09T12:00:00.000Z"));
+  const { host, resolveSettings } = settingsResolver(root, clock, isolateBrowser);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 10, migrationOwner: "settings-proof" }, clock);
   const resolved = resolveSettings({});
   const snapshot = { ...resolved, configSnapshotId: randomUUID(), revision: 1,
     capturedAt: clock.now().toISOString(), capturedBy: "local-operator" };
@@ -59,12 +72,7 @@ export async function settingsFixture(isolateBrowser = false) {
   const execute = (request: unknown, authority: CommandAuthority = database) => executeSettingsCommand({
     authority, settings, clock, ids: { uuid: randomUUID },
   }, request);
-  const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
-  const published: string[] = [];
-  const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: (run) => {
-    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Settings proof" }));
-    database.afterAuthorityCommit(() => published.push(run.envelope.runId));
-  } });
+  const { service, published } = settingsRunService(database, clock);
   const request = (overrides: Partial<CreateRunRequest> = {}): CreateRunRequest => ({
     commandId: randomUUID(), code: "pl", matchKey: "settings-proof", workflow: "person-lookup",
     descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,

@@ -4,10 +4,9 @@ import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/w
 import { createWriteSequencer, WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import {
-  absentProbeEvidence, buildWriteFixtureRegistry, recordingLogger, WRITE_FIXTURE_NOW, WriteFixtureVerify,
-  writeFixtureDriverDeclaration, writeFixtureSaveDescriptor,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, WriteFixtureVerify } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, recordingLogger, writeFixtureDriverDeclaration } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();

@@ -27,7 +27,8 @@ import { initialSettingsFileRecord } from "../../../src/models/config/settings.j
 import { ConfigSnapshotRecordSchema } from "../../../src/models/config/snapshot.js";
 import { seedAtomicWriteOwner, currentAtomicWriteFixture, atomicWriteCheckpoint } from "../helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../helpers/write-fence-fixture.js";
-import { ATOMIC_WRITE_COMMIT, COMMAND_FIXTURES, CONFIG_SNAPSHOT, NOW, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../fixtures/phase1c-contract-fixtures.js";
+import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, NOW, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../fixtures/phase1c-command-fixtures.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 
 assert.ok(process.send !== undefined);
