@@ -104,7 +104,7 @@ function reach(phase: Phase): Opened {
 
 type QueueRows = ReturnType<typeof queue>;
 
-function enqueueBody(event: Event, opened: Opened): WorkbookOperation {
+function enqueueBody(event: Event, opened: Opened): unknown {
   if (opened.operation === undefined) return patch(event, "001", event);
   if (event === "enqueue-same") return opened.operation;
   return { ...opened.operation, change: { ...opened.operation.change, values: { "roster.notes": "other-note" } } };

@@ -380,7 +380,7 @@ function writeInvalidTimelineRecord(authorityPath: string, input: SeededRun & { 
   } finally { raw.close(); }
 }
 
-function failTimelineRead(marker: string, code: string): void {
+function failTimelineRead(marker: string, code: string | undefined): void {
   vi.spyOn(AuthorityDatabase_m2.stopped, "inspectTimelineReadOnly").mockImplementation(() => {
     throw Object.assign(new Error(`${marker} /private/synthetic-home/person-documents 10999999`), { code });
   });

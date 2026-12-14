@@ -43,7 +43,7 @@ type Harness = Awaited<ReturnType<ReturnType<typeof createWorkerDirectiveTestWor
 type Peer = { runId: string; workerId: string; claimGeneration: number; renew: () => void };
 type DoctorCounts = { observations: number; passesWithPeerCommits: number; reprepared: number[] };
 
-function enqueueEmitted(h: Harness, run: RunRecord): RunRecord {
+function enqueueEmitted(h: Harness, run: unknown): RunRecord {
   const a = h.authority;
   const enqueued = a.database.authority.runs.enqueue(run);
   assert.equal(enqueued.state, "inserted");
