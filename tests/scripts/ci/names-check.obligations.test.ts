@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
-import { draftProblems, missingProofs } from "../../../scripts/ci/names-check-obligations.js";
+import { deletedObligations, draftProblems, missingProofs, parseSource } from "../../../scripts/ci/names-check-obligations.js";
 import { git, initRepo } from "../../support/helpers/names-check-cases.js";
 
 const saveRule = { location: "src/a.ts:4", text: "Save before loading.", message: "src/a.ts:4: deleted obligation: Save before loading." };
@@ -21,6 +21,12 @@ it.each([
     draft: "Obligation: src/a.ts:4 | Save before loading. | test tests/a.test.ts | saves first\nObligation: src/a.ts:4 | Never load twice. | test tests/a.test.ts | saves first",
     problems: [],
   },
+  ...["src/b.ts:2", "src/b.ts:9"].map(location => ({
+    label: `stale proof-shaped sentence at ${location}`,
+    rules: [onlyRule],
+    draft: `Obligation: src/b.ts:2 | ${onlyRule.text} | ${profile.reference}\nObligation: ${location} | test tests/order.test.ts | ${profile.reference}`,
+    problems: [],
+  })),
   ...["test setup must finish.", "type narrowing must happen first.", "lint rules must apply."].map(sentence => ({
     label: `stale sentence starting with ${sentence}`,
     rules: [onlyRule],
@@ -56,6 +62,17 @@ it.each([
     problems: [`${onlyRule.message} (unresolved or unchanged enforcement reference: type src/b.ts | Profiles)`],
   },
   {
+    label: "compact line with a mistyped extension beside a valid full line",
+    rules: [onlyRule],
+    draft: `Obligation: src/b.ts:2 | ${onlyRule.text} | ${profile.reference}\nObligation: src/b.ts:2 | type src/b.tss | Profile`,
+    problems: [`${onlyRule.message} (multiple enforcement references)`],
+  },
+  {
+    label: "compact line with a mistyped extension",
+    rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.tss | Profile",
+    problems: [`${onlyRule.message} (unresolved or unchanged enforcement reference: type src/b.tss | Profile)`],
+  },
+  {
     label: "compact line duplicating a full line",
     rules: [onlyRule],
     draft: "Obligation: src/b.ts:2 | type src/b.ts | Profile\nObligation: src/b.ts:2 | Only use known profiles. | type src/b.ts | Profile",
@@ -68,6 +85,18 @@ it.each([
   },
 ])("checks a $label", ({ rules, draft, problems }) => {
   expect(missingProofs(rules, [saves, profile], draft)).toEqual(problems);
+});
+
+it.each(["rejects duplicate loads", "type src/b.ts | Profile"])("resolves a compact title matching %s when the deleted text is the proof path", title => {
+  const rules = deletedObligations(parseSource("src/b.ts", "\n// test tests/order.test.ts"), parseSource("src/b.ts", ""));
+  const proof = { reference: `test tests/order.test.ts | ${title}`, code: "it()" };
+  const compact = `Obligation: src/b.ts:2 | ${proof.reference}`;
+  const full = `Obligation: src/b.ts:2 | test tests/order.test.ts | ${saves.reference}`;
+  expect(missingProofs(rules, [proof, saves], compact)).toEqual([]);
+  expect(missingProofs(rules, [proof, saves], full)).toEqual([]);
+  expect(missingProofs(rules, [proof, saves], `${full}\n${compact}`)).toEqual([
+    "src/b.ts:2: deleted obligation: test tests/order.test.ts (multiple enforcement references)",
+  ]);
 });
 
 it("rejects a compact location when the diff has no deleted obligations", () => {
