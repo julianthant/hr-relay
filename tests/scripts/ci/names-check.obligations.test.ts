@@ -246,3 +246,54 @@ it("gives draft mode the same deleted-obligation verdict as the closing-line che
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.each(["--draft", "--closing-line"])("prints full and compact no-behaviour citations for review in %s mode", mode => {
+  const root = mkdtempSync(join(tmpdir(), "names-check-notes-"));
+  const path = join(root, "pr-body.md");
+  const lines = [
+    "Obligation: scripts/notes.ts:1 | Review only. | none | Records review clearance.",
+    "Obligation: scripts/notes.ts:3 | none | Names an alias.",
+  ];
+  const body = ["Closes #3219", ...lines].join("\r\n");
+  try {
+    initRepo(root);
+    mkdirSync(join(root, "scripts"));
+    const file = join(root, "scripts/notes.ts");
+    writeFileSync(file, "// Review only.\na();\n// Alias only.\nb();\n");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-qm", "base"]);
+    git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
+    git(root, ["switch", "-qc", "task/ci/notes"]);
+    writeFileSync(file, "a();\nb();\n");
+    git(root, ["commit", "-qam", "remove notes"]);
+    writeFileSync(path, body);
+    const args = mode === "--draft" ? [mode, path] : [mode];
+    const result = spawnSync(process.execPath, [resolve("scripts/ci/names-check.ts"), ...args], {
+      cwd: root, encoding: "utf8", input: body,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(["No-behaviour declarations for review", ...lines].join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const note = "Obligation: src/b.ts:2 | none | ";
+const fullNote = `Obligation: src/b.ts:2 | ${onlyRule.text} | none | `;
+
+it.each([
+  [note, "empty reason"],
+  [`${fullNote}   `, "empty reason"],
+  [note + "x".repeat(201), "reason exceeds 200 characters"],
+  [`${note}note\n${fullNote}note`, "multiple enforcement references"],
+  [`${note}note\nObligation: src/b.ts:2 | ${profile.reference}`, "multiple enforcement references"],
+])("rejects an invalid declaration %s with %s", (draft, problem) => {
+  expect(missingProofs([onlyRule], [profile], draft)).toEqual([`${onlyRule.message} (${problem})`]);
+});
+
+it.each([note, fullNote])("requires a unique deleted location for %s", prefix => {
+  expect(missingProofs([onlyRule], [], prefix + "x".repeat(200))).toEqual([]);
+  expect(missingProofs([], [], prefix + "note")).toEqual(["src/b.ts:2: unknown deleted obligation location"]);
+  const shared = prefix.replace("src/b.ts:2", saveRule.location).replace(onlyRule.text, saveRule.text);
+  expect(missingProofs([saveRule, orderRule], [], shared + "note").join("\n")).toContain("location names 2 deleted obligations");
+});
