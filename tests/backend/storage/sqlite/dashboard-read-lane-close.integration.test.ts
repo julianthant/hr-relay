@@ -17,6 +17,7 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_IMPORT_BARRIER_SUFFIX, LANE_LAZY_ENTRY } from "../../../support/fixtures/backend/dashboard-lane-lazy-entry.js";
 import { LANE_LOAD_ORDER_ENTRY, LANE_LOAD_ORDER_SUFFIX, LANE_STARTUP_READ_SUFFIX } from "../../../support/fixtures/backend/dashboard-lane-load-order.js";
 import { LANE_READS_ENTRY, laneSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { commitFixtureHealthObservation, notificationRecordOf, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runCloseInterleavings } from "../../../support/helpers/interleaving-harness.js";
@@ -186,6 +187,7 @@ it.each([
   const fixture = await openBoundDatabaseFixture("model-close");
   cleanups.push(() => fixture.close());
   const large = phase === "assembly";
+  if (large) fixture.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const lastSeenAt = systemClock.now().toISOString();
   fixture.database.withAuthorityTransaction(repositories => {
     for (let seed = 1; seed <= (large ? 202 : 3); seed++) {
