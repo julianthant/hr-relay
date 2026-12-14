@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { draftProblems } from "../../../scripts/ci/names-check-obligations.js";
 import { describe, expect, it } from "vitest";
 import { developmentRatchetBase } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import { auditKeptComments, auditTouchedFile, changedTypeScriptFiles, keptCommentLedger } from "./helpers/touched-file-comments.js";
+import { auditChanges, auditKeptComments, auditTouchedFile, readChangedSources, keptCommentLedger } from "./helpers/touched-file-comments.js";
 
 function ledgerAt(commit: string) {
   const path = "tests/architecture/tooling/helpers/kept-comments.json";
@@ -19,12 +21,31 @@ describe("touched-file comments", () => {
   it.skipIf(developmentRatchetTarget() !== "development")("reports comments in changed TypeScript files", () => {
     const base = developmentRatchetBase(git);
     const keptComments = ledgerAt("HEAD");
-    const violations = changedTypeScriptFiles(git, base).flatMap(({ path, status }) => auditTouchedFile({
-      path,
-      before: status === "A" ? undefined : git(["show", `${base}:${path}`]).toString("utf8"),
-      after: git(["show", `HEAD:${path}`]).toString("utf8"),
-    }, keptComments));
+    const violations = auditChanges(git, base, keptComments);
     expect(violations).toEqual([]);
+  });
+
+  it("batches committed sources by revision and keeps additions out of the base read", () => {
+    const added = "tests/new file.tsx";
+    const batches: string[] = [];
+    const files = readChangedSources(([command, , revision, , ...paths], input) => {
+      if (command === "diff") return Buffer.from(`M\0${sourcePath}\0A\0${added}\0`);
+      if (command === "ls-tree") return Buffer.from(paths.map(path => `100644 blob ${revision}-${path.length}\t${path}\0`).join(""));
+      if (command !== "cat-file" || !input) throw new Error("Expected a nonempty blob batch");
+      batches.push(input);
+      return Buffer.from(input.trimEnd().split("\n").map(oid => `${oid} blob ${oid.length}\n${oid}\n`).join(""));
+    }, "base");
+    expect(batches).toHaveLength(2);
+    expect(files).toEqual([
+      { path: sourcePath, before: `base-${sourcePath.length}`, after: `HEAD-${sourcePath.length}` },
+      { path: added, before: undefined, after: `HEAD-${added.length}` },
+    ]);
+    expect(batches).toContain(`base-${sourcePath.length}\n`);
+  });
+
+  it("fails when a changed source is missing from the committed tree", () => {
+    expect(() => readChangedSources(([command]) => Buffer.from(command === "diff" ? `A\0${sourcePath}\0` : ""), "base"))
+      .toThrow(sourcePath);
   });
 
   it("matches every exception to a live comment and proof", () => {
@@ -132,6 +153,171 @@ describe("touched-file comments", () => {
   });
 });
 
+describe("deleted obligations", () => {
+  it("tracks each removed requirement while ignoring prose, directives and literal text", () => {
+    const before = [
+      '// A plain explanation.',
+      'const text = "// Never certify damage";',
+      '// @ts-expect-error: must reject the invalid value',
+      'invalid();',
+      '/** Bind the profile',
+      ' * at module initialization. */',
+      '// Save before',
+      '// loading the module.',
+      'load();',
+      '// Columns follow INTERRUPTS: the pending interrupt before the event.',
+      '// Before this refactor, both calls lived here.',
+      '// After the migration, the old names were removed.',
+      '// Save after binding the profile.',
+      statement,
+    ].join("\n");
+    expect(auditTouchedFile({ path: sourcePath, before, after: statement })).toEqual([
+      "src/example.ts:5: deleted obligation: Bind the profile at module initialization.",
+      "src/example.ts:7: deleted obligation: Save before loading the module.",
+      "src/example.ts:10: deleted obligation: Save after binding the profile.",
+    ]);
+  });
+
+  it.each(["must", "only", "never", "requires", "cannot", "order"])("tracks removed %s language", word => {
+    const before = `// Profile ${word} bind.\n${statement}`;
+    expect(auditTouchedFile({ path: sourcePath, before, after: "" }))
+      .toEqual([`src/example.ts:1: deleted obligation: Profile ${word} bind.`]);
+  });
+});
+
+function batchedGit(read: (args: string[]) => Buffer) {
+  return (args: string[], input?: string) => {
+    if (args[0] === "diff") return read(args);
+    if (args[0] === "ls-tree") {
+      return Buffer.from(args.slice(4).map(path => `100644 blob ${args[2]}:${path}\t${path}\0`).join(""));
+    }
+    if (args[0] !== "cat-file" || !input) throw new Error("Expected a nonempty blob batch");
+    return Buffer.concat(input.trimEnd().split("\n").map(oid => {
+      const data = read(["blob", oid]);
+      return Buffer.concat([Buffer.from(`${oid} blob ${data.length}\n`), data, Buffer.from("\n")]);
+    }));
+  };
+}
+
+it.each([
+  ["tests/each.test.ts", 'it.each(rows)("checks binding", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
+  ["tests/run.test.ts", 'test.runIf(true)("checks binding", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
+  ["src/profile.ts", 'type Profile = "staging" | "development";'],
+  [".oxlintrc.json", '{"rules":{"no-console":"error"}}'],
+  ["tests/profile.test.ts", 'it("checks module initialization", () => { expect(profileBinding.phase).toBe("module initialization"); });'],
+])("requires changed profile enforcement in %s even for a deleted source file", (path, proof) => {
+  const before = "// Profile binding occurs at module initialization.";
+  const read = (prior: string) => (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from(`D\0src/old.ts\0M\0${path}\0`);
+    if (args[1] === "base:src/old.ts") return Buffer.from(before);
+    if (args[1] === `base:${path}`) return Buffer.from(prior);
+    if (args[1] === `HEAD:${path}`) return Buffer.from(proof);
+    throw new Error(args.join(" "));
+  };
+  expect(auditChanges(batchedGit(read(proof)), "base", [])).toEqual([
+    "src/old.ts:1: deleted obligation: Profile binding occurs at module initialization.",
+  ]);
+  expect(auditChanges(batchedGit(read("")), "base", [])).toEqual([]);
+});
+
+it.each([
+  'describe["skip"]("suite", () => { it("binds", () => { expect(profileBinding.phase).toBe("module initialization"); }); });',
+  ...["skipIf(true)", "runIf(false)", "skip", "todo", "fails"].flatMap(modifier => {
+    const assertion = 'expect(profileBinding.phase).toBe("module initialization");';
+    return [
+      `it.${modifier}("binds", () => { ${assertion} });`,
+      `test.${modifier}("binds", () => { ${assertion} });`,
+      `describe.${modifier}("suite", () => { it("binds", () => { ${assertion} }); });`,
+      `suite.${modifier}("suite", () => { test("binds", () => { ${assertion} }); });`,
+    ];
+  }),
+])("rejects disabled registrations in %s", proof => {
+  const before = "// Profile binding occurs at module initialization.";
+  const read = (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from("D\0src/old.ts\0A\0tests/profile.test.ts\0");
+    if (args[1] === "base:src/old.ts") return Buffer.from(before);
+    if (args[1] === "HEAD:tests/profile.test.ts") return Buffer.from(proof);
+    throw new Error(args.join(" "));
+  };
+  expect(auditChanges(batchedGit(read), "base", [])).toEqual([
+    "src/old.ts:1: deleted obligation: Profile binding occurs at module initialization.",
+  ]);
+});
+
+const damageRule = "Combined failures cannot certify damage.";
+const citation = `Obligation: src/damage.ts:1 | ${damageRule} | `;
+
+function draftGit(path: string, before: string, after: string, comment = `// ${damageRule}`) {
+  return (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from(`D\0src/damage.ts\0M\0${path}\0`);
+    if (args[1] === "base:src/damage.ts") return Buffer.from(comment);
+    if (args[1] === `base:${path}`) return Buffer.from(before);
+    if (args[1] === `HEAD:${path}`) return Buffer.from(after);
+    throw new Error(args.join(" "));
+  };
+}
+
+it("requires a separate reference for each deleted requirement even with a shared test", () => {
+  const other = "Never retry the write.";
+  const path = "tests/damage.test.ts";
+  const before = 'it("rejects", () => { expect(assessDamage(a)).toBe(false); });';
+  const after = before.replace("assessDamage(a)", "assessDamage(new AggregateError([a, b]))");
+  const read = draftGit(path, before, after, `// ${damageRule}\nwrite();\n// ${other}`);
+  const reference = `test ${path} | rejects`;
+  const first = citation + reference;
+  expect(draftProblems(batchedGit(read), "base", first, "HEAD")).toEqual([
+    `src/damage.ts:3: deleted obligation: ${other} (missing enforcement reference)`,
+  ]);
+  expect(draftProblems(batchedGit(read), "base", `${first}\nObligation: src/damage.ts:3 | ${other} | ${reference}`, "HEAD")).toEqual([]);
+});
+
+it("traces the profile-copy.ts:172 requirement to the staging subprocess case", () => {
+  const path = "tests/scripts/profiles/profile-copy.integration.test.ts";
+  const after = readFileSync(path, "utf8");
+  const before = after.replace("expect(result.status, result.stderr).toBe(0);", "");
+  const sentence = "Runtime isolation and key custody bind the profile at module initialization.";
+  const title = "binds the staging profile before runtime initialization and opens its staging-only credential key";
+  const read = (args: string[]) => {
+    if (args[0] === "diff") return Buffer.from(`M\0scripts/profiles/profile-copy.ts\0M\0${path}\0`);
+    if (args[1] === "base:scripts/profiles/profile-copy.ts") return Buffer.from(`${"\n".repeat(171)}// ${sentence}`);
+    if (args[1] === "HEAD:scripts/profiles/profile-copy.ts") return Buffer.from("");
+    return draftGit(path, before, after)(args);
+  };
+  expect(draftProblems(batchedGit(read), "base", `Obligation: scripts/profiles/profile-copy.ts:172 | ${sentence} | test ${path} | ${title}`, "HEAD")).toEqual([]);
+});
+
+it.each([
+  { kind: "test", path: "tests/damage.test.ts", name: "rejects",
+    target: 'it("rejects", () => verify());', other: 'it("other", () => verify());' },
+  { kind: "type", path: "src/damage.tsx", name: "Result",
+    target: "type Result = 'unknown';", other: "interface Other { valid: boolean }" },
+  { kind: "type", path: "src/profile.ts", name: "Profile",
+    target: "interface Profile { id: string }", other: "type Other = number;" },
+  { kind: "lint", path: ".oxlintrc.shape.json", name: "max-depth",
+    target: '"max-depth": ["error", 3]', other: '"complexity": "error"' },
+])("checks the exact changed $kind reference in $path", ({ kind, path, name, target, other }) => {
+  const content = (parts: string[]) => kind === "lint" ? `{"rules":{${parts.join(",")}}}` : parts.join("\n");
+  const draft = `${citation}${kind} ${path} | ${name}`;
+  const check = (prior: string[], current: string[], body = draft) =>
+    draftProblems(batchedGit(draftGit(path, content(prior), content(current))), "base", body, "HEAD");
+  expect(check([], [target])).toEqual([]);
+  expect(check([target], [other, target])).toEqual([expect.stringContaining("unresolved or unchanged enforcement reference")]);
+  expect(check([target], [other])).toEqual([expect.stringContaining("unresolved or unchanged enforcement reference")]);
+  expect(check([], [target], "")).toEqual([expect.stringContaining("missing enforcement reference")]);
+  expect(check([], [target], `${draft}\n${draft}`)).toEqual([expect.stringContaining("multiple enforcement references")]);
+});
+
+it("distinguishes lint IDs with identical settings and excludes disabled rules", () => {
+  const path = ".oxlintrc.json";
+  const before = '{"rules":{"no-debugger":"error"}}';
+  const after = '{"rules":{"no-console":"error","no-debugger":"error","no-alert":"off"}}';
+  const read = draftGit(path, before, after);
+  const check = (id: string) => draftProblems(batchedGit(read), "base", `${citation}lint ${path} | ${id}`, "HEAD");
+  expect(check("no-console")).toEqual([]);
+  expect(check("no-debugger")).toHaveLength(1);
+  expect(check("no-alert")).toHaveLength(1);
+});
+
 describe("kept comment ledger", () => {
   const text = "// The vendor rejects empty requests.";
   const entry = { path: sourcePath, text, ...proof };
@@ -189,4 +375,26 @@ describe("kept comment ledger", () => {
       .toEqual([`${sourcePath}: retained exception requires ${field} URL`]);
     expect(auditTouchedFile({ path: sourcePath, after: text }, kept)).toEqual([`${sourcePath}:1: ${text}`]);
   });
+});
+
+it("audits 450 changed TS and TSX files with added, kept, deleted and directive comments", () => {
+  const paths = Array.from({ length: 450 }, (_, i) => `src/file-${i}.${i % 2 ? "tsx" : "ts"}`);
+  const kept = [{ path: paths[1], text: "// Vendor contract.", ...proof }];
+  let cold = true;
+  const read = batchedGit(([command, oid, ...args]) => {
+    if (command === "diff" && oid === "--numstat") {
+      expect(args).toEqual(expect.arrayContaining(["base", "HEAD", "src/*.ts", "src/*.tsx"]));
+      cold = false;
+      return Buffer.alloc(0);
+    }
+    if (command === "diff") return Buffer.from(paths.map(path => `M\0${path}\0`).join(""));
+    if (cold) throw new Error("Base blobs would be fetched individually");
+    if (oid.startsWith("base:")) return Buffer.from(oid === `base:${paths[2]}` ? "// Never retry.\n" + statement : statement);
+    if (oid === `HEAD:${paths[1]}`) return Buffer.from(kept[0].text + "\n" + statement);
+    if (oid === `HEAD:${paths[449]}`) return Buffer.from("// added\n" + statement);
+    return Buffer.from("// @vitest-environment jsdom\n" + statement);
+  });
+  expect(auditChanges(read, "base", kept)).toEqual([
+    "src/file-2.ts:1: deleted obligation: Never retry.", "src/file-449.tsx:1: // added",
+  ]);
 });

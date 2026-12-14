@@ -1,12 +1,13 @@
 import type { IdleSessionCountdown } from './session-idle-model.js';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronUp, UsersRound, X } from "lucide-react";
-import { BareButton, DelayedSpinner, dsFocus, IconButton, Skeleton } from "../../ds/ui.js";
+import { BareButton, DelayedSpinner, IconButton, Skeleton } from "../../ds/ui.js";
+import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
 import "./sessions.css";
 import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionWorker, type SessionsViewState } from "./sessions-view-model.js";
-import type { SessionPreviewOperation } from "./session-preview-command-model.js";
+import type { SessionPreviewOperation } from "./session-preview-contract.js";
 import { StartingCard, WorkerCard } from "./worker-card.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 

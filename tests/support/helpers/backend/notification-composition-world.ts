@@ -17,7 +17,7 @@ export function createTestTrustNotifications(input: Parameters<typeof composeTru
 export function createNotificationCompositionTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
   async function fixture() {
     const clock = manualClock(new Date("2026-09-10T20:00:00.000Z"));
-    const opened = await openBoundDatabaseFixture("notification-producers", clock, undefined, undefined, undefined, undefined, profileFixture);
+    const opened = await openBoundDatabaseFixture("notification-producers", clock, { profileFixture });
     const db = opened.database;
     db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     testWorkerPorts(db, clock, { path: opened.path, descriptor: personLookupDescriptor, poolIndex: 1 });

@@ -5,7 +5,18 @@ import { FIXTURE_ACTIVE_PROFILE_STATE } from "../profiles/fixture-profile-setup.
 
 export const FIXTURE_LOGIN = { email: "relay-smoke@ucsd.edu", password: "synthetic-password" };
 
-/** Serves a synthetic profile session over the same origin as the seeded app and event stream. */
+function forwardSeededRequest(seededOrigin: string, incoming: IncomingMessage, reply: ServerResponse) {
+  const url = new URL(incoming.url ?? "/", seededOrigin);
+  if (url.origin !== seededOrigin) throw new Error("Signed-out fixture only serves the seeded origin");
+  const upstream = request(url, { method: incoming.method, headers: incoming.headers }, response => {
+    reply.writeHead(response.statusCode ?? 502, response.headers);
+    response.pipe(reply);
+  });
+  upstream.on("error", error => reply.destroy(error));
+  reply.on("close", () => upstream.destroy());
+  incoming.pipe(upstream);
+}
+
 export async function startSignedOut(seededOrigin: string, ready: Promise<void>) {
   let current = PublicProfileStateSchema.parse({ state: "signed-out" });
   const refused = PublicProfileStateSchema.parse({ state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
@@ -31,15 +42,7 @@ export async function startSignedOut(seededOrigin: string, ready: Promise<void>)
       reply.writeHead(200, { "content-type": "application/json", "x-relay-session": "fixture-session", "x-relay-resume": "fixture-resume" }).end(JSON.stringify(current));
       return;
     }
-    const url = new URL(incoming.url ?? "/", seededOrigin);
-    if (url.origin !== seededOrigin) throw new Error("Signed-out fixture only serves the seeded origin");
-    const upstream = request(url, { method: incoming.method, headers: incoming.headers }, response => {
-      reply.writeHead(response.statusCode ?? 502, response.headers);
-      response.pipe(reply);
-    });
-    upstream.on("error", error => reply.destroy(error));
-    reply.on("close", () => upstream.destroy());
-    incoming.pipe(upstream);
+    forwardSeededRequest(seededOrigin, incoming, reply);
   };
   const server = createServer((incoming, reply) => {
     void serve(incoming, reply).catch((error: unknown) => { reply.destroy(error instanceof Error ? error : new Error(String(error))); });

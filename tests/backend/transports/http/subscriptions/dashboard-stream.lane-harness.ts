@@ -91,8 +91,8 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
     backfillGaps: { detected: input => Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) }) },
     notificationPublications: { subscribe: callback => inbox.onPublication(callback), project: publication => {
       const wire = NotificationPublicationWireSchema.parse({ sourceId: publication.sourceId, actorId: publication.notification.actorId, durable: publication.durable,
-        notification: notificationWireOf(publication.notification, w.clock.nowMs(), { state: "not-applicable" }, notificationSourceEventOf(publication.notification,
-          { actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false })) });
+        notification: notificationWireOf(publication.notification, w.clock.nowMs(), { context: { state: "not-applicable" }, sourceEvent: notificationSourceEventOf(publication.notification,
+          { actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false }) }) });
       return { publication: wire, listed: wire.notification };
     }, target: () => STORAGE_TARGET },
     notificationList: { read: () => w.database.authority.notifications.listByActor("local-operator").map(record => notificationWireOf(record, w.clock.nowMs())),

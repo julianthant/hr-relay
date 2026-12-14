@@ -86,13 +86,13 @@ export function launchDescriptor(enqueue: EnqueuePolicy = "reject-active", curre
     : defineWorkflowDescriptor({ ...descriptor, flow: graphWithoutGate });
 }
 export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", initializeRuntime?: Parameters<typeof sourceBoundHarness>[2], selection?: Readonly<{ descriptor: AnyWorkflowDescriptor; protectedSecrets: ProtectedSecretSource }>,
-  profileFixture?: Parameters<typeof sourceBoundHarness>[4], createPreflight?: Parameters<typeof sourceBoundHarness>[8], durableSpans = false) {
+  profileFixture?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["profileFixture"], createPreflight?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["createPreflight"], durableSpans = false) {
   const h = await sourceBoundHarness(selection?.descriptor ?? launchDescriptor(enqueue), (world) => {
     const reads = sourceBoundReadStores(world); const writes = buildWriteFixtureRegistry(world);
     return defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
       scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
     });
-  }, initializeRuntime, selection?.protectedSecrets, profileFixture, [], undefined, durableSpans, createPreflight);
+  }, initializeRuntime, { protectedSecrets: selection?.protectedSecrets, profileFixture, childDescriptors: [], durableSpans, createPreflight });
   const descriptor = h.descriptor;
   if (descriptor.surfaces.inputRun === undefined) throw new Error("launch fixture requires typed input");
   function currentWorkflow(): RunStartWorkflow {
@@ -114,7 +114,6 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
     appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority),
     descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined } });
   registerQueueRoutes(app, { queue: { day: day => { projection.rebuildFromTimeline(); return projection.buildDashboardDayWire(day); } }, startPlans: h.planner });
-  /** The Run dialog's Checks step reads the workflow's readiness; this fixture's checks all pass. */
   app.get("/api/v1/preflight", (c) => c.json({ state: "present", report: healthyDashboardPreflightReport(h.clock) }));
   app.get("/api/v1/runs/:id/rerun-values", (c) => {
     const response = readRerunValues({ reader: h.lifecycle, database: h.database, descriptors: { resolve: () => h.descriptor } },
@@ -160,14 +159,12 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
       await h.planner.prepare?.({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun }, new AbortController().signal);
       const run = h.start(h.proposal(undefined, undefined, dryRun)); h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
       const result = await h.execute(run); if (result.state !== "done") throw new Error(`source did not complete: ${result.state}`); return h.fresh(run); },
-    /** A source that failed in prepare, so Rerun opens from a failed run. */
     async failedSource() {
       const run = h.start(h.proposal());
       h.world.onPrepare = () => { throw new Error("synthetic prepare failure"); };
       try { const result = await h.execute(run); if (result.state !== "failed") throw new Error(`source did not fail: ${result.state}`); }
       finally { delete h.world.onPrepare; }
       return h.fresh(run); },
-    /** A source stopped by the operator while queued, so Rerun opens from a cancelled run. */
     cancelledSource() {
       const run = h.start(h.proposal());
       const result = h.kernel.execute({ commandId: h.ids.uuid(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",

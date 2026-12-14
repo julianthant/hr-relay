@@ -13,30 +13,56 @@ const credentialCycleEdges = new Set([
   "src/backend/storage/sqlite/readonly-authority-snapshot.ts",
 ]);
 
+function checkIdentityDependencies(source: ts.SourceFile, file: string, findings: string[]): void {
+  const imports = source.statements.filter(ts.isImportDeclaration);
+  const admissionImports = imports.filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "./admission.js");
+  const catalogImports = imports.filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "../../../models/failures/error-catalog.js");
+  const catalog = catalogImports[0]?.importClause?.namedBindings;
+  if (imports.length !== 2 || admissionImports.length !== 1 || admissionImports[0]?.importClause?.isTypeOnly !== true
+    || catalogImports.length !== 1 || catalog === undefined || !ts.isNamedImports(catalog) || catalog.elements.length !== 1
+    || catalog.elements[0]?.name.text !== "ERROR_CATALOG" || catalog.elements[0].propertyName !== undefined) findings.push(`${file}: runtime identity dependency`);
+}
+
+function constructorRegistration(call: ts.CallExpression, file: string): boolean {
+  let enclosing: ts.Node | undefined = call.parent;
+  while (enclosing !== undefined && !ts.isConstructorDeclaration(enclosing) && !ts.isFunctionLike(enclosing)) enclosing = enclosing.parent;
+  if (file !== owner || enclosing === undefined || !ts.isConstructorDeclaration(enclosing)
+    || !ts.isClassDeclaration(enclosing.parent) || enclosing.parent.name?.text !== "RuntimeAdmission"
+    || call.arguments.length !== 1 || call.arguments[0]?.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  return true;
+}
+
 function audit(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const findings: string[] = [];
   const registrations = new Set<string>();
   let calls = 0;
-  const visit = (node: ts.Node): void => {
+  function checkImport(node: ts.ImportDeclaration): void {
+    const bindings = node.importClause?.namedBindings;
+    if (node.importClause?.name !== undefined || bindings === undefined || !ts.isNamedImports(bindings)) {
+      findings.push(`${file}: indirect identity import`);
+      return;
+    }
+    for (const binding of bindings.elements) {
+      const imported = binding.propertyName?.text ?? binding.name.text;
+      if (imported === "registerRuntimeAdmission") {
+        registrations.add(binding.name.text);
+        if (file !== owner || binding.name.text !== imported || binding.isTypeOnly) findings.push(`${file}: foreign identity issuer`);
+      } else if (!["requireRuntimeAdmission", "ProfileBrowserRootRefusalError"].includes(imported)) findings.push(`${file}: unknown identity import`);
+    }
+  }
+  function checkEdges(node: ts.Node): void {
     if (ts.isImportDeclaration(node) && credentialCycleEdges.has(file)
       && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.endsWith("admission/admission.js")
       && node.importClause?.isTypeOnly !== true) findings.push(`${file}: runtime credential admission cycle`);
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined
       && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.endsWith("admission-identity.js")) {
       if (ts.isExportDeclaration(node)) findings.push(`${file}: admission identity re-export`);
-      else {
-        const bindings = node.importClause?.namedBindings;
-        if (node.importClause?.name !== undefined || bindings === undefined || !ts.isNamedImports(bindings)) findings.push(`${file}: indirect identity import`);
-        else for (const binding of bindings.elements) {
-          const imported = binding.propertyName?.text ?? binding.name.text;
-          if (imported === "registerRuntimeAdmission") {
-            registrations.add(binding.name.text);
-            if (file !== owner || binding.name.text !== imported || binding.isTypeOnly) findings.push(`${file}: foreign identity issuer`);
-          } else if (!["requireRuntimeAdmission", "ProfileBrowserRootRefusalError"].includes(imported)) findings.push(`${file}: unknown identity import`);
-        }
-      }
+      else checkImport(node);
     }
+  }
+  const visit = (node: ts.Node): void => {
+    checkEdges(node);
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const argument = node.arguments[0];
       if (argument !== undefined && ts.isStringLiteral(argument) && argument.text.endsWith("admission-identity.js")) findings.push(`${file}: dynamic identity import`);
@@ -45,26 +71,14 @@ function audit(file: string, text: string): string[] {
       if (!ts.isCallExpression(node.parent) || node.parent.expression !== node) findings.push(`${file}: escaped identity registration`);
       else {
         calls += 1;
-        let enclosing: ts.Node | undefined = node.parent.parent;
-        while (enclosing !== undefined && !ts.isConstructorDeclaration(enclosing) && !ts.isFunctionLike(enclosing)) enclosing = enclosing.parent;
-        if (file !== owner || enclosing === undefined || !ts.isConstructorDeclaration(enclosing)
-          || !ts.isClassDeclaration(enclosing.parent) || enclosing.parent.name?.text !== "RuntimeAdmission"
-          || node.parent.arguments.length !== 1 || node.parent.arguments[0]?.kind !== ts.SyntaxKind.ThisKeyword) findings.push(`${file}: nonconstructor identity registration`);
+        if (!constructorRegistration(node.parent, file)) findings.push(`${file}: nonconstructor identity registration`);
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
   if (file === owner && (registrations.size !== 1 || calls !== 1)) findings.push(`${file}: constructor registration membership`);
-  if (file === identity) {
-    const imports = source.statements.filter(ts.isImportDeclaration);
-    const admissionImports = imports.filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "./admission.js");
-    const catalogImports = imports.filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "../../../models/failures/error-catalog.js");
-    const catalog = catalogImports[0]?.importClause?.namedBindings;
-    if (imports.length !== 2 || admissionImports.length !== 1 || admissionImports[0]?.importClause?.isTypeOnly !== true
-      || catalogImports.length !== 1 || catalog === undefined || !ts.isNamedImports(catalog) || catalog.elements.length !== 1
-      || catalog.elements[0]?.name.text !== "ERROR_CATALOG" || catalog.elements[0].propertyName !== undefined) findings.push(`${file}: runtime identity dependency`);
-  }
+  if (file === identity) checkIdentityDependencies(source, file, findings);
   return findings;
 }
 
