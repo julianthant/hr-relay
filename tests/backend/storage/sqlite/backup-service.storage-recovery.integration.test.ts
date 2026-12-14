@@ -1,6 +1,7 @@
 import { CLOCK, testRoot, baselineGeneration, admissionFor, openDatabase, backupDirectory, createBackup } from "./storage-recovery-fixtures.js";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { COMMAND_FIXTURES, HASH_B, NOTIFICATION, UUID_1 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { HASH_B, NOTIFICATION, UUID_1 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";

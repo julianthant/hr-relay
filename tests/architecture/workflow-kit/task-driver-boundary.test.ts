@@ -45,6 +45,8 @@ describe("task to system-driver boundary", () => {
       assert.match(issues, /newPage/);
       assert.match(issues, /\.\$/);
       assert.match(issues, /import graph reaches private raw-browser owner/);
+      writeFileSync(driver, 'import { chromium } from "playwright"; export const helper = chromium;');
+      assert.doesNotMatch(auditTaskDriverBoundary(root).join("\n"), /interpreter\.ts: Playwright import/u);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -110,6 +112,8 @@ describe("task to system-driver boundary", () => {
       const issues = auditTaskDriverBoundary(root).join("\n");
       assert.match(issues, /cannot be minted by type assertion/);
       assert.match(issues, /a commit implementation must live in a store driver owner/);
+      writeFileSync(path, "export function commit(token) { assertMintedMutationCapability(token); }");
+      assert.deepEqual(auditTaskDriverBoundary(root), []);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

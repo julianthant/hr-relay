@@ -9,10 +9,8 @@ import { type MutationCapability } from "../../../../src/models/ui/driver.js";
 import type { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import {
-  buildWriteFixtureRegistry, WriteFixtureCommit, writeFixtureDriverDeclaration,
-  WriteFixtureProofSchema, WriteFixtureSaveCommit, type WriteFixtureDriver,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { buildWriteFixtureRegistry, writeFixtureDriverDeclaration, type WriteFixtureDriver } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WriteFixtureCommit, WriteFixtureProofSchema, WriteFixtureSaveCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
 
 type Harness = Awaited<ReturnType<ReturnType<typeof createWriteSequencerTestWorld>["harness"]>>;
 

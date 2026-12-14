@@ -16,7 +16,8 @@ import { atomicWriteCheckpoint, seedAtomicWriteOwner } from "../timeline-write-f
 import assert from "node:assert/strict";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../../../src/rules/identity/ids.js";
-import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, DELEGATION_MANIFEST, DEPENDENCY_RECORD, HASH_A, NOW, UUID_1, UUID_5, UUID_7, UUID_8 } from "../../fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../fixtures/phase1c-command-fixtures.js";
+import { CONFIG_SNAPSHOT, DELEGATION_MANIFEST, DEPENDENCY_RECORD, HASH_A, NOW, UUID_1, UUID_5, UUID_7, UUID_8 } from "../../fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID, WORKFLOW_ID } from "../../fixtures/phase1f-run-fixtures.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
 import type { AuthorityDatabase } from "../synthetic-storage-admission.js";

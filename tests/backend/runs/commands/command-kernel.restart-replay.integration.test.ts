@@ -10,7 +10,7 @@ import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/prese
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor, workflowProjections } from "../../../../src/workflow-kit/workflow.js";
-import { WriteFixturePrepare, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WriteFixturePrepare, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { FixtureReadReceipt } from "../../../support/fixtures/descriptor-fixtures.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";

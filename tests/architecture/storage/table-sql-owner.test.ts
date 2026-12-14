@@ -3,8 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { RETIRED_ASSISTANT_GRANT_TABLE } from "../../../src/backend/storage/sqlite/assistant-grant-retirement.js";
-import { CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE } from "../../../src/models/config/authority.js";
+import { scanSql, type Use } from "./table-sql-scan.js";
 import { EXTRA_SQL } from "./fixtures/table-sql-owner/exceptions.js";
 import { TRANSACTION_EXCEPTIONS, type TransactionExceptions } from "./table-sql-owner-transactions.js";
 import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
@@ -14,17 +13,7 @@ const TRANSACTION_OWNER = `${SQLITE}authority-database.ts`;
 const MIGRATIONS = `${SQLITE}migrations.ts`;
 const CHANGE_LOG = `${SQLITE}authority-change-log.ts`;
 const SCHEMA_FAMILY = new Set([MIGRATIONS, CHANGE_LOG]);
-const SYSTEM_TABLES = new Set([
-  "sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema", "sqlite_sequence", "sqlite_stat1",
-]);
-const TABLE_FUNCTIONS = new Set(["json_each", "json_tree", "pragma_table_info", "pragma_table_xinfo"]);
-const TABLE_PRAGMAS = new Set(["table_info", "table_xinfo", "foreign_key_list", "foreign_key_check", "index_list"]);
 const SHADOW_TABLES = new Map([["run_search_fts_config", "run_search_fts"]]);
-const TABLE_CONSTANTS = new Map([
-  ["CHANGE_LOG_TABLE", CHANGE_LOG_TABLE],
-  ["RUN_REFERENCES_TABLE", RUN_REFERENCES_TABLE],
-  ["RETIRED_ASSISTANT_GRANT_TABLE", RETIRED_ASSISTANT_GRANT_TABLE],
-]);
 
 type Source = Readonly<{ path: string; text: string }>;
 type Owners = Readonly<Record<string, readonly string[]>>;
@@ -141,165 +130,6 @@ const TABLE_OWNERS: Owners = {
   write_intents: [MIGRATIONS],
 };
 
-type Use = Readonly<{
-  type: "create" | "reference" | "dynamic" | "transaction";
-  name: string;
-  line: number;
-  site: string;
-}>;
-
-const SQL_TOKEN = /--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|~\d+~|[\p{L}_][\p{L}\p{N}_$]*|[^\s]/gu;
-const SQL_WORD = /^[\p{L}_][\p{L}\p{N}_$]*$/u;
-const HOLE = /^~(\d+)~$/u;
-const SQL_START = /^(?:attach|begin|create|delete|drop|alter|insert|replace|pragma|savepoint|update|with|select|from|join|where|exists|not|union)$/u;
-const FROM_END = new Set(["where", "group", "having", "window", "order", "limit", "union", "intersect", "except", "returning", "on", "using"]);
-
-function identifier(token: string): string | undefined {
-  if (SQL_WORD.test(token) || HOLE.test(token)) return token;
-  if (token.startsWith("[")) return token.slice(1, -1);
-  if (token.startsWith('"') || token.startsWith("'") || token.startsWith("`")) {
-    return token.slice(1, -1).replaceAll(token[0] + token[0], token[0]);
-  }
-  return undefined;
-}
-
-function relationAt(tokens: readonly string[], start: number): { name?: string; next: number; qualified: boolean } {
-  let index = start;
-  if (tokens[index]?.toLowerCase() === "if") index += tokens[index + 1]?.toLowerCase() === "not" ? 3 : 2;
-  const qualified = tokens[index + 1] === ".";
-  if (qualified) index += 2;
-  return { name: identifier(tokens[index] ?? ""), next: index + 1, qualified };
-}
-
-function sqlLike(tokens: readonly string[], sqlArgument: boolean): boolean {
-  if (sqlArgument) return true;
-  const first = tokens[0] ?? "";
-  const keyword = first.toLowerCase();
-  const next = tokens[1]?.toLowerCase();
-  if (HOLE.test(first)) return /^(?:SELECT|FROM|JOIN|UNION)$/u.test(tokens[1] ?? "");
-  if (!SQL_START.test(keyword)) return false;
-  if (["create", "drop", "alter"].includes(keyword)) {
-    return /^(?:table|view|trigger|index|temp|temporary|unique|virtual)$/u.test(next);
-  }
-  if (keyword === "not") return next === "exists" && tokens[2] === "(";
-  if (keyword === "where" && !tokens.includes("SELECT")) return false;
-  if (keyword === "begin") return first === "BEGIN" || /^(?:;|deferred|immediate|exclusive|transaction)$/iu.test(tokens[1] ?? "");
-  if (keyword === "from" || keyword === "join" || keyword === "where") {
-    return first === first.toUpperCase() && tokens.length > 1;
-  }
-  if (keyword === "select" && first !== "SELECT") {
-    const from = tokens.findIndex(token => token.toLowerCase() === "from");
-    return from === 2 || from === 3 && (next === "distinct" || next === "all") ||
-      from > 2 && tokens.slice(1, from).some(token => /^[*?,.(]$/u.test(token) || token.toLowerCase() === "as");
-  }
-  return true;
-}
-
-function cteNames(tokens: readonly string[], keywords: readonly string[]): Set<string> {
-  const names = new Set<string>();
-  let index = keywords[0] === "with" ? keywords[1] === "recursive" ? 2 : 1 : tokens.length;
-  while (index < tokens.length) {
-    const name = identifier(tokens[index++]);
-    if (tokens[index] === "(") {
-      while (index < tokens.length && tokens[index++] !== ")") continue;
-    }
-    if (name === undefined || keywords[index++] !== "as") break;
-    if (keywords[index] === "not") index++;
-    if (keywords[index] === "materialized") index++;
-    if (tokens[index++] !== "(") break;
-    names.add(name.toLowerCase());
-    let depth = 1;
-    while (index < tokens.length && depth > 0) {
-      if (tokens[index] === "(") depth++;
-      if (tokens[index++] === ")") depth--;
-    }
-    if (tokens[index++] !== ",") break;
-  }
-  return names;
-}
-
-function scanSql(sql: string, expressions: readonly string[], line: number, site: string, sqlArgument: boolean): Use[] {
-  const tokens = (sql.match(SQL_TOKEN) ?? []).filter(token => !token.startsWith("--") && !token.startsWith("/*"));
-  if (!sqlLike(tokens, sqlArgument)) return [];
-  const keywords = tokens.map(token => token.toLowerCase());
-  const uses: Use[] = [];
-  const from = new Set<number>();
-  let statement = 0;
-  let depth = 0;
-  let trigger: "header" | "body" | undefined;
-  let ctes = cteNames(tokens, keywords);
-
-  function relation(index: number, type: "create" | "reference", select = false): number {
-    const { name, next, qualified } = relationAt(tokens, index);
-    if (name === undefined) return index - 1;
-    const hole = HOLE.exec(name);
-    const expression = hole === null ? "" : expressions[Number(hole[1])] ?? "";
-    const known = TABLE_CONSTANTS.get(expression) ??
-      (/^["'][\p{L}_][\p{L}\p{N}_$]*["']$/u.test(expression) ? expression.slice(1, -1) : undefined);
-    const table = (known ?? name).toLowerCase();
-    if (hole !== null && known === undefined) {
-      uses.push({ type: "dynamic", name: expression, line, site: `${site} | ${tokens.join(" ")} | ${JSON.stringify(expressions)} | ${index}` });
-    } else if (!SYSTEM_TABLES.has(table)
-      && !(select && ((!qualified && ctes.has(table)) || (tokens[next] === "(" && TABLE_FUNCTIONS.has(table))))) {
-      uses.push({ type, name: table, line, site });
-    }
-    return next - 1;
-  }
-
-  for (let i = 0; i < tokens.length; i++) {
-    const word = keywords[i];
-    const next = keywords[i + 1];
-    if (word === "(") depth++;
-    if (word === ")") from.delete(depth--);
-    if (word === ";" && depth === 0) {
-      statement = i + 1;
-      from.clear();
-      ctes = cteNames(tokens.slice(statement), keywords.slice(statement));
-    }
-    if (i === statement && word === "with") continue;
-    if (i === statement && word === "end" && trigger === "body") trigger = undefined;
-    if (word === "begin" && trigger === "header") {
-      trigger = "body";
-    } else if (i === statement && trigger === undefined && (word === "begin" || word === "savepoint") &&
-      (word === "savepoint" ? identifier(tokens[i + 1] ?? "") !== undefined
-        : next === undefined || /^(?:;|deferred|immediate|exclusive|transaction|~\d+~)$/u.test(next))) {
-      const command = word === "begin" && /^(?:deferred|immediate|exclusive)$/u.test(next)
-        ? `${word} ${next}` : word;
-      uses.push({ type: "transaction", name: word.toUpperCase(), line, site: `${site}: ${command.toUpperCase()}` });
-    }
-
-    if (word === "create" || word === "drop" || word === "alter") {
-      const kind = /^(?:temp|temporary|virtual|unique)$/u.test(next) ? i + 2 : i + 1;
-      if (["table", "view"].includes(keywords[kind])) {
-        i = relation(kind + 1, word === "create" ? "create" : "reference");
-      } else if (word === "create" && ["index", "trigger"].includes(keywords[kind])) {
-        const on = keywords.indexOf("on", relationAt(tokens, kind + 1).next);
-        if (on >= 0) i = relation(on + 1, "reference");
-        if (keywords[kind] === "trigger") trigger = "header";
-      }
-    } else if (word === "rename" && next === "to" && keywords[statement] === "alter") {
-      i = relation(i + 2, "create");
-    } else if (word === "into" || word === "references") {
-      i = relation(i + 1, "reference");
-    } else if (word === "from" || word === "join" || (word === "," && from.has(depth))) {
-      if (word === "from" || word === "join") from.add(depth);
-      i = relation(i + 1, "reference", true);
-    } else if (word === "update" && next !== "set") {
-      const start = next === "or" ? i + 3 : i + 1;
-      const after = relationAt(tokens, start).next;
-      if (keywords[after] === "set" || keywords[after] === "as") i = relation(start, "reference");
-    } else if (FROM_END.has(word)) {
-      from.delete(depth);
-    } else if (word === "pragma") {
-      const pragma = relationAt(tokens, i + 1);
-      if (pragma.name !== undefined && TABLE_PRAGMAS.has(pragma.name.toLowerCase()) && tokens[pragma.next] === "(") {
-        i = relation(pragma.next + 1, "reference");
-      }
-    }
-  }
-  return uses;
-}
-
 function sqlArgument(node: ts.Node): boolean {
   for (let ancestor = node.parent; ancestor !== undefined; ancestor = ancestor.parent) {
     if (ts.isCallExpression(ancestor)) {
@@ -378,8 +208,9 @@ function sourceUses({ path, text }: Source, lineOffset = 0, scopePrefix = ""): U
         return;
       }
       const expanded = expandCtePrefix(node, sql);
-      uses.push(...scanSql(expanded.text, expanded.expressions.map(expression => expression.getText(file)), line,
-        scopePrefix + sourceScope(node), sqlArgument(node)));
+      uses.push(...scanSql(expanded.text, {
+        expressions: expanded.expressions.map(expression => expression.getText(file)), line, site: scopePrefix + sourceScope(node),
+      }, sqlArgument(node)));
       sql.expressions.forEach(visit);
       return;
     }
@@ -395,16 +226,38 @@ function auditSqlOwnership(
   const errors: string[] = [];
   const definitions = new Set<string>();
   const key = (path: string, table: string) => `${path}: ${table}`;
-  for (const { path, text } of sources) {
+  function auditSource({ path, text }: Source): void {
     const reviewed = Object.hasOwn(extras, path) ? extras[path] : undefined;
     const tables = new Map<string, number>();
     const transactions = new Set<string>();
     const reviewedTransactions = transactionExceptions[path] ?? {};
     const dynamic: Use[] = [];
-    for (const use of sourceUses({ path, text })) {
+    function checkTable(use: Use, at: string): void {
+      const ownerName = use.type === "reference" ? SHADOW_TABLES.get(use.name) ?? use.name : use.name;
+      const family = Object.hasOwn(owners, ownerName) ? owners[ownerName] : undefined;
+      if (use.type === "create") {
+        if (family === undefined) {
+          errors.push(`${at}: ${use.name} has no SQLite table owner`);
+          return;
+        }
+        definitions.add(key(path, use.name));
+        if (!family.includes(path)) errors.push(`${at}: ${use.name} is defined outside its SQLite owner family`);
+      } else if (family === undefined || (!family.includes(path) && !SCHEMA_FAMILY.has(path))) {
+        checkReference(use, at, family);
+      }
+    }
+    function checkReference(use: Use, at: string, family: readonly string[] | undefined): void {
+      const count = (tables.get(use.name) ?? 0) + 1;
+      tables.set(use.name, count);
+      if (count > (reviewed?.tables?.[use.name] ?? 0)) {
+        errors.push(family === undefined ? `${at}: ${use.name} has no SQLite table owner`
+          : `${at}: ${use.name} belongs to ${family.join(", ")}`);
+      }
+    }
+    function checkUse(use: Use): void {
       const at = `${path}:${use.line}`;
       if (use.type === "transaction") {
-        if (path === TRANSACTION_OWNER) continue;
+        if (path === TRANSACTION_OWNER) return;
         if (transactions.has(use.site) || !Object.hasOwn(reviewedTransactions, use.site)) {
           errors.push(`${at}: ${use.name} must start in ${TRANSACTION_OWNER}`);
         }
@@ -412,39 +265,28 @@ function auditSqlOwnership(
       } else if (use.type === "dynamic") {
         dynamic.push(use);
       } else {
-        const ownerName = use.type === "reference" ? SHADOW_TABLES.get(use.name) ?? use.name : use.name;
-        const family = Object.hasOwn(owners, ownerName) ? owners[ownerName] : undefined;
-        if (use.type === "create") {
-          if (family === undefined) {
-            errors.push(`${at}: ${use.name} has no SQLite table owner`);
-            continue;
-          }
-          definitions.add(key(path, use.name));
-          if (!family.includes(path)) errors.push(`${at}: ${use.name} is defined outside its SQLite owner family`);
-        } else if (family === undefined || (!family.includes(path) && !SCHEMA_FAMILY.has(path))) {
-          const count = (tables.get(use.name) ?? 0) + 1;
-          tables.set(use.name, count);
-          if (count > (reviewed?.tables?.[use.name] ?? 0)) {
-            errors.push(family === undefined ? `${at}: ${use.name} has no SQLite table owner`
-              : `${at}: ${use.name} belongs to ${family.join(", ")}`);
-          }
-        }
+        checkTable(use, at);
       }
     }
-    const fingerprint = dynamic.length === 0 ? undefined
-      : createHash("sha256").update(JSON.stringify(dynamic.map(use => use.site).sort())).digest("hex");
-    if (fingerprint !== reviewed?.dynamic) {
-      if (dynamic.length === 0) errors.push(`${path}: stale dynamic table exception`);
-      else errors.push(`${path}: dynamic table fingerprint is ${fingerprint}`);
-      for (const use of dynamic) errors.push(`${path}:${use.line}: unreviewed dynamic table identifier ${use.name}`);
+    function checkExceptions(): void {
+      const fingerprint = dynamic.length === 0 ? undefined
+        : createHash("sha256").update(JSON.stringify(dynamic.map(use => use.site).sort())).digest("hex");
+      if (fingerprint !== reviewed?.dynamic) {
+        if (dynamic.length === 0) errors.push(`${path}: stale dynamic table exception`);
+        else errors.push(`${path}: dynamic table fingerprint is ${fingerprint}`);
+        for (const use of dynamic) errors.push(`${path}:${use.line}: unreviewed dynamic table identifier ${use.name}`);
+      }
+      for (const [name, count] of Object.entries(reviewed?.tables ?? {})) {
+        if ((tables.get(name) ?? 0) < count) errors.push(`${path}: stale SQLite table exception for ${name}`);
+      }
+      for (const [name, reason] of Object.entries(reviewedTransactions)) {
+        if (!transactions.has(name) || !reason.trim()) errors.push(`${path}: stale or unexplained transaction exception for ${name}`);
+      }
     }
-    for (const [name, count] of Object.entries(reviewed?.tables ?? {})) {
-      if ((tables.get(name) ?? 0) < count) errors.push(`${path}: stale SQLite table exception for ${name}`);
-    }
-    for (const [name, reason] of Object.entries(reviewedTransactions)) {
-      if (!transactions.has(name) || !reason.trim()) errors.push(`${path}: stale or unexplained transaction exception for ${name}`);
-    }
+    sourceUses({ path, text }).forEach(checkUse);
+    checkExceptions();
   }
+  sources.forEach(auditSource);
   const paths = new Set(sources.map(source => source.path));
   for (const [path, entry] of Object.entries(extras)) {
     if (!paths.has(path) || !entry.reason.trim() || !(entry.tables || entry.dynamic)) {

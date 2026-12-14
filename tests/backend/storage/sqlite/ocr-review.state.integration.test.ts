@@ -9,7 +9,8 @@ import { buildOcrReviewSeed } from "../../../../src/models/workflows/ocr/review-
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
-import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, HASH_A, HASH_B, HASH_C, LATER, LATEST, NOW, UUID_1, UUID_3, UUID_4, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { CONFIG_SNAPSHOT, HASH_A, HASH_B, HASH_C, LATER, LATEST, NOW, UUID_1, UUID_3, UUID_4, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { READING_ID, donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
 

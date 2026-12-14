@@ -27,27 +27,7 @@ export function retainedHistoricalData(f: { databasePath: string; profileRoot: s
   const artifactRef = { id: randomUUID(), sha256, bytes: evidence.length, mediaType: "text/plain" };
   try {
     raw.exec("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
-    const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, capturedInstantClock(at),
-      { stateRoot: f.profileRoot, artifactRoot: join(f.profileRoot, "artifacts") });
-    const workspace = dirname(dirname(f.profileRoot));
-    const config = schemaVersion === 6 ? { ...resolved.config, paths: { ...resolved.config.paths,
-      reportsDir: join(workspace, "data", "reports"), downloadsDir: join(workspace, "data", "downloads"),
-      onboardingDocsDir: join(workspace, "data", "onboarding"), i9CheckTrackerPath: join(workspace, "data", "reports", "i9-check-tracker.xlsx") } } : resolved.config;
-    const snapshot = ConfigSnapshotRecordSchema.parse({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: 1, fingerprint: createHash("sha256").update(canonicalJsonStringify(config)).digest("hex"),
-      capturedAt: at, capturedBy: "local-operator", config, provenance: resolved.provenance });
-    raw.prepare("INSERT INTO settings_snapshots (id,revision,fingerprint,payload_json,captured_at) VALUES (?,?,?,?,?)")
-      .run(snapshot.configSnapshotId, snapshot.revision, snapshot.fingerprint, canonicalJsonStringify(snapshot), snapshot.capturedAt);
-    const command = SettingsInitializationCommandSchema.parse({ kind: "settings-initialization", commandId: randomUUID(), revision: 1,
-      settings: initialSettingsFileRecord(), configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, initializedAt: at });
-    const audit = SettingsInitializationAuditSchema.parse({ kind: "settings-initialization", auditId: randomUUID(), request: command,
-      result: { state: "initialized", revision: 1, snapshotId: snapshot.configSnapshotId, fingerprint: snapshot.fingerprint }, completedAt: at });
-    insertNativeCommand(raw, command); settleNativeCommand(raw, audit);
-    raw.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES (?,?,NULL,?,?)")
-      .run(audit.auditId, command.commandId, canonicalJsonStringify(audit), at);
-    writeAppSettings(raw, { format: 1, saved: null, active: ActiveRuntimeConfigRecordSchema.parse({ generation: 1, settingsRevision: 1,
-      settingsFingerprint: initialSettingsFileRecord().settingsFingerprint, configSnapshotId: snapshot.configSnapshotId,
-      configFingerprint: snapshot.fingerprint, activatedAt: at }), initialization: { commandId: command.commandId, auditId: audit.auditId,
-      configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, initializedAt: command.initializedAt, settings: command.settings } });
+    const snapshot = seedSettings(raw, f, at, schemaVersion);
     const runId = randomUUID();
     const ledger = ledgerCommitFixture(81, { runId, itemId: QUEUED_RUN.envelope.itemId, traceId: QUEUED_RUN.envelope.traceId,
       workflowId: separationsDescriptor.id, configFingerprint: snapshot.fingerprint, instance: "prod" });
@@ -77,3 +57,27 @@ export function retainedHistoricalData(f: { databasePath: string; profileRoot: s
   return artifact;
 }
 
+function seedSettings(raw: DatabaseSync, f: { profileRoot: string }, at: string, schemaVersion: number) {
+  const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, capturedInstantClock(at),
+    { stateRoot: f.profileRoot, artifactRoot: join(f.profileRoot, "artifacts") });
+  const workspace = dirname(dirname(f.profileRoot));
+  const config = schemaVersion === 6 ? { ...resolved.config, paths: { ...resolved.config.paths,
+    reportsDir: join(workspace, "data", "reports"), downloadsDir: join(workspace, "data", "downloads"),
+    onboardingDocsDir: join(workspace, "data", "onboarding"), i9CheckTrackerPath: join(workspace, "data", "reports", "i9-check-tracker.xlsx") } } : resolved.config;
+  const snapshot = ConfigSnapshotRecordSchema.parse({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: 1, fingerprint: createHash("sha256").update(canonicalJsonStringify(config)).digest("hex"),
+    capturedAt: at, capturedBy: "local-operator", config, provenance: resolved.provenance });
+  raw.prepare("INSERT INTO settings_snapshots (id,revision,fingerprint,payload_json,captured_at) VALUES (?,?,?,?,?)")
+    .run(snapshot.configSnapshotId, snapshot.revision, snapshot.fingerprint, canonicalJsonStringify(snapshot), snapshot.capturedAt);
+  const command = SettingsInitializationCommandSchema.parse({ kind: "settings-initialization", commandId: randomUUID(), revision: 1,
+    settings: initialSettingsFileRecord(), configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, initializedAt: at });
+  const audit = SettingsInitializationAuditSchema.parse({ kind: "settings-initialization", auditId: randomUUID(), request: command,
+    result: { state: "initialized", revision: 1, snapshotId: snapshot.configSnapshotId, fingerprint: snapshot.fingerprint }, completedAt: at });
+  insertNativeCommand(raw, command); settleNativeCommand(raw, audit);
+  raw.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES (?,?,NULL,?,?)")
+    .run(audit.auditId, command.commandId, canonicalJsonStringify(audit), at);
+  writeAppSettings(raw, { format: 1, saved: null, active: ActiveRuntimeConfigRecordSchema.parse({ generation: 1, settingsRevision: 1,
+    settingsFingerprint: initialSettingsFileRecord().settingsFingerprint, configSnapshotId: snapshot.configSnapshotId,
+    configFingerprint: snapshot.fingerprint, activatedAt: at }), initialization: { commandId: command.commandId, auditId: audit.auditId,
+    configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, initializedAt: command.initializedAt, settings: command.settings } });
+  return snapshot;
+}

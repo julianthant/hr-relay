@@ -34,13 +34,13 @@ import { workflowTerminalResultExecution } from "../../../src/workflow-kit/workf
 
 
 
-import { WRITE_FIXTURE_KEY } from "../../support/fixtures/write-sequencer-fixtures.js";
-import { WRITE_FIXTURE_NODE_ID } from "../../support/fixtures/write-sequencer-fixtures.js";
-import { WRITE_FIXTURE_NOW } from "../../support/fixtures/write-sequencer-fixtures.js";
-import { WRITE_FIXTURE_RUN_ID } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_KEY } from "../../support/fixtures/write-sequencer-contracts.js";
+import { WRITE_FIXTURE_NODE_ID } from "../../support/fixtures/write-sequencer-contracts.js";
+import { WRITE_FIXTURE_NOW } from "../../support/fixtures/write-sequencer-contracts.js";
+import { WRITE_FIXTURE_RUN_ID } from "../../support/fixtures/write-sequencer-contracts.js";
 
-import { WRITE_FIXTURE_WORKFLOW_ID } from "../../support/fixtures/write-sequencer-fixtures.js";
-import { writeFixtureDescriptor } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_WORKFLOW_ID } from "../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../support/fixtures/write-sequencer-descriptors.js";
 
 
 
