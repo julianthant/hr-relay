@@ -116,6 +116,7 @@
   "tests/scripts/build/backend.integration.test.ts": 1,
   "tests/scripts/ci/branch-scope.test.ts": 1,
   "tests/scripts/ci/full-coverage.integration.test.ts": 1,
+  "tests/scripts/ci/markdown-tree.consumers.test.ts": 1,
   "tests/scripts/ci/names-check.docs-impact.test.ts": 1,
   "tests/scripts/ci/names-check.obligations.test.ts": 1,
   "tests/scripts/dev/dashboard.integration.test.ts": 2,
