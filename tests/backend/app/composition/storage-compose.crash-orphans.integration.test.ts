@@ -56,7 +56,7 @@ const writer = `
 
   if (crash.startsWith("backup")) {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "crash-orphans-writer" },
-      clock, undefined, undefined, undefined, credentials);
+      { clock, credentials });
     const source = {
       getMeta: () => database.getMeta(),
       getSourceDatabaseIdentity: () => database.backup.getSourceDatabaseIdentity(),

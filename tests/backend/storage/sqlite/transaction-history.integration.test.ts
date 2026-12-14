@@ -259,7 +259,7 @@ afterEach(_afterEachFixture0);
       const path = process.argv[2];
       const machine = acquireSharedRuntimeAdmission(resolve(dirname(path), '../../../..'), lifetime);
       const admission = machine.profiles.admitProfile(basename(dirname(path)));
-      const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 500, migrationOwner: 'timeline-child' }, clock);
+      const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 500, migrationOwner: 'timeline-child' }, { clock });
       try {
         const writer = createTimelineEmitter({ repository: db.authority.timelineEvents, clock });
         const owner = JSON.parse(process.argv[4]);

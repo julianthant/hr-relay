@@ -262,8 +262,8 @@ afterEach(_afterEachFixture0);
       const machine = acquireSharedRuntimeAdmission(process.argv[2], lifetime);
       const admission = machine.profiles.admitProfile(process.argv[3]);
       registerBoundProfile(admission, machine);
-      const db = AuthorityDatabase.open(admission,{path:join(admission.stateRoot,"state.db"),busyTimeoutMs:250,migrationOwner:"crash-proof"},clock,
-        undefined,undefined,undefined,boundProfileCredentials(admission));
+      const db = AuthorityDatabase.open(admission,{path:join(admission.stateRoot,"state.db"),busyTimeoutMs:250,migrationOwner:"crash-proof"},
+        { clock, credentials: boundProfileCredentials(admission) });
       const inbox = createNotificationInbox({authority:db,clock,ids:{uuid:()=>"00000000-0000-4000-8000-000000000991"},actorId:"local-operator"});
       const event = ${JSON.stringify(event)};
       if(process.argv[4]==="before") db.withAuthorityTransaction(()=>{void inbox.publish(event);process.exit(71);});
