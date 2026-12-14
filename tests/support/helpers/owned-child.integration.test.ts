@@ -271,3 +271,52 @@ it("refuses a mutation after a wait crosses the release deadline before timer de
     clock.mockRestore();
   }
 });
+
+it.each(["spawn", "continuation"])("rejects late readiness at %s before timer delivery", async phase => {
+  let offset = 0;
+  const now = performance.now.bind(performance);
+  const ready = vi.fn(async () => {
+    await Promise.resolve();
+    offset = 6000;
+  });
+  const release = vi.fn();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + offset);
+  try {
+    const start = startOwnedChild({
+      command: process.execPath,
+      args: [probePath, "silent"],
+      readyMs: 5000,
+      stopMs: 200,
+      ready,
+      release,
+    });
+    if (phase === "spawn") offset = 6000;
+    await expect(start.then(owned => owned.stop())).rejects.toMatchObject({ name: "ChildReadinessTimeoutError" });
+    expect(ready).toHaveBeenCalledTimes(phase === "spawn" ? 0 : 1);
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it.each(["getter", "attachment"])("retains both failures when cause %s throws", async mode => {
+  const inaccessible = () => { throw new Error("inaccessible cause"); };
+  const original = new Error("readiness failed");
+  const failure = mode === "getter"
+    ? Object.defineProperty(original, "cause", { get: inaccessible })
+    : new Proxy(original, { defineProperty: inaccessible });
+  const cleanup = new Error("release failed");
+  const result = await startOwnedChild({
+    command: process.execPath,
+    args: [probePath, "silent"],
+    readyMs: 5000,
+    stopMs: 200,
+    ready: async () => { throw failure; },
+    release: () => { throw cleanup; },
+  }).catch((error: unknown) => error);
+  expect(result).toBeInstanceOf(AggregateError);
+  if (!(result instanceof AggregateError)) throw new Error("Missing aggregate");
+  expect(result.cause).toBe(failure);
+  expect(result.errors[0]).toBe(failure);
+  expect(result.errors[1]).toBe(cleanup);
+});
