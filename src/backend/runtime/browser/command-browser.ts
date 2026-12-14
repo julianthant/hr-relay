@@ -24,11 +24,15 @@ import { provisionWorkflowDuo } from './workflow-duo-provider.js';
 
 export class CommandBrowserError extends CatalogedError<'COMMAND_BROWSER_BUSY' | 'COMMAND_BROWSER_CANCELLED' | 'COMMAND_BROWSER_UNAVAILABLE'> {
   constructor(code: 'COMMAND_BROWSER_BUSY' | 'COMMAND_BROWSER_CANCELLED' | 'COMMAND_BROWSER_UNAVAILABLE', options?: ErrorOptions) {
-    super(code, undefined, options); this.name = 'CommandBrowserError';
+    super(code, undefined, options);
+    this.name = 'CommandBrowserError';
   }
 }
 export class CommandBrowserClosureError extends CatalogedAggregateError<'COMMAND_BROWSER_CLOSURE_UNPROVED'> {
-  constructor(errors: readonly unknown[]) { super('COMMAND_BROWSER_CLOSURE_UNPROVED', errors); this.name = 'CommandBrowserClosureError'; }
+  constructor(errors: readonly unknown[]) {
+    super('COMMAND_BROWSER_CLOSURE_UNPROVED', errors);
+    this.name = 'CommandBrowserClosureError';
+  }
 }
 type NativeLaunchOutcome = Readonly<{ state: 'opened'; context: BrowserContext }>
   | Readonly<{ state: 'profile-in-use'; error: unknown }>

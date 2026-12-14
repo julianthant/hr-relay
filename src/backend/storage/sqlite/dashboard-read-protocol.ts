@@ -137,7 +137,10 @@ export const ReplySchema = z.discriminatedUnion("kind", [
 export type LaneReply = z.infer<typeof ReplySchema>;
 
 export class ReadSupersededError extends CatalogedError<"READ_SUPERSEDED"> {
-  constructor() { super("READ_SUPERSEDED", "read-superseded"); this.name = "ReadSupersededError"; }
+  constructor() {
+    super("READ_SUPERSEDED", "read-superseded");
+    this.name = "ReadSupersededError";
+  }
 }
 export class ReadLaneStartError extends Error {
   constructor(cause: unknown, readonly exited: Promise<void>) {
@@ -147,7 +150,10 @@ export class ReadLaneStartError extends Error {
 }
 
 export class ReadLaneRestartedError extends CatalogedError<"READ_LANE_RESTARTED"> {
-  constructor(cause?: unknown) { super("READ_LANE_RESTARTED", "read-lane-restarted", { cause }); this.name = "ReadLaneRestartedError"; }
+  constructor(cause?: unknown) {
+    super("READ_LANE_RESTARTED", "read-lane-restarted", { cause });
+    this.name = "ReadLaneRestartedError";
+  }
 }
 export class ReadLaneClosedError extends Error {
   readonly code = "read-lane-closed";

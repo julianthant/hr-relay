@@ -14,7 +14,10 @@ import { z } from "zod";
 
 export const OCR_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 export class OcrSourceRefusedError extends CatalogedError<"OCR_SOURCE_REFUSED"> {
-  constructor() { super("OCR_SOURCE_REFUSED", "OCR_SOURCE_REFUSED"); this.name = "OcrSourceRefusedError"; }
+  constructor() {
+    super("OCR_SOURCE_REFUSED", "OCR_SOURCE_REFUSED");
+    this.name = "OcrSourceRefusedError";
+  }
 }
 function readOcrCommandResult(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, runId: string, commandId: string) {
   const review = readOcrReviewAuthority(repositories, reader, runId);

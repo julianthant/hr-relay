@@ -12,5 +12,8 @@ export interface ApprovedOcrRecordReader {
 }
 
 export class OcrReviewRefusedError extends CatalogedError<"OCR_REVIEW_REFUSED"> {
-  constructor(options?: ErrorOptions) { super("OCR_REVIEW_REFUSED", "OCR_REVIEW_REFUSED", options); this.name = "OcrReviewRefusedError"; }
+  constructor(options?: ErrorOptions) {
+    super("OCR_REVIEW_REFUSED", "OCR_REVIEW_REFUSED", options);
+    this.name = "OcrReviewRefusedError";
+  }
 }

@@ -14,5 +14,8 @@ export function requireRuntimeAdmission(value: RuntimeAdmission | undefined, pub
 }
 
 export class ProfileBrowserRootRefusalError extends CatalogedError<"PROFILE_BROWSER_ROOT_REFUSED"> {
-  constructor() { super("PROFILE_BROWSER_ROOT_REFUSED"); this.name = "ProfileBrowserRootRefusalError"; }
+  constructor() {
+    super("PROFILE_BROWSER_ROOT_REFUSED");
+    this.name = "ProfileBrowserRootRefusalError";
+  }
 }

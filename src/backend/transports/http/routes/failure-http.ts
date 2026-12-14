@@ -1,7 +1,6 @@
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 
 type CatalogHttpStatus = Readonly<{ status: 400 | 404 | 409 | 500 | 503; retryable: boolean }>;
-export type CatalogHttpStatusTable = Readonly<Record<ErrorCatalogCode, CatalogHttpStatus>>;
 
 const badRequest = Object.freeze({ status: 400, retryable: false } as const);
 const notFound = Object.freeze({ status: 404, retryable: false } as const);
@@ -194,4 +193,4 @@ export const CATALOG_HTTP_STATUS = Object.freeze({
   ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH: conflict, ACTIVITY_SNAPSHOT_CONTENT_MISMATCH: conflict,
   PREFLIGHT_BLOCKED: internal, PREFLIGHT_OBSERVATION_CHANGED: internal, PREFLIGHT_TIMEOUT: internal, BULK_CHILD_ERRORED: internal,
   DASHBOARD_READ_MODEL_UNAVAILABLE: unavailableRetry,
-} satisfies CatalogHttpStatusTable);
+} satisfies Record<ErrorCatalogCode, CatalogHttpStatus>);

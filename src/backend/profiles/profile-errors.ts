@@ -3,7 +3,10 @@ import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 
 export class ProfileRuntimeStartFailedError extends CatalogedError<"PROFILE_RUNTIME_START_FAILED"> {
-  constructor(options: ErrorOptions) { super("PROFILE_RUNTIME_START_FAILED", undefined, options); this.name = "ProfileRuntimeStartFailedError"; }
+  constructor(options: ErrorOptions) {
+    super("PROFILE_RUNTIME_START_FAILED", undefined, options);
+    this.name = "ProfileRuntimeStartFailedError";
+  }
 }
 
 export class ProfileSessionRefusedError extends CatalogedError {
