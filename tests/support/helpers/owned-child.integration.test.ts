@@ -351,3 +351,68 @@ it.each(["getter", "proxy", "lookalike"])("records exit 23 after a %s readiness 
   expect(release).toHaveBeenCalledOnce();
   expect(inaccessible).not.toHaveBeenCalled();
 });
+
+it.each(["acknowledge", "ignore"])("starts with isolated IPC and handles a child that will %s stop", async mode => {
+  let closed = false;
+  let closedAtRelease = false;
+  const release = vi.fn(() => { closedAtRelease = closed; });
+  const owned = await startOwnedChild({
+    release,
+    command: process.execPath,
+    args: ["-e", `
+      process.on("SIGTERM", () => {});
+      process.on("message", message => {
+        if (message === "stop" && process.env.MODE === "acknowledge") process.exit(0);
+      });
+      process.send({ mode: process.env.MODE, inherited: Boolean(process.env.PATH) });
+    `],
+    env: { MODE: mode },
+    stdio: "ipc",
+    readyMs: 5000,
+    stopMs: 500,
+    async ready(child, signal) {
+      child.once("close", () => { closed = true; });
+      expect(child.connected).toBe(true);
+      const message: unknown = (await once(child, "message", { signal }))[0];
+      expect(message).toEqual({ mode, inherited: false });
+    },
+  });
+  const start = performance.now();
+  await owned.stop();
+  expect(performance.now() - start).toBeLessThan(500 + 2000);
+  expect(release).toHaveBeenCalledOnce();
+  expect(closedAtRelease).toBe(true);
+  expect(owned.child.signalCode).toBe(mode === "ignore" ? "SIGKILL" : null);
+  expect(owned.child.exitCode).toBe(mode === "ignore" ? null : 0);
+  if (process.platform !== "win32") expect(() => process.kill(-Number(owned.child.pid), 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+});
+
+it("forces an unresponsive Windows child directly and waits for close before release", async () => {
+  const closed = vi.fn();
+  const owned = await probe("stall", () => { expect(closed).toHaveBeenCalledOnce(); });
+  owned.child.once("close", closed);
+  const kill = vi.spyOn(owned.child, "kill");
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+  try {
+    await owned.stop();
+    expect(kill).toHaveBeenCalledWith("SIGKILL");
+  } finally {
+    vi.unstubAllGlobals();
+    kill.mockRestore();
+  }
+});
+
+it("reports forced shutdown after the original frozen readiness error when requested", async () => {
+  const failure: Error = new Error("invalid startup");
+  Object.freeze(failure);
+  const result = await aggregateOf(startOwnedChild({
+    command: process.execPath, args: [probePath, "stall"],
+    readyMs: 5000, stopMs: 200, reportForcedStop: true,
+    async ready(child, signal) {
+      await once(child.stdout, "data", { signal });
+      throw failure;
+    },
+  }));
+  expect(result.cause).toBe(failure);
+  expect(result.errors[1]).toMatchObject({ name: "ChildExitError", signalCode: "SIGKILL" });
+});
