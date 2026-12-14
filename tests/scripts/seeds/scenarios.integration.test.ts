@@ -14,6 +14,7 @@ import { WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-r
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 import { DashboardEnvironmentSchema } from "../../../src/models/dashboard/environment.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { testProcessImport } from "../../support/compiled-process.js";
 import { scenarioProbePath } from "./scenario-probe.js";
 
 const run = promisify(execFile);
@@ -40,7 +41,7 @@ function needsYouSentences(notices: readonly unknown[]) {
 async function seedAndRead(name: string) {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-scenario-")));
   try {
-    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", "tsx", scenarioProbePath, name, directory], {
+    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", testProcessImport(), scenarioProbePath, name, directory], {
       env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
     });
     const result = stdout.split("\n").find(line => line.startsWith("scenario-result "));
