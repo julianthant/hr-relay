@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { z } from "zod";
-import { systemClock } from "../../../rules/time/clock.js";
+import type { CredentialStore } from "../../../models/config/credential-store.js";
+import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { LogMutation } from "../events/log-mutations.js";
@@ -19,12 +20,18 @@ import { finishAuthorityRepositories, finishRepositoryConnection } from "./autho
 import { bindStoppedFacet } from "./authority-database/stopped-facet.js";
 import { bindStoppedOpens } from "./authority-database/stopped-profile-open.js";
 import { afterAuthorityCommit, bindLogPublisher, withTransaction } from "./authority-database/transaction-scope.js";
-import type { AuthorityRepositories } from "./authority-repositories.js";
+import type { AuthorityLifecycleHooks, AuthorityRepositories, AuthorityTerminalizationHooks, AuthorityWriteCommitHooks, SlowOperationHook } from "./authority-repositories.js";
 import type { AuthorityConnection } from "./authority-repositories/connection.js";
 import { attachHistoryArchive } from "./isolated-history-store.js";
 
-type OpenHooks = Partial<Pick<AuthorityOpenSettings,
-  "clock" | "writeCommitHooks" | "terminalizationHooks" | "lifecycleHooks" | "credentials" | "slowOperation">>;
+type OpenHooks = Readonly<{
+  clock?: Clock;
+  writeCommitHooks?: AuthorityWriteCommitHooks;
+  terminalizationHooks?: AuthorityTerminalizationHooks;
+  lifecycleHooks?: AuthorityLifecycleHooks;
+  credentials?: CredentialStore;
+  slowOperation?: SlowOperationHook;
+}>;
 type Facets = ReturnType<typeof bindAuthorityFacets>;
 type Internals = Readonly<{
   construct(admission: RuntimeAdmission, input: unknown, settings: AuthorityOpenSettings): AuthorityDatabase;

@@ -62,7 +62,8 @@ export async function openAuthorityHarness(profileFixture: () => Promise<BoundPr
   let database = AuthorityDatabase.open(
     { path, busyTimeoutMs, migrationOwner: "unit-test" },
     { clock },
-  ); held.database = database;
+  );
+  held.database = database;
   const config = existing ? database.authority.runtimeConfig.get() : database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   assert.ok(config);
   assert.equal(config.configSnapshotId, QUEUED_RUN.envelope.configSnapshotId);

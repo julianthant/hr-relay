@@ -25,7 +25,8 @@ function trust(db:AuthorityDatabase,f:Awaited<ReturnType<typeof foundationFixtur
 
 describe("truthful immutable final evidence",()=>{
   it("binds failed evidence to the exact failure and genuine authorization, reopens and replays without effects",async ()=>{
-    const f=await foundationFixture();try{
+    const f=await foundationFixture();
+    try{
       const report=terminalizeFixtureFailure(f,f.run,failure());
       const result=f.db.authority.runResults.get(f.run.envelope.runId);assert.ok(result);
       assert.deepEqual(terminalEvidenceResult(result),{kind:"failed-evidence",authorization:report.authorization,failureDigest:deriveTerminalFailureDigest(failure())});

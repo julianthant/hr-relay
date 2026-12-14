@@ -70,8 +70,7 @@ export type AuthorityDatabase = ProductionAuthorityDatabase;
 export const AuthorityDatabase = new Proxy(ProductionAuthorityDatabase, {
   get(target, property, receiver) {
     if (property === "open") return (input: unknown, options: OpenOptions = {}) => {
-      const root = dirname(AuthorityDatabaseOptionsSchema.parse(input).path);
-      const admission = admissionForStateRoot(root);
+      const admission = admissionForStateRoot(dirname(AuthorityDatabaseOptionsSchema.parse(input).path));
       const { clock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials } = options;
       return target.open(admission, input, { clock, writeCommitHooks, terminalizationHooks, lifecycleHooks,
         credentials: credentials ?? boundProfileCredentials(admission) });
