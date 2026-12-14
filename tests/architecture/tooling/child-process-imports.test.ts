@@ -41,12 +41,16 @@ it.each([
   expect(audit(planted, source, {})).toEqual([`${planted}: child process import count 1 exceeds 0. Use ${helper}.`]);
 });
 
-it("allows the owner, fixture text, and reductions but rejects growth in a pinned file", () => {
+it("requires the exact reduced count and rejects reintroduction", () => {
   const limits = { [planted]: 1 };
   expect(audit(helper, direct, {})).toEqual([]);
   expect(audit(planted, `const fixture = '${direct}'`, {})).toEqual([]);
   expect(audit(planted, direct, limits)).toEqual([]);
-  expect(audit(planted, "", limits)).toEqual([]);
+  expect(audit(planted, "", limits)).toHaveLength(1);
+  expect(audit(planted, direct, { [planted]: 2 })).toHaveLength(1);
+  expect(audit(planted, "", {})).toEqual([]);
+  expect(auditFiles([], limits)).toHaveLength(1);
+  expect(auditFiles([], {})).toEqual([]);
   expect(audit(planted, `${direct}; import "child_process"`, limits)).toHaveLength(1);
 });
 
