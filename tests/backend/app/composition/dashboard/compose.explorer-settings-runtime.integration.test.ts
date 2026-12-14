@@ -2,6 +2,7 @@ import { createDashboardChildTestWorld } from "../../../../support/helpers/backe
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
@@ -138,14 +139,16 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
       clock,
       repoRoot,
     });
-    cleanups.push(async () => { try { await runtime.stop(); } finally { await children.cleanup(); } });
+    async function shutdown(stop: () => Promise<void>) {
+      try { await stop(); } finally { await children.cleanup(); }
+    }
+    cleanups.push(() => shutdown(() => runtime.stop()));
 
     const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${String(runtime.port)}` });
     const day = clock.todayLocal();
     const initial = await client.dashboardDay(day);
     assert.deepEqual(initial.workerCards, []);
 
-    // Subscribe first, so the card can only arrive through a published snapshot.
     const days: (typeof initial)[] = [];
     const cardArrived = Promise.withResolvers<void>();
     const live = new Promise<void>((resolve) => {
@@ -168,7 +171,6 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
       requestedBy: "local-operator", source: "dashboard", family: "worker-browser" });
     const planned = await client.executeCommand(WorkerBrowserCommandRequestSchema.parse({ ...envelope(), type: "plan-worker-count",
       target: { workflowId: personLookupDescriptor.id, expectedVersion: 0 }, payload: { desiredWorkers: 1 } }));
-    // The plan is the pool-fence publish: it applies the count and starts its one member.
     assert.equal(planned.state, "applied");
     assert.equal(records.length, 1);
     assert.ok(records[0]?.pid !== undefined);
@@ -191,6 +193,15 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     assert.equal(card.controls?.basis.state, "present");
     assert.deepEqual(card.browsers, []);
     assert.equal(records[0]?.child.exitCode, null);
+    const worker = records[0].child;
+    const closed = once(worker, "close");
+    const fault = new AggregateError([new Error("shutdown refused")], "Child failed");
+    await assert.rejects(shutdown(async () => {
+      assert.equal(worker.signalCode, null);
+      assert.equal(worker.exitCode, null);
+      throw fault;
+    }), (error: unknown) => error === fault);
+    assert.deepEqual(await closed, [null, "SIGKILL"]);
   }, scaledMs(20_000));
 
   it("plans new runs with saved settings without a dashboard restart", async () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { afterEach, describe, it } from "vitest";
 import { realWorkerProcessSpawner } from "../../../../../src/backend/app/composition/dashboard/worker-process.js";
@@ -167,8 +168,15 @@ describe("real worker processes under the composed pool", () => {
     const { h, records, output } = await realHarness("obey");
     await pools.planWorkers(h, 1);
     await children.waitFor(() => pools.view(h).state === "running", "a running member", output);
+    const record = records[0];
+    assert.ok(record);
+    const closed = once(record.child, "close");
     const stopped = h.workers.pool.stopAll("shutdown");
     const views = await stopped;
+    assert.deepEqual(await closed, [0, null]);
+    assert.ok(h.database.authority.workerPools.get(pools.WORKFLOW));
+    await pools.cleanup();
+    await children.cleanup();
     assert.deepEqual(views.map(view => [view.state, view.exit?.code, view.exit?.signal, view.exit?.outcome]), [["exited", 0, null, "stopped"]]);
     assert.equal(children.pidAlive(records[0]?.pid ?? 0), false);
   }, 60_000);

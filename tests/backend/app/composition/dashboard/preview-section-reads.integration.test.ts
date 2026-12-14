@@ -202,6 +202,47 @@ function failingRelease(error: Error): typeof reservePreviewFolders {
   };
 }
 
+it("gives a silent preview five seconds after stop and retains its forced exit before removal", async () => {
+  const entry = `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    process.on("message", message => {
+      if (message === "stop") writeFileSync(join(process.argv[1], "stop"), String(Date.now()));
+    });
+  `;
+  let elapsed = 0;
+  await assert.rejects(withPreview(async start => { await start(); }, {
+    entry,
+    remove(directory) {
+      try { elapsed = Date.now() - Number(readFileSync(join(directory, "stop"), "utf8")); }
+      finally { removeSeed(directory); }
+    },
+  }), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.ok(error.errors[0] instanceof Error);
+    assert.ok(error.errors[1] instanceof Error);
+    assert.match(error.errors[1].message, /SIGKILL/u);
+    assert.equal(error.cause, error.errors[1]);
+    assert.ok(elapsed >= 4_950, String(elapsed));
+    return true;
+  });
+}, 60_000);
+
+it("preserves operation and fixture aggregates as individual failures", async () => {
+  const operation = new AggregateError([new Error("read")], "Child failed");
+  const fixture = new AggregateError([new Error("remove")], "Child failed");
+  await assert.rejects(withPreview(async () => { throw operation; }, {
+    remove(directory) { removeSeed(directory); throw fixture; },
+  }), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.equal(error.errors[0], operation);
+    assert.equal(error.errors[1], fixture);
+    return true;
+  });
+});
+
 it.each(["exit", "stalled child", "exit and release failure"] as const)(
   "retains invalid readiness and the child exit status after IPC shutdown with %s", async scenario => {
     const entry = `

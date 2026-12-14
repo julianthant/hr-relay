@@ -142,6 +142,9 @@ async function interruptMidRun(emplIds: readonly string[]) {
   };
   assert.deepEqual(runs().map(run => run.state), [...emplIds.slice(1).map(() => "queued"), "running"]);
 
+  assert.match(output(), /dashboard BFF listening on 127\.0\.0\.1:/u);
+  assert.doesNotMatch(output(), /Sending worker stop|"phase":"closing transport"/u);
+  assert.equal(pidAlive(workerPid), true);
   const interruptedAt = systemClock.now().toISOString();
   assert.equal(child.kill("SIGINT"), true);
   await until(() => markers().find(name => name === `stop-shutdown-${String(workerPid)}`), "the parent's worker-stop", diagnostics);
