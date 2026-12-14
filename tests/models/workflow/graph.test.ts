@@ -1,3 +1,6 @@
+import { expectTypeOf } from "vitest";
+import { childRunOutcomeSchema, DelegationManifestRefSchema } from "../../../src/models/workflow/graph.js";
+import { describeNodeCondition, evaluateNodeCondition, parseNodeCondition } from "../../../src/models/workflow/node-condition.js";
 import { createFlowTaskFixtures } from "../../support/helpers/workflow/flow-task-fixtures.js";
 import { default as assert } from "node:assert/strict";
 import { describe } from "vitest";
@@ -118,6 +121,11 @@ describe("transaction outcome graph projection", () => {
   });
 
   it("refuses malformed output and proof values even when their stored schema hashes match", () => {
+    const stored = storedOutcome();
+    const projected = projectTransactionOutcome(WriteFixtureCommit, stored, "verified");
+    assert.ok(Object.isFrozen(projected));
+    assert.notEqual(projected.output, stored.output.value);
+    assert.notEqual(projected.proof, stored.proof.value);
     expect(() => projectTransactionOutcome(
       WriteFixtureCommit,
       storedOutcome({ output: { transactionId: "not-a-transaction" } }),
@@ -186,6 +194,9 @@ describe("workflow flow builder", () => {
       RuntimeScope, typeof preparePair, typeof commitPair
     >;
     assert.equal(node.leaseScope, "transaction");
+    type Bound = Parameters<typeof built.nodes[1]["commit"]["bind"]>[0];
+    expectTypeOf<Bound["input"]>().toEqualTypeOf<z.output<typeof INPUT>>();
+    expectTypeOf<keyof Bound["outputs"]>().toEqualTypeOf<"search">();
     assert.equal(node.prepare.uses.id, "ucpath/fill-termination");
     assert.equal(node.commit.uses.id, "ucpath/submit-termination");
     assert.equal(node.probeToFenceMaxMs, 30_000);
@@ -217,6 +228,9 @@ describe("workflow flow builder", () => {
       RuntimeScope, Readonly<Record<string, readonly NodeId[]>>
     >;
     assert.deepEqual(node.cases, { left: ["contact"], right: ["other"] });
+    expectTypeOf(built.nodes.length).toEqualTypeOf<4>();
+    expectTypeOf(built.nodes[1].kind).toEqualTypeOf<"branch">();
+    expectTypeOf(built.nodes[2].uses).toEqualTypeOf<typeof readTwo>();
     assert.throws(
       () => base().branch("pick", {
         dependsOn: ["search"],
@@ -320,3 +334,32 @@ describe("workflow flow builder", () => {
   });
 });
 }
+
+it("reads picked reference ids independently of similarly named inputs", () => {
+  const condition = parseNodeCondition({ kind: "is-present", of: { from: "reference", typeId: "plan-roster" } });
+  const scope = { input: { "plan-roster": true }, outputs: {}, references: ["other"] };
+  assert.equal(evaluateNodeCondition(condition, scope), false);
+  assert.equal(evaluateNodeCondition(condition, { ...scope, references: ["plan-roster"] }), true);
+});
+
+it("renders and evaluates one declared equality", () => {
+  const condition = parseNodeCondition({ kind: "equals", of: { from: "input", path: "mode" }, value: "hire" });
+  assert.equal(describeNodeCondition(condition), 'runs when the run\'s input field mode is exactly "hire"');
+  for (const mode of ["hire", "other"]) {
+    assert.equal(evaluateNodeCondition(condition, { input: { mode }, outputs: {} }), mode === "hire");
+  }
+});
+
+it("checks child terminal bytes against the declared result before accepting them", () => {
+  const schema = childRunOutcomeSchema(z.strictObject({ verified: z.boolean() }));
+  const id = "00000000-0000-4000-8000-000000000001";
+  const done = { state: "done", runId: id, itemId: id, output: { verified: true } };
+  assert.deepEqual(schema.parse(done), done);
+  assert.equal(schema.safeParse({ ...done, output: { verified: "true" } }).success, false);
+});
+
+it("keeps child outcomes outside a detached fan-out reference", () => {
+  const ref = { manifestId: "00000000-0000-4000-8000-000000000001", edgeId: "verify", childCount: 2 };
+  assert.deepEqual(DelegationManifestRefSchema.parse(ref), ref);
+  assert.equal(DelegationManifestRefSchema.safeParse({ ...ref, outcomes: [] }).success, false);
+});

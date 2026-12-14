@@ -124,6 +124,7 @@ describe("publication preview boundary", () => {
     assert.ok(stored);
     const preview = z.looseObject({ kind: z.string(), steps: z.array(z.looseObject({ nodeId: z.string(), state: z.string() })) }).parse(stored.result.value);
     assert.equal(preview.kind, "publication-dry-run-preview");
+    assert.deepEqual(database.authority.writeIntents.listByRun(RUN_ID), []);
     assert.deepEqual(preview.steps.map(step => [step.nodeId, step.state]), [["extract", "publication-preview"], ["after", "unavailable"]]);
     assert.equal(calls, 0);
     assert.ok(logs.some(log => log.level === "step" && log.message === PREVIEW_LOG));

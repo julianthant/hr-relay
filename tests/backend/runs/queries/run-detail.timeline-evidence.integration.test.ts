@@ -39,6 +39,8 @@ afterEach(cleanup);
     const declared = descriptorWith([
       { key: "everything", label: "Everything", nodes: ["first", "second"] },
     ]).timeline;
+    assert.ok(Object.isFrozen(declared));
+    assert.ok(Object.isFrozen(declared[0].nodes));
     assert.deepEqual(declared, [{
       key: "everything",
       label: "Everything",
@@ -54,6 +56,7 @@ afterEach(cleanup);
   });
 
   it("REFUSES a node claimed by two categories", () => {
+    assert.deepEqual(descriptorWith().timeline.flatMap(category => category.nodes.map(node => node.id)), ["first", "second"]);
     assert.throws(
       () => descriptorWith([
         { key: "a", label: "A", nodes: ["first", "second"] },
