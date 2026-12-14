@@ -26,6 +26,7 @@ it.each([["--seeded", "--help"], ["staging", "--help"]])("parses %s %s without l
   const result = run([entry, ...args]);
   expect(result.status).toBe(0);
   expect(result.stdout).toContain("dashboard-checkpoint.ts --seeded");
+  expect(result.stdout).toContain("one browser CPU profile per screen");
   expect(result.stderr).not.toContain("runtime-isolation loaded");
 });
 

@@ -68,10 +68,16 @@ function trackWorkers(): Set<HeapWorker> {
 type ProfileRequest = (deliver: (profile: unknown) => void) => void;
 
 function collectProfile(directory: string, entry: Capture, request: ProfileRequest, attempt = 1): void {
+  entry.data = { attempts: attempt };
+  let returned = false, retry = false;
+  const again = () => { collectProfile(directory, entry, request, attempt + 1); };
   request(profile => {
-    if (attempt < profileAttempts && hasOnlyMissingNodeSamples(profile)) collectProfile(directory, entry, request, attempt + 1);
-    else saveProfile(directory, entry, profile);
+    if (attempt === profileAttempts || !hasOnlyMissingNodeSamples(profile)) saveProfile(directory, entry, profile);
+    else if (returned) again();
+    else retry = true;
   });
+  returned = true;
+  if (retry) again();
 }
 
 function startHeapSampling(directory: string, captures: Ledger) {
@@ -105,14 +111,15 @@ function startHeapSampling(directory: string, captures: Ledger) {
     if (moment === "peak") growth += 1;
     const label = moment === "peak" && growth > 1 ? `peak-${String(growth)}` : moment;
     const entry = requestCapture(captures, `heap-${label}-main.heapprofile`, "file", context);
+    if (moment !== "quit") {
+      for (const [sessionId, thread] of workers) {
+        const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
+        collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
+      }
+    }
     collectProfile(directory, entry, deliver => {
       session.post("HeapProfiler.getSamplingProfile", (error, result) => { deliver(error === null ? result.profile : undefined); });
     });
-    if (moment === "quit") return;
-    for (const [sessionId, thread] of workers) {
-      const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
-      collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
-    }
   };
 }
 
