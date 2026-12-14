@@ -276,9 +276,9 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
-On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares Windows
-inputs with `development`. Changes to the launcher, storage, native picker, Windows fixtures or runner
-inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
+Windows inputs with the development commit pinned by `package-paths`. Changes to the launcher,
+storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
 `NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
 registration or a registered proof is missing from Vitest. The gate requires success for matching
 changes and a skipped job otherwise.
@@ -325,7 +325,7 @@ explicit `.skip` and `.todo` declarations as case deltas for the caller to handl
 and syntax errors fail planning. The command emits the plan without running any tests.
 
 On `task/**` pushes, the fast plan's `red-on-base` job uses the development commit pinned by
-`changes` as its base. It overlays only the listed test files from the merged tree onto that
+`package-paths` as its base. It overlays only the listed test files from the merged tree onto that
 commit and runs the listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
 classifies every changed test path, including a path with no case change, with
 `project.matchesTestGlob`. A path that no base project matches fails the job with

@@ -7,6 +7,9 @@ on:
         description: Calling workflow, fast, portable or release.
         required: true
         type: string
+      development:
+        description: Development commit pinned by the task push
+        type: string
     outputs:
       plan:
         description: Selected check plan.
@@ -28,31 +31,20 @@ jobs:
   changes:
     runs-on: ubuntu-slim
     outputs:
-      development: ${{ steps.merge.outputs.development }}
       plan: ${{ steps.select.outputs.plan }}
       smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ inputs.kind != 'fast' && 1 || 0 }}
-          filter: ${{ inputs.kind == 'fast' && 'blob:none' || '' }}
+          filter: ${{ inputs.kind == 'fast' && github.event_name != 'push' && 'blob:none' || '' }}
       - &task-merge
         name: Check out the task merged with development
         id: merge
         if: inputs.kind == 'fast' && github.event_name == 'push' && startsWith(github.ref_name, 'task/')
         env:
-          DEVELOPMENT: ${{ github.job == 'changes' && 'origin/development' || needs.changes.outputs.development }}
-        run: |
-          base=$(git rev-parse --verify "${DEVELOPMENT}^{commit}")
-          echo "development=$base" >> "$GITHUB_OUTPUT"
-          echo "Task merge with development at \`$base\`" >> "$GITHUB_STEP_SUMMARY"
-          git update-ref refs/remotes/origin/development "$base"
-          if ! git -c user.name=CI -c user.email=ci@example.invalid merge --no-ff --no-edit "$base"; then
-            echo "::error::Task merge failed. Merge development into your task branch and push again."
-            exit 1
-          fi
-          merged=$(git rev-parse --verify HEAD)
-          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+          DEVELOPMENT: ${{ inputs.development }}
+        run: bash scripts/ci/task-merge.sh
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -200,7 +192,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
-          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
       - *task-merge
       - uses: actions/setup-node@v7
         with:
@@ -223,7 +214,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || github.event_name == 'push' && '0' || '1' }}
-          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
       - *task-merge
       - uses: actions/setup-node@v7
         with:
@@ -253,7 +243,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
-          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
       - *task-merge
       - uses: actions/setup-node@v7
         with:
@@ -272,7 +261,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - *task-merge
       - uses: actions/setup-node@v7
@@ -299,7 +287,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ (github.event_name == 'push' || (matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development')) && '0' || '1' }}
-          filter: ${{ (github.event_name == 'push' || (matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development')) && 'blob:none' || '' }}
+          filter: ${{ github.event_name != 'push' && matrix.suite == 'architecture' && env.SIZE_CEILINGS_BASE == 'development' && 'blob:none' || '' }}
       - *task-merge
       - name: Select the source-size baseline
         if: matrix.suite == 'architecture'
@@ -607,7 +595,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
-          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
       - *task-merge
       - uses: actions/setup-node@v7
         with:
