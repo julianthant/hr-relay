@@ -7,8 +7,10 @@ const file = "tests/planted.test.ts";
 const source = [
   'it("re-reads only the processes each census leaves unresolved until all resolve outside the roots", () => {});',
   'describe.skipIf(process.platform !== "darwin")("complete observations", () => {',
+  '  it(dynamicTitle(), () => {});',
+  '  for (const typed of [false, true]) it(`checks ${typed ? "typed" : "untyped"} names`, () => {});',
   '  it("accepts complete framing", () => {});',
-  '  for (const type of ["VREG", "VDIR"]) it(`requires names with ${type || "no type"}`, () => {});',
+  '  for (const type of ["", "VREG", "VDIR"]) it(`requires names with ${type || "no type"}`, () => {});',
   '  describe("nested", () => { it.each(["a", "b"])("handles %s", () => {}); });',
   "});",
   'it.runIf(process.platform === "win32")("allows reads while the lock is held", () => {});',
@@ -27,6 +29,12 @@ it("reports skip entries left behind by a test rename", () => {
   ]);
 });
 
+it("rejects a listed loop value removed from an otherwise unchanged title template", () => {
+  const title = "complete observations > requires names with VREG";
+  const removed = source.replace('"VREG", ', "");
+  expect(unmatchedSkips([entry(title)], () => removed)).toEqual([`${file}: ${title}: matches no test`]);
+});
+
 it("reports a skip entry whose file is gone", () => {
   expect(unmatchedSkips([entry("accepts complete framing", "tests/removed.test.ts")], sources))
     .toEqual(["tests/removed.test.ts: file not found"]);
@@ -36,6 +44,9 @@ it.each([
   "re-reads only the processes each census leaves unresolved until all resolve outside the roots",
   "complete observations > accepts complete framing",
   "complete observations > requires names with VREG",
+  "complete observations > requires names with no type",
+  "complete observations > checks untyped names",
+  "complete observations > checks typed names",
   "complete observations > nested > handles b",
   "allows reads while the lock is held",
 ])("matches the collected title %s", title => {
@@ -47,6 +58,8 @@ it.each([
   "complete observations > allows reads while the lock is held",
   "complete observations > requires names with",
   "nested > handles b",
+  "complete observations > nested > handles c",
+  "complete observations > unrelated title",
 ])("reports the uncollected title %s", title => {
   expect(unmatchedSkips([entry(title)], sources)).toEqual([`${file}: ${title}: matches no test`]);
 });
