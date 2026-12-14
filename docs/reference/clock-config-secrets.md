@@ -937,8 +937,8 @@ cannot authorize schema migration; manual upgrade and credential-copy admissions
 retirement and copy refusals. Unsupported source layouts, unknown members, unsafe links, unresolved
 atomic publication prefixes and conflicting installations refuse.
 
-`maintenance/fixed-layout.ts` owns strict journal schemas, tree membership, exact binding-prefix
-classification, and bounded person activation claims. The external `.tracker/fixed-layout.json`
+`maintenance/fixed-layout-plan.ts` defines the strict journal schemas and checks tree membership.
+`maintenance/fixed-layout.ts` checks binding order and issues bounded person activation claims. The external `.tracker/fixed-layout.json`
 records source/target/install identities, file and directory identities, four binding rewrites, and
 verified per-person backup/configuration plans. The private `fixed-layout-publication.ts` moves
 the data directory, publishes the permanent source fence, moves control, then replaces only the

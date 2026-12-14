@@ -376,3 +376,25 @@ describe("kept comment ledger", () => {
     expect(auditTouchedFile({ path: sourcePath, after: text }, kept)).toEqual([`${sourcePath}:1: ${text}`]);
   });
 });
+
+it("audits 450 changed TS and TSX files with added, kept, deleted and directive comments", () => {
+  const paths = Array.from({ length: 450 }, (_, i) => `src/file-${i}.${i % 2 ? "tsx" : "ts"}`);
+  const kept = [{ path: paths[1], text: "// Vendor contract.", ...proof }];
+  let cold = true;
+  const read = batchedGit(([command, oid, ...args]) => {
+    if (command === "diff" && oid === "--numstat") {
+      expect(args).toEqual(expect.arrayContaining(["base", "HEAD", "src/*.ts", "src/*.tsx"]));
+      cold = false;
+      return Buffer.alloc(0);
+    }
+    if (command === "diff") return Buffer.from(paths.map(path => `M\0${path}\0`).join(""));
+    if (cold) throw new Error("Base blobs would be fetched individually");
+    if (oid.startsWith("base:")) return Buffer.from(oid === `base:${paths[2]}` ? "// Never retry.\n" + statement : statement);
+    if (oid === `HEAD:${paths[1]}`) return Buffer.from(kept[0].text + "\n" + statement);
+    if (oid === `HEAD:${paths[449]}`) return Buffer.from("// added\n" + statement);
+    return Buffer.from("// @vitest-environment jsdom\n" + statement);
+  });
+  expect(auditChanges(read, "base", kept)).toEqual([
+    "src/file-2.ts:1: deleted obligation: Never retry.", "src/file-449.tsx:1: // added",
+  ]);
+});
