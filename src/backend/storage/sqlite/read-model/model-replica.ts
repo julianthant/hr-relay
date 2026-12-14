@@ -4,6 +4,7 @@ import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { CHANGE_LOG_PAGE_ENTRIES } from "../authority-change-admission.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
+import { noteLaneActivity } from "../dashboard-read-lane-close.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
@@ -98,6 +99,7 @@ function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>,
 }
 
 interface Replica {
+  readonly activity: Uint8Array | undefined;
   readonly notifications: NotificationView | undefined;
   readonly database: AuthorityDatabase;
   readonly history: AuthorityDatabase;
@@ -139,7 +141,10 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
   const id = runKey(key);
   const run = id === undefined ? undefined : model.runs.get(id)?.run;
   const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
+  const kind = key.split(":", 1)[0];
+  if (replica.activity) noteLaneActivity(replica.activity, `read model synchronous render ${kind} (${model.globals.notices.length} notices, ${model.runs.size} runs)`);
   const view = modelView(replica, model, key);
+  if (replica.activity) noteLaneActivity(replica.activity, `read model serialize ${kind}`);
   return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
 }
 
@@ -167,6 +172,7 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
 
 function coldLoad(replica: Replica): boolean {
   const { database, offset = 0 } = replica;
+  if (replica.activity) noteLaneActivity(replica.activity, `read model cold page at ${offset} with synchronous run evidence`);
   const cold = database.withAuthorityReadSnapshot(() => {
     const baseline = replica.cursor ?? sourcePosition(database);
     if (offset > 0 && !database.changes.readChangeInterval(baseline.seq, ["runs"]).clear) throw new ModelSourceMovedError("dashboard-model-cold-scan-moved");
@@ -198,6 +204,7 @@ function invalidateObservedViews(replica: Replica, model: ModelEntities, changed
 
 function follow(replica: Replica, model: ModelEntities, after: SourcePosition): boolean {
   const { database, dirty } = replica;
+  if (replica.activity) noteLaneActivity(replica.activity, "read model synchronous change page and evidence");
   const page = database.withAuthorityReadSnapshot(() => {
     const { current, entries } = pageAfter(database, after);
     return { current, entries, changed: entries.length === 0 ? undefined : readModelChanges(database, model, entries) };
@@ -261,9 +268,9 @@ function step(replica: Replica): boolean {
 }
 
 export function createModelReplica(input: { readonly database: AuthorityDatabase; readonly history: AuthorityDatabase; readonly emit: Replica["emit"];
-  readonly notifications?: NotificationView | undefined; readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
+  readonly activity?: Uint8Array; readonly notifications?: NotificationView | undefined; readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
   const clock = input.clock ?? systemClock;
-  const replica: Replica = { notifications: input.notifications, database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
+  const replica: Replica = { activity: input.activity, notifications: input.notifications, database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
     observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };

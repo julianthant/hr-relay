@@ -30,7 +30,7 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
-  const model = createModelReplica({ database: native, history, notifications, emit: frame => { outbox.push(frame); } });
+  const model = createModelReplica({ activity, database: native, history, notifications, emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
