@@ -337,6 +337,12 @@ describe("failureStatus maps catalogued errors through the catalog HTTP table", 
     });
   });
 
+  it("keeps a degraded projection a retryable failure outside the catalog table", () => {
+    assert.deepEqual(failureStatus(new ProjectionDegradedError("the fold refuses to serve")), {
+      status: 500, body: { state: "error", code: "PROJECTION_DEGRADED", message: "the fold refuses to serve", retryable: true },
+    });
+  });
+
   it("keeps a SharePoint sign-in failure wrapped in another error a conflict", () => {
     const login = new BrowserLoginError("sharepoint", "verify-landing", "private", { observedUrl: "https://relay-audit-fixture-two-1.sharepoint.com/" });
     assert.deepEqual(failureStatus(new Error("outer", { cause: login })), {
