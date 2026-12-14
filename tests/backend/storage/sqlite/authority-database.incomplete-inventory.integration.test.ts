@@ -132,7 +132,11 @@ for (const problem of ["operator-command", "operator-audit", "extra-audit", "com
           if (problem === "operator-command" || problem === "operator-audit") {
             const request = CommandRequestSchema.parse(COMMAND_FIXTURES[1]); insertNativeCommand(database, request);
             if (problem === "operator-audit") {
-              const audit = CommandAuditRecordSchema.parse({ auditId: randomUUID(), request, result: { state: "conflict", commandId: request.commandId, currentVersion: 1, message: "fixture conflict" }, completedAt: initial.capturedAt, versionChanges: [], affectedDependencyIds: [] });
+              const audit = CommandAuditRecordSchema.parse({
+                auditId: randomUUID(), request,
+                result: { state: "conflict", commandId: request.commandId, currentVersion: 1, message: "fixture conflict" },
+                completedAt: initial.capturedAt, versionChanges: [], affectedDependencyIds: [],
+              });
               database.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES(?,?,NULL,?,?)")
                 .run(audit.auditId, request.commandId, JSON.stringify(audit), audit.completedAt);
               settleNativeCommand(database, audit);

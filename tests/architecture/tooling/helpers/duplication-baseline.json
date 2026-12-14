@@ -28,7 +28,6 @@
     "tests/models/trust/evidence.test.ts": 28,
     "tests/scripts/test/ci-files.test.ts": 31,
     "tests/support/fixtures/dashboard/spreadsheet-mock-data.ts": 229,
-    "tests/support/helpers/backend/write-recovery-world.ts": 30,
     "tests/support/helpers/dashboard/fixture-bff.ts": 31,
     "tests/support/helpers/dashboard/served-fixtures/fixture-bff.ts": 31,
     "tests/workflow-kit/errors.integration.test.ts": 24,

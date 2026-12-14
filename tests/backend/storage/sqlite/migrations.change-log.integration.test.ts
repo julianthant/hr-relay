@@ -22,7 +22,7 @@ function migrateTo31(database: DatabaseSync): void {
   for (const statement of SQLITE_MIGRATIONS.find(value => value.version === 31)?.statements ?? []) database.exec(statement);
 }
 
-function insertCommand(database: DatabaseSync, id: string, request: unknown, { outcome = null, target = null }: { outcome?: unknown; target?: string } = {}): void {
+function insertCommand(database: DatabaseSync, id: string, request: unknown, { outcome = null, target = null }: { outcome?: unknown; target?: string | null } = {}): void {
   database.prepare(`INSERT INTO commands(id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at)
     VALUES(?,'run','operator',NULL,?,'digest',?,'succeeded',?,'2026-11-13T00:00:00.000Z','2026-11-13T00:00:00.000Z')`)
     .run(id, target, JSON.stringify(request), outcome === null ? null : JSON.stringify(outcome));
