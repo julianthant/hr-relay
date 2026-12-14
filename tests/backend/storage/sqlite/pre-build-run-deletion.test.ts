@@ -123,12 +123,12 @@ it("settles each non-terminal predecessor by its own door, including an independ
       insertRuns(database, runs);
       upgrade(database);
       const settled = doors(database);
-      for (const run of runs) {
+      runs.forEach(run => {
         const own = settled.filter(door => door.runId === run.envelope.runId);
         const door = run.lifecycle.state === "claimed" || run.lifecycle.state === "validating" || run.lifecycle.state === "running" ? "terminalize" : "transition";
         assert.equal(own.some(row => row.operation === door), true);
         if (run.cancelRequested === true) assert.deepEqual(own.map(row => row.operation), ["terminalize"]);
-      }
+      });
       assert.equal(database.prepare("SELECT count(*) AS count FROM deleted_runs").get()?.count, runs.length);
     } finally { database.close(); }
   }
@@ -222,7 +222,6 @@ it("deletes a predecessor run while the timeline still holds a debug row, then m
     database.exec("COMMIT");
     assert.equal(inspectNormalAuthority(database).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.equal(database.prepare("SELECT count(*) AS count FROM runs").get()?.count, 0);
-    // Migration 39 moved the row to debug_events; the log cutover then left no log table in state.
     assert.deepEqual(database.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('timeline_events','debug_events')").all(), []);
     assert.equal(database.prepare("SELECT count(*) AS count FROM run_evidence WHERE id=?").get(debug.eventId)?.count, 0);
   } finally { database.close(); }

@@ -135,13 +135,13 @@ it("moves a stored OCR review only through the explicit transition table", async
       if (typeof expected === "string") {
         assertRefused(() => { fire(database, event, state); }, expected);
         assert.deepEqual(view(database), before);
-      } else {
-        fire(database, event, state);
-        assert.deepEqual(view(database), expected);
-        if (event !== "approve") {
-          const stored = database.authority.ocrReviews.revision(RUN_ID, expected.revision);
-          assert.equal(stored?.origin.kind, event === "publish-checkpoint" ? "checkpoint" : "command");
-        }
+        continue;
+      }
+      fire(database, event, state);
+      assert.deepEqual(view(database), expected);
+      if (event !== "approve") {
+        const stored = database.authority.ocrReviews.revision(RUN_ID, expected.revision);
+        assert.equal(stored?.origin.kind, event === "publish-checkpoint" ? "checkpoint" : "command");
       }
     } finally { database.close(); }
   }
