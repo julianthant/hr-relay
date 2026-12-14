@@ -30,14 +30,17 @@ afterEach(() => {
   vi.doUnmock("electron");
   vi.doUnmock("node:child_process");
   vi.doUnmock("node:fs");
+  vi.doUnmock("../../src/models/config/secrets.js");
+  vi.doUnmock("../../electron/update/mac-updater.js");
   vi.doUnmock("../../scripts/build/output-lock.js");
   vi.restoreAllMocks();
   vi.resetModules();
 });
 
-async function shell(failed = false) {
+async function shell(failed = false, isPackaged = false) {
   const app = Object.assign(new EventEmitter(), {
-    setName: vi.fn(), commandLine: { hasSwitch: () => true }, getPath: () => tmpdir(),
+    isPackaged, setName: vi.fn(), commandLine: { hasSwitch: (name: string) => name === "user-data-dir", getSwitchValue: () => tmpdir() },
+    getPath: () => tmpdir(), getVersion: () => "1.0.0",
     requestSingleInstanceLock: () => true, exit: vi.fn(), whenReady: () => Promise.resolve(),
   });
   const child = Object.assign(new EventEmitter(), {
@@ -54,21 +57,27 @@ async function shell(failed = false) {
     if (failed) started.emit("error", new Error("spawn refused"));
     return { child: started, pin: "shell-pin" };
   });
+  const fetch = vi.fn(async () => ({ ok: true, json: async (): Promise<unknown> => ({ targets: [] }) }));
+  const onSendHeaders = vi.fn<(listener: (event: { url: string; requestHeaders: Record<string, string> }) => void) => void>();
   class Window extends EventEmitter {
     loadURL = loadURL;
     show = vi.fn();
     isDestroyed = () => false;
     webContents = Object.assign(new EventEmitter(), {
-      setWindowOpenHandler: vi.fn(), session: { webRequest: { onSendHeaders: vi.fn() } },
+      setWindowOpenHandler: vi.fn(), session: { fetch, webRequest: { onSendHeaders } },
     });
   }
   vi.doMock("electron", () => ({ app, BrowserWindow: Window, dialog: { showMessageBox: question } }));
+  vi.doMock("../../src/models/config/secrets.js", () => ({ workerBootstrapEnvironment: () => ({}) }));
+  vi.doMock("../../electron/update/mac-updater.js", () => ({
+    UPDATE_READY_SWITCH: "trial", UPDATE_ROLLBACK_SWITCH: "rollback", macUpdateStartup: () => "normal", MacUpdater: class {},
+  }));
   vi.doMock("node:child_process", () => ({ spawn }));
-  vi.doMock("node:fs", () => ({ mkdirSync: vi.fn(), createWriteStream: () => new PassThrough(), rmSync: remove, realpathSync: vi.fn() }));
+  vi.doMock("node:fs", () => ({ mkdirSync: vi.fn(), createWriteStream: () => new PassThrough(), rmSync: remove, realpathSync: (path: string) => path }));
   vi.doMock("../../scripts/build/output-lock.js", () => ({ currentGeneration: () => "initial", startPinned: pin }));
   await import("../../electron/main.js");
   await vi.waitFor(() => { expect(child.listenerCount("exit")).toBe(1); });
-  return { app, child, question, loadURL, kill, pin, spawn, remove, generation };
+  return { app, child, question, loadURL, kill, pin, spawn, remove, generation, fetch, onSendHeaders };
 }
 
 it("waits for backend exit after a confirmed quit and a clean receipt", async () => {
@@ -117,5 +126,40 @@ it("asks about unknown activity when no backend session can report a count", asy
   await vi.waitFor(() => { expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
     message: "Relay could not confirm that no run is active.", defaultId: 1,
   })); });
+  child.emit("exit", 1, null);
+});
+
+it("uses the installed sidecar without pinning or rebuilding checkout resources", async () => {
+  const previous = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+  const resources = join(tmpdir(), "installed-resources");
+  Object.defineProperty(process, "resourcesPath", { configurable: true, value: resources });
+  try {
+    const { spawn, pin, child } = await shell(false, true);
+    expect(pin).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledExactlyOnceWith(join(resources, "node", "bin", "node"), [join("initial", "relay-backend.js")],
+      expect.objectContaining({ cwd: join(resources, "relay"), env: {} }));
+    child.emit("exit", 1, null);
+  } finally {
+    if (previous) Object.defineProperty(process, "resourcesPath", previous);
+    else Reflect.deleteProperty(process, "resourcesPath");
+  }
+});
+
+it.each([
+  { targets: [], message: undefined },
+  { targets: [{}, {}], message: "A run is in progress." },
+  { targets: null, message: "Relay could not confirm that no run is active." },
+])("checks active runs before quitting with targets $targets", async ({ targets, message }) => {
+  const { app, child, question, fetch, onSendHeaders } = await shell();
+  const origin = "http://127.0.0.1:3938";
+  child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
+  child.emit("message", { type: "hrauto-dashboard-ready" });
+  onSendHeaders.mock.calls[0][0]({ url: origin, requestHeaders: { "X-Relay-Session": "fixture-session" } });
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ targets }) });
+  app.emit("window-all-closed");
+  await vi.waitFor(() => { expect(child.send).toHaveBeenCalledOnce(); });
+  expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle", { headers: { "x-relay-session": "fixture-session" } });
+  if (message === undefined) expect(question).not.toHaveBeenCalled();
+  else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ message }));
   child.emit("exit", 1, null);
 });
