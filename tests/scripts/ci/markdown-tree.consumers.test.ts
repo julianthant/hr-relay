@@ -8,7 +8,8 @@ import { commitFiles, draftResult, git, withTask } from "../../support/helpers/n
 it.each(cases)("$cli checks $label", ({ cli, body, errors, page }) => {
   withTask(root => {
     if (cli === "docs") {
-      commitFiles(root, page ? { [MAP_PAGE]: page.before, [page.path]: "export const old = 1;" } : { [MAP_PAGE]: "See `src/implied.ts`." });
+      const base = page ? { [MAP_PAGE]: page.before, [page.path]: "export const old = 1;" } : { [MAP_PAGE]: "See `src/implied.ts`." };
+      commitFiles(root, page?.sibling ? { ...base, [page.sibling]: "Other design" } : base);
       git(root, ["update-ref", "refs/remotes/origin/development", "HEAD"]);
     }
     commitFiles(root, page ? { [page.path]: "export {};", [MAP_PAGE]: page.after } : { [implied]: "export {};" });

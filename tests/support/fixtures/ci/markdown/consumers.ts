@@ -14,7 +14,7 @@ interface MarkdownCase {
   label: string;
   body: string;
   errors: string[];
-  page?: { path: string; before: string; after: string };
+  page?: { sibling?: string; path: string; before: string; after: string };
 }
 
 function names(label: string, body: string, ...errors: string[]): MarkdownCase {
@@ -31,7 +31,36 @@ function passage(label: string, path: string, before: string, after = before): M
   return { cli: "docs", label, body: "", errors: [path + " changed"], page: { path, before, after } };
 }
 
+const design = "fast-duo/DESIGN.md";
+const namesakes = [
+  "[DESIGN.md](../../fast-duo/DESIGN.md)",
+  "[`DESIGN.md`](../../fast-duo/DESIGN.md)",
+  "[**DESIGN.md**][id]\n\n[id]: ../../fast-duo/DESIGN.md",
+];
+
+function namesake(before: string, path: string, sibling: string): MarkdownCase {
+  return {
+    cli: "docs", label: `${path} edit with ${before}`, body: "",
+    errors: path === design ? [`${MAP_PAGE}:1: ${design} changed`] : [],
+    page: { path, sibling, before, after: before },
+  };
+}
+
+function codeBlock(label: string, before: string, line: number): MarkdownCase {
+  const path = "tests/cli.integration.test.ts";
+  return { ...passage(label, path, before), errors: [`${MAP_PAGE}:${line}: ${path} changed`] };
+}
+
 export const cases: MarkdownCase[] = [
+  ...namesakes.flatMap(text => [namesake(text, "DESIGN.md", design), namesake(text, design, "DESIGN.md")]),
+  codeBlock("fenced tree", "## Tests\n\n```text\ntests/\n└── cli.integration.test.ts\n```", 5),
+  codeBlock("tilde tree", "~~~\ncli.integration.test.ts\n~~~", 2),
+  codeBlock("indented tree", "    cli.integration.test.ts", 1),
+  names("bare placeholder before closing", "Use <name> here.\n" + draft),
+  { cli: "docs", label: "no space before page", body: explanation.replace(": ", ":"), errors: [] },
+  { cli: "docs", label: "extra space before code page", body: explanation.replace(MAP_PAGE, " `" + MAP_PAGE + "`"), errors: [] },
+  { cli: "docs", label: "placeholder in reason", body: prefix + "The <name> slot stays accurate here.", errors: [] },
+  docs("list continuation", "- Example\n" + explanation),
   passage("table row owner", compose, dashboardMap),
   passage("shortened path", discovery, discoveryMap),
   passage("same text under different owners", "src/a/plan.ts", planSections),

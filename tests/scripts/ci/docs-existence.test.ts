@@ -70,6 +70,11 @@ describe("Markdown nodes in documentation", () => {
     ]);
   });
 
+  it("checks inline code in map links and leaves code blocks to the impact check", () => {
+    const problems = check({ [MAP_PAGE]: "[`gone.ts`](README.md)\n\n```\n`example.ts`\n```" });
+    expect(problems).toEqual([`${MAP_PAGE}: : gone.ts is not in the tree`]);
+  });
+
   it("ignores paths in a comment and script examples in link titles", () => {
     expect(check({ [MAP_PAGE]: '<!-- `gone.ts` -->\n\n[Page](/page "npm run absent")' })).toEqual([]);
   });
