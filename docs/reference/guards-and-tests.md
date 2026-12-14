@@ -691,7 +691,7 @@ missing disposition.
 Classes that predate the rule are pinned at exact counts in
 [`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
 The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
-failures that carry no catalog code, the two credential store exceptions, and the read model error.
+failures that carry no catalog code and the read model error.
 `CredentialMaintenanceHold` uses the refused disposition. `CanonicalCredentialError` uses the failed
 disposition. Both use catalog text and set the retry flag to false. The mapper preserves the retryable
 503 for `DashboardReadModelError` with code `DASHBOARD_READ_MODEL_UNAVAILABLE`.
