@@ -48,7 +48,8 @@ function observeAdmission(state: Observations, lifetime: RuntimeLifetimeLock, in
     if (lease.mode === "exclusive") { state.acquisitions++; state.exclusive = owner; }
     return owner;
   };
-  const retain = Reflect.get(RuntimeLifetimeLock.prototype, "retainSourceClosure"); assert.ok(retain);
+  const retain = Reflect.get(RuntimeLifetimeLock.prototype, "retainSourceClosure");
+  assert.ok(retain);
   RuntimeLifetimeLock.prototype.retainSourceClosure = function (this: RuntimeLifetimeLock, error) {
     if (this === lifetime && chain(error).has(injected)) {
       state.lifetimeClosure ??= error;
