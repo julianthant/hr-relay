@@ -66,7 +66,7 @@ export function acquireInstallation(workspacePath: string, mode: InstallationMod
   try { preflightProfileFormats(join(workspace, CONTROL), workspace, options?.stoppedControlForward === true, options?.recoverAuthorityRestore?.operationId); }
   catch (error) { lifetime.retainSourceClosure(error); throw error; }
   if (lifetime instanceof RuntimeLifetimeLock) initializeInstallationWorkspace({
-    lifetime, workspace, options, coldLogoutObservations, readLocator, readMachineRegistry,
+    lifetime, workspace, options, coldLogoutObservations, readLocator: readInstallationLocator, readMachineRegistry,
   });
   lifetime.assertWorkspace(workspace);
   if (mode === "exclusive") {
@@ -115,16 +115,19 @@ function assertStoppedStartup(workspace: string, mode: InstallationMode, lifetim
   }
 }
 
+function readInstallationLocator(control: string, workspace: string, recovery?: ExclusiveOptions["recoverAuthorityRestore"]) {
+  return readLocator(control, workspace, recovery && {
+    operationId: recovery.operationId,
+    assertHeld: () => assertRestoreHeld(workspace, recovery.restoreAdmission),
+  });
+}
+
 function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseInput) {
   return openLeaseCustody({
     control, workspace, mode, lifetime, options,
   }, () => {
-    const recovery = mode === "exclusive" ? options?.recoverAuthorityRestore : undefined;
     const resolved = existsSync(join(control, "installation.json"))
-      ? readLocator(control, workspace, recovery && {
-        operationId: recovery.operationId,
-        assertHeld: () => assertRestoreHeld(workspace, recovery.restoreAdmission),
-      })
+      ? readInstallationLocator(control, workspace, mode === "exclusive" ? options?.recoverAuthorityRestore : undefined)
       : mode === "exclusive" && options?.defaultPair
         ? adoptInstallation(control, workspace, {
           defaultPair: options.defaultPair, verifyExisting: options.verifyExisting, initializeFresh: options.initializeFresh, machine: options.machine,
