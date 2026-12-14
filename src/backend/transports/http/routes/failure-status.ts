@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import { catalogedError } from "../../../../models/failures/cataloged-error.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import { preflightRunnerTimeout } from "../../../../models/preflight/preflight.js";
+import { CredentialMaintenanceHold } from "../../../storage/configuration/canonical-credential-store.js";
 import { PreflightAdmissionRefusal, PreflightObservationChangedError } from "../../../../rules/preflight/preflight-admission.js";
 import { RerunRefusedError } from "../../../runs/start/rerun.js";
 import { CATALOG_HTTP_STATUS } from "./failure-http.js";
@@ -25,10 +26,8 @@ export function failureStatus(
   error: unknown,
 ): { status: 400 | 403 | 404 | 409 | 500 | 503; body: Record<string, unknown> } {
   const cataloged = catalogedError(error);
-  if (cataloged !== undefined) {
-    const { status, retryable } = CATALOG_HTTP_STATUS[cataloged.code];
-    return { status, body: wireError(cataloged.code, ERROR_CATALOG[cataloged.code].text, retryable) };
-  }
+  if (cataloged !== undefined) return catalogFailure(cataloged.code);
+  if (error instanceof CredentialMaintenanceHold) return catalogFailure(error.code);
   if (error instanceof z.ZodError) {
     return { status: 400, body: wireError("SCHEMA_INVALID", z.prettifyError(error), false) };
   }
@@ -37,6 +36,11 @@ export function failureStatus(
   }
   return serviceFailure(error, wireError) ?? preflightFailure(error) ?? refusalFailure(error, wireError)
     ?? { status: 500, body: wireError("INTERNAL_FAILURE", ERROR_CATALOG.INTERNAL_FAILURE.text, false) };
+}
+
+function catalogFailure(code: ErrorCatalogCode): ReturnType<typeof failureStatus> {
+  const { status, retryable } = CATALOG_HTTP_STATUS[code];
+  return { status, body: wireError(code, ERROR_CATALOG[code].text, retryable) };
 }
 
 function preflightFailure(error: unknown): ReturnType<typeof failureStatus> | undefined {

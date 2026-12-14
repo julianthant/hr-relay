@@ -75,6 +75,10 @@
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."
   },
+  "src/backend/storage/configuration/canonical-credential-store.ts": {
+    "count": 2,
+    "reason": "CanonicalCredentialError and CredentialMaintenanceHold stay on Error until #3220 (ruling https://github.com/julianthant/hr-relay/issues/3215#issuecomment-7683951658)."
+  },
   "src/backend/storage/configuration/chatgpt-credential-repository.ts": {
     "count": 1,
     "reason": "Catalog-coded Error class outside the errors-http-status / catalog-table scope; pinned until it extends CatalogedError."

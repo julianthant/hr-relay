@@ -284,7 +284,7 @@ it("returns the defined crash cleanup refusal without disclosing its private pro
   });
 });
 
-const catalogedCases: readonly { name: string; error: CatalogedError | CatalogedAggregateError; status: number; retryable: boolean }[] = [
+const catalogedCases: readonly { name: string; error: CatalogedError | CatalogedAggregateError | CredentialMaintenanceHold; status: number; retryable: boolean }[] = [
   { name: "credential hold", error: new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING"), status: 409, retryable: false },
   { name: "OCR source refusal", error: new OcrSourceRefusedError(), status: 409, retryable: false },
   { name: "OCR review refusal", error: new OcrReviewRefusedError(), status: 409, retryable: false },

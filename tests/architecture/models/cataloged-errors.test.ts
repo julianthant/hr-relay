@@ -10,7 +10,7 @@ const BASELINE_PATH = "tests/architecture/tooling/helpers/cataloged-errors-basel
 const CATALOG_CODES: ReadonlySet<string> = new Set(Object.keys(ERROR_CATALOG));
 const PLAIN_BASES = new Set(["Error", "AggregateError"]);
 const MAPPERS = {
-  "src/backend/transports/http/routes/failure-status.ts": ["AggregateError", "MalformedCommandJsonError", "PreflightAdmissionRefusal",
+  "src/backend/transports/http/routes/failure-status.ts": ["AggregateError", "CredentialMaintenanceHold", "MalformedCommandJsonError", "PreflightAdmissionRefusal",
     "PreflightObservationChangedError", "RerunRefusedError", "z.ZodError"],
   "src/backend/transports/http/routes/service-failure.ts": ["DiagnosticBundleBytesMissingError", "DiagnosticBundleCorruptError",
     "ProjectionDegradedError", "ProtectedSubjectDisplayRefusedError", "RequestIdentityRefusedError", "SectionUnavailableError",
