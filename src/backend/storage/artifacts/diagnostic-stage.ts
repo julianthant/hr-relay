@@ -1,0 +1,181 @@
+import { fileModified, fileChanged, descriptorStatus, fileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, openSync, closeSync, readSync, unlinkSync, fsyncSync, linkSync } from "node:fs";
+import { link, open } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import type { StagedDiagnosticArtifact } from "../../../workflow-kit/artifacts.js";
+import { type RuntimeAdmission } from "../admission/admission.js";
+import { ArtifactPutMetadataSchema, ArtifactRefSchema, type ArtifactPutMetadata, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
+import { ARTIFACT_READ_FLAGS, StoredArtifactSchema, type ContentAddressedArtifactWriterOptions, initializeArtifactRoot, decodeStoredArtifact, syncDirectory, assertMatchingMediaType, diagnosticStageName } from "./stored-artifact.js";
+
+export function syncArtifactDirectory(root: string): void {
+  const descriptor = openSync(root, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
+}
+
+const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
+
+export function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: "stage" | "reclaim" | "publish" = "publish") {
+  admission.checks.assertArtifactRoot(path);
+  return inspectOwnedStoredFile(path, digest, purpose === "publish");
+}
+
+function readDiagnosticBytes(descriptor: number, size: number) {
+  const buffer = Buffer.alloc(size + 1);
+  let length = 0;
+  while (length < buffer.byteLength) {
+    const read = readSync(descriptor, buffer, length, buffer.byteLength - length, length);
+    if (read === 0) break;
+    length += read;
+  }
+  if (length !== size) throw new Error("diagnostic-stage-custody-changed");
+  return buffer.subarray(0, length);
+}
+
+function winnerStageReleased(before: ReturnType<typeof descriptorStatus>, after: ReturnType<typeof descriptorStatus>) {
+  return privateFileNumber(before.nlink) === 2 && privateFileNumber(after.nlink) === 1;
+}
+
+function assertStagePath(path: string, status: ReturnType<typeof descriptorStatus>) {
+  const pathStatus = fileStatus(path);
+  if (!pathStatus.isFile() || pathStatus.isSymbolicLink() || pathStatus.dev !== status.dev || pathStatus.ino !== status.ino)
+    throw new Error("diagnostic-stage-custody-changed");
+}
+
+function inspectOwnedStoredFile(path: string, digest: string, publishing = false) {
+  const descriptor = openSync(path, ARTIFACT_READ_FLAGS);
+  try {
+    const status = descriptorStatus(descriptor);
+    if (!status.isFile()) throw new Error("diagnostic-stage-not-regular");
+    if (status.size > MAX_DIAGNOSTIC_ENVELOPE_BYTES) throw new Error("diagnostic-stage-size-exceeded");
+    const stored = readDiagnosticBytes(descriptor, privateFileNumber(status.size));
+    const after = descriptorStatus(descriptor);
+    if (after.size !== status.size || fileModified(after) !== fileModified(status)) throw new Error("diagnostic-stage-custody-changed");
+    if (publishing && winnerStageReleased(status, after)) {
+      if (!stored.equals(readDiagnosticBytes(descriptor, stored.length)) || fileChanged(descriptorStatus(descriptor)) !== fileChanged(after)) throw new Error("diagnostic-stage-custody-changed");
+    } else if (fileChanged(after) !== fileChanged(status)) throw new Error("diagnostic-stage-custody-changed");
+    assertStagePath(path, status);
+    const decoded = decodeStoredArtifact(JSON.parse(stored.toString("utf8")) as unknown, digest);
+    return { path, device: status.dev, inode: status.ino, storedDigest: createHash("sha256").update(stored).digest("hex"), ...decoded };
+  } finally { closeSync(descriptor); }
+}
+
+export function inspectDiagnosticStage(admission: RuntimeAdmission, path: string) {
+  const match = diagnosticStageName.exec(path.slice(path.lastIndexOf("/") + 1));
+  if (match === null) throw new Error("diagnostic-stage-name-invalid");
+  return { ...inspectStoredFile(admission, path, match[1], "stage"), retention: match[4] };
+}
+export function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {
+  admission.assertReadable();
+  const current = inspectDiagnosticStage(admission, captured.path);
+  if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) {
+    throw new Error("diagnostic-stage-custody-changed");
+  }
+}
+
+export async function stageDiagnostic(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
+  { source, metadataInput, retention }: { source: Uint8Array; metadataInput: ArtifactPutMetadata; retention: "ordinary" | "pinned" }): Promise<StagedDiagnosticArtifact> {
+  admission.assertWritable();
+  const metadata = ArtifactPutMetadataSchema.parse(metadataInput);
+  const retainedClass = z.enum(["ordinary", "pinned"]).parse(retention);
+  if (!(source instanceof Uint8Array)) throw new Error("diagnostic-stage-source-not-bytes");
+  const bytes = Uint8Array.from(source);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const root = await initializeArtifactRoot(admission);
+  const ref = ArtifactRefSchema.parse({ id: randomUUID(), sha256: digest, bytes: bytes.byteLength, mediaType: metadata.mediaType });
+  const path = join(root, `${digest}.${process.pid}.${randomUUID()}.${retainedClass}.diagnostic.tmp`);
+  const stored = JSON.stringify(StoredArtifactSchema.parse({ ref, payloadBase64: Buffer.from(bytes).toString("base64") }));
+  const tempPath = join(root, `${digest}.${process.pid}.${randomUUID()}.tmp`);
+  await prepareStage(admission, options, { root, path, tempPath, stored });
+  const captured = inspectDiagnosticStage(admission, path);
+  return stagedArtifact(admission, options, { root, path, digest, captured, metadata, ref });
+}
+
+async function prepareStage(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
+  { root, path, tempPath, stored }: { root: string; path: string; tempPath: string; stored: string }) {
+  admission.assertWritable();
+  const handle = await open(tempPath, "wx", 0o600);
+  let identity: Awaited<ReturnType<typeof asyncDescriptorStatus>> | undefined;
+  let linked = false;
+  try {
+    try {
+      identity = await asyncDescriptorStatus(handle);
+      admission.assertWritable();
+      await handle.writeFile(stored, "utf8");
+      admission.assertWritable();
+      options.injectFault?.("temp-written");
+      admission.assertWritable();
+      await handle.sync();
+      admission.assertWritable();
+      options.injectFault?.("temp-synced");
+    } finally { await handle.close(); }
+    admission.assertWritable();
+    await link(tempPath, path);
+    linked = true;
+    admission.assertWritable();
+    await syncDirectory(root);
+    admission.assertWritable();
+  } catch (error) {
+    try {
+      cleanFailedStage({ tempPath, path, root, linked }, identity, error);
+    } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-stage-preparation-failed", { cause: cleanup }); }
+    throw error;
+  }
+  const current = fileStatus(tempPath);
+  if (!current.isFile() || current.isSymbolicLink() || identity === undefined || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("diagnostic-preparation-custody-changed");
+  unlinkSync(tempPath);
+  syncArtifactDirectory(root);
+  admission.assertWritable();
+}
+
+function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
+  { root, path, digest, captured, metadata, ref }: { root: string; path: string; digest: string;
+    captured: ReturnType<typeof inspectDiagnosticStage>; metadata: ArtifactPutMetadata; ref: ArtifactRef }): StagedDiagnosticArtifact {
+  let published = false;
+  let disposed = false;
+  return Object.freeze({ ref,
+    get published() { return published; },
+    publish() {
+      if (disposed) throw new Error("diagnostic-stage-disposed");
+      admission.assertWritable();
+      assertDiagnosticStage(admission, captured);
+      const finalPath = join(root, `${digest}.artifact`);
+      let result = ref;
+      try { linkSync(path, finalPath); published = true; }
+      catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+        const winner = inspectStoredFile(admission, finalPath, digest);
+        assertMatchingMediaType(winner, metadata);
+        result = winner.ref;
+        published = true;
+      }
+      options.injectFault?.("published");
+      syncArtifactDirectory(root);
+      options.injectFault?.("directory-synced");
+      return result;
+    },
+    dispose() {
+      if (disposed) return;
+      admission.assertLive();
+      const current = inspectOwnedStoredFile(path, digest);
+      if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) throw new Error("diagnostic-stage-custody-changed");
+      unlinkSync(path);
+      syncArtifactDirectory(root);
+      disposed = true;
+    },
+  });
+}
+
+function cleanFailedStage({ tempPath, path, root, linked }: { tempPath: string; path: string; root: string; linked: boolean },
+  identity: Awaited<ReturnType<typeof asyncDescriptorStatus>> | undefined, error: unknown) {
+  const current = fileStatus(tempPath);
+  if (!current.isFile() || current.isSymbolicLink() || identity === undefined || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("diagnostic-preparation-custody-changed", { cause: error });
+  if (linked) {
+    const stage = fileStatus(path);
+    if (!stage.isFile() || stage.isSymbolicLink() || stage.dev !== identity.dev || stage.ino !== identity.ino) throw new Error("diagnostic-preparation-custody-changed", { cause: error });
+    unlinkSync(path);
+  }
+  unlinkSync(tempPath);
+  syncArtifactDirectory(root);
+}

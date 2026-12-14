@@ -12,10 +12,15 @@ import type { InstallationLocator } from "./installation/locator-records.js";
 import { CONTROL, MARKER, fixedLockRoot } from "./installation/root-ownership.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "./process-root.js";
 
-function readProcessCustodyFile(path: string, maxBytes = 1_048_576) {
+function custodyFileStatus(path: string, maxBytes: number) {
   const parent = dirname(path), before = fileStatus(path);
   if (realpathSync(parent) !== parent || !fileStatus(parent).isDirectory() || !before.isFile() || before.isSymbolicLink()
     || (before.nlink !== 1 && before.nlink !== 1n) || before.size > maxBytes || privatePathRejects(path, before, "private")) throw new Error("worker-process-recovery-file-unsafe");
+  return before;
+}
+
+function readProcessCustodyFile(path: string, maxBytes = 1_048_576) {
+  const before = custodyFileStatus(path, maxBytes);
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let bytes: Buffer | undefined, primary: { error: unknown } | undefined;
   try {
