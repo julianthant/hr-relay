@@ -43,6 +43,9 @@ describe("served log decisions", () => {
   it("preselects the served recommended option and keeps Cancel run out of the choices", () => {
     assert.equal(recommendedOption(served("employee-not-found"))?.id, "employee-not-found-enter");
     assert.deepEqual(choiceOptions(served("review-candidates")).map(item => item.id), ["review-candidates-0"]);
+    const cancel = option("review-candidates", "cancel-run");
+    assert.deepEqual(cancel.send, { via: "row-action", actionKey: "cancel" }, "Cancel run sends its own descriptor");
+    assert.ok(choiceOptions(served("review-candidates")).every(item => item.id !== cancel.id), "Cancel run is never a dropdown choice");
   });
   it("requires only the selected option's answer", () => {
     const saved = option("parked", "saved");
@@ -68,6 +71,13 @@ describe("served log decisions", () => {
     assert.equal(decisionAnswerValid(pick, { typed: "1000" }), false);
     assert.equal(decisionAnswerValid(pick, { candidate: "10000042", typed: "10000077" }), false);
     assert.equal(answeredRow(pick, { typed: " 10000077 " })?.name, "Morgan, Alexis");
+    assert.ok(pick.input?.kind === "candidate" && pick.input.table.typed !== undefined);
+    const rows = pick.input.table.rows.map((row, index) => ({ ...row, rowNumber: index + 1 }));
+    const table = { ...pick.input.table, rows, typed: { ...pick.input.table.typed, pattern: "^\\d{1,8}$" } };
+    const numbered = { ...pick, input: { ...pick.input, table } };
+    assert.equal(answeredRow(numbered, { typed: "3" })?.name, "Morgan, Alexis", "a typed row number names that served row");
+    assert.equal(decisionAnswerValid(numbered, { typed: "4" }), false, "a row number with no served row is refused");
+    assert.equal(decisionAnswerValid(numbered, { typed: "3a" }), false, "a value outside the served pattern is refused");
   });
   it("accepts any pattern-valid typed value on a lookup fill row, which names no row", () => {
     const pick = option("review-candidates", "review-candidates-0");
@@ -75,6 +85,7 @@ describe("served log decisions", () => {
     const lookup = { ...pick, input: { ...pick.input, table: { ...pick.input.table, typed: { ...pick.input.table.typed, lookup: true as const } } } };
     assert.equal(decisionAnswerValid(lookup, { typed: " 10000123 " }), true);
     assert.equal(lookupTyped(lookup.input.table, " 10000123 "), "10000123");
+    assert.equal(lookupTyped(lookup.input.table, "1000"), undefined, "a lookup value is valid only by the served pattern");
     assert.equal(decisionAnswerValid(lookup, { typed: "1000" }), false);
     assert.equal(decisionAnswerValid(lookup, { candidate: "10000042", typed: "10000123" }), false);
     assert.equal(lookupTyped(pick.input.table, "10000123"), undefined, "a row-naming fill row never starts a lookup");
@@ -160,6 +171,8 @@ describe("served log decisions", () => {
     assert.deepEqual(answeredOutcome({ answered: answered("cancel-run") }), { outcome: "Run cancelled", kind: "cancelled" });
     assert.deepEqual(answeredOutcome({ answered: answered("retry-crm") }), { outcome: "Retried", kind: "retry" });
     assert.deepEqual(answeredOutcome({ answered: answered("saved"), answerNoun: "Transaction", answeredInput: "T0001" }), { outcome: "Transaction confirmed · T0001", kind: "done" });
+    const typed = answeredOutcome({ answered: answered("approve-lookup-match"), answeredInput: "10000077" });
+    assert.deepEqual(typed, { outcome: "Match confirmed · 10000077", kind: "done" }, "the typed value prints after the noun");
     assert.deepEqual(answeredOutcome({ answered: { ...answered("resolve-write-absent"), label: "Write is absent" } }), { outcome: "Write is absent", kind: "done" });
   });
 });

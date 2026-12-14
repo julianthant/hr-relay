@@ -4,7 +4,8 @@ import { AuthorityDatabase } from "../../../../support/helpers/synthetic-databas
 import { afterEach, expect, it, vi } from "vitest";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import type { ModelFrame, ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
-import { createModelReplica, type QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import type { QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-views.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";

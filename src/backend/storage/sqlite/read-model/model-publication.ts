@@ -25,10 +25,12 @@ function sourceFailure(error: unknown): boolean {
   return false;
 }
 
+export class ModelReadCancelled extends Error {}
+
 export function withViewFallback<Value>(read: () => Value, fallback: (error: unknown) => Value): Value {
   try { return read(); }
   catch (error) {
-    if (sourceFailure(error)) throw error;
+    if (error instanceof ModelReadCancelled || sourceFailure(error)) throw error;
     return fallback(error);
   }
 }

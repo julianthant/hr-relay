@@ -1,7 +1,8 @@
 import { AssistantM1NativeCommandAuditSchema,commandIdentity,convertAssistantCommandPairToM1 } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { COMMAND_FIXTURES,LATER,UUID_1,UUID_3,UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { LATER, UUID_1, UUID_3, UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
 import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";

@@ -75,15 +75,15 @@ export interface BoundedTaskInvocation {
   readonly settlement: Promise<BoundedTaskSettlement>;
 }
 
-type TaskExecution = [
+type TaskExecution = {
   run: (
     innerSignal: AbortSignal,
     recordData: (point: DataPoint | readonly DataPoint[]) => void,
   ) => Promise<unknown>,
   onRecord?: (batch: BoundedTaskRecordBatch) => void,
-];
+};
 
-function taskRecorder(deps: BoundedTaskDeps, taskId: TaskId, onRecord: TaskExecution[1]) {
+function taskRecorder(deps: BoundedTaskDeps, taskId: TaskId, onRecord: TaskExecution["onRecord"]) {
   const recorded: DataPoint[] = [];
   const recordData = (pointInput: DataPoint | readonly DataPoint[]): void => {
     const batch = Array.isArray(pointInput) ? pointInput : [pointInput];
@@ -102,7 +102,7 @@ export function beginBoundedTask(
   deps: BoundedTaskDeps,
   taskId: TaskId,
   signal: AbortSignal,
-  ...[run, onRecord]: TaskExecution
+  { run, onRecord }: TaskExecution
 ): BoundedTaskInvocation {
   z.number().int().positive().parse(deps.taskDeadlineMs);
   const { recorded, recordData } = taskRecorder(deps, taskId, onRecord);
@@ -145,14 +145,14 @@ export async function invokeBoundedTask(
   deps: BoundedTaskDeps,
   taskId: TaskId,
   signal: AbortSignal,
-  ...[run, onRecord]: TaskExecution
+  { run, onRecord }: TaskExecution
 ): Promise<BoundedTaskResult> {
   return await beginBoundedTask(
     deps,
     taskId,
     signal,
-    run,
-    onRecord,
+    { run,
+    onRecord },
   ).bounded;
 }
 

@@ -66,7 +66,7 @@ describe("worker browser session factory", () => {
       }
       await withTempRuntime(async ({ config }) => {
         const launcher = fakeLauncher();
-        const factory = factoryFor(config, launcher, recordingBindings(), NEVER_SCHEDULER, undefined, ObservedFactory);
+        const factory = factoryFor(config, launcher, recordingBindings(), { scheduler: NEVER_SCHEDULER, factory: ObservedFactory });
         const session = await factory.open(OPEN_INPUT);
         try { assert.equal(await session.authentication.authenticate("ucpath", {}), "logged-in"); }
         finally { await session.close({ reason: "worker-stop" }); }
@@ -271,7 +271,7 @@ describe("worker browser session factory", () => {
       const seen: Readonly<{ userId: string; password: string }>[] = [];
       const factory = factoryFor(config, fakeLauncher(), recordingBindings({
         onLogin: ({ credentials }) => seen.push(credentials),
-      }), NEVER_SCHEDULER, { read: () => current.read() });
+      }), { scheduler: NEVER_SCHEDULER, protectedSecrets: { read: () => current.read() } });
       const resource = await factory.open(OPEN_INPUT);
       await resource.authentication.authenticate("ucpath", {});
       current = protectedSecretSource({ ucpathUserId: "second-user", ucpathPassword: "second-password" });
@@ -291,8 +291,7 @@ describe("worker browser session factory", () => {
         config,
         harness,
         recordingBindings(),
-        NEVER_SCHEDULER,
-        protectedSecretSource(),
+        { scheduler: NEVER_SCHEDULER, protectedSecrets: protectedSecretSource() },
       );
       const resource = await factory.open(OPEN_INPUT);
       await assert.rejects(
@@ -393,7 +392,7 @@ describe("worker browser session factory", () => {
         { ...config, paths: { ...config.paths, browserProfileRoot: `${config.paths.browserProfileRoot}-hanging` } },
         hanging,
         recordingBindings(),
-        IMMEDIATE_SCHEDULER,
+        { scheduler: IMMEDIATE_SCHEDULER },
       ).open(OPEN_INPUT);
       await assert.rejects(
         hangingResource.close({ reason: "worker-stop" }),
@@ -409,8 +408,7 @@ describe("worker browser session factory", () => {
         config,
         harness,
         recordingBindings(),
-        NEVER_SCHEDULER,
-        protectedSecretSource(),
+        { scheduler: NEVER_SCHEDULER, protectedSecrets: protectedSecretSource() },
       );
       await assert.rejects(
         factory.open({ ...OPEN_INPUT, system: "onbase" }),
@@ -455,8 +453,8 @@ describe("required profile custody admission", () => {
         typeof import("../../../../src/backend/runtime/browser/browser-session-factory.js");
       const broker = fixtureWorkflowWorker();
       const serviceWorker = broker.worker;
-      const resource = await factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, fakeLauncher({ serviceWorker }), recordingBindings(), NEVER_SCHEDULER, undefined,
-        runtime.PlaywrightWorkerSessionFactory).open(OPEN_INPUT);
+      const resource = await factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, fakeLauncher({ serviceWorker }),
+        recordingBindings(), { scheduler: NEVER_SCHEDULER, factory: runtime.PlaywrightWorkerSessionFactory }).open(OPEN_INPUT);
       try { assert.equal(JSON.stringify(broker.installed), "[[]]"); }
       finally { await resource.close({ reason: "worker-stop" }); }
     });

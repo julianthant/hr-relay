@@ -19,7 +19,7 @@ import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/f
 import { COMMITTED_OUTCOME, CONFIG_SNAPSHOT, LATER, LATEST, LEDGER_PAYLOAD, NOW, SPAN_OUTBOX_PAYLOAD, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
 

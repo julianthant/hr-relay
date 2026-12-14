@@ -24,8 +24,14 @@ import { retainedBrowserProfiles, type BrowserProfileCustody, type BrowserRegist
 
 export interface ProfileBrowserClosure {
   workerDirectory(input: Readonly<{ profileRoot: string; slotOrdinal: number; system: BrowserSystemId }>): string;
-  probeClosed(profiles: readonly RetainedBrowserProfile[], timing: Readonly<{ launchTimeoutMs: number; closeProofMs: number }>, clock: Clock,
-    signal: AbortSignal, owner: RuntimeAdmission | InstallationLease, flatSource?: FlatProfileBrowserSource): Promise<void>;
+  probeClosed(options: Readonly<{
+    profiles: readonly RetainedBrowserProfile[];
+    timing: Readonly<{ launchTimeoutMs: number; closeProofMs: number }>;
+    clock: Clock;
+    signal: AbortSignal;
+    owner: RuntimeAdmission | InstallationLease;
+    flatSource?: FlatProfileBrowserSource | undefined;
+  }>): Promise<void>;
 }
 interface FlatProfileBrowserSource {
   readonly operation: OfflineMaintenanceOperation;
@@ -42,9 +48,10 @@ export async function probeRetainedBrowsersClosed(input: Readonly<{
   browserClosure: ProfileBrowserClosure; clock: Clock; signal: AbortSignal;
 }>): Promise<void> {
   input.admission.assertLive();
-  await input.browserClosure.probeClosed(retainedBrowserProfiles(input.admission.stateRoot, input.custody, input.config.paths.browserProfileRoot,
-    input.browserClosure, registryMembership(input.admission)),
-    { launchTimeoutMs: input.config.timeouts.sessionAcquireMs, closeProofMs: input.config.browser.closeProofMs }, input.clock, input.signal, input.admission);
+  await input.browserClosure.probeClosed({ profiles: retainedBrowserProfiles(input.admission.stateRoot, input.custody, input.config.paths.browserProfileRoot,
+    { browserClosure: input.browserClosure, registry: registryMembership(input.admission) }),
+    timing: { launchTimeoutMs: input.config.timeouts.sessionAcquireMs, closeProofMs: input.config.browser.closeProofMs },
+    clock: input.clock, signal: input.signal, owner: input.admission });
   input.admission.assertLive();
 }
 
@@ -61,8 +68,8 @@ export function stoppedBrowserFacts(admission: RuntimeAdmission, clock: Clock, p
 
 export async function probeStoppedProfileBrowsersClosed(admission: RuntimeAdmission, clock: Clock, browserClosure: ProfileBrowserClosure, processLockRoot?: string): Promise<void> {
   const { custody, config } = stoppedBrowserFacts(admission, clock, processLockRoot);
-  await browserClosure.probeClosed(stoppedBrowserProfiles(admission, custody, config.paths.browserProfileRoot, { browserClosure }),
-    { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs }, clock, new AbortController().signal, admission);
+  await browserClosure.probeClosed({ profiles: stoppedBrowserProfiles(admission, custody, config.paths.browserProfileRoot, { browserClosure }),
+    timing: { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs }, clock, signal: new AbortController().signal, owner: admission });
   admission.assertLive();
 }
 
@@ -90,7 +97,7 @@ export function assertSetupRootDraft(value: unknown, root: Readonly<{ profileId:
 
 export function stoppedBrowserProfiles(admission: RuntimeAdmission, custody: BrowserProfileCustody, savedBrowserRoot: string,
   { browserClosure, registry = registryMembership(admission) }: Readonly<{ browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">; registry?: BrowserRegistryMembership }>): RetainedBrowserProfile[] {
-  const profiles = retainedBrowserProfiles(admission.stateRoot, custody, savedBrowserRoot, browserClosure, registry);
+  const profiles = retainedBrowserProfiles(admission.stateRoot, custody, savedBrowserRoot, { browserClosure, registry });
   if (!admission.upgrade.preservesUnfinishedProfileState() || registry === undefined) return profiles;
   for (const row of registry.roots) {
     if (row.profileId !== registry.profileId || row.owner.kind !== "signup") continue;
@@ -103,7 +110,7 @@ export function stoppedBrowserProfiles(admission: RuntimeAdmission, custody: Bro
 }
 
 export async function probeRestoreProfileBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
-  restore: OfflineMaintenanceOperation, ...[clock, browserClosure]: [clock: Clock, browserClosure: ProfileBrowserClosure]): Promise<void> {
+  restore: OfflineMaintenanceOperation, { clock, browserClosure }: Readonly<{ clock: Clock; browserClosure: ProfileBrowserClosure }>): Promise<void> {
   const owner = admission;
   admission = owner.stopped.forStoppedMaintenance(restore);
   let retain = false;
@@ -223,7 +230,7 @@ export function restoreBrowserMembershipDigest(admission: RuntimeAdmission): str
 }
 
 export async function probeAutomaticRestoreBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
-  restore: OfflineMaintenanceOperation, ...[clock, browserClosure]: [clock: Clock, browserClosure: ProfileBrowserClosure]): Promise<void> {
+  restore: OfflineMaintenanceOperation, { clock, browserClosure }: Readonly<{ clock: Clock; browserClosure: ProfileBrowserClosure }>): Promise<void> {
   await probeUnreadableRestoreBrowsersClosed(admission, processLockRoot, restore, { clock, browserClosure, scope: "browser-roots" });
 }
 
@@ -243,7 +250,8 @@ async function probeUnreadableRestoreBrowsersClosed(admission: RuntimeAdmission,
     assertHeld();
     if (process.platform !== "darwin") throw new ProfileRestoreBrowserCustodyUnprovedError();
     const census = restoreBrowserCensus(admission, scope);
-    await browserClosure.probeClosed(census.profiles, { launchTimeoutMs: 5_000, closeProofMs: 3_000 }, clock, new AbortController().signal, admission);
+    await browserClosure.probeClosed({ profiles: census.profiles, timing: { launchTimeoutMs: 5_000, closeProofMs: 3_000 },
+      clock, signal: new AbortController().signal, owner: admission });
     assertHeld();
     if (JSON.stringify(restoreBrowserCensus(admission, scope)) !== JSON.stringify(census)) throw new ProfileRestoreBrowserCustodyUnprovedError();
   } catch (error) {

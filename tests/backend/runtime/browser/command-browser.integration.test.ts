@@ -159,7 +159,7 @@ it("includes a successful command in ordinary logout and the stopped native cens
     await inventory.prepare();
     let observed = false;
     await probeStoppedProfileBrowsersClosed(w.f.admission, clock, { workerDirectory: workerProfileDirectory,
-      async probeClosed(profiles) {
+      async probeClosed({ profiles }) {
         observed = true;
         assert.deepEqual(profiles, [{ profileRoot: w.config.paths.browserProfileRoot,
           profileDirectory: join(w.config.paths.browserProfileRoot, "commands", "sharepoint"), cleanupCompleted: true }]);

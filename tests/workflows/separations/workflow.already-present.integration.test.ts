@@ -1,3 +1,9 @@
+import { buildFinalizationComments } from "../../../src/rules/separations/separation-dates.js";
+import { ucpathPendingSweepIdempotencyKey } from "../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { ucpathTerminationIdempotencyKey } from "../../../src/models/systems/ucpath/create-termination.js";
+import { kualiFinalizationIdempotencyKey } from "../../../src/models/systems/kuali/save-separation-finalization.js";
+import { UcpathPendingSweepTargetSchema, UcpathTerminationTargetSchema } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { KualiFinalizationTargetSchema } from "../../../src/models/ui/kuali-separation-finalization.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { SeparationsVerifyTerminationReceipt } from "../../../src/models/workflows/separations/verify-termination-receipt.js";
@@ -6,7 +12,9 @@ import { verifyTerminationReceiptTask } from "../../../src/workflows/separations
 import { createSeparationTaskFixtures } from "../../support/helpers/separation-task-fixtures.js";
 import { separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import {
-  COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_UCPATH_NAME, TERMINATION_NODE,
+  COMPOSITION_FINALIZATION_FIELDS, COMPOSITION_RECEIPT, COMPOSITION_OTHER_EID, COMPOSITION_RUN_INPUT, COMPOSITION_SEPARATION_DATE,
+  COMPOSITION_LAST_DAY_WORKED, FINALIZATION_IDEMPOTENCY_KEY, TERMINATION_IDEMPOTENCY_KEY, SWEEP_NODE, FINALIZE_NODE,
+  compositionNode, compositionPendingSet, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_UCPATH_NAME, TERMINATION_NODE,
   compositionClaimRunning, compositionContext, compositionHarness, compositionQueuedRun, type CompositionHarness,
 } from "../../support/helpers/separations-composition-fixtures.js";
 
@@ -38,4 +46,65 @@ it("an already filed termination ends already present through the step's own pro
   assert.equal(receipt.transactionNumber, filed.transactionId);
   assert.equal(receipt.emplId, COMPOSITION_EID);
   assert.equal(receipt.effectiveDate, COMPOSITION_EFFECTIVE_DATE);
+});
+
+it("rebuilds finalization comments from the reconciled scope", () => {
+  const { dates, plan } = COMPOSITION_SCOPE_OUTPUTS;
+  const { documentNumber, timekeeperInitials } = COMPOSITION_RUN_INPUT;
+  assert.equal(COMPOSITION_FINALIZATION_FIELDS.timekeeperComments, buildFinalizationComments({
+    existingComments: "", dateChangeComments: dates.dateChangeComments, documentNumber,
+    transactionNumber: COMPOSITION_RECEIPT, initials: timekeeperInitials, asOfDate: plan.asOfDate,
+  }));
+});
+
+it("keeps both systems on the reconciled dates", () => {
+  const { dates } = COMPOSITION_SCOPE_OUTPUTS;
+  for (const fields of [dates, COMPOSITION_FINALIZATION_FIELDS]) {
+    assert.equal(fields.lastDayWorked, COMPOSITION_LAST_DAY_WORKED);
+    assert.equal(fields.separationDate, COMPOSITION_SEPARATION_DATE);
+    assert.equal(fields.terminationEffectiveDate, COMPOSITION_EFFECTIVE_DATE);
+  }
+  assert.notEqual(dates.separationDate, dates.kualiSeparationDate);
+});
+
+it("derives the three natural keys from commit bindings", () => {
+  const observedSet = compositionPendingSet([]);
+  const scope = { input: { ...COMPOSITION_RUN_INPUT }, outputs: { ...COMPOSITION_SCOPE_OUTPUTS, "pending-set": observedSet } };
+  const bind = (id: string) => compositionNode(id).commit.bind(scope);
+  const sweep = UcpathPendingSweepTargetSchema.parse(bind(SWEEP_NODE));
+  assert.equal(ucpathPendingSweepIdempotencyKey(sweep), ucpathPendingSweepIdempotencyKey({
+    emplId: COMPOSITION_EID, expectedName: COMPOSITION_UCPATH_NAME, observedSet,
+  }));
+  assert.equal(ucpathTerminationIdempotencyKey(UcpathTerminationTargetSchema.parse(bind(TERMINATION_NODE))), TERMINATION_IDEMPOTENCY_KEY);
+  assert.equal(kualiFinalizationIdempotencyKey(KualiFinalizationTargetSchema.parse(bind(FINALIZE_NODE))), FINALIZATION_IDEMPOTENCY_KEY);
+});
+
+async function refuseChangedSubject(node: string, options: Parameters<typeof compositionHarness>[0]) {
+  const h = await compositionHarness(options);
+  worlds.push(h);
+  const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), node);
+  await assert.rejects(h.bound(() => h.sequencer.executeTransaction(compositionContext(run, claim, node))), /subject mismatch/u);
+  assert.deepEqual(h.database.authority.writeIntents.listByRun(run.envelope.runId), []);
+  assert.equal([...h.ucpath.events, ...h.kuali.events].some(event => event.startsWith("commit")), false);
+  return h;
+}
+
+it("refuses a changed Page B name before fencing", async () => {
+  const h = await refuseChangedSubject(TERMINATION_NODE, { ucpathNameAfterStage: "Different Person" });
+  assert.equal(h.ucpath.staged?.expectedName, COMPOSITION_UCPATH_NAME);
+  assert.deepEqual(h.ucpath.rows, []);
+});
+
+it("reads the Page B mismatch after staging", async () => {
+  const { ucpath } = await refuseChangedSubject(TERMINATION_NODE, { ucpathNameAfterStage: "Different Person" });
+  const staged = ucpath.events.indexOf(`stage:${COMPOSITION_EFFECTIVE_DATE}`);
+  assert.ok(staged >= 0);
+  assert.ok(ucpath.events.indexOf("read:ucpath.smart-hr.displayed-person-name", staged + 1) > staged);
+});
+
+it("reads the Kuali mismatch after staging", async () => {
+  const { kuali } = await refuseChangedSubject(FINALIZE_NODE, { kualiEidAfterStage: COMPOSITION_OTHER_EID });
+  const staged = kuali.events.indexOf(`stage-finalization:${COMPOSITION_RECEIPT}`);
+  assert.ok(staged >= 0);
+  assert.ok(kuali.events.indexOf("read:kuali.rrss-document.displayed-eid", staged + 1) > staged);
 });

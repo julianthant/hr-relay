@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema, type DashboardStreamEnvelope, type RunPanel } from "../../../../models/dashboard/subscription.js";
 import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import type { NoteWireSchema } from "../../../../models/dashboard/run-detail.js";
+import { catalogedError } from "../../../../models/failures/cataloged-error.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import type { RunId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -14,7 +15,6 @@ import { readFailed, recordReadFailure, type ReadFailureCause, type StreamReadDi
 
 export const ROW_READ_DEADLINE_MS = 5_000;
 export const ROW_RETRY_MS = 5_000;
-
 export interface StreamRowContext {
   readonly subscribers: ReadonlySet<Subscriber>;
   readonly change: (position?: number) => UnstampedChange;
@@ -46,7 +46,7 @@ function defaultSchedule(delayMs: number, task: () => void): () => void {
 
 function describeRow(error: unknown, describe: typeof failureStatus): { wire: z.infer<typeof WireErrorSchema>; retry: boolean } {
   try {
-    if (errorText(error) === "") return { wire: readFailed(), retry: true };
+    if (catalogedError(error) === undefined && errorText(error) === "") return { wire: readFailed(), retry: true };
     const { status, body } = describe(error);
     const wire = WireErrorSchema.parse({ state: "error", code: body.code, message: body.message, retryable: body.retryable });
     return { wire, retry: status >= 500 };

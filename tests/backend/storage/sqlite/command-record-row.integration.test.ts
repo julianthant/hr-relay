@@ -10,7 +10,8 @@ import { describe,it } from "vitest";
 import { NativeCommandAuditSchema } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
-import { absentProbeEvidence,writeFixtureDescriptor,writeFixtureParallelDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureParallelDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 async function harness(parallel = false) { const h = await sourceBoundHarness(parallel ? writeFixtureParallelDescriptor : writeFixtureDescriptor); return h; }
 async function completed(h: Awaited<ReturnType<typeof harness>>) {

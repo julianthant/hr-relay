@@ -1,3 +1,4 @@
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { OcrSourceUploadSchema } from "../../../models/ocr/review.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -12,9 +13,11 @@ import { CommandIdSchema } from "../../../rules/identity/ids.js";
 import { z } from "zod";
 
 export const OCR_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
-export class OcrSourceRefusedError extends Error {
-  readonly code = "OCR_SOURCE_REFUSED";
-  constructor() { super("OCR_SOURCE_REFUSED"); this.name = "OcrSourceRefusedError"; }
+export class OcrSourceRefusedError extends CatalogedError<"OCR_SOURCE_REFUSED"> {
+  constructor() {
+    super("OCR_SOURCE_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "OCR_SOURCE_REFUSED");
+    this.name = "OcrSourceRefusedError";
+  }
 }
 function readOcrCommandResult(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, runId: string, commandId: string) {
   const review = readOcrReviewAuthority(repositories, reader, runId);

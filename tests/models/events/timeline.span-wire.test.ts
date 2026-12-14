@@ -49,6 +49,54 @@ const QUEUED = {
   configSnapshotId: SNAPSHOT_ID,
 } as const;
 
+
+it.each(["worker", "browser"])("keeps %s identity independent of run identity", kind => {
+  const event = { t: "span.started", kind, ...BASE, workerId: "w-1", spanPath: "worker/x/w-1", name: "opening" };
+  assert.deepEqual(SpanEventWireSchema.parse(event), event);
+  for (const change of [{ runId: RUN_ID }, { workerId: undefined }, { spanPath: undefined }]) {
+    assert.throws(() => SpanEventWireSchema.parse({ ...event, ...change }));
+  }
+});
+
+it("limits queued omissions to step keys", () => {
+  const event = { ...QUEUED, omittedSteps: ["lookup"] };
+  assert.deepEqual(SpanEventWireSchema.parse(event), event);
+  assert.throws(() => SpanEventWireSchema.parse({ ...event, omittedSteps: [{ step: "lookup", facts: {} }] }));
+  assert.throws(() => SpanEventWireSchema.parse({ ...event, facts: {} }));
+});
+
+it("distinguishes a retry link from an explicit restart", () => {
+  const resume = { ...QUEUED, retryOf: ITEM_ID };
+  const restart = { ...resume, recovery: "restart-from-start" };
+  assert.deepEqual(SpanEventWireSchema.parse(resume), resume);
+  assert.deepEqual(SpanEventWireSchema.parse(restart), restart);
+  assert.throws(() => SpanEventWireSchema.parse({ ...resume, recovery: "resume" }));
+});
+
+it("admits a resolution key and hash without the gate payload", () => {
+  const event = { ...BASE, ...RUN_IDENTITY, t: "gate.resolved", gate: "review", resolutionKey: "approve", resultHash: HASH };
+  assert.deepEqual(SpanEventWireSchema.parse(event), event);
+  assert.throws(() => SpanEventWireSchema.parse({ ...event, resolutionKey: { approve: true } }));
+  assert.throws(() => SpanEventWireSchema.parse({ ...event, decision: { approve: true } }));
+});
+
+it("preserves the failure reference alongside the display summary", () => {
+  const event = { ...BASE, ...RUN_IDENTITY, t: "span.ended", kind: "task", outcome: "failed",
+    failureId: ITEM_ID, errorSummary: "Read failed", diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION };
+  assert.deepEqual(SpanEventWireSchema.parse(event), event);
+  assert.throws(() => SpanEventWireSchema.parse({ ...event, failureId: event.errorSummary }));
+});
+
+it("discriminates the same end beat across all four identity kinds", () => {
+  const end = { ...BASE, t: "span.ended", outcome: "done" };
+  for (const kind of ["task", "run", "worker", "browser"]) {
+    const identity = kind === "task" || kind === "run" ? RUN_IDENTITY : { workerId: "w-1", spanPath: "worker/x/w-1" };
+    const event = { ...end, kind, ...identity };
+    assert.deepEqual(SpanEventWireSchema.parse(event), event);
+    assert.throws(() => SpanEventWireSchema.parse({ ...event, kind: undefined }));
+  }
+});
+
 describe("span wire leaf parity with the domain vocabulary", () => {
   it("accepts exactly the canonical task grammar, including every store namespace", () => {
     assert.deepEqual(z.toJSONSchema(SpanTaskIdSchema), z.toJSONSchema(TaskIdSchema));
@@ -104,7 +152,9 @@ describe("span wire leaf parity with the domain vocabulary", () => {
       "span.ended",
     );
 
-    assert.equal(SpanEventWireSchema.parse({ ...ended, outcome: "skipped" }).t, "span.ended");
+    const skipped = SpanEventWireSchema.parse({ ...ended, outcome: "skipped" });
+    assert.equal(skipped.t, "span.ended");
+    assert.equal("notRunReason" in skipped, false);
     assert.throws(() => SpanEventWireSchema.parse({ ...ended, outcome: "done", notRunReason: "condition-false" }));
     assert.throws(() => SpanEventWireSchema.parse({ ...ended, outcome: "skipped", notRunReason: "gave-up" }));
     assert.throws(() => ExecutorSpanEventSchema.parse({
@@ -127,7 +177,9 @@ describe("the transaction fence beat", () => {
   } as const;
 
   it("round-trips through both strict parity twins", () => {
-    ExecutorSpanEventSchema.parse(FENCED);
+    assert.deepEqual(ExecutorSpanEventSchema.parse(FENCED), FENCED);
+    assert.throws(() => ExecutorSpanEventSchema.parse({ ...FENCED, decision: "accept" }));
+    assert.throws(() => SpanEventWireSchema.parse({ ...FENCED, pid: BASE.pid, decision: "accept" }));
     SpanEventWireSchema.parse({ ...FENCED, pid: BASE.pid });
   });
 
@@ -214,9 +266,21 @@ describe("span wire strictness", () => {
   });
 
   it("parses the full run.queued identity and refuses unknown keys", () => {
-    SpanEventWireSchema.parse(QUEUED);
+    assert.deepEqual(SpanEventWireSchema.parse(QUEUED), QUEUED);
+    for (const key of ["itemId", "descriptorVersion", "contractFingerprint", "configFingerprint", "configSnapshotId"]) {
+      assert.throws(() => SpanEventWireSchema.parse({ ...QUEUED, [key]: undefined }), key);
+    }
     assert.throws(() => SpanEventWireSchema.parse({ ...QUEUED, sneaky: true }));
     assert.throws(() => SpanEventWireSchema.parse({ ...QUEUED, resolvedInstance: { intranet: "prod" } }));
+  });
+
+  it("retains restart and omission details and accepts a preview with no observed subject", () => {
+    const queued = { ...QUEUED, parentRunId: ITEM_ID, omittedSteps: ["lookup"], retryOf: SNAPSHOT_ID,
+      recovery: "restart-from-start", subtitle: "Review" };
+    assert.deepEqual(SpanEventWireSchema.parse(queued), queued);
+    const preview = { t: "transaction.previewed", ...BASE, ...RUN_IDENTITY, node: "lookup", subject: "not-observed", externalCommit: "none" };
+    assert.deepEqual(SpanEventWireSchema.parse(preview), preview);
+    assert.throws(() => SpanEventWireSchema.parse({ ...preview, externalCommit: "submitted" }));
   });
 
   it("refuses a worker span wearing a run id and a run span wearing none", () => {

@@ -12,7 +12,11 @@ import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/a
 import { verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { restoreSchema42AssistantStorage, restoreSchema45RunSearch, restoreSchema46AssistantEdits, restoreSchema49AssistantChains, restoreSchema50AssistantExecution, restoreSchema51AssistantAttachments, restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-run-schema.js";
+import {
+  restoreSchema42AssistantStorage, restoreSchema45RunSearch, restoreSchema46AssistantEdits,
+  restoreSchema49AssistantChains, restoreSchema50AssistantExecution, restoreSchema51AssistantAttachments,
+  restoreSchema52RunWatches,
+} from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 it.each([42, 44, 46, 49, 50, 51, 52] as const)("upgrades populated schema-%d history to the current version, verifies its backup and settles the retained turn", async fromSchemaVersion => {
@@ -59,7 +63,7 @@ it.each([42, 44, 46, 49, 50, 51, 52] as const)("upgrades populated schema-%d his
       assert.equal(originalMessages.length, 1);
     }
 
-    assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, systemClock),
+    assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock: systemClock }),
       { state: "upgraded", fromSchemaVersion, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     const added = fromSchemaVersion === 42 ? tables : fromSchemaVersion >= 50 ? ["assistant_run_watches"] : fromSchemaVersion === 49 ? laterTables : ["assistant_applied_edits", ...laterTables];
     assert.deepEqual(migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION).filter(table => !migrationTableNames(fromSchemaVersion).includes(table)),

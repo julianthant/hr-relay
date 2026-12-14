@@ -45,7 +45,7 @@ export function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPa
   const file = fileStatus(authorityPath);
   if (!file.isFile() || file.isSymbolicLink()) throw new SafeSpanCorpusError("timeline authority is not a regular no-follow file");
   const authority = spanAuthorityFold(false, undefined, includeLogDiagnostics);
-  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, authorityPath, authority.visit, busyTimeoutMs, includeRecoveryEvidence);
+  const snapshot = AuthorityDatabase.stopped.inspectTimelineReadOnly({ admission, path: authorityPath, visit: authority.visit, busyTimeoutMs, includeRecoveryEvidence });
   const after = fileStatus(authorityPath);
   if (file.dev !== after.dev || file.ino !== after.ino) throw new SafeSpanCorpusError("timeline authority file changed identity during inspection");
   let roots = authority.roots();

@@ -7,7 +7,6 @@ import { REPO_ROOT, repoRelative, walkFiles } from "../support/helpers/guard-fil
 
 const DASHBOARD_ROOT = resolve(REPO_ROOT, "src/dashboard");
 
-/** The `@` alias in `vite.dashboard.config.ts` — kept in sync by the arm below. */
 const DASHBOARD_ALIAS = "@/";
 
 const NODE_BUILTINS = new Set(builtinModules);
@@ -16,20 +15,21 @@ function isNodeBuiltin(specifier: string): boolean {
   return specifier.startsWith("node:") || NODE_BUILTINS.has(specifier);
 }
 
-// Type-only imports and exports disappear from the browser bundle.
+function typeOnlyImport(clause: ts.ImportClause | undefined): boolean {
+  if (clause?.isTypeOnly === true) return true;
+  const bindings = clause?.namedBindings;
+  return clause?.name === undefined
+    && bindings !== undefined
+    && ts.isNamedImports(bindings)
+    && bindings.elements.length > 0
+    && bindings.elements.every((element) => element.isTypeOnly);
+}
+
 function bundledSpecifiers(file: string, source: ts.SourceFile): readonly string[] {
   const specifiers: string[] = [];
   visit(source, (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      if (clause?.isTypeOnly === true) return;
-      const bindings = clause?.namedBindings;
-      const everyBindingIsType = clause?.name === undefined
-        && bindings !== undefined
-        && ts.isNamedImports(bindings)
-        && bindings.elements.length > 0
-        && bindings.elements.every((element) => element.isTypeOnly);
-      if (everyBindingIsType) return;
+      if (typeOnlyImport(node.importClause)) return;
       specifiers.push(node.moduleSpecifier.text);
     }
     if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined
@@ -47,7 +47,6 @@ function bundledSpecifiers(file: string, source: ts.SourceFile): readonly string
     .filter((specifier) => specifier !== file);
 }
 
-// verbatimModuleSyntax uses .js specifiers for .ts and .tsx sources.
 function resolveSourceFile(fromFile: string, specifier: string): string | undefined {
   const base = specifier.startsWith(".")
     ? resolve(fromFile, "..", specifier)
@@ -59,11 +58,17 @@ function resolveSourceFile(fromFile: string, specifier: string): string | undefi
   return candidates.find((candidate) => existsSync(candidate));
 }
 
-/** Every Node built-in the entry's bundled-import closure can reach, with the chain that got there. */
 function nodeBuiltinReach(entry: string): readonly string[] {
   const violations: string[] = [];
   const parents = new Map<string, string>();
   const seen = new Set<string>();
+  function importChain(file: string): string {
+    const chain = [repoRelative(file)];
+    for (let cursor = parents.get(file); cursor !== undefined; cursor = parents.get(cursor)) {
+      chain.push(repoRelative(cursor));
+    }
+    return chain.reverse().join(" -> ");
+  }
   const pending = [resolve(REPO_ROOT, entry)];
   while (pending.length > 0) {
     const file = pending.pop();
@@ -72,11 +77,7 @@ function nodeBuiltinReach(entry: string): readonly string[] {
     const source = parse(file);
     for (const specifier of bundledSpecifiers(file, source)) {
       if (isNodeBuiltin(specifier)) {
-        const chain = [repoRelative(file)];
-        for (let cursor = parents.get(file); cursor !== undefined; cursor = parents.get(cursor)) {
-          chain.push(repoRelative(cursor));
-        }
-        violations.push(`${repoRelative(file)}: imports Node built-in "${specifier}" — reached from ${entry} via ${chain.reverse().join(" -> ")}`);
+        violations.push(`${repoRelative(file)}: imports Node built-in "${specifier}" — reached from ${entry} via ${importChain(file)}`);
         continue;
       }
       const target = resolveSourceFile(file, specifier);
@@ -87,7 +88,6 @@ function nodeBuiltinReach(entry: string): readonly string[] {
   }
   return violations.sort();
 }
-
 
 function dashboardHtmlFiles(): readonly string[] {
   const files = readdirSync(DASHBOARD_ROOT, { withFileTypes: true })
@@ -110,7 +110,6 @@ function dashboardEntries(): readonly string[] {
   return entries;
 }
 
-/** Every project-internal source file an entry's bundled-import closure reaches. */
 function bundleClosure(entry: string): ReadonlySet<string> {
   const seen = new Set<string>();
   const pending = [resolve(REPO_ROOT, entry)];
@@ -150,6 +149,9 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
   const files = walkFiles(DASHBOARD_ROOT);
 
   it("scans a non-vacuous dashboard tree", () => {
+    const file = "types-fixture.ts";
+    const source = parseContent(file, 'import type { A } from "a"; import { type B } from "b"; export type { C } from "c"; import "runtime";');
+    expect(bundledSpecifiers(file, source)).toEqual(["runtime"]);
     expect(files.length).toBeGreaterThan(0);
   });
 
@@ -174,17 +176,25 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
 
   it("reaches no Node built-in from ANY dashboard bundle entry", () => {
     const entries = dashboardEntries();
+    const alias = parseContent("alias.ts", 'import "@/app/dashboard-app.js";');
+    expect(bundledSpecifiers("alias.ts", alias)).toEqual(["src/dashboard/app/dashboard-app.js"]);
 
     expect(dashboardHtmlFiles()).toContain("index.html");
     expect(dashboardHtmlFiles()).toContain("kit.html");
     expect(entries.length).toBeGreaterThanOrEqual(2);
-    // The `@` alias the walker rewrites must be the one the bundler resolves.
     const viteConfig = readFileSync(join(REPO_ROOT, "vite.dashboard.config.ts"), "utf8");
     expect(viteConfig).toContain('"@": resolve(import.meta.dirname, "src/dashboard")');
-    // Match the Rollup input declaration; a path mentioned only in a comment is not a built entry.
     for (const file of dashboardHtmlFiles()) {
       const key = file.replace(/\.html$/, "");
       const escapedFile = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const config = parseContent("vite.dashboard.config.ts", viteConfig);
+      const inputs: string[] = [];
+      visit(config, node => {
+        if (ts.isPropertyAssignment(node) && node.name.getText(config) === key && ts.isCallExpression(node.initializer)) {
+          inputs.push(node.initializer.getText(config));
+        }
+      });
+      expect(inputs).toContain(`resolve(import.meta.dirname, "src/dashboard/${file}")`);
       const inputPattern = new RegExp(
         `\\b${key}\\s*:\\s*resolve\\(\\s*import\\.meta\\.dirname\\s*,\\s*"src/dashboard/${escapedFile}"\\s*\\)`,
       );
@@ -216,7 +226,6 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
     expect(closure).not.toContain("src/models/runtime/runtime-dependencies.ts");
   });
 
-
   it("reaches no operator surface, client, state or app module from the specimen entry", () => {
     const forbidden = [
       "src/dashboard/surfaces/",
@@ -225,8 +234,6 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
       "src/dashboard/app/",
     ];
     const closure = bundleClosure("src/dashboard/kit/main.tsx");
-    // Non-vacuous: the walker really is resolving the specimen's own modules
-    // and the barrel it draws every primitive from.
     expect(closure).toContain("src/dashboard/kit/kit-page.tsx");
     expect(closure).toContain("src/dashboard/ds/ui.tsx");
     expect(closure).toContain("src/dashboard/ds/primitives/primitives-status.tsx");
@@ -235,8 +242,9 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
       .sort();
     expect(violations, "the specimen bundle may not reach an operator module").toEqual([]);
 
-    // Require a non-entry app module; matching the entry itself would pass with a broken closure walker.
     const operator = bundleClosure("src/dashboard/app/main.tsx");
+    expect([...operator].filter(file => file.startsWith("src/dashboard/app/") && file !== "src/dashboard/app/main.tsx"))
+      .toContain("src/dashboard/app/dashboard-app.tsx");
     for (const root of forbidden) {
       if (root === "src/dashboard/app/") {
         expect(operator, root).toContain("src/dashboard/app/dashboard-app.tsx");
@@ -258,7 +266,6 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
       }
     }
     expect(violations.sort(), "no dashboard bundle may carry the workflow registry").toEqual([]);
-
 
     const registry = bundleClosure("src/workflows/registry.ts");
     expect([...registry].filter((file) => file.startsWith("src/workflows/")).length)

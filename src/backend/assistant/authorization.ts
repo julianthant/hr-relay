@@ -1,3 +1,4 @@
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AssistantRefusalCode } from "../../models/profiles/assistant-permissions.js";
@@ -16,9 +17,10 @@ import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { Clock } from "../../rules/time/clock.js";
 
-export class AssistantAuthorizationError extends Error {
-  constructor(reason: string, readonly code: AssistantRefusalCode = "ASSISTANT_BINDING_STALE") {
-    super(reason); this.name = "AssistantAuthorizationError";
+export class AssistantAuthorizationError extends CatalogedError<AssistantRefusalCode> {
+  constructor(reason: string, code: AssistantRefusalCode = "ASSISTANT_BINDING_STALE") {
+    super(code, { disposition: "refused", retryable: false, wireText: "catalog" }, reason);
+    this.name = "AssistantAuthorizationError";
   }
 }
 const same = (a: unknown, b: unknown): boolean => canonicalJsonStringify(a) === canonicalJsonStringify(b);

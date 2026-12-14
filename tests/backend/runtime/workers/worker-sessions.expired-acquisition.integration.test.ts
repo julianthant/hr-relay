@@ -63,7 +63,7 @@ it.each(["successful start report", "failed start report"] as const)(
     const need = { system: "ucpath", access: "read", session: "reuse-worker" } as const;
     const signal = new AbortController().signal;
     const expired = assert.rejects(
-      manager.withDriver(need, "prod", signal, async () => assert.fail("expired login reached its lease")),
+      manager.withDriver(need, "prod", signal, { operation: async () => assert.fail("expired login reached its lease") }),
       SessionAcquisitionTimeoutError,
     );
 
@@ -75,9 +75,9 @@ it.each(["successful start report", "failed start report"] as const)(
       await expired;
 
       const nextNeed = failStartReport ? need : { ...need, acceptDownloads: true as const };
-      const next = manager.withDriver(nextNeed, "prod", signal, async () => {
+      const next = manager.withDriver(nextNeed, "prod", signal, { operation: async () => {
         trace.push(`next lease (close proofs: ${closeProofs()})`);
-      });
+      } });
       setImmediate(() => finishLogin.resolve());
       await next;
 

@@ -29,7 +29,7 @@ import { NodeIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
-import { WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_NOW } from "../../fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_NOW } from "../../fixtures/write-sequencer-contracts.js";
 import { testRunLifecycle, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";

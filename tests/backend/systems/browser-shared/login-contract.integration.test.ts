@@ -32,7 +32,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
       },
     });
     const manager = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
-    const result = await manager.withDriver(NEED, "prod", new AbortController().signal, async () => "recovered");
+    const result = await manager.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "recovered" });
     assert.equal(result, "recovered");
     assert.equal(a.opens(), 2, "the burned context was replaced by a fresh one");
     assert.equal(a.closes(), 1, "the burned context was closed with proof before the directory was touched");
@@ -56,7 +56,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
     });
     const manager = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     await assert.rejects(
-      manager.withDriver(NEED, "prod", new AbortController().signal, async () => "never"),
+      manager.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "never" }),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /Duo refused the WebAuthn assertion AGAIN on a freshly created profile at \/tmp\/fixture-profiles\/person-lookup-worker-1\/ucpath/);
@@ -83,7 +83,7 @@ describe("two workers, one credential, one ceremony at a time", () => {
     }, { withDiscard: false });
     const manager = managerFor({ workerId: WORKER_A, factory: a.factory, clock, scheduler, duoCeremony: duoCeremonyGatesOver(database, clock, scheduler) });
     await assert.rejects(
-      manager.withDriver(NEED, "prod", new AbortController().signal, async () => "never"),
+      manager.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => "never" }),
       /cannot discard the burned browser profile \(no discardProfile\)/,
     );
     assert.equal(a.opens(), 1, "no retry without a fresh profile");

@@ -29,6 +29,10 @@ function schemaChildren(schema: z.core.$ZodType): readonly SchemaChild[] {
   }
   if (schema instanceof z.core.$ZodRecord) return [["{key}", schema._zod.def.keyType], [".*", schema._zod.def.valueType]];
   if (schema instanceof z.core.$ZodIntersection) return [["&0", schema._zod.def.left], ["&1", schema._zod.def.right]];
+  return wrappedChildren(schema);
+}
+
+function wrappedChildren(schema: z.core.$ZodType): readonly SchemaChild[] {
   if (schema instanceof z.core.$ZodLazy) return [["", schema._zod.def.getter()]];
   if (schema instanceof z.core.$ZodPipe) return [["", schema._zod.def.out]];
   if (schema instanceof z.core.$ZodOptional || schema instanceof z.core.$ZodNullable
@@ -42,8 +46,7 @@ function schemaChildren(schema: z.core.$ZodType): readonly SchemaChild[] {
 
 function indexSurfaceSchemas(
   schema: z.core.$ZodType,
-  surface: string,
-  path: string,
+  { surface, path }: SchemaLocation,
   seen: Set<z.core.$ZodType>,
   locations: Map<z.core.$ZodType, SchemaLocation>,
 ): void {
@@ -51,7 +54,7 @@ function indexSurfaceSchemas(
   seen.add(schema);
   if (!locations.has(schema)) locations.set(schema, { surface, path });
   for (const [suffix, child] of schemaChildren(schema)) {
-    indexSurfaceSchemas(child, surface, path + suffix, seen, locations);
+    indexSurfaceSchemas(child, { surface, path: path + suffix }, seen, locations);
   }
 }
 
@@ -61,9 +64,8 @@ function wireExportCoverage(
 ): ReadonlyMap<string, SchemaLocation | undefined> {
   const locations = new Map<z.core.$ZodType, SchemaLocation>();
   for (const { id, schema } of surfaces) locations.set(schema, { surface: id, path: "$" });
-  for (const { id, schema } of surfaces) indexSurfaceSchemas(schema, id, "$", new Set(), locations);
+  for (const { id, schema } of surfaces) indexSurfaceSchemas(schema, { surface: id, path: "$" }, new Set(), locations);
 
-  // The Activity selection extends the report at its root and makes the same volume schema required.
   const activity = surfaces.find(({ id, schema }) => id === "wire/activity-report" && schema === ActivityReportSelectionSchema);
   const { volume, ...reportFields } = ActivityReportWireSchema.shape;
   const selectedFields: Readonly<Record<string, z.core.$ZodType>> = ActivityReportSelectionSchema.shape;

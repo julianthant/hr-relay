@@ -1,7 +1,8 @@
 import { posix, resolve } from "node:path";
 import ts from "typescript";
-
+import { exceedsRestLimit } from "./rest-tuple-params.js";
 export const SHAPE_ARM_RULES = {
+  restTupleParams: "shape/rest-tuple-params",
   failureDefault: "shape/failure-default",
   genericFileName: "shape/generic-file-name",
   valueExports: "shape/value-exports",
@@ -10,8 +11,8 @@ export const SHAPE_ARM_RULES = {
   effectHooks: "shape/effect-hooks",
   timerCalls: "shape/timer-calls",
 } as const;
-
 export const SHAPE_RULE_FIXES: Readonly<Record<string, string>> = Object.freeze({
+  [SHAPE_ARM_RULES.restTupleParams]: "Use an options object for more than four positional parameters.",
   [SHAPE_ARM_RULES.failureDefault]: "Reject missing measurements or results explicitly.",
   [SHAPE_ARM_RULES.effectHooks]: "Derive the value during render, move the subscription behind the shared hook that owns it, or use the store's own timing instead of an effect.",
   [SHAPE_ARM_RULES.timerCalls]: "Derive the value during render, move the timer behind the shared hook that owns it, or use the store's own timing instead of a timer call.",
@@ -261,4 +262,25 @@ export function effectAndTimerFindings(
     if (timerCount > 0) timers[file] = timerCount;
   }
   return { [SHAPE_ARM_RULES.effectHooks]: effects, [SHAPE_ARM_RULES.timerCalls]: timers };
+}
+
+export function restTupleFindings(cwd: string, files: readonly string[]): Record<string, number> {
+  const program = ts.createProgram(files.map(file => resolve(cwd, file)), {
+    jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    paths: { "@/*": [resolve(cwd, "src/dashboard/*")] }, strict: true, target: ts.ScriptTarget.ES2024, types: [],
+  });
+  const checker = program.getTypeChecker(), findings: Record<string, number> = {};
+  for (const file of files) {
+    const source = program.getSourceFile(resolve(cwd, file));
+    if (!source) throw new Error(`Cannot scan rest parameters in ${file}.`);
+    function visit(node: ts.Node): void {
+      if (ts.isFunctionLike(node) && "body" in node && node.body && exceedsRestLimit(node, checker)) {
+        const key = node.name ? `${file}#${node.name.getText(source)}` : file;
+        findings[key] = (findings[key] ?? 0) + 1;
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  return findings;
 }

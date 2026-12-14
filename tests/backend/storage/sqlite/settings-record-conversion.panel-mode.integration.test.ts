@@ -14,7 +14,7 @@ import { CommandAuditRecordSchema, SettingsCommandRequestSchema, deriveSettingsC
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { restorePrePanelModeRetirementSettingsRows } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
-import { restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema42AssistantStorage } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { createSettingsAuthorityTestWorld } from "../../../support/helpers/backend/settings-authority-world.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 

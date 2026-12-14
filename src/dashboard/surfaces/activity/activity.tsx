@@ -26,7 +26,7 @@ function ActivityReportBody({ range, onRange, client, today = "", useReport = us
   const navigation = useViewNavigation();
   const resolved = useMemo(() => parseActivityRange(range, today), [range, today]);
   const scope = useMemo(() => ({ client, from: resolved.from, to: resolved.to }), [client, resolved.from, resolved.to]);
-  const wire = useReport(client, resolved, selection, workflowSources, !resolved.refusal);
+  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal });
   const onSelection = useCallback<ActivitySelectionHandler>((next, mode = 'push') => {
     if (!wire.exportReady && next?.run !== undefined) return;
     if (navigation) navigation.update({ activityBrowse: next }, mode);

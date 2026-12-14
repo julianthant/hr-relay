@@ -32,10 +32,10 @@ export interface WorkflowTerminalResultExecution<Input = never, Outputs = never,
   readonly build: (
     currentRun: WorkflowTerminalRun, evidence: unknown, clock: TerminalResultClock, schemaReader?: EvidenceSchemaReader,
   ) => Readonly<{ record: RunResultRecord; authorization: object }>;
-  readonly buildPreview: (...args: [
+  readonly buildPreview: (options: {
     currentRun: WorkflowTerminalRun, preview: unknown, evidence: unknown,
     clock: TerminalResultClock, schemaReader?: EvidenceSchemaReader | undefined,
-  ]) => Readonly<{ record: RunResultRecord; authorization: object }>;
+  }) => Readonly<{ record: RunResultRecord; authorization: object }>;
 }
 
 export interface WorkflowTerminalRun {

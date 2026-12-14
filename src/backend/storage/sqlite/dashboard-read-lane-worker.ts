@@ -287,14 +287,14 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   prebuild(laneDefinitions);
   schedule();
 }
-
-export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map(), warm: LaneWarmModules = {}, queue?: () => Promise<import("./read-model/model-lane.js").QueueViewFactory>): void {
+export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise<unknown>> = new Map(), warm: LaneWarmModules = {},
+  loadNotifications?: () => Promise<{ notificationView: import("./read-model/model-views.js").NotificationView }>, queue?: () => Promise<import("./read-model/model-lane.js").QueueViewFactory>): void {
   if (isMainThread || parentPort === null) return;
   const port = parentPort;
   const data: unknown = workerData;
   const { start, activity } = LaneDataSchema.parse(data);
   if (ReadLaneStartSchema.safeParse(start).data?.lane === "model") {
     noteLaneActivity(activity, "loading model-lane.js");
-    void Promise.all([import("./read-model/model-lane.js"), queue?.()]).then(([{ runModelLane }, factory]) => runModelLane(port, data, factory));
+    void Promise.all([import("./read-model/model-lane.js"), loadNotifications?.(), queue?.()]).then(([lane, views, factory]) => lane.runModelLane(port, data, views?.notificationView, factory));
   } else runReadLane(port, data, readModules, warm);
 }

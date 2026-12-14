@@ -23,8 +23,9 @@ production dispatch; its absence remains explicit in the lifecycle query.
 
 ## Client facade and boundaries
 
-`src/dashboard/client/index.ts` assembles `DashboardClient` from `queries.ts`, `commands.ts`, and
-`subscriptions/subscription.ts`. `transport.ts` builds the transport: `transport-requests.ts` owns JSON/binary
+`src/dashboard/client/index.ts` assembles `DashboardClient` from `queries.ts`, `commands.ts`,
+`profile-client.ts`, `duo-setup-client.ts`, `resource-client.ts` and `subscriptions/subscription.ts`. `profile-session.ts`
+owns the profile authority and its stored credentials. `transport.ts` builds the transport: `transport-requests.ts` owns JSON/binary
 requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
 `DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
 `subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
@@ -200,7 +201,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `index.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -481,12 +482,21 @@ captures through the existing queries. Confirmed-action and recovery notes also 
 
 Notification subjects use the registered title projection and the matching retained evidence receipt when a workflow declares one, through the same canonical title resolver as Queue. Unavailable or refused title authority withholds the subject without falling back to a checkpoint or guessed name; a readable linked run and descriptor still serve the workflow-only context. Other declared subject projections retain their checkpoint identity checks. Workflow-only previews omit the subject and retain the reason. A retained failed-row summary can supply that reason when the source publication is unavailable only if it exactly matches a current error-catalog sentence; other retained summaries leave the reason unavailable. Toast eligibility still requires the source-event policy. Run rows show the unavailable notice when their context or display reason cannot be read. This display context belongs only to the served inbox; durable notification summaries and OS delivery are unchanged.
 
+The model worker indexes notification candidates by run and refreshes publications and inbox
+state table-wide. The worker validates and serializes separate bodies for the inbox, each
+destination and each collection operation. HTTP serves those strings directly. The observer
+decodes only candidates and diagnostics. Stream refreshes decode only the inbox. During a rebuild, reads wait for a live view until their deadline and report
+`DASHBOARD_READ_MODEL_UNAVAILABLE` if the view stays unavailable.
+
 The stream hands off the inbox in a separate actor-keyed `notification-list` row with the same
 list as `GET /api/v1/notifications`. Inbox refreshes carry that row independently of the queue
 when read state, membership, snooze expiry or display evidence changes. Display context is reused
 while the notice and linked run revisions and their display evidence still match.
 
-Notification publications originate after the authority transaction commits. A retained arrival
+After each authority commit the stream opens the listed row and destination together at one
+model position. It retains the original occurrence even if another arrival folds into the same
+notice while the read waits. The stream assigns cursors in publication order and requests a
+fresh snapshot if a read fails. A retained arrival
 can replay on resume at its original cursor. Its listed row replaces the affected notice or
 storage group in the inbox, and handoff reads never synthesize arrivals. The stream and client
 validate actor, day, descriptor and generation,
@@ -538,7 +548,7 @@ The broker record is written and flushed to a unique private stage before public
 uses same-directory `MoveFileExW` without replacement; POSIX uses exclusive link publication and
 removes the stage, admitting its two-link transition only for this ephemeral control record.
 An interrupted stage cannot become a partial `broker.json`, and a second publisher cannot replace
-an existing owner. The launcher record is written and read by `scripts/dev/relay.ts`.
+an existing owner. `scripts/dev/relay-broker.ts` writes and reads the launcher record.
 
 Dashboard bootstrap upgrades supported registered READY person databases before shared runtime
 admission, HTTP listeners, notification producers or account providers. The same lifetime listener

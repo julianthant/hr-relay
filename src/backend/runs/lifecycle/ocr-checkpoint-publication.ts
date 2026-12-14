@@ -98,8 +98,8 @@ function liveRun(reader: Reader, runId: string) {
 function publicationRun(repositories: AuthorityRepositories, reader: Reader, captured: RunRecord, checkpoint: RunCheckpointRecord) {
   const run = liveRun(reader, captured.envelope.runId), claim = runClaim(run), capturedClaim = runClaim(captured);
   admitOcrRunResources(repositories, reader, captured);
-  const stored = repositories.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId,
-    checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration);
+  const stored = repositories.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId,
+    nodeId: checkpoint.nodeId, attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration });
   if (claim === undefined || capturedClaim === undefined || claim.workerId !== capturedClaim.workerId
     || claim.claimGeneration !== capturedClaim.claimGeneration
     || run.lifecycle.state !== "running" || run.cancelRequested === true

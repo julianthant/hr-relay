@@ -172,3 +172,14 @@ it("refuses mismatched selected rerun targets without dispatch and stops invalid
   assert.equal(reads, 0);
   assert.equal(resource.snapshot().state, "unavailable");
 });
+
+it("certifies freshness from the readback report when a replayed rerun returns an older one", async () => {
+  const current = buildPreflightReport({ ...identity, requestedCapabilities: ["dashboard.serve"], clock: manualClock(new Date("2026-09-19T12:05:00Z")),
+    observations: requiredPreflightChecks(["dashboard.serve"]).map(check => ({ check, state: "healthy", summary: "Later healthy observation" })) });
+  assert.notDeepEqual(current, report);
+  const client = createDashboardClient({ baseUrl: "http://localhost", fetchImpl: async url => response(url.endsWith("/preflight/rerun")
+    ? { state: "completed", commandId: command.commandId, report } : { state: "present", report: current }) });
+  const resource = createPreflightReadinessResource(client, identity);
+  await resource.rerun(command);
+  assert.deepEqual(resource.snapshot(), { state: "present", report: current });
+});

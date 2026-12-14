@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { claimRun, databaseOf, lane } from "../../../../support/helpers/backend/model-replica.js";
-import type { QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import type { QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-views.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";

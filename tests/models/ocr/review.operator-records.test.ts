@@ -12,7 +12,7 @@ const commandId = "00000000-0000-4000-8000-000000000901";
 it.each(["oath", "emergency-contact", "i9"] as const)("admits a complete operator-added %s shape and preserves its provenance across refresh", formType => {
   const source = sourceFixture(2, formType), form = ocrForm(formType);
   const seed = { review: buildOcrReviewSeed({ roster: null, accounting: accountOcrPages(source.manifest, READING_ID,
-    source.inputs.map((input, index) => donePage(input, undefined, form.pageKinds[index % form.pageKinds.length])), formType) }), identities: [] };
+    source.inputs.map((input, index) => donePage(input, undefined, form.pageKinds[index % form.pageKinds.length])), { formType }) }), identities: [] };
   const pages = OcrOperatorPagesSchema.parse(form.pageKinds.map((pageKind, index) => ({ pageKind, sourcePage: index + 1 })));
   const fields = blankOperatorOcrFields(seed, pages, READ_AT);
   assert.deepEqual(fields.answers.map(answer => answer.path).sort(), form.fields.map(field => field.path).sort());

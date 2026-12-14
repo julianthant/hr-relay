@@ -54,8 +54,8 @@ describe("retained confirmed history and shared retry deletion", () => {
         retryOf: retry.envelope.runId } });
       database.authority.runs.enqueue(descendant);
       const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
-      const readCheckpoint = () => database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId,
-        checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration);
+      const readCheckpoint = () => database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId,
+        nodeId: checkpoint.nodeId, attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration });
       remove(retry.envelope.runId, UUID_6);
       expect(database.authority.runs.get(descendant.envelope.runId)).toBeDefined();
       expect(database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId)?.status).toBe("committed");

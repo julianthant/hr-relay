@@ -96,7 +96,7 @@ export async function runStoppedUpgradeRetentionCase(input: { entry: "service" |
       await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade", "--json"], systemClock, { admission: f.admission });
     } else {
       const restore = f.admission.machine.acquireOfflineMaintenance();
-      await upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.stateRoot, processLockRoot, plan: false }, systemClock, restore);
+      await upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.stateRoot, processLockRoot, plan: false }, { clock: systemClock, restore });
     }
   } catch (error) { failure = error; }
   assertStoppedFailure(input.entry, failure, injected);

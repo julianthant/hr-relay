@@ -43,7 +43,10 @@ import type { Clock } from "../../../../src/rules/time/clock.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { UUID_1, UUID_2, UUID_5, UUID_6, UUID_7, UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  WRITE_FIXTURE_NOW, WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -141,10 +144,16 @@ async function fixture(rows: number, workflowId: string = descriptor.id) {
           : { state: "complete", reportedRowCount: rows }, observedAt: NOW, source: "ss-smart-hr-list-and-detail" }); },
   };
   const sessions: Parameters<typeof checkParkedWrite>[0]["sessions"] = {
-    withDriver: async (_need, _instance, _signal, operation) => { events.push("read"); if (failRead) throw new Error("synthetic-read-unavailable"); const result = await withBrowserActionSession(UUID_6, () => operation(driver, async () => {
+    withDriver: async (_need, _instance, _signal, { operation }) => {
+      events.push("read");
+      if (failRead) throw new Error("synthetic-read-unavailable");
+      const result = await withBrowserActionSession(UUID_6, () => operation(driver, async () => {
       if (failCapture) throw new RecoveryActivityError(new Error("synthetic-capture-failure"));
       recordBrowserAction("screenshot", "ucpath.smart-hr.transaction-search", `${UUID_5}:${UUID_8}`);
-    })); afterRead(); return result; },
+    }));
+      afterRead();
+      return result;
+    },
     bindRunConfigFingerprint: () => { events.push("bind"); }, releaseRunConfigFingerprint: () => { events.push("release"); },
     closeAll: async () => { events.push("close"); if (failClose && events.includes("read")) throw new WorkerSessionClosureUnprovedError("separations-worker-1"); },
   };

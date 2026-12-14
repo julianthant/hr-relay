@@ -1,3 +1,5 @@
+import type { Locator, Page } from "@playwright/test";
+import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -7,7 +9,6 @@ import { startSeededServer, type SeededServer } from "../support/helpers/dashboa
 import { expect, test as base } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 type HoldSave = (edit: () => Promise<void>, refused?: boolean) => Promise<void>;
-// Saves commit on the seeded server, so each commit's settings row rides the stream the readback joins.
 const test = base.extend<{ seeded: SeededServer; settings: { pickedPath: string; whileReplyIsHeld: HoldSave } }>({
   // eslint-disable-next-line no-empty-pattern -- Playwright parses fixture dependencies from this pattern.
   seeded: async ({}, use) => {
@@ -72,20 +73,7 @@ test("Settings show edits immediately, persist on reload, and recover from a ref
   const saved = (name: string) => toasts.filter({ hasText: new RegExp(`^Saved ${name}(?:\\. Restart to use them\\.)?$`, "u") });
   const failure = toasts.filter({ hasText: "Settings weren't saved. The previous value is back." });
 
-  await expect(switchControl).toBeChecked();
-  await whileReplyIsHeld(async () => {
-    await switchControl.click();
-    await expect(switchControl).not.toBeChecked();
-  }, true);
-  await expect(failure).toBeVisible();
-  await expect(failure).toHaveCount(1);
-  await expect(switchControl).toBeChecked();
-  await expect(switchControl).toBeEnabled();
-  await whileReplyIsHeld(async () => {
-    await switchControl.click();
-    await expect(switchControl).not.toBeChecked();
-  });
-  await expect(saved("Prevent sleep while running")).toBeVisible();
+  await checkSleepSave(switchControl, failure, whileReplyIsHeld, saved);
 
   await whileReplyIsHeld(async () => {
     await downloads.click();
@@ -117,18 +105,7 @@ test("Settings show edits immediately, persist on reload, and recover from a ref
   await expect(day).toHaveText("15");
   await expect(year).toHaveText("2027");
 
-  const search = page.getByRole("searchbox", { name: "Search settings" });
-  await search.fill("Default workers");
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Default workers/u }).click();
-  await expect(dashboard.pageHeading("Performance")).toBeVisible();
-  const workers = page.getByRole("textbox", { name: "Default workers", exact: true });
-  await workers.fill("3");
-  await expect(workers).toHaveValue("3");
-  await expect(saved("Default workers")).toBeVisible();
-  await dashboard.settleReads();
-  await page.reload();
-  await expect(dashboard.pageHeading("Performance")).toBeVisible();
-  await expect(workers).toHaveValue("3");
+  await checkDefaultWorkers(page, dashboard, saved);
 });
 
 test("Downloads can save after a theme change without reopening Settings", async ({ dashboard, page, settings: { pickedPath, whileReplyIsHeld } }) => {
@@ -149,3 +126,37 @@ test("Downloads can save after a theme change without reopening Settings", async
   const result = CommandResultSchema.parse(await (await pathSave).json());
   expect(result).toMatchObject({ state: "applied" });
 });
+
+type Saved = (name: string) => Locator;
+
+async function checkSleepSave(switchControl: Locator, failure: Locator, whileReplyIsHeld: HoldSave, saved: Saved) {
+  await expect(switchControl).toBeChecked();
+  await whileReplyIsHeld(async () => {
+    await switchControl.click();
+    await expect(switchControl).not.toBeChecked();
+  }, true);
+  await expect(failure).toBeVisible();
+  await expect(failure).toHaveCount(1);
+  await expect(switchControl).toBeChecked();
+  await expect(switchControl).toBeEnabled();
+  await whileReplyIsHeld(async () => {
+    await switchControl.click();
+    await expect(switchControl).not.toBeChecked();
+  });
+  await expect(saved("Prevent sleep while running")).toBeVisible();
+}
+
+async function checkDefaultWorkers(page: Page, dashboard: DashboardPage, saved: Saved) {
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  await search.fill("Default workers");
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Default workers/u }).click();
+  await expect(dashboard.pageHeading("Performance")).toBeVisible();
+  const workers = page.getByRole("textbox", { name: "Default workers", exact: true });
+  await workers.fill("3");
+  await expect(workers).toHaveValue("3");
+  await expect(saved("Default workers")).toBeVisible();
+  await dashboard.settleReads();
+  await page.reload();
+  await expect(dashboard.pageHeading("Performance")).toBeVisible();
+  await expect(workers).toHaveValue("3");
+}

@@ -355,10 +355,13 @@ describe("the composed worker pool through the kernel", () => {
     vi.spyOn(child, "kill").mockReturnValue(true);
     let finished = false;
     const stopping = h.workers.pool.stopAll("shutdown").then(views => { finished = true; return views; });
+    const fireDueEntries = () => {
+      for (const entry of h.scheduler.pending()) if (entry.deadlineMonotonicMs <= h.clock.monotonicMs()) entry.fire();
+    };
     try {
       for (const delay of [WORKER_GRACEFUL_STOP_TIMEOUT_MS, ...(process.platform === "win32" ? [] : [WORKER_SIGTERM_TIMEOUT_MS]), WORKER_EXIT_OBSERVATION_TIMEOUT_MS]) {
         h.clock.advanceMonotonic(delay);
-        for (const entry of h.scheduler.pending()) if (entry.deadlineMonotonicMs <= h.clock.monotonicMs()) entry.fire();
+        fireDueEntries();
         await settleMicrotasks();
       }
       assert.equal(view(h).held, "exit-unobserved");

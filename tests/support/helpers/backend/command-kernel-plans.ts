@@ -1,6 +1,6 @@
 import type { Harness } from "./command-kernel-harness.js";
 import { separationsIdentityCheckModule } from "../registered-workflows.js";
-import { writeFixtureDescriptor } from "../../fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../../fixtures/write-sequencer-descriptors.js";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
@@ -9,7 +9,8 @@ import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { FixtureReadReceipt, fixtureDescriptor } from "../../fixtures/descriptor-fixtures.js";
-import { UUID_4, COMMAND_FIXTURES } from "../../fixtures/phase1c-contract-fixtures.js";
+import { UUID_4 } from "../../fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../fixtures/phase1c-command-fixtures.js";
 import { planStart } from "../../../../src/backend/runs/start/plan.js";
 import { CommandRequestSchema, type CommandRequest } from "../../../../src/rules/commands/commands.js";
 

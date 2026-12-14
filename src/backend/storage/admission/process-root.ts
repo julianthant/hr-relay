@@ -21,11 +21,16 @@ export function lstatMaybe(path: string): ReturnType<typeof lstatSync> | undefin
   }
 }
 
-export function assertNoSymlinkComponents(path: string): void {
+function provenComponents() {
   const proof = outermostOperationProof();
   const existing = proof?.slots.get("symlink-free");
   const proven = existing instanceof Set ? existing as Set<string> : new Set<string>();
   if (proof !== undefined && existing !== proven) proof.slots.set("symlink-free", proven);
+  return proven;
+}
+
+export function assertNoSymlinkComponents(path: string): void {
+  const proven = provenComponents();
   if (process.platform !== "win32" && proven.has(path)) return;
   let component = parse(path).root;
   if (process.platform === "win32") assertNoReparsePath(component);

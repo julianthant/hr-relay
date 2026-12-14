@@ -65,8 +65,8 @@ function prepareCopyAdmission(self: RuntimeAdmission, issue: IssueAdmission, req
   assertCopyRequest(self, r, request);
   const checked = resolve(path);
   assertCopyLocation(self, r, checked, snapshot);
-  const verification = prepareVerifiedReadOnlyCopy(checked, expectedSha256, () => self.assertReadable(),
-    snapshot === undefined ? undefined : () => snapshot.assertUnchanged(), within);
+  const verification = prepareVerifiedReadOnlyCopy(checked, expectedSha256, { assertReadable: () => self.assertReadable(),
+    assertSnapshotUnchanged: snapshot === undefined ? undefined : () => snapshot.assertUnchanged() }, within);
   return { ...verification, issue: (assertHeld: () => void) => issueCopy(self, issue, checked, assertHeld) };
 }
 

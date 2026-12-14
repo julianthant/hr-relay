@@ -59,8 +59,8 @@ function verifyBrowserClosure(admission: RuntimeAdmission,
   browserProfileRoot: string) {
   admission.assertProfileRuntime();
   const binding = admission.browserRegistry.captureBrowserRegistryContext(), document = createBrowserRoots(admission).inventory();
-  const retained = retainedBrowserProfiles(admission.stateRoot, custody, browserProfileRoot, profileBrowserClosure,
-    { machineRoot: binding.machineRoot, profileId: admission.profileBinding.profileId, roots: document.roots })
+  const retained = retainedBrowserProfiles(admission.stateRoot, custody, browserProfileRoot, { browserClosure: profileBrowserClosure,
+    registry: { machineRoot: binding.machineRoot, profileId: admission.profileBinding.profileId, roots: document.roots } })
     .filter(row => {
       if (lstatSync(row.profileDirectory, { throwIfNoEntry: false }) !== undefined) return true;
       if (!row.cleanupCompleted) throw new ProfileBrowserClosureUnprovedError("PROFILE_BROWSER_CLEANUP_UNPROVED");

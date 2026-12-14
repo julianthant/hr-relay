@@ -66,7 +66,7 @@ export const retainedOcrStore = defineWorkflowStore("ocr", {
   } }),
   readReviewSeed: defineTask(reviewContract, { sessions: [], async run({ input, ctx }) {
     const output = retainedSeed.parse(buildOcrReviewSeed({ ...(input.sourceRunId === undefined ? {} : { sourceRunId: input.sourceRunId }),
-      roster: input.roster, accounting: accountOcrPages(input.manifest, input.readingId, input.outcomes, input.formType) }));
+      roster: input.roster, accounting: accountOcrPages(input.manifest, input.readingId, input.outcomes, { formType: input.formType }) }));
     ctx.recordData(Object.entries(output).map(([field, value]) => ({ direction: "read" as const, field, value })));
     return output;
   } }),

@@ -241,6 +241,10 @@ it('serves implemented saved-row and CRM starts without stale implementation ref
       expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start')]).toEqual([true, true]);
     }
     assertPdfStarts();
+    const emergency = DESCRIPTORS.find(descriptor => descriptor.id === "emergency-contact");
+    assert.ok(emergency);
+    assert.equal(emergency.surfaces.uploadRun?.supportsDryRun, false);
+    assert.equal(workflowDryRunSupport(emergency).state, "supported");
     const onboarding = wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === 'onboarding');
     expect(onboarding?.availability).toEqual({ state: 'available' });
     expect(onboarding?.start?.inputRun?.workbookRows).toEqual({ typeId: 'onboarding-roster', inputField: 'email' });

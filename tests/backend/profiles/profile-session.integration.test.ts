@@ -28,6 +28,27 @@ function readAuthenticatedCredentialFixture(machineRoot: string, profileId: stri
   } finally { owner.release(); }
 }
 
+function requireCredentialReceipt(credential: unknown) {
+  if (typeof credential !== "object" || credential === null || !("history" in credential) || !Array.isArray(credential.history)) {
+    throw new Error("credential history is missing");
+  }
+  const entry: unknown = credential.history[0];
+  if (typeof entry !== "object" || entry === null || !("receipt" in entry) || typeof entry.receipt !== "object" || entry.receipt === null) {
+    throw new Error("credential receipt is missing");
+  }
+  const receipt = entry.receipt;
+  requireWriteFields(receipt);
+}
+
+function requireWriteFields(receipt: object) {
+  if (!("commandId" in receipt) || typeof receipt.commandId !== "string"
+    || !("writeId" in receipt) || typeof receipt.writeId !== "string"
+    || !("commandFingerprint" in receipt) || typeof receipt.commandFingerprint !== "string"
+    || !("expectedRevision" in receipt) || typeof receipt.expectedRevision !== "number") {
+    throw new Error("credential receipt is missing");
+  }
+}
+
 describe("profile session", () => {
   it("finishes sign-up with distinct Relay and UCPath credentials", async () => {
     const root = await temp(), session = createProfileSession({ machineRoot: root });
@@ -367,20 +388,7 @@ describe("profile session", () => {
     if (typeof row !== "object" || row === null || !("emailKey" in row) || typeof row.emailKey !== "string") {
       throw new Error("verifier email key is missing");
     }
-    if (typeof credential !== "object" || credential === null || !("history" in credential) || !Array.isArray(credential.history)) {
-      throw new Error("credential history is missing");
-    }
-    const entry: unknown = credential.history[0];
-    if (typeof entry !== "object" || entry === null || !("receipt" in entry) || typeof entry.receipt !== "object" || entry.receipt === null) {
-      throw new Error("credential receipt is missing");
-    }
-    const receipt = entry.receipt;
-    if (!("commandId" in receipt) || typeof receipt.commandId !== "string"
-      || !("writeId" in receipt) || typeof receipt.writeId !== "string"
-      || !("commandFingerprint" in receipt) || typeof receipt.commandFingerprint !== "string"
-      || !("expectedRevision" in receipt) || typeof receipt.expectedRevision !== "number") {
-      throw new Error("credential receipt is missing");
-    }
+    requireCredentialReceipt(credential);
     const machine = machineAdmissions.get(root); assert.ok(machine);
     const prior = machine.readProfileRegistry(); machine.machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, { activeProfileId: null }));
     assert.throws(() => machine.machine.publishProfileOperation(savedOperation), /profile-signup-intent-unissued/u);

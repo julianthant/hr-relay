@@ -508,7 +508,7 @@ for (const capability of ["foreign-workspace", "retained-child"] as const) it(`r
     const writers: (() => unknown)[] = [
       () => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(directory, lock),
       () => resumePendingAutomaticRestore(directory, lock),
-      () => runOfflineQueuedRunCancellation(profileBrowserClosure, directory, ["--apply", "--capture", "a".repeat(64)], lock),
+      () => runOfflineQueuedRunCancellation(profileBrowserClosure, directory, ["--apply", "--capture", "a".repeat(64)], { lifetime: lock }),
     ];
     for (const writer of writers) {
       await assert.rejects(async () => { await writer(); }, capability === "foreign-workspace"

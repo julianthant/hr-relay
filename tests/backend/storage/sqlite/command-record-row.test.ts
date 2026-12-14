@@ -6,7 +6,8 @@ import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrat
 import { SETTINGS_SCHEMA_HASH,derivePersistedSettingsFingerprint } from "../../../../src/models/config/settings.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { COMMAND_FIXTURES,HASH_A,HASH_B,LATER,NOW,UUID_1,UUID_2,UUID_3,UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { HASH_A, HASH_B, LATER, NOW, UUID_1, UUID_2, UUID_3, UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 const databases:DatabaseSync[]=[];
 afterEach(()=>{for(const db of databases.splice(0))db.close();});
 const request={commandId:UUID_1,runId:UUID_2,expectedVersion:5};

@@ -145,3 +145,34 @@ it("preserves both close failures and releases every transient handle", async ()
     await fixture.close();
   }
 });
+
+it("classifies a private snapshot failure separately from corrupt content", async () => {
+  const fixture = await artifactFixture();
+  try {
+    const ref = await fixture.writer.put(Buffer.from("verified"), { mediaType: "application/octet-stream" });
+    const fault = new Error("snapshot unavailable");
+    const reader = createServerVerifiedArtifactReader({ admission: fixture.admission, injectFault(point) {
+      if (point === "snapshot-sync") throw fault;
+    } });
+    await assert.rejects(reader.verify(ref), (error: unknown) => {
+      assert.ok(error instanceof VerifiedArtifactOperationalError);
+      assert.equal(error.cause, fault);
+      return true;
+    });
+    await createServerVerifiedArtifactReader({ admission: fixture.admission }).verify(ref);
+  } finally { await fixture.close(); }
+});
+
+it("rejects reads before source IO when scratch root initialization fails", async () => {
+  const fixture = await artifactFixture();
+  try {
+    const ref = await fixture.writer.put(Buffer.from("verified"), { mediaType: "application/octet-stream" });
+    await filesystem.mkdir(fixture.admission.stateRoot, { recursive: true });
+    await writeFile(join(fixture.admission.stateRoot, "scratch"), "occupied");
+    const reads: string[] = [];
+    const reader = createServerVerifiedArtifactReader({ admission: fixture.admission, observeIo: kind => reads.push(kind) });
+    await assert.rejects(reader.prepare(ref), VerifiedArtifactOperationalError);
+    await assert.rejects(reader.ready, /must be a directory/u);
+    assert.deepEqual(reads, []);
+  } finally { await fixture.close(); }
+});

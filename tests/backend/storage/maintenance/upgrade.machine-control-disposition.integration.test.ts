@@ -184,12 +184,14 @@ it("converts only stopped machine-control format while keeping an incomplete his
   const f = await priorFormatFixture(), original = sourceBytes(f);
   const controlBytes = readFileSync(f.controlPath), markerBytes = readFileSync(f.markerPath);
   let maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  const plan = await upgradeStoppedMachineControl(maintenance, { plan: true, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+  const plan = await upgradeStoppedMachineControl(maintenance, { plan: true, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.deepEqual(plan, { state: "planned", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
   assert.equal(readFileSync(f.controlPath).equals(controlBytes), true); assert.equal(readFileSync(f.markerPath).equals(markerBytes), true);
   maintenance.release();
   maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  const upgraded = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+  const upgraded = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.equal(upgraded.state, "upgraded"); assert.equal(upgraded.runtimeAccess, "onboarding-incomplete"); assert.equal(upgraded.profileCount, 1);
   assert.equal(typeof upgraded.receiptId, "string");
   const backup = join(f.workspace, ".tracker", "control", "profile-control-upgrades");
@@ -201,7 +203,8 @@ it("converts only stopped machine-control format while keeping an incomplete his
   assertCanonicalCredentialConversion(f, upgraded.receiptId, maintenance);
   maintenance.release();
   maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  const current = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+  const current = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
   assert.throws(() => maintenance.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
@@ -226,7 +229,8 @@ it("converts stopped schema2 only with authenticated empty suspect membership an
   let primary: { error: unknown } | undefined;
   try {
     assert.throws(() => RuntimeAdmission.issue.acquireMachine(f.workspace, "exclusive", f.lifetime));
-    const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+    const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+      composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
     assert.equal(result.state, "upgraded"); assert.equal(result.runtimeAccess, "onboarding-incomplete");
     const current = z.looseObject({ schemaVersion: z.literal(7), operations: z.array(z.unknown()) })
       .parse(JSON.parse(readFileSync(f.controlPath, "utf8")));
@@ -250,12 +254,12 @@ it("retains unbound schema2 suspect files and refuses conversion before control 
   try {
     const before = storageTree(f.workspace);
     const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-    try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe), /profile-control-upgrade-suspect-custody-unproved/u); }
+    try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+      composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }), /profile-control-upgrade-suspect-custody-unproved/u); }
     finally { maintenance.release(); }
     assert.deepEqual(storageTree(f.workspace), before);
   } finally { await f.close(); }
 });
-
 for (const browserFormat of ["current", "predecessor"] as const)
 for (const boundary of ["registry", "control", "marker"] as const) it(`retains the runtime hold through cold machine-control ${boundary} publication recovery with ${browserFormat} browsers`, async () => {
   const f = await priorFormatFixture(), original = sourceBytes(f), maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
@@ -265,7 +269,8 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
     if (!fired && String(target) === (boundary === "registry" ? f.registryPath : boundary === "control" ? f.controlPath : f.markerPath)) { fired = true; throw new Error("fixture stopped format publication boundary"); }
   });
   syncBuiltinESMExports();
-  try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe)); }
+  try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe })); }
   finally { fault.mockRestore(); syncBuiltinESMExports(); }
   assert.equal(fired, true);
   assert.equal(existsSync(join(f.workspace, ".tracker", "control", "profile-control-upgrade.json")), true);
@@ -287,13 +292,15 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
   if (browserFormat === "predecessor") { await f.lifetime.close(); coldLifetime = await RuntimeLifetimeLock.acquire(0); }
   let cold = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);
   if (browserFormat === "predecessor") assert.equal(await cold.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "deferred");
-  const recovered = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+  const recovered = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.equal(recovered.state, "upgraded"); assert.equal(recovered.runtimeAccess, "onboarding-incomplete"); assert.equal(recovered.profileCount, 1);
   if (browserFormat === "predecessor") assert.equal(await cold.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
   assertCanonicalCredentialConversion(f, recovered.receiptId, cold);
   cold.release();
   cold = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);
-  const current = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+  const current = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
   assert.throws(() => cold.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
@@ -302,7 +309,6 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
   try { assert.throws(() => machine.profiles.admitProfile(f.profileId), /profile-storage-claim-unavailable/u); }
   finally { machine.release(); if (coldLifetime !== f.lifetime) await coldLifetime.close(); await f.close(); }
 });
-
 it("recovers a stopped machine-control upgrade after its complete backup set was written", async () => {
   const f = await priorFormatFixture();
   const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
@@ -314,20 +320,21 @@ it("recovers a stopped machine-control upgrade after its complete backup set was
   try {
     const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe),
+      await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }),
         /fixture stopped after backup publication/u);
       const intent = join(f.workspace, ".tracker", "control", "profile-control-upgrade.json");
       assert.equal(z.object({ phase: z.string() }).parse(JSON.parse(readFileSync(intent, "utf8"))).phase, "backing-up");
     } finally { maintenance.release(); }
     const cold = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      const recovered = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+      const recovered = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
       assert.equal(recovered.state, "upgraded");
       assertCanonicalCredentialConversion(f, recovered.receiptId, cold);
     } finally { cold.release(); }
   } finally { backup.mockRestore(); await f.close(); }
 });
-
 it("converts settled control3 and preserves exact completed historical upgrade artifacts", async () => {
   const f = await priorFormatFixture(3), original = sourceBytes(f);
   const directory = join(f.workspace, ".tracker", "control", "profile-control-upgrades");
@@ -339,7 +346,8 @@ it("converts settled control3 and preserves exact completed historical upgrade a
   });
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   try {
-    const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+    const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+      composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
     assert.equal(result.state, "upgraded");
     assertCanonicalCredentialConversion(f, result.receiptId, maintenance, retained.map(row => basename(row.path)));
     for (const source of [...original, ...retained]) assert.deepEqual(readFileSync(source.path), source.bytes);
@@ -347,7 +355,6 @@ it("converts settled control3 and preserves exact completed historical upgrade a
     assert.equal(document.installationId, maintenance.locator.installationId);
   } finally { maintenance.release(); await f.close(); }
 });
-
 for (const journal of ["profile-publication.json", "device-recertification.json", "profile-control-upgrade.json", "journal.json"]) {
   it(`refuses an unsupported old ${journal} before any source mutation`, async () => {
     const f = await priorFormatFixture(3);
@@ -359,11 +366,9 @@ for (const journal of ["profile-publication.json", "device-recertification.json"
     } finally { await f.close(); }
   });
 }
-
 it("retains stopped-control restore authority and the actual snapshot when disposal is unproved", async () => {
   await runCredentialSourceRetentionCase("stopped-control-snapshot-disposal");
 });
-
 it("refuses an unmatched predecessor marker before source or key effects", async () => {
   const f = await priorFormatFixture(3);
   writeFileSync(f.markerPath, JSON.stringify({ schemaVersion: 99 }), { mode: 0o600 });
@@ -373,7 +378,6 @@ it("refuses an unmatched predecessor marker before source or key effects", async
     assert.deepEqual(storageTree(f.workspace), before); assert.deepEqual(FakeKeyringEntry.snapshot(), keys);
   } finally { await f.close(); }
 });
-
 for (const keyFormat of ["metadata", "inline"] as const) for (const version of [1, 2, 3, 4] as const) it(`admits only the matching stopped predecessor pair ${version} with ${keyFormat} key without ordinary runtime access`, async () => {
   const f = await priorFormatFixture(version, keyFormat);
   try {
@@ -381,7 +385,8 @@ for (const keyFormat of ["metadata", "inline"] as const) for (const version of [
     const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       const before = storageTree(f.workspace), keys = FakeKeyringEntry.snapshot();
-      const plan = await upgradeStoppedMachineControl(maintenance, { plan: true, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+      const plan = await upgradeStoppedMachineControl(maintenance, { plan: true, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
       assert.equal(plan.state, "planned"); assert.equal(plan.runtimeAccess, "onboarding-incomplete");
       assert.deepEqual(storageTree(f.workspace), before);
       assert.deepEqual(FakeKeyringEntry.snapshot(), keys);
@@ -389,7 +394,6 @@ for (const keyFormat of ["metadata", "inline"] as const) for (const version of [
     } finally { maintenance.release(); }
   } finally { await f.close(); }
 });
-
 it("imports only the known inline predecessor key through the same recorded conversion", async () => {
   const chatgpt = ChatGptCredentialRecordSchema.parse({ schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`,
     clientId: "oaiapp_conversion_fixture", registration: { subject: "conversion-fixture", name: "Synthetic fixture", email: "conversion@example.test" },
@@ -399,12 +403,12 @@ it("imports only the known inline predecessor key through the same recorded conv
   assert.equal(f.originalTokens.length, 3);
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   try {
-    const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+    const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+      composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
     assert.equal(result.state, "upgraded"); assertCanonicalCredentialConversion(f, result.receiptId, maintenance);
     for (const source of original) assert.deepEqual(readFileSync(source.path), source.bytes);
   } finally { maintenance.release(); await f.close(); }
 });
-
 it("holds a missing real predecessor key without replacing source bytes or generating another key", async () => {
   const f = await priorFormatFixture();
   const key = z.strictObject({ schemaVersion: z.literal(2), installationId: z.uuid(), profileId: z.uuid(), keyId: z.uuid(),
@@ -417,7 +421,8 @@ it("holds a missing real predecessor key without replacing source bytes or gener
   try {
     await assert.rejects(async () => {
       maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-      await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+      await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
     }, error => {
       const pending: unknown[] = [error], seen = new Set<unknown>();
       while (pending.length > 0) {
@@ -432,7 +437,6 @@ it("holds a missing real predecessor key without replacing source bytes or gener
     assert.equal(entry.getPassword(), null);
   } finally { maintenance?.release(); await f.close(); }
 });
-
 it("holds old-process artifacts without deleting their evidence", async () => {
   const f = await priorFormatFixture();
   plantOldBuildArtifact(f.processLockRoot);
@@ -442,7 +446,6 @@ it("holds old-process artifacts without deleting their evidence", async () => {
     assert.deepEqual(storageTree(f.workspace), before);
   } finally { await f.close(); }
 });
-
 for (const change of ["bytes", "same-byte-inode"] as const) it(`holds the actual stopped converter stage after ${change} substitution and preserves exact backups`, async () => {
   const f = await priorFormatFixture(), before = sourceBytes(f);
   const originalControl = readFileSync(f.controlPath), originalMarker = readFileSync(f.markerPath), originalRegistry = readFileSync(f.registryPath);
@@ -456,7 +459,8 @@ for (const change of ["bytes", "same-byte-inode"] as const) it(`holds the actual
   });
   syncBuiltinESMExports();
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-  try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe)); }
+  try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe })); }
   finally { fault.mockRestore(); syncBuiltinESMExports(); maintenance.release(); }
   assert.equal(fired, true);
   const directory = join(f.workspace, ".tracker", "control", "profile-control-upgrades");
@@ -480,7 +484,8 @@ for (const change of ["bytes", "same-byte-inode"] as const) it(`holds the actual
   try {
     for (const plan of [true, false]) await assert.rejects(async () => {
       const candidate = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-      try { await upgradeStoppedMachineControl(candidate, { plan, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe); }
+      try { await upgradeStoppedMachineControl(candidate, { plan, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }); }
       finally { candidate.release(); }
     }, { message: "runtime-control: profile-control-upgrade-publication-uncertain" });
     assert.deepEqual(storageTree(f.workspace), held);
@@ -489,7 +494,6 @@ for (const change of ["bytes", "same-byte-inode"] as const) it(`holds the actual
     assert.deepEqual(readFileSync(f.databasePath), database.bytes);
   } finally { await f.close(); }
 });
-
 const retainedStoppedControlSetupOwners = new Set<object>();
 async function stoppedControlFixture() {
   const held: { fixture?: Awaited<ReturnType<typeof priorFormatFixture>>; restore?: OfflineMaintenanceOperation;
@@ -511,7 +515,6 @@ async function stoppedControlFixture() {
       } };
   } catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
 }
-
 it("issues only finite read-only stopped-control inventory and preserves database and control bytes", async () => {
   const f = await stoppedControlFixture();
   let admission: RuntimeAdmission | undefined;
@@ -556,7 +559,6 @@ it("issues only finite read-only stopped-control inventory and preserves databas
     assert.throws(() => admission?.assertLive(), /missing or released admission/u);
   } finally { admission?.release(); await f.close(); }
 });
-
 it.each(["control", "database"] as const)("revokes the genuine stopped inventory when its %s source is replaced", async target => {
   const f = await stoppedControlFixture();
   let admission: RuntimeAdmission | undefined;
@@ -569,7 +571,6 @@ it.each(["control", "database"] as const)("revokes the genuine stopped inventory
       ? /profile-control-upgrade-inventory-expired/u : /authority-readonly-source-changed/u);
   } finally { admission?.release(); await f.close(); }
 });
-
 let canonicalSeed: ReturnType<typeof createCanonicalSeed> | undefined;
 let closeCanonicalSeed: (() => Promise<void>) | undefined;
 afterAll(async () => { await closeCanonicalSeed?.(); });
@@ -577,7 +578,8 @@ async function createCanonicalSeed() {
   const seed = await priorFormatFixture(4);
   closeCanonicalSeed = () => seed.close();
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(seed.workspace, seed.lifetime);
-  const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe)
+  const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe })
     .finally(() => maintenance.release());
   assert.equal(result.state, "upgraded");
   await seed.lifetime.close();
@@ -589,7 +591,6 @@ async function createCanonicalSeed() {
   key.deletePassword();
   return { seed, operationId: z.uuid().parse(result.receiptId), seedBefore: storageTree(seed.workspace), key };
 }
-
 async function offlineCanonicalPredecessor() {
   const { seed, operationId, seedBefore, key } = await (canonicalSeed ??= createCanonicalSeed());
   const workspace = nativeFs.realpathSync(nativeFs.mkdtempSync(join(tmpdir(), "offline-canonical-predecessor-")));
@@ -633,7 +634,6 @@ async function offlineCanonicalPredecessor() {
     assertSeedUnchanged() { assert.deepEqual(storageTree(seed.workspace), seedBefore); },
     async close() { await lifetime.close(); key.deletePassword(); nativeFs.rmSync(workspace, { recursive: true }); } };
 }
-
 for (const padding of [0, 16 * 1024 * 1024]) it(`converts an offline canonical5 predecessor with ${padding} receipt padding bytes and retains genuine generated D-format backup bytes`, async () => {
   const f = await offlineCanonicalPredecessor();
   if (padding !== 0) writeFileSync(f.receiptPath, Buffer.concat([readFileSync(f.receiptPath), Buffer.alloc(padding, " ")]), { mode: 0o600 });
@@ -646,7 +646,8 @@ for (const padding of [0, 16 * 1024 * 1024]) it(`converts an offline canonical5 
   try {
     const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
-      const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+      const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
       assert.equal(result.state, "upgraded");
       const after = storageTree(f.backupRoot);
       for (const [path, digest] of Object.entries(retained)) assert.equal(after[path], digest);
@@ -664,7 +665,6 @@ for (const padding of [0, 16 * 1024 * 1024]) it(`converts an offline canonical5 
     await f.close();
   }
 });
-
 for (const change of ["receipt-in-place", "authority-replacement"] as const) it(`refuses retained ${change} after its stopped proof is warm`, async () => {
   const f = await offlineCanonicalPredecessor();
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
@@ -691,7 +691,6 @@ for (const change of ["receipt-in-place", "authority-replacement"] as const) it(
     maintenance.release(); await f.close();
   }
 });
-
 for (const change of ["operation-prefix", "malformed-receipt", "manifest-digest"] as const) it(`holds an offline canonical5 ${change} before intent or Chrome effects`, async () => {
   const f = await offlineCanonicalPredecessor();
   try {
@@ -706,7 +705,8 @@ for (const change of ["operation-prefix", "malformed-receipt", "manifest-digest"
     const launch = vi.spyOn(chromium, "launchPersistentContext").mockRejectedValue(new Error("unexpected Chrome effect"));
     try {
       const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-      try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe)); }
+      try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts },
+        { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe })); }
       finally { maintenance.release(); }
       assert.equal(launch.mock.calls.length, 0);
       assert.equal(existsSync(join(f.workspace, ".tracker", "control", "profile-control-upgrade.json")), false);
