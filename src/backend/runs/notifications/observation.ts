@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { NotificationInbox } from "./inbox.js";
 import { deriveNotificationDedupeFingerprint, type NotificationTriggerEvent } from "../../../rules/notifications/notification-triggers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -13,7 +14,21 @@ type ObserverDependencies = {
   health(): Promise<void>;
 };
 
+function publicationTurns() {
+  let remaining = 8;
+  let turn = Promise.resolve();
+  return () => {
+    if (remaining === 0) {
+      remaining = 8;
+      turn = turn.then(() => nextTurn());
+    }
+    remaining -= 1;
+    return turn;
+  };
+}
+
 class NotificationObserver {
+  private readonly publicationTurn = publicationTurns();
   constructor(private readonly deps: ObserverDependencies) {}
 
   private stopped = false;
@@ -63,6 +78,7 @@ class NotificationObserver {
       if (this.active.has(key)) continue;
       this.active.set(key, Promise.resolve().then(async () => {
         for (const item of queue) {
+          await this.publicationTurn();
           try { await this.deps.inbox.publish(item.event, item.source); }
           catch { break; }
           queue.delete(item);
