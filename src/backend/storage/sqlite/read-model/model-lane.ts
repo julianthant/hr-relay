@@ -1,4 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
+import { systemClock } from "../../../../rules/time/clock.js";
 import { z } from "zod";
 import { LaneDataSchema, laneGate, RequestSchema, type LaneReply } from "../dashboard-read-protocol.js";
 import { noteLaneActivity } from "../dashboard-read-lane-close.js";
@@ -30,7 +31,15 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
-  const model = createModelReplica({ activity: phase => noteLaneActivity(activity, `read model ${phase}`),
+  let phaseStarted = systemClock.monotonicMs(), current = "", slowest = "", longest = 0;
+  function record(phase: string) {
+    const now = systemClock.monotonicMs();
+    if (current && now - phaseStarted > longest) { longest = now - phaseStarted; slowest = current; }
+    current = phase;
+    phaseStarted = now;
+    noteLaneActivity(activity, phase ? `read model ${phase}` : "idle");
+  }
+  const model = createModelReplica({ activity: record,
     database: native, history, notifications, emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
@@ -50,12 +59,13 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
     }
     noteLaneActivity(activity, "read model");
     try { if (provedModelStep({ withProvedSource: lane.withProvedSource, step: model.step, outbox, send: sendFrame })) schedule(); }
-    finally { leave(); noteLaneActivity(activity, "idle"); }
+    finally { leave(); record(""); }
   }
   function schedule() { if (!closed && !waiting) work ??= setImmediate(step); }
   port.on("message", (message: unknown) => {
     const request = parseModelLaneMessage(message);
     if (request.kind === "close") {
+      process.emitWarning(`model-longest-phase ${slowest} elapsed ${Math.round(longest)} ms`);
       closed = true;
       clearImmediate(work);
       native.close();

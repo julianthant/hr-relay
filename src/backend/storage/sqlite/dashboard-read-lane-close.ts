@@ -1,5 +1,7 @@
 import { receiveMessageOnPort, type MessagePort, type Worker } from "node:worker_threads";
 
+import { systemClock } from "../../../rules/time/clock.js";
+
 const LANE_CLOSE_GRACE_MS = 2_000;
 const LANE_LOADING_GRACE_MS = 1_000;
 const LANE_EXIT_PROOF_MS = 5_000;
@@ -73,6 +75,10 @@ export async function closeReadLane(lane: ClosingLane, onForcedExit: ((error: Er
   let forceReason: Error | undefined;
   if (lane.ready) {
     const asked = readLaneActivity(lane.activity);
+    const started = systemClock.monotonicMs();
+    if (name === "model") void exited.then(() => {
+      process.emitWarning(`model-close-phase ${asked} elapsed ${Math.round(systemClock.monotonicMs() - started)} ms`);
+    });
     try { worker.postMessage({ kind: "close" }); }
     catch (cause) { forceReason = new Error(`dashboard read lane shutdown delivery failed: ${name}`, { cause }); }
     if (forceReason === undefined && await exitsWithin(exited, LANE_LOADING_GRACE_MS)) return;
