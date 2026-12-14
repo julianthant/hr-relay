@@ -1,7 +1,7 @@
 import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_DEFAULT_EFFORT } from '../../../../src/models/dashboard/assistant.js';
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { CommandRequestSchema, CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
+import { BulkRunCommandRequestSchema, CommandRequestSchema, CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../../src/models/config/settings.js";
 import { OTHER, RUN, bulk, command, harness, id, landing } from "./command-executor.harness.js";
 
@@ -174,4 +174,28 @@ it("never resolves an unknown HR write from a surface read-back", async () => {
   assert.equal(h.executor.resolve(command().commandId, false, h.options().scope), undefined);
   const retained = h.executor.retainedAttempts()[0];
   assert.equal(retained.outcome?.kind, "uncertain", "the parked write keeps its unknown outcome for its decision card");
+});
+
+it("sends the versions frozen at confirmation after the served rows move on", async () => {
+  const h = harness();
+  const confirmed = bulk();
+  h.state.set(RUN, { version: 9, cancelled: false });
+  h.state.set(OTHER, { version: 4, cancelled: false });
+  await h.executor.execute(confirmed, h.options());
+  assert.equal(h.sent.length, 1);
+  assert.deepEqual(BulkRunCommandRequestSchema.parse(JSON.parse(h.sent[0])).targets,
+    [{ runId: RUN, expectedVersion: 1 }, { runId: OTHER, expectedVersion: 1 }]);
+});
+
+it("parks an unknown run or start outcome whatever a surface read-back reports", async () => {
+  const start = CommandRequestSchema.parse({ ...command(50), family: "start", type: "start-run",
+    target: { workflowId: "person-lookup", startPlanId: id(51), expectedVersion: 1 },
+    payload: Object.fromEntries(["descriptorFingerprint", "configFingerprint", "ingressSchemaHash", "canonicalInputSchemaHash", "inputFingerprint"].map(key => [key, "ab".repeat(32)])) });
+  for (const request of [command(), start]) for (const landed of [true, false]) {
+    const h = harness();
+    h.setReply(() => { throw new Error("reply lost"); });
+    await h.executor.execute(request, h.options());
+    assert.equal(h.executor.resolve(request.commandId, landed, h.options().scope), undefined);
+    assert.equal(h.executor.retainedAttempts()[0].outcome?.kind, "uncertain");
+  }
 });
