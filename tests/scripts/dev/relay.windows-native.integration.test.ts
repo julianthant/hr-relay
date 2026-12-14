@@ -152,18 +152,25 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true }); }
   });
 
-  it.for([1, 2, 3, 4, 5, 6, 7, 8])("locates actual Edge and loads the app URL in its dedicated profile %i", async (trial, { signal }) => {
+  it.for(Array.from({ length: 32 }, (_, index) => index + 1))("locates actual Edge and loads the app URL in its dedicated profile %i", async (trial, { signal }) => {
     const start = performance.now();
     const trace: string[] = [];
     function phase(name: string): void {
       trace.push(`${name} at ${Math.round(performance.now() - start)}ms`);
     }
-    phase("profile creation");
+    phase("private directory");
     const root = mkdtempSync(join(tmpdir(), "relay-edge-"));
     const directory = join(root, "launcher");
     createPrivateDirectory(directory, { mode: 0o700 });
+    const profile = join(directory, "edge", "Default");
+    const watchProfile = setInterval(() => {
+      if (existsSync(profile)) {
+        phase("profile created");
+        clearInterval(watchProfile);
+      }
+    }, 50);
     const report = () => {
-      process.stderr.write(`[Edge ${trial}] error=${signal.aborted} profile=${existsSync(join(directory, "edge", "Default"))} ${trace.join(" -> ")}\n`);
+      process.stderr.write(`[Edge ${trial}] error=${signal.aborted} ${trace.join(" -> ")}\n`);
     };
     signal.addEventListener("abort", report, { once: true });
     try {
@@ -186,6 +193,7 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       await vi.waitFor(() => { assert.equal(loaded, true); }, { timeout: scaledMs(5000) });
       phase("server shutdown");
     } finally {
+      clearInterval(watchProfile);
       phase("process cleanup");
       const cleanup = spawnSync(systemPath("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command",
         "$ErrorActionPreference='Stop'; $profile=[Console]::In.ReadToEnd() | ConvertFrom-Json; Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {& ($env:SystemRoot+'\\System32\\taskkill.exe') /PID $_.ProcessId /T /F; if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}}"],
