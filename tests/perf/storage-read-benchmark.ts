@@ -1,7 +1,6 @@
 import "./fake-keychain-entry.js";
-import { execFileSync } from "node:child_process";
 import { realpathSync, writeFileSync } from "node:fs";
-import { machine, round } from "./storage-benchmark-host.js";
+import { checkout, machine, round } from "./storage-benchmark-host.js";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -215,8 +214,7 @@ async function runStorageReadBenchmark(): Promise<void> {
 }
 
 async function collectReport(iterations: number, host: ReturnType<typeof machine>) {
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  const trackedTreeClean = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim() === "";
+  const { commit, trackedTreeClean } = checkout();
   const measurements: ReadMeasurement[] = [];
   const idle: ({ read: StorageReadId; runCount: number } & IdleMeasurement)[] = [];
   const commits: (ReadMeasurement & { kind: CommitKind })[] = [];

@@ -1,5 +1,4 @@
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { type spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
@@ -28,9 +27,11 @@ export type HeldRoot = Readonly<{
     closeRootListener(): Promise<void> }>): Promise<void>;
 }>;
 
+type AttemptChild = Parameters<RuntimeLifetimeLock["share"]>[0];
+
 export async function spawnAttempt(
-  state: { launchAttempt(port: number, mode: string, backup: string[], scratch: string): ReturnType<typeof spawn>;
-    retainedAttemptScratch: Set<string>; register(child: ReturnType<typeof spawn>, ending: Promise<readonly PromiseSettledResult<unknown>[]>): void },
+  state: { launchAttempt(port: number, mode: string, backup: string[], scratch: string): AttemptChild;
+    retainedAttemptScratch: Set<string>; register(child: AttemptChild, ending: Promise<readonly PromiseSettledResult<unknown>[]>): void },
   heldRoot?: HeldRoot, accounting?: Readonly<{ backupAfterCommit: boolean }>, options: Readonly<{ crashedHolder?: true }> = {},
 ) {
   if (options.crashedHolder === true) assert.equal(heldRoot, undefined);
@@ -109,11 +110,6 @@ export async function stopAttempt(attempt: Attempt, heldRoot?: HeldRoot) {
     assert.deepEqual(result.value, [null, 'SIGKILL']);
   }
   await waitForAttemptProcessExit(receipt.pid);
-  const descriptors = spawnSync('lsof', ['-nP', '-t', '+D', receipt.workspace], { encoding: 'utf8' });
-  assert.equal(descriptors.error, undefined);
-  assert.equal(descriptors.status, 1);
-  assert.equal(descriptors.stdout, '');
-  assert.equal(descriptors.stderr, '');
   return receipt;
 }
 

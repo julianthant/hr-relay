@@ -1,13 +1,23 @@
-import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { scaledMs } from "../../support/time-scale.js";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { startOwnedChild } from "../../support/helpers/owned-child.js";
 import { expect, it, vi } from "vitest";
 
 it.each(["0", "201"])("rejects %s editor samples before opening a profile copy", async runs => {
   const entry = new URL("../../../scripts/bench/settings-editor.ts", import.meta.url);
-  await expect(promisify(execFile)(process.execPath, [
-    "--import", "tsx", fileURLToPath(entry), "development", "--runs", runs,
-  ])).rejects.toHaveProperty("stderr", expect.stringContaining("ZodError"));
+  let stderr = "";
+  await expect(startOwnedChild({
+    command: process.execPath,
+    args: ["--import", "tsx", fileURLToPath(entry), "development", "--runs", runs],
+    readyMs: scaledMs(30_000),
+    stopMs: 500,
+    async ready(child, signal) {
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+      await once(child, "close", { signal });
+    },
+  })).rejects.toMatchObject({ name: "ChildExitError", exitCode: 1 });
+  expect(stderr).toContain("ZodError");
 });
 
 it("reports only measured editor reads and closes the copy in ownership order", async () => {

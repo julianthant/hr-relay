@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from '../../../../src/backend/storage/source-closure.js';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { acquireEntrypointAdmission } from '../../../../src/backend/storage/admission/bootstrap-admission.js';
 import { registerBoundProfile, unregisterBoundProfile, createBoundProfileFixture, boundProfileCredentials } from "../admission-fixture.js";
 import { fenceWriteFixture } from "../write-fence-fixture.js";
@@ -27,7 +27,6 @@ import type { CredentialStore } from "../../../../src/models/config/credential-s
 import { AuthorityDatabase } from "../synthetic-database-admission.js";
 import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
-
 export interface DrillPaths {
   readonly repoRoot: string;
   readonly lifetime: RuntimeLifetimeLock;
@@ -40,7 +39,6 @@ export interface DrillPaths {
   renewAfterRestore(): void;
   readonly recoverAtStartup?: (clock: Clock) => Promise<void>;
 }
-
 function launchAttempt(port: number, mode: string, backup: string[], scratch: string) {
   const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
   return spawn(process.execPath, ['--import', testProcessImport(), fileURLToPath(new URL('../../../support/processes/storage-restore-attempt-worker.ts', import.meta.url)), String(port), mode, ...backup], {
@@ -48,7 +46,6 @@ function launchAttempt(port: number, mode: string, backup: string[], scratch: st
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
 }
-
 function restoreState() {
   const CLOCK = manualClock(new Date(NOW));
   const roots: string[] = [];
@@ -66,11 +63,9 @@ function restoreState() {
     },
   };
 }
-
 type RestoreState = ReturnType<typeof restoreState>;
 type Attempt = Awaited<ReturnType<typeof spawnAttempt>>;
 type Receipt = Awaited<ReturnType<typeof stopAttempt>>;
-
 function restorePaths(state: RestoreState, receipt: Receipt, scratch: string,
   owner: { machine: RuntimeAdmission; lifetimeLock: RuntimeLifetimeLock; admission: RuntimeAdmission }) {
   const { machine, lifetimeLock, admission } = owner;
@@ -178,6 +173,11 @@ function attemptDrill(state: RestoreState, open: (paths: DrillPaths) => Authorit
     const { closeDatabase } = owner;
     try {
       const receipt = await stopAttempt(attempt, heldRoot);
+      const descriptors = spawnSync('lsof', ['-nP', '-t', '+D', receipt.workspace], { encoding: 'utf8' });
+      assert.equal(descriptors.error, undefined);
+      assert.equal(descriptors.status, 1);
+      assert.equal(descriptors.stdout, '');
+      assert.equal(descriptors.stderr, '');
       attemptChildren.delete(child);
       const paths = await owner.acquire(receipt);
       const database = open(paths);

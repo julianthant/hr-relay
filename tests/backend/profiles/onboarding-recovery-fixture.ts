@@ -5,7 +5,7 @@ import { StorageMaintenanceCustodyUnavailableError } from "../../../src/backend/
 import { authenticateDocument } from "../../../src/backend/storage/configuration/credential-store.js";
 import { STOPPED_PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../src/backend/storage/configuration/protected-settings-upgrade.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import type { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { once } from "node:events";
 import nativeFs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -33,7 +33,7 @@ function ownedBrowserExited(pid:number):boolean {
 export async function requireOwnedBrowserExit(pid:number){
   await vi.waitFor(()=>assert.equal(ownedBrowserExited(pid),true,"owned fixture Chromium must exit"),{timeout:1000,interval:10});
 }
-export async function closeOrphanWorker(worker: ChildProcess, browserPid: number | undefined) {
+export async function closeOrphanWorker(worker: Parameters<RuntimeLifetimeLock["share"]>[0], browserPid: number | undefined) {
   if(worker.exitCode===null&&worker.signalCode===null){const exited=once(worker,"close");worker.send("stop");await exited;}
   if(browserPid===undefined)throw new Error("native-orphan-browser-exit-identity-unproved");
   await requireOwnedBrowserExit(browserPid);

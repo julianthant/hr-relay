@@ -6,7 +6,7 @@ vi.mock("../../../src/backend/app/bootstrap/secure-env-bootstrap.js", () => ({ S
 const stopBrowser = vi.fn<(timeout: number, force: boolean) => Promise<void>>();
 const fork = vi.fn<() => EventEmitter>();
 vi.mock("node:child_process", async importOriginal => ({
-  ...await importOriginal<typeof import("node:child_process")>(), fork,
+  ...await importOriginal<Record<string, unknown>>(), fork,
 }));
 vi.mock("../../../src/backend/runtime/browser/native-browser.js", () => ({ DEFAULT_BROWSER_LAUNCHER: {
   launch({ ownedProcess }: { ownedProcess: (process: { stop: typeof stopBrowser }) => void }) {

@@ -24,7 +24,7 @@ const client = {
 };
 
 vi.mock("node:child_process", async importOriginal => ({
-  ...await importOriginal<typeof import("node:child_process")>(),
+  ...await importOriginal<Record<string, unknown>>(),
   fork: () => {
     const child = new EventEmitter();
     queueMicrotask(() => child.emit("message", { type: "hrauto-dashboard-ready", port: 1234 }));

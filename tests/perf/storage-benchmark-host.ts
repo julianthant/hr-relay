@@ -30,6 +30,12 @@ function disk(): string {
   return `${media} (${field(info, "File System Personality", `diskutil info ${volume}`)}, solid state ${field(info, "Solid State", `diskutil info ${volume}`)})`;
 }
 
+export function checkout() {
+  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const trackedTreeClean = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim() === "";
+  return { commit, trackedTreeClean };
+}
+
 export function machine() {
   const cpu = cpus();
   if (cpu[0] === undefined) throw new Error("os.cpus() reported no CPU");

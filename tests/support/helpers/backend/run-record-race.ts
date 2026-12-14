@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { RunRecordSchema, runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 import { UUID_6, HASH_C, LATER } from "../../fixtures/phase1c-contract-fixtures.js";
 import { on, once } from "node:events";
-import type { ChildProcess, Serializable } from "node:child_process";
 import { z } from "zod";
+
+type ChildProcess = Parameters<RuntimeLifetimeLock["share"]>[0];
 
 const RaceEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.enum(["ready", "reserved"]) }),
@@ -75,7 +76,7 @@ async function closeWorker({ worker, events, closed }: RaceWorker) {
   }
 }
 
-export async function connectRaceWorker(worker: ChildProcess, data: Serializable, lifetime: RuntimeLifetimeLock) {
+export async function connectRaceWorker(worker: ChildProcess, data: Parameters<ChildProcess["send"]>[0], lifetime: RuntimeLifetimeLock) {
   const session = startRaceWorker(worker);
   const { events, closed } = session;
   const connection = raceCommands(session);
