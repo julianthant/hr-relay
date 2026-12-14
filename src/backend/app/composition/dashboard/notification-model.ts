@@ -40,12 +40,16 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
     if (row.kind !== "backfill-gap" && row.standing) standing.add(row.notificationId);
     return row;
   });
-  read?.phase("assembly");
   const listed = new Map<string, NotificationWire>();
   for (const row of list) {
+    read?.phase("assembly");
+    read?.checkClosing();
     listed.set(row.notificationId, row);
     if (row.kind !== "notification" || row.group === undefined) continue;
-    for (const member of row.group.members) listed.set(member.notificationId, row);
+    for (const member of row.group.members) {
+      read?.checkClosing();
+      listed.set(member.notificationId, row);
+    }
   }
   return { from: now, until, view: { list, listed, standing, targets, collections } };
 }
@@ -54,6 +58,7 @@ const modelLists = new WeakMap<object, ReturnType<typeof renderNotifications>>()
 export function notificationInboxView(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read?: RenderRead) {
   const now = systemClock.nowMs(), prior = modelLists.get(entities);
   const current = prior && prior.from <= now && now < prior.until ? prior : renderNotifications(native, history, entities.globals.notices, { now, read });
+  read?.checkClosing();
   modelLists.set(entities, current);
   return current.view;
 }
