@@ -86,6 +86,23 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Pass the readiness signal to pending waits and await `stop()` before the next case.
+Elapsed time determines readiness and release timeouts, including late rejections.
+A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
+`errors[0]` hold the original failure, followed by the other failures in `errors`.
+The helper owns the direct child and its POSIX process group. Descendants that leave the
+group or start a new session are outside its scope. Shutdown sends TERM, then KILL at the
+stop deadline if needed. It requires `ESRCH` from a group existence check before releasing
+files. An unconfirmed group or an expired deadline prevents release and fails shutdown.
+Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
+`stopMs` from the remaining time. In `release(signal, assertActive)`, pass the signal to
+cancellable operations and call `assertActive()` after waits before changing files. It checks
+elapsed time even when the abort timer has yet to run. Keep folders unique to each case.
+The [import guard](../../tests/architecture/tooling/child-process-imports.test.ts) caps direct
+`child_process` imports at the recorded count for each existing importer and zero for new files.
+Lower the baseline when removing imports and delete entries when their last import disappears.
+
 Shared reusable fixtures, helpers, and executable child entrypoints live under
 `tests/support/{fixtures,helpers,processes}/`. Architecture fixtures and helpers may sit beside
 their guard owner. `tests/architecture/tooling/test-data-ownership.test.ts` checks shared-data
