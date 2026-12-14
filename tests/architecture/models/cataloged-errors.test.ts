@@ -6,13 +6,10 @@ import { z } from "zod";
 import { describe, it } from "vitest";
 import { CATALOG_HTTP_STATUS } from "../../../src/backend/transports/http/routes/failure-http.js";
 import type { CatalogedError } from "../../../src/models/failures/cataloged-error.js";
-import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import { auditCountAllowlist, gitVisibleFiles, REPO_ROOT, type CountAllowlist } from "../support/helpers/guard-files.js";
 
 const BASELINE_PATH = "tests/architecture/tooling/helpers/cataloged-errors-baseline.json";
-const CATALOG_CODES: ReadonlySet<string> = new Set(Object.keys(ERROR_CATALOG));
-const PLAIN_BASES = new Set(["Error", "AggregateError"]);
 const MAPPERS = {
   "src/backend/transports/http/routes/failure-status.ts": ["AggregateError", "CredentialMaintenanceHold", "MalformedCommandJsonError", "PreflightAdmissionRefusal",
     "PreflightObservationChangedError", "PreflightObservationChangedError", "RerunRefusedError", "z.ZodError"],
@@ -83,7 +80,10 @@ function buildScan() {
     target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
     moduleDetection: ts.ModuleDetectionKind.Force, jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true,
   }, virtual);
-  return { files, program, checker: program.getTypeChecker() };
+  const checker = program.getTypeChecker();
+  const error = checker.resolveName("Error", undefined, ts.SymbolFlags.Type, false);
+  assert.ok(error, "Missing global Error type");
+  return { files, program, checker, errorType: checker.getDeclaredTypeOfSymbol(error) };
 }
 
 let scan: ReturnType<typeof buildScan> | undefined;
@@ -91,47 +91,51 @@ function context() {
   return scan ??= buildScan();
 }
 
-function isCatalogType(type: ts.Type, checker: ts.TypeChecker): boolean {
-  if (type.isStringLiteral()) return CATALOG_CODES.has(type.value);
-  if (type.isUnionOrIntersection()) return type.types.some(part => isCatalogType(part, checker));
-  const constraint = checker.getBaseConstraintOfType(type);
-  return constraint !== undefined && constraint !== type && isCatalogType(constraint, checker);
+function writesCode(left: ts.Expression, checker: ts.TypeChecker): boolean {
+  const target = unwrap(left);
+  if (!target || !(ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) return false;
+  if (unwrap(target.expression)?.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  if (ts.isPropertyAccessExpression(target)) return target.name.text === "code";
+  const key = checker.getTypeAtLocation(target.argumentExpression);
+  return key.isStringLiteral() && key.value === "code";
 }
 
-function declaresCatalogCode(node: ts.ClassLikeDeclaration, instance: ts.Type, checker: ts.TypeChecker): boolean {
+function ownsCode(node: ts.ClassLikeDeclaration, instance: ts.Type, checker: ts.TypeChecker): boolean {
   const code = checker.getPropertyOfType(instance, "code");
-  if (!code) return false;
-  return code.declarations?.some(declaration => {
-    const owner = ts.isParameter(declaration) ? declaration.parent.parent : declaration.parent;
-    if (owner !== node) return false;
-    if (isCatalogType(checker.getTypeOfSymbolAtLocation(code, declaration), checker)) return true;
-    if (!ts.isPropertyDeclaration(declaration) && !ts.isParameter(declaration)) return false;
-    const value = unwrap(declaration.initializer);
-    return value !== undefined && isCatalogType(checker.getTypeAtLocation(value), checker);
-  }) ?? false;
+  if (code?.declarations?.some(declaration =>
+    (ts.isParameter(declaration) ? declaration.parent.parent : declaration.parent) === node)) return true;
+
+  function assigned(child: ts.Node): boolean {
+    if (ts.isClassLike(child) || (ts.isFunctionLike(child) && !ts.isArrowFunction(child))) return false;
+    if (ts.isBinaryExpression(child) && child.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+      && child.operatorToken.kind <= ts.SyntaxKind.LastAssignment && writesCode(child.left, checker)) return true;
+    return ts.forEachChild(child, assigned) ?? false;
+  }
+  return node.members.some(member => ts.isConstructorDeclaration(member) && member.body !== undefined && assigned(member.body));
 }
 
-function plainError(type: ts.Type, program: ts.Program): boolean {
+function catalogued(type: ts.Type, program: ts.Program): boolean {
   const symbol = type.getSymbol();
   for (const declaration of symbol?.declarations ?? []) {
     const source = declaration.getSourceFile();
     if (ts.isClassDeclaration(declaration) && (declaration.name?.text === "CatalogedError" || declaration.name?.text === "CatalogedAggregateError")
-      && source === program.getSourceFile(resolve(REPO_ROOT, "src/models/failures/cataloged-error.ts"))) return false;
-    if (program.isSourceFileDefaultLibrary(source) && symbol && PLAIN_BASES.has(symbol.name)) return true;
+      && source === program.getSourceFile(resolve(REPO_ROOT, "src/models/failures/cataloged-error.ts"))) return true;
   }
-  return type.getBaseTypes()?.some(base => plainError(base, program)) ?? false;
+  return type.getBaseTypes()?.some(base => catalogued(base, program)) ?? false;
 }
 
-function catalogCodedPlainErrors(path: string): string[] {
-  const { program, checker } = context();
+function codedPlainErrors(path: string): string[] {
+  const { program, checker, errorType } = context();
   const source = program.getSourceFile(path);
   assert.ok(source, path);
   const names: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isClassLike(node) && node.heritageClauses) {
+    if (ts.isClassLike(node)) {
       const type = checker.getTypeAtLocation(node);
       const instance = type.getConstructSignatures()[0]?.getReturnType() ?? type;
-      if (declaresCatalogCode(node, instance, checker) && plainError(instance, program)) names.push(node.name?.text ?? "<anonymous>");
+      if (ownsCode(node, instance, checker) && checker.isTypeAssignableTo(instance, errorType) && !catalogued(instance, program)) {
+        names.push(node.name?.text ?? "<anonymous>");
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -152,9 +156,9 @@ function instanceofTargets(path: string, text: string): string[] {
 
 function auditPlainErrors(found: ReadonlyMap<string, number>, baseline: CountAllowlist): string[] {
   return auditCountAllowlist(found, baseline, {
-    unallowlisted: (file, count) => `${file}: ${count} Error class(es) declare an error-catalog code; extend CatalogedError so failureStatus maps them through the catalog HTTP table.`,
-    changed: (file, expected, actual) => `${file}: ${actual} catalog-coded Error class(es), baseline pins ${expected}; extend CatalogedError and lower the baseline.`,
-    stale: (file, expected) => `${file}: baseline pins ${expected} catalog-coded Error class(es) but none remain; remove the CatalogedError baseline entry.`,
+    unallowlisted: (file, count) => `${file}: ${count} Error class(es) declare their own code; extend CatalogedError so failureStatus maps them through the catalog HTTP table.`,
+    changed: (file, expected, actual) => `${file}: ${actual} Error class(es) with their own code, baseline pins ${expected}; extend CatalogedError and lower the baseline.`,
+    stale: (file, expected) => `${file}: baseline pins ${expected} Error class(es) with their own code but none remain; remove the CatalogedError baseline entry.`,
   });
 }
 
@@ -172,7 +176,7 @@ function auditBranches(path: string, text: string, allowed: readonly string[]): 
 function scanSource(): Map<string, number> {
   const found = new Map<string, number>();
   for (const file of context().files) {
-    const count = catalogCodedPlainErrors(resolve(REPO_ROOT, file)).length;
+    const count = codedPlainErrors(resolve(REPO_ROOT, file)).length;
     if (count > 0) found.set(file, count);
   }
   return found;
@@ -185,17 +189,17 @@ describe("catalogued errors", () => {
   });
 
   it.each(plants)("refuses the planted coded class $name", ({ name }) => {
-    assert.deepEqual(catalogCodedPlainErrors(plantPath(name)), ["XError"]);
+    assert.deepEqual(codedPlainErrors(plantPath(name)), ["XError"]);
     const [message] = auditPlainErrors(new Map([["src/planted.ts", 1]]), {});
     assert.match(String(message), /CatalogedError/u);
   });
 
   it("ignores non-errors, static codes and inherited reads", () => {
-    assert.deepEqual(catalogCodedPlainErrors(plantPath("unrelated")), []);
+    assert.deepEqual(codedPlainErrors(plantPath("unrelated")), []);
   });
 
   it("accepts indirect subclasses of the catalogued base", () => {
-    assert.deepEqual(catalogCodedPlainErrors(plantPath("catalogued")), []);
+    assert.deepEqual(codedPlainErrors(plantPath("catalogued")), []);
   });
 
   it.each([

@@ -640,11 +640,12 @@ as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
 names one declaration, its literal set and the reason it must stay independent or protected.
 
-`cataloged-errors` requires a class under `src/` that declares an error-catalog `code` to extend
-`CatalogedError` or `CatalogedAggregateError` and declare its disposition, retry flag and wire text source.
-The table in `failure-http.ts` maps each disposition to an HTTP status. Typecheck rejects a missing
-disposition. The guard follows the base class chain and resolves imported types and schema-inferred
-unions. A declared code counts if any union member is a catalog code, even when the field is optional.
+`cataloged-errors` checks every class under `src/` whose instances are assignable to `Error`.
+A class that declares its own `code` or assigns `this.code` in its constructor must extend
+`CatalogedError` or `CatalogedAggregateError`. The rule applies regardless of the code's type or value.
+An inherited member alone does not count. The base requires a disposition, retry flag and wire text
+source. The table in `failure-http.ts` maps each disposition to an HTTP status. Typecheck rejects a
+missing disposition.
 Classes that predate the rule are pinned at exact counts in
 [`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
 The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
