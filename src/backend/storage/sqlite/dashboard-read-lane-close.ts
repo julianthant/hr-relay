@@ -1,18 +1,19 @@
 import { receiveMessageOnPort, type MessagePort, type Worker } from "node:worker_threads";
 
-import { systemClock } from "../../../rules/time/clock.js";
-
 const LANE_CLOSE_GRACE_MS = 2_000;
 const LANE_LOADING_GRACE_MS = 1_000;
 const LANE_EXIT_PROOF_MS = 5_000;
 const ACTIVITY_BYTES = 192;
 const LOADING_ACTIVITY = "loading ";
 const GENERATION_BYTES = Int32Array.BYTES_PER_ELEMENT;
-const BOARD_BYTES = GENERATION_BYTES + 2 * ACTIVITY_BYTES;
+const CLOSE_FLAG = GENERATION_BYTES + 2 * ACTIVITY_BYTES;
+const BOARD_BYTES = CLOSE_FLAG + 1;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export const createLaneActivity = (): Uint8Array => new Uint8Array(new SharedArrayBuffer(BOARD_BYTES));
+
+export const modelCloseRequested = (board: Uint8Array): boolean => Atomics.load(board, CLOSE_FLAG) !== 0;
 
 const activityGeneration = (board: Uint8Array) => new Int32Array(board.buffer, board.byteOffset, 1);
 const slotStart = (generation: number) => GENERATION_BYTES + (generation & 1) * ACTIVITY_BYTES;
@@ -64,7 +65,7 @@ async function exitsWithin(exit: Promise<unknown>, timeoutMs: number): Promise<b
 
 interface ClosingLane {
   readonly name: string;
-  readonly worker: Worker;
+  readonly worker: Pick<Worker, "postMessage" | "terminate">;
   readonly ready: boolean;
   readonly exited: Promise<void>;
   readonly activity: Uint8Array;
@@ -75,10 +76,7 @@ export async function closeReadLane(lane: ClosingLane, onForcedExit: ((error: Er
   let forceReason: Error | undefined;
   if (lane.ready) {
     const asked = readLaneActivity(lane.activity);
-    const started = systemClock.monotonicMs();
-    if (name === "model") void exited.then(() => {
-      process.emitWarning(`model-close-phase ${asked} elapsed ${Math.round(systemClock.monotonicMs() - started)} ms`);
-    });
+    if (name === "model") Atomics.store(lane.activity, CLOSE_FLAG, 1);
     try { worker.postMessage({ kind: "close" }); }
     catch (cause) { forceReason = new Error(`dashboard read lane shutdown delivery failed: ${name}`, { cause }); }
     if (forceReason === undefined && await exitsWithin(exited, LANE_LOADING_GRACE_MS)) return;

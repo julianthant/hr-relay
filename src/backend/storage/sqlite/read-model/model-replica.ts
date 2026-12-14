@@ -18,6 +18,7 @@ function sourcePosition(database: AuthorityDatabase) {
 }
 
 type SourcePosition = ReturnType<typeof sourcePosition>;
+class ModelReadCancelled extends Error {}
 class ModelSourceMovedError extends Error {}
 const HISTORY_MOVED = Symbol("dashboard-model-history-source-moved");
 
@@ -49,8 +50,11 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
   if (notificationKey(key)) {
     const view = replica.notifications;
     if (view === undefined) throw new Error("notification-view-unregistered");
+    const checkClosing = () => {
+      if (replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
+    };
     return replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica,
-      () => view.render(entities, replica.database, replica.history, key)));
+      () => view.render(entities, replica.database, replica.history, { key, checkClosing })));
   }
   if (key === "lifecycle") return { ...entities.globals, notices: undefined, health: undefined,
     runs: [...entities.runs.values()].filter(({ run }) => run.lifecycle.state !== "terminal").map(({ run }) => run.envelope.runId) };
@@ -79,7 +83,7 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
 }
 
 export interface NotificationView {
-  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, key: NotificationKey): unknown;
+  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read: { key: NotificationKey; checkClosing(): void }): unknown;
   update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): boolean;
 }
 
@@ -98,6 +102,7 @@ function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>,
 }
 
 interface Replica {
+  readonly closing: (() => boolean) | undefined;
   readonly activity: ((phase: string) => void) | undefined;
   readonly notifications: NotificationView | undefined;
   readonly database: AuthorityDatabase;
@@ -263,13 +268,17 @@ function step(replica: Replica): boolean {
   if (rebuildExpired(replica)) return invalidate(replica, true);
   const { entities, cursor, offset } = replica;
   try { return offset !== undefined || entities === undefined || cursor === undefined ? coldLoad(replica) : follow(replica, entities, cursor); }
-  catch (error) { return recover(replica, error); }
+  catch (error) {
+    if (error instanceof ModelReadCancelled) return false;
+    return recover(replica, error);
+  }
 }
 
 export function createModelReplica(input: { readonly database: AuthorityDatabase; readonly history: AuthorityDatabase; readonly emit: Replica["emit"];
-  readonly activity?: Replica["activity"]; readonly notifications?: NotificationView | undefined; readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
+  readonly closing?: Replica["closing"]; readonly activity?: Replica["activity"];
+  readonly notifications?: NotificationView | undefined; readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
   const clock = input.clock ?? systemClock;
-  const replica: Replica = { activity: input.activity,
+  const replica: Replica = { closing: input.closing, activity: input.activity,
     notifications: input.notifications, database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
     observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };

@@ -1,8 +1,7 @@
 import type { MessagePort } from "node:worker_threads";
-import { systemClock } from "../../../../rules/time/clock.js";
 import { z } from "zod";
 import { LaneDataSchema, laneGate, RequestSchema, type LaneReply } from "../dashboard-read-protocol.js";
-import { noteLaneActivity } from "../dashboard-read-lane-close.js";
+import { modelCloseRequested, noteLaneActivity } from "../dashboard-read-lane-close.js";
 import { admitReadLane, openReadLane } from "../read-lane-admission.js";
 import { ModelRequestSchema, type ModelFrame, type ModelRequest } from "./model-protocol.js";
 import { createModelReplica, type NotificationView } from "./model-replica.js";
@@ -31,15 +30,8 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
-  let phaseStarted = systemClock.monotonicMs(), current = "", slowest = "", longest = 0;
-  function record(phase: string) {
-    const now = systemClock.monotonicMs();
-    if (current && now - phaseStarted > longest) { longest = now - phaseStarted; slowest = current; }
-    current = phase;
-    phaseStarted = now;
-    noteLaneActivity(activity, phase ? `read model ${phase}` : "idle");
-  }
-  const model = createModelReplica({ activity: record,
+  const model = createModelReplica({ closing: () => modelCloseRequested(activity),
+    activity: phase => noteLaneActivity(activity, `read model ${phase}`),
     database: native, history, notifications, emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
@@ -47,7 +39,7 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
   const leave = () => { Atomics.store(gate, reading, 0); Atomics.notify(gate, reading); };
   function step() {
     work = undefined;
-    if (closed) return;
+    if (closed || modelCloseRequested(activity)) return;
     Atomics.store(gate, reading, 1);
     if (Atomics.load(gate, laneGate.GATE_FLAG) !== 0) {
       leave();
@@ -59,13 +51,12 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
     }
     noteLaneActivity(activity, "read model");
     try { if (provedModelStep({ withProvedSource: lane.withProvedSource, step: model.step, outbox, send: sendFrame })) schedule(); }
-    finally { leave(); record(""); }
+    finally { leave(); noteLaneActivity(activity, "idle"); }
   }
   function schedule() { if (!closed && !waiting) work ??= setImmediate(step); }
   port.on("message", (message: unknown) => {
     const request = parseModelLaneMessage(message);
     if (request.kind === "close") {
-      process.emitWarning(`model-longest-phase ${slowest} elapsed ${Math.round(longest)} ms`);
       closed = true;
       clearImmediate(work);
       native.close();

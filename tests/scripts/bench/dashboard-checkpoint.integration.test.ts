@@ -42,11 +42,6 @@ function checkpoint(root: string, args: readonly string[], snapshot?: string) {
   return run(process.execPath, ["--import", "tsx", entry, "--seeded", "--warm", "1", ...args], {
     env: { ...process.env, TMPDIR: root, [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: snapshot },
     timeout: 470_000, maxBuffer: 64 * 1024 * 1024,
-  }).then(result => {
-    for (const [phase] of result.stderr.matchAll(/model-(?:close|longest)-phase [a-z0-9 (),-]+ elapsed [0-9]+ ms/gu)) {
-      process.stderr.write(`seeded ${args.includes("--tsx") ? "tsx" : "bundle"} ${phase}\n`);
-    }
-    return result;
   }).catch((error: unknown) => {
     if (error instanceof Error && "stderr" in error && typeof error.stderr === "string") {
       const shape = args.includes("--tsx") ? "tsx" : "bundle";
