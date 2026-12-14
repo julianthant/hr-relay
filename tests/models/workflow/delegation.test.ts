@@ -42,7 +42,6 @@ const PARENT_RUN = RunIdSchema.parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
 const runIdFor = (n: number): ReturnType<typeof RunIdSchema.parse> =>
   RunIdSchema.parse(`bbbbbbbb-bbbb-4bbb-8bbb-${String(n).padStart(12, "0")}`);
 
-/** Stable identity derived from the child's own input, never an array index. */
 const byEid = (input: { eid: string }): ItemId =>
   ItemIdSchema.parse(`00000000-0000-4000-8000-${input.eid.padStart(12, "0")}`);
 
@@ -92,13 +91,13 @@ describe("delegation fan-out planning", () => {
       "00000000-0000-4000-8000-000010800002",
     ]);
     assert.equal(plan.children.length, 2);
+    assert.deepEqual(planMany(["10800002", "10800001"]).children, [...plan.children].reverse());
     assert.match(plan.planFingerprint, /^[0-9a-f]{64}$/);
   });
 
   it("is deterministic for the same inputs and different for different ones", () => {
     assert.equal(planMany(["10800001"]).planFingerprint, planMany(["10800001"]).planFingerprint);
     assert.notEqual(planMany(["10800001"]).planFingerprint, planMany(["10800002"]).planFingerprint);
-    // Order is part of identity: the manifest records children in plan order.
     assert.notEqual(
       planMany(["10800001", "10800002"]).planFingerprint,
       planMany(["10800002", "10800001"]).planFingerprint,
@@ -243,6 +242,7 @@ describe("delegation join", () => {
     const join = joinDelegationOutcomes(plan, outcomesFor(plan, ["done", "failed"]));
     assert.equal(join.state, "satisfied");
     assert.deepEqual(join.outcomes.map(({ state }) => state), ["done", "failed"]);
+    assert.deepEqual(join.outcomes, outcomesFor(plan, ["done", "failed"]));
   });
 
   it("refuses a partial outcome set, so pending is never read as finished", () => {
@@ -274,9 +274,43 @@ describe("delegation join", () => {
 describe("child run identity", () => {
   it("refuses a run that would delegate to itself", () => {
     assert.doesNotThrow(() => { assertChildRunIdentity(PARENT_RUN, runIdFor(1)); });
+    assert.throws(() => { assertChildRunIdentity(runIdFor(2), runIdFor(2)); }, /cannot target the parent run/u);
     assert.throws(
       () => { assertChildRunIdentity(PARENT_RUN, PARENT_RUN); },
       /cannot target the parent run .* as its own child/,
     );
   });
+});
+
+it("rejects the entire plan on a bad final child", () => {
+  const inputs = ["10800001", "10800002", "bad"];
+  assert.throws(() => planMany(inputs), z.ZodError);
+  assert.deepEqual(inputs, ["10800001", "10800002", "bad"]);
+});
+
+it("parses before deriving child identity", () => {
+  const seen: string[] = [];
+  assert.throws(() => planDelegationFanOut({
+    edgeId: EDGE, target: CHILD, cardinality: "many", join: "all", policy: POLICY,
+    bound: [{ eid: "10800001" }, { eid: "bad" }],
+    deriveChildItemId: input => {
+      seen.push(input.eid);
+      return byEid(input);
+    },
+  }), z.ZodError);
+  assert.deepEqual(seen, ["10800001"]);
+});
+
+it("rejects reordered or appended replay children", () => {
+  const stored = planMany(["10800001", "10800002"]);
+  for (const children of [["10800002", "10800001"], ["10800001", "10800002", "10800003"]]) {
+    assert.throws(() => { assertDelegationReplayMatches(stored, planMany(children)); }, /replay does not match/u);
+  }
+});
+
+it("requires plan order before applying join policy", () => {
+  const plan = planMany(["10800001", "10800002"]);
+  const results = outcomesFor(plan, ["done", "failed"]);
+  assert.throws(() => joinDelegationOutcomes(plan, [...results].reverse()), /different children/u);
+  assert.equal(joinDelegationOutcomes(plan, results).state, "failed");
 });
