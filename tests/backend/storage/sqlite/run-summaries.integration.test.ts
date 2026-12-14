@@ -38,44 +38,45 @@ it("prepares queue and run-panel statements once on each authority connection", 
     /^SELECT \* FROM settings_snapshots WHERE id = \?$/u,
   ];
   const missingId = id(4499);
-  try {
-    for (let connection = 0; connection < 2; connection++) {
-      const reader = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 50, migrationOwner: "summary-statement-cache" }, f.clock);
-      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-      let prepared: StatementSync | undefined;
-      try {
-        for (const day of ["2026-09-08", "2026-09-09"]) {
-          const page = reader.dashboard.queryRunSummaries({ workflow: f.run.envelope.workflow, limit: 1 });
-          assert.deepEqual(page.items.map(row => row.runId), [f.run.envelope.runId]);
-          const calendar = reader.dashboard.queryRunCalendar({ month: "2026-09", day, today: "2026-09-09" });
-          assert.equal(calendar.day, day);
-          assert.deepEqual(reader.authority.runs.get(f.run.envelope.runId), f.run);
-          assert.equal(reader.authority.lifecycleJournal.getCommand(missingId), undefined);
-          assert.equal(reader.authority.commands.readForNotice(missingId), undefined);
-          assert.equal(reader.authority.failures.get(missingId), undefined);
-          assert.deepEqual(reader.authority.configSnapshots.get(f.snapshot.configSnapshotId), f.snapshot);
-        }
-        for (const pattern of readStatements) {
-          const matches = prepare.mock.calls.filter(([sql]) => pattern.test(sql));
-          assert.equal(matches.length, 1, String(pattern));
-        }
-        assert.ok(prepare.mock.calls.every(([sql]) => sql !== "SELECT * FROM commands WHERE id = ?"));
-        const pageIndex = prepare.mock.calls.findIndex(([sql]) => pageQuery.test(sql));
-        const pageStatement = prepare.mock.results[pageIndex];
-        assert.ok(pageStatement?.type === "return");
-        prepared = pageStatement.value;
-        const tagStore = tagStores.mock.results.at(-1);
-        assert.ok(tagStore?.type === "return");
-        assert.equal(tagStore.value.size, 2);
-      } finally {
-        prepare.mockRestore();
-        reader.close();
+  function checkConnection() {
+    const reader = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 50, migrationOwner: "summary-statement-cache" }, f.clock);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    let prepared: StatementSync | undefined;
+    try {
+      for (const day of ["2026-09-08", "2026-09-09"]) {
+        const page = reader.dashboard.queryRunSummaries({ workflow: f.run.envelope.workflow, limit: 1 });
+        assert.deepEqual(page.items.map(row => row.runId), [f.run.envelope.runId]);
+        const calendar = reader.dashboard.queryRunCalendar({ month: "2026-09", day, today: "2026-09-09" });
+        assert.equal(calendar.day, day);
+        assert.deepEqual(reader.authority.runs.get(f.run.envelope.runId), f.run);
+        assert.equal(reader.authority.lifecycleJournal.getCommand(missingId), undefined);
+        assert.equal(reader.authority.commands.readForNotice(missingId), undefined);
+        assert.equal(reader.authority.failures.get(missingId), undefined);
+        assert.deepEqual(reader.authority.configSnapshots.get(f.snapshot.configSnapshotId), f.snapshot);
       }
-      assert.throws(() => prepared?.all(), /finalized/u);
+      for (const pattern of readStatements) {
+        const matches = prepare.mock.calls.filter(([sql]) => pattern.test(sql));
+        assert.equal(matches.length, 1, String(pattern));
+      }
+      assert.ok(prepare.mock.calls.every(([sql]) => sql !== "SELECT * FROM commands WHERE id = ?"));
+      const pageIndex = prepare.mock.calls.findIndex(([sql]) => pageQuery.test(sql));
+      const pageStatement = prepare.mock.results[pageIndex];
+      assert.ok(pageStatement?.type === "return");
+      prepared = pageStatement.value;
       const tagStore = tagStores.mock.results.at(-1);
       assert.ok(tagStore?.type === "return");
-      assert.equal(tagStore.value.size, 0);
+      assert.equal(tagStore.value.size, 2);
+    } finally {
+      prepare.mockRestore();
+      reader.close();
     }
+    assert.throws(() => prepared?.all(), /finalized/u);
+    const tagStore = tagStores.mock.results.at(-1);
+    assert.ok(tagStore?.type === "return");
+    assert.equal(tagStore.value.size, 0);
+  }
+  try {
+    for (let connection = 0; connection < 2; connection++) checkConnection();
   } finally {
     tagStores.mockRestore();
     await f.dispose();

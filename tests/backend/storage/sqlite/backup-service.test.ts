@@ -302,7 +302,7 @@ describe("native authority backup", () => {
 
 });
 
-describe("native authority backup", () => {
+describe("preserved suspect backup custody", () => {
   const faults = ["missing","changed-bytes","companion-missing","companion-bytes"] as const;
   const prepared = new Map<typeof faults[number], Awaited<ReturnType<typeof fixture>>>();
   beforeEach(() => { prepared.clear(); });

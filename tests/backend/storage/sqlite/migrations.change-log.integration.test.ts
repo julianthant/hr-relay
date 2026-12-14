@@ -22,7 +22,7 @@ function migrateTo31(database: DatabaseSync): void {
   for (const statement of SQLITE_MIGRATIONS.find(value => value.version === 31)?.statements ?? []) database.exec(statement);
 }
 
-function insertCommand(database: DatabaseSync, id: string, request: unknown, outcome: unknown = null, target: string | null = null): void {
+function insertCommand(database: DatabaseSync, id: string, request: unknown, { outcome = null, target = null }: { outcome?: unknown; target?: string | null } = {}): void {
   database.prepare(`INSERT INTO commands(id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at)
     VALUES(?,'run','operator',NULL,?,'digest',?,'succeeded',?,'2026-11-13T00:00:00.000Z','2026-11-13T00:00:00.000Z')`)
     .run(id, target, JSON.stringify(request), outcome === null ? null : JSON.stringify(outcome));
@@ -51,7 +51,7 @@ describe("change log migration 31", () => {
   it("backfills a reference for every runId at any depth of each source column and logs nothing for it", () => {
     const database = schema30();
     try {
-      insertCommand(database, "c1", { family: "run", items: [{ runId: "r1" }, { nested: { runId: "r2" } }], runId: 7 }, { result: { runId: "r3" } });
+      insertCommand(database, "c1", { family: "run", items: [{ runId: "r1" }, { nested: { runId: "r2" } }], runId: 7 }, { outcome: { result: { runId: "r3" } } });
       insertCommand(database, "c2", { family: "run", runId: "r1" });
       database.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES('a1','c2',NULL,?,'2026-11-13T00:00:00.000Z')")
         .run(JSON.stringify({ request: { runId: "r4" } }));
@@ -71,7 +71,7 @@ describe("change log migration 31", () => {
     const database = schema30();
     try {
       migrateTo31(database);
-      insertCommand(database, "c1", { family: "settings", runId: "r1" }, null, "t1");
+      insertCommand(database, "c1", { family: "settings", runId: "r1" }, { target: "t1" });
       database.prepare("UPDATE commands SET outcome_json=? WHERE id='c1'").run(JSON.stringify({ runId: "r2" }));
       database.prepare("UPDATE commands SET state='refused' WHERE id='c1'").run();
       database.prepare("DELETE FROM commands WHERE id='c1'").run();
