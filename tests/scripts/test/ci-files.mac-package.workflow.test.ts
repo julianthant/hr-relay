@@ -136,3 +136,29 @@ it.each([
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
 });
+
+it("uploads Mac packages when the release command already published the tag", () => {
+  const release = readFileSync(new URL("../../../.github/workflows/release.yml", import.meta.url), "utf8");
+  const step = job(release, "publish").split("      - name: Publish the signed release\n")[1];
+  const script = step?.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
+  assert.ok(script);
+  const github = `
+    gh() {
+      case "$1 $2" in
+        "api repos/example/relay/commits/v1") echo abc ;;
+        "api repos/example/relay/releases") printf 'v1\\t42\\tfalse\\n' ;;
+        "api repos/example/relay/releases/42/assets") echo '[[]]' ;;
+        "release upload") echo "$3 $4" ;;
+        *) return 1 ;;
+      esac
+    }
+  `;
+  const result = spawnSync("bash", ["-efo", "pipefail", "-c", github + script], {
+    env: { PATH: process.env.PATH, GITHUB_REPOSITORY: "example/relay", GITHUB_REF_NAME: "v1", GITHUB_SHA: "abc" }, encoding: "utf8",
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim().split("\n")).toEqual([
+    "v1 release-assets/Relay-mac-*.dmg", "v1 release-assets/Relay-mac-*.zip",
+    "v1 release-assets/manifest.sig", "v1 release-assets/manifest.json",
+  ]);
+});
