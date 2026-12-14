@@ -86,7 +86,10 @@ function stageErasure({ paths, input, abort, guard }: ErasureContext) {
     const erased = reading.head;
     if (erased.operationId !== abort.operationId || erased.generation !== abort.generation) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     for (const path of Object.values(paths.records)) if (readPrivateFile(path, { label: "protected.json", maxBytes }) !== undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
-    guard(); assertHeadKeyBinding(erased); credentialKeyCustody.delete(erased.key); return false;
+    guard();
+    assertHeadKeyBinding(erased);
+    credentialKeyCustody.delete(erased.key);
+    return false;
   }
   if (reading.state !== "active") throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
   const parsed = reading.head;

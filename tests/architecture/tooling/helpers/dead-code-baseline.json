@@ -31,7 +31,7 @@
     "src/backend/runtime/writes/write-resolution-binding.ts": 5,
     "src/backend/storage/browser-roots.ts": 1,
     "src/backend/storage/configuration/canonical-credential-store.ts": 1,
-    "src/backend/storage/configuration/credential-conversion.ts": 1,
+    "src/backend/storage/configuration/credential-conversion.ts": 4,
     "src/backend/storage/configuration/credential-key-custody.ts": 1,
     "src/backend/storage/configuration/verifier-store.ts": 1,
     "src/backend/storage/events/log-mutations.ts": 1,

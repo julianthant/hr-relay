@@ -51,6 +51,10 @@ function duoPersistence({ read, readHead, admission, headPath, publish, publishR
   return { readDuo, assertReenrolAccount, publishHead, retireHead, publishDuo };
 }
 
+function counterLastUsedAt(prior: Head["counters"][number] | undefined, at: string | undefined) {
+  return at === undefined || prior?.lastUsedAt !== undefined && prior.lastUsedAt > at ? prior?.lastUsedAt : at;
+}
+
 export function duoRecords(writes: CredentialWrites) {
   const persistence = duoPersistence(writes);
   const { readDuo, publishHead, publishDuo } = persistence, { canonical, clock, readHead } = writes;
@@ -75,7 +79,7 @@ export function duoRecords(writes: CredentialWrites) {
     const existing = prior?.requests.find(request => request.requestId === requestId);
     if (existing !== undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
     const count = nextSignCount(prior?.count ?? 0, clock.nowMs() / 1000);
-    const lastUsedAt = at === undefined || prior?.lastUsedAt !== undefined && prior.lastUsedAt > at ? prior?.lastUsedAt : at;
+    const lastUsedAt = counterLastUsedAt(prior, at);
     const counter = Counter.parse({ credentialId, publicKeySpki: credential.publicKeySpki, count, ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
       requests: [...(prior?.requests ?? []), { requestId, count }] });
     const revision = publishHead(head, key, { counters: [...head.counters.filter(candidate => candidate.credentialId !== credentialId), counter] }, stage);

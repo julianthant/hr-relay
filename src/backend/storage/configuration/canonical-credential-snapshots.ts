@@ -9,7 +9,8 @@ import type { ProfilePublicationRead } from "../admission/installation.js";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { sameDirectory, fileIdentityObservation, noSymlinkAncestry, readPrivateFile, type DirectoryIdentity } from "./credential-safe-file.js";
-import { Digest, type CanonicalCredentialPublicationSource, CanonicalCredentialPublicationSourceSchema, Binding, Counter, type Head, maxBytes } from "./canonical-credential-format.js";
+import type { CanonicalCredentialPublicationSource } from "./canonical-credential-store.js";
+import { Digest, CanonicalCredentialPublicationSourceSchema, Binding, Counter, type Head, maxBytes } from "./canonical-credential-format.js";
 import { digest, parse, authenticateHead, open } from "./canonical-credential-crypto.js";
 import { kinds, activeHeadOf, canonicalPaths, fixedCanonicalPaths } from "./canonical-credential-paths.js";
 import { inspectCanonicalNamespace } from "./canonical-credential-namespace.js";
@@ -87,8 +88,10 @@ export function captureStoppedCanonicalCredentialHead(admission: RuntimeAdmissio
     if (file === undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
     const head = activeHeadOf(parse(file.bytes), "absent");
     if (head.installationId !== paths.binding.installationId || head.profileId !== paths.binding.profileId) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
-    assertCurrent(); const key = authenticateHead(head);
-    inspectCanonicalNamespace({ paths, head, key, owned: new Map(), assertCurrent, ancestry }); assertCurrent();
+    assertCurrent();
+    const key = authenticateHead(head);
+    inspectCanonicalNamespace({ paths, head, key, owned: new Map(), assertCurrent, ancestry });
+    assertCurrent();
     for (const kind of kinds) {
       const record = readPrivateFile(paths.records[kind], { label: "protected.json", maxBytes });
       if (record === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");

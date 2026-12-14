@@ -105,7 +105,8 @@ export function unpublishedDraftAbortMembership(root: string) {
     const info = fileStatus(path);
     if (info.isSymbolicLink() || !info.isFile() && !info.isDirectory() || info.isFile() && privateFileNumber(info.nlink) !== 1
       || privatePathRejects(path, info, "group-write")) throw new Error("profile-draft-abort-membership-unsafe");
-    entries.push({ path: relative(root, path), directory: info.isDirectory(), ...fileIdentityObservation({ device: info.dev, inode: info.ino }, { preserveSafeNumbers: true }), size: privateFileNumber(info.size),
+    entries.push({ path: relative(root, path), directory: info.isDirectory(),
+      ...fileIdentityObservation({ device: info.dev, inode: info.ino }, { preserveSafeNumbers: true }), size: privateFileNumber(info.size),
       mode: privateFileNumber(info.mode), ...fileTimestampMilliseconds(info) });
     if (info.isDirectory()) for (const name of readdirSync(path).sort()) visit(join(path, name));
   };

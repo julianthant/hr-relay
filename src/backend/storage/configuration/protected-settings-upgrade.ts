@@ -3,7 +3,8 @@ import { readStoppedProtectedRecord } from "./canonical-credential-store.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CredentialEraseInputSchema } from "../../../models/config/credential-store.js";
-import { ProtectedSettingsApplyInputSchema, ProtectedSettingsLastAppliedSchema, ProtectedSettingsPatchSchema, ProtectedStoreEntriesSchema, PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../models/config/protected-settings.js";
+import { ProtectedSettingsApplyInputSchema, ProtectedSettingsLastAppliedSchema, ProtectedSettingsPatchSchema,
+  ProtectedStoreEntriesSchema, PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../models/config/protected-settings.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";

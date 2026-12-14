@@ -9,7 +9,10 @@ import { privatePathRejects } from "./private-path.js";
 export const profileCustodyUnavailableText = "Browser profile custody is unavailable. The browser cannot open until its current profile revision is admitted.";
 export class ProfileCustodyUnavailableError extends Error {
   readonly code = "browser-profile-custody-unavailable";
-  constructor() { super(profileCustodyUnavailableText); this.name = "ProfileCustodyUnavailableError"; }
+  constructor() {
+    super(profileCustodyUnavailableText);
+    this.name = "ProfileCustodyUnavailableError";
+  }
 }
 
 export function workerProfileDirectory(input: Readonly<{ profileRoot: string; slotOrdinal: number; system: BrowserSystemId }>): string {

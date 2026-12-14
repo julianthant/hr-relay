@@ -8,7 +8,8 @@ import type { RuntimeAdmission } from "./admission/admission.js";
 import { requireRuntimeAdmission } from "./admission/admission-identity.js";
 import { BrowserRootUnavailableError } from "./browser-root-launch.js";
 import { probeUnusedRoots } from "./browser-root-batch.js";
-import { profileCustodyUnavailableText, ProfileCustodyUnavailableError, runNativeBrowserProbe, profileReservations, assertPrivateProfilePath, type BrowserProfileProbeOptions } from "./browser-profile-paths.js";
+import { profileCustodyUnavailableText, ProfileCustodyUnavailableError, runNativeBrowserProbe, profileReservations,
+  assertPrivateProfilePath, type BrowserProfileProbeOptions } from "./browser-profile-paths.js";
 import { registryStorage } from "./browser-root-registry.js";
 import { type BrowserRootLaunchInput, type SignupBrowserRootInput, type BrowserRootLaunch, registryOwners } from "./browser-root-owners.js";
 import { allocateLaunch } from "./browser-root-allocation.js";
@@ -52,7 +53,16 @@ function createBrowserRootRegistry(input: RuntimeAdmission, recovery = false) {
     finally { profileReservations.delete(input.profileDirectory); }
   }
   return Object.freeze({
-    inventory() { assertHeld(); return deepFreeze(read()); }, beginLaunch, beginSignupLaunch, signupRoot, withUnused, probe, withUnusedRoots: (directories: readonly string[], options: BrowserProfileProbeOptions) => probeUnusedRoots({ admission, lifetime, path, machineRoot: binding.machineRoot, reservations: profileReservations, read, mutate, assertHeld, relativeDirectory, parseRow, probe: (root, directory) => runNativeBrowserProbe(root, directory, options), busy: () => new ProfileCustodyUnavailableError() }, directories),
+    inventory() {
+      assertHeld();
+      return deepFreeze(read());
+    },
+    beginLaunch, beginSignupLaunch, signupRoot, withUnused, probe,
+    withUnusedRoots: (directories: readonly string[], options: BrowserProfileProbeOptions) => probeUnusedRoots({
+      admission, lifetime, path, machineRoot: binding.machineRoot, reservations: profileReservations, read, mutate, assertHeld, relativeDirectory, parseRow,
+      probe: (root, directory) => runNativeBrowserProbe(root, directory, options),
+      busy: () => new ProfileCustodyUnavailableError(),
+    }, directories),
   });
 }
 export function createBrowserRoots(input: RuntimeAdmission) {
@@ -78,7 +88,8 @@ export function createAutomaticRestoreBrowserRoots(input: RuntimeAdmission) {
     async probeClosedRoots(directories: readonly string[], options: BrowserProfileProbeOptions): Promise<void> {
       admission.browserRegistry.assertAutomaticRestoreBrowserRegistry();
       const roots = registry.inventory().roots;
-      if (binding.profileId === null || directories.some(directory => roots.find(row => join(binding.machineRoot, row.directory) === directory)?.profileId !== binding.profileId)) throw new BrowserRootUnavailableError();
+      if (binding.profileId === null
+        || directories.some(directory => roots.find(row => join(binding.machineRoot, row.directory) === directory)?.profileId !== binding.profileId)) throw new BrowserRootUnavailableError();
       await registry.withUnusedRoots(directories, options);
     },
   });

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import type { CredentialEntryWriter, CredentialStore, CredentialStoreApplyOutcome } from "../../../models/config/credential-store.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, ProtectedSettingsNameSchema, markProtectedSettingsPatch, type ProtectedSettingsApplyInput, type ProtectedSettingsName, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
+import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, ProtectedSettingsNameSchema, markProtectedSettingsPatch,
+  type ProtectedSettingsApplyInput, type ProtectedSettingsName, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { SettingsApplyRefusalSchema, type SettingsApplyRejectionCode } from "../../../models/config/settings.js";
 import { encodePrivate } from "../../../rules/validation/private-equal.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";

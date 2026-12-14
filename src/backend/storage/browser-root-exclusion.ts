@@ -27,9 +27,16 @@ function captureOwner({ admission, lifetime, current, assertHeld }: RegistryOwne
   };
   const signupOperation = owner?.owner.kind === "signup" ? admission.browserRegistry.assertBrowserRegistryCleanup(owner.profileId, owner.owner) : undefined;
   let stoppedRecoveryRequired = false;
-  const assertOwner = () => { if (stoppedRecoveryRequired) assertStoppedRecovery(); if (owner === undefined) { if (admission.browserRegistry.assertBrowserRegistryMaintenance() !== operation) throw new BrowserRootUnavailableError(); }
-    else if (!same(current(owner, true), expectedOwner)
-      || owner.owner.kind === "signup" && admission.browserRegistry.assertBrowserRegistryCleanup(owner.profileId, owner.owner) !== signupOperation) throw new BrowserRootUnavailableError(); assertHeld(); };
+  const assertOwner = () => {
+    if (stoppedRecoveryRequired) assertStoppedRecovery();
+    if (owner === undefined) {
+      if (admission.browserRegistry.assertBrowserRegistryMaintenance() !== operation) throw new BrowserRootUnavailableError();
+    } else if (!same(current(owner, true), expectedOwner)
+      || owner.owner.kind === "signup" && admission.browserRegistry.assertBrowserRegistryCleanup(owner.profileId, owner.owner) !== signupOperation) {
+      throw new BrowserRootUnavailableError();
+    }
+    assertHeld();
+  };
   assertOwner();
   function requireRecovery() { stoppedRecoveryRequired = true; assertStoppedRecovery(); }
   return { operation, expectedOwner, stoppedProcess, assertOwner, requireRecovery, owner };
@@ -52,7 +59,8 @@ function isCommandRotation(prior: StoppedBrowserRoot, expectedOwner: NonNullable
 }
 
 function assertNativeOwner(prior: StoppedBrowserRoot, owner: Custody["owner"], stoppedProcess: Custody["stoppedProcess"], expectedOwner: Custody["expectedOwner"]) {
-  if (owner !== undefined && (prior.native !== undefined && stoppedProcess === undefined && expectedOwner?.kind !== "signup" || prior.profileId !== owner.profileId)) throw new BrowserRootUnavailableError();
+  if (owner !== undefined && (prior.native !== undefined && stoppedProcess === undefined && expectedOwner?.kind !== "signup"
+    || prior.profileId !== owner.profileId)) throw new BrowserRootUnavailableError();
 }
 
 function beginProbe({ mutate, parseRow }: RegistryOwners, custody: Custody, root: string, profileDirectory: string) {

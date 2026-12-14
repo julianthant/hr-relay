@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { CredentialEraseInputSchema } from "../../../models/config/credential-store.js";
-import { ProtectedSettingsApplyInputSchema, ProtectedSettingsLastAppliedSchema, ProtectedSettingsNameSchema, ProtectedSettingsHistoryNameSchema, ProtectedStoreRecordSchema, PROTECTED_SETTINGS_SET_MARKER, initialProtectedStoreRecord, markProtectedSettingsPatch, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
+import { ProtectedSettingsApplyInputSchema, ProtectedSettingsLastAppliedSchema, ProtectedSettingsNameSchema,
+  ProtectedSettingsHistoryNameSchema, ProtectedStoreRecordSchema, PROTECTED_SETTINGS_SET_MARKER, initialProtectedStoreRecord,
+  markProtectedSettingsPatch, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { privateEqual as privateEqualBounded } from "../../../rules/validation/private-equal.js";
 

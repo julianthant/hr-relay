@@ -5,7 +5,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import { noSymlinkAncestry, type DirectoryIdentity, createPrivateLock, fileIdentityObservation, numericFileIdentity, PrivateFileReadTransitionError, readPrivateFile, removeExactPath, sameDirectory } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { noSymlinkAncestry, type DirectoryIdentity, createPrivateLock, fileIdentityObservation, numericFileIdentity,
+  PrivateFileReadTransitionError, readPrivateFile, removeExactPath, sameDirectory } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { profileAuthorityFileWitnesses } from "../../../../src/backend/storage/maintenance/existing-data-backup-files.js";
 import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 

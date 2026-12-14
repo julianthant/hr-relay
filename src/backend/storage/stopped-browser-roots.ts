@@ -15,7 +15,8 @@ import { privatePathRejects } from "./private-path.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "./source-closure.js";
 import { BrowserRootUnavailableError } from "./browser-root-launch.js";
 import { digest, increment, recoverLaunch } from "./browser-root-rows.js";
-import { ProfileCustodyUnavailableError, workerProfileDirectory, runNativeBrowserProbe, profileReservations, assertPrivateProfilePath, type BrowserProfileProbeOptions } from "./browser-profile-paths.js";
+import { ProfileCustodyUnavailableError, workerProfileDirectory, runNativeBrowserProbe, profileReservations,
+  assertPrivateProfilePath, type BrowserProfileProbeOptions } from "./browser-profile-paths.js";
 
 const RelativePath = BrowserRootSchema.shape.directory;
 const Launch = BrowserRootSchema.shape.launch;
@@ -37,7 +38,8 @@ function assertRetainedRoots(bases: Set<string>, source: { stateRoot: string }, 
   }
 }
 
-export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: StoppedControlProfileInventory, ...plan: [nextGeneration: number, nextHandle: number, clock: Clock]): BrowserRootsDocument {
+export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
+  ...plan: [nextGeneration: number, nextHandle: number, clock: Clock]): BrowserRootsDocument {
   let [nextGeneration, nextHandle] = plan;
   const clock = plan[2];
   const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
@@ -87,7 +89,8 @@ function stoppedProbe(source: ReturnType<RuntimeAdmission["stopped"]["readStoppe
     profileReservations.add(path);
     try {
       const probing = { ...row, native: { ...row.native, priorLaunchDigest: digest(row.launch), phase: "probing" as const } };
-      const intended = parseStoppedBrowserRootUpgradeSource({ ...plan, revision: increment(plan.revision), roots: plan.roots.map(value => value.directory === directory ? probing : value) });
+      const intended = parseStoppedBrowserRootUpgradeSource({ ...plan, revision: increment(plan.revision),
+        roots: plan.roots.map(value => value.directory === directory ? probing : value) });
       source.publishBrowserPlan(plan, intended); plan = intended;
       current();
       await runNativeBrowserProbe(join(source.machineRoot, row.profileRoot), path, options);
@@ -95,7 +98,8 @@ function stoppedProbe(source: ReturnType<RuntimeAdmission["stopped"]["readStoppe
       if (after.dev !== before.dev || after.ino !== before.ino) throw new BrowserRootUnavailableError();
       const observed = { ...probing, native: { ...probing.native, phase: "observed" as const } };
       const closed = { ...observed, launch: recoverLaunch(observed) };
-      source.publishBrowserPlan(plan, parseStoppedBrowserRootUpgradeSource({ ...plan, revision: increment(plan.revision), roots: plan.roots.map(value => value.directory === directory ? closed : value) }));
+      source.publishBrowserPlan(plan, parseStoppedBrowserRootUpgradeSource({ ...plan, revision: increment(plan.revision),
+        roots: plan.roots.map(value => value.directory === directory ? closed : value) }));
     } finally { profileReservations.delete(path); }
   };
 }
@@ -113,7 +117,12 @@ export async function probeStoppedControlBrowserRoots(admission: RuntimeAdmissio
     for (const directory of directories) await probe(directory);
     current();
   } catch (error) {
-    if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); source.retainSourceClosure(error); source.lifetime.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission, directory: { source } }); }
+    if (hasUnprovedSourceClosure(error)) {
+      admission.retainSourceClosure(error);
+      source.retainSourceClosure(error);
+      source.lifetime.retainSourceClosure(error);
+      retainUnprovedSourceOwners(error, { admission, directory: { source } });
+    }
     throw error;
   }
 }

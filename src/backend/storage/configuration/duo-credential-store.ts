@@ -2,14 +2,16 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { DuoCredentialRecordSchema, DuoEnrollmentScopeSchema, DuoStoredCredentialSchema, type DuoCredentialRecord, type DuoEnrollmentScope, type DuoKeyChange, type DuoReenrolCommitIntent } from "../../../models/config/duo-credential-store.js";
+import { DuoCredentialRecordSchema, DuoEnrollmentScopeSchema, DuoStoredCredentialSchema, type DuoCredentialRecord,
+  type DuoEnrollmentScope, type DuoKeyChange, type DuoReenrolCommitIntent } from "../../../models/config/duo-credential-store.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { CanonicalCredentialError, createCanonicalCredentials } from "./canonical-credential-store.js";
-import { createDuoAssertion, validateDuoKeyPair, DISPOSABLE_PROFILE_CLONE_MARKER, DuoAssertionRequestSchema, DuoSetupRefusal, type DuoAssertionRequest, type DuoPublicCredential } from "./duo-signing.js";
+import { createDuoAssertion, validateDuoKeyPair, DISPOSABLE_PROFILE_CLONE_MARKER, DuoAssertionRequestSchema, DuoSetupRefusal,
+  type DuoAssertionRequest, type DuoPublicCredential } from "./duo-signing.js";
 
 export class DuoCredentialError extends Error {
   readonly code: "DUO_CREDENTIAL_BUSY" | "DUO_CREDENTIAL_CONFLICT" | "DUO_CREDENTIAL_UNCERTAIN" | "DUO_CREDENTIAL_UNAVAILABLE";

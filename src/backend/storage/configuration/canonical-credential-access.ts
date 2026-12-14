@@ -4,7 +4,8 @@ import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
-import { sameDirectory, noSymlinkAncestry, PrivateFileLockUnavailableError, PrivateFileReadTransitionError, readPrivateFile, statDirectory, withOperationProof, type DirectoryIdentity } from "./credential-safe-file.js";
+import { sameDirectory, noSymlinkAncestry, PrivateFileLockUnavailableError, PrivateFileReadTransitionError, readPrivateFile,
+  statDirectory, withOperationProof, type DirectoryIdentity } from "./credential-safe-file.js";
 import { CanonicalCredentialHeadSchema, type Head, maxBytes } from "./canonical-credential-format.js";
 import { parse, keyBytes, authenticateHead, open } from "./canonical-credential-crypto.js";
 import { headRefusal, canonicalCredentialHeadReading, canonicalPaths } from "./canonical-credential-paths.js";
@@ -74,7 +75,8 @@ function bindAuthenticateReadHead({ binding }: CredentialAccessState) {
   };
 }
 
-function bindReadHead({ canonical, operationPath, headPath, assertRead, assertAccess, ownedStages, ancestry, authenticateReadHead, generation }: CredentialAccessState & { assertAccess: () => void; authenticateReadHead: ReturnType<typeof bindAuthenticateReadHead> }) {
+function bindReadHead({ canonical, operationPath, headPath, assertRead, assertAccess, ownedStages, ancestry, authenticateReadHead, generation }:
+  CredentialAccessState & { assertAccess: () => void; authenticateReadHead: ReturnType<typeof bindAuthenticateReadHead> }) {
   return function readHead(prior?: ReadHeadProof) {
     return withOperationProof(() => {
       assertRead();
@@ -83,7 +85,8 @@ function bindReadHead({ canonical, operationPath, headPath, assertRead, assertAc
       const file = readPrivateFile(headPath, { label: "lock", maxBytes });
       const { head, key } = authenticateReadHead(file, prior);
       inspectCanonicalNamespace({ paths: canonical, head, key, owned: ownedStages, assertCurrent: assertAccess, ancestry });
-      if (generation.current !== undefined && (head.generation !== generation.current.generation || head.key.keyId !== generation.current.keyId)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
+      if (generation.current !== undefined
+        && (head.generation !== generation.current.generation || head.key.keyId !== generation.current.keyId)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
       generation.current ??= { generation: head.generation, keyId: head.key.keyId };
       assertAccess(); assertRead(); return { head, key, file };
     });

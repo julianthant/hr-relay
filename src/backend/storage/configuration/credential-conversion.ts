@@ -1,4 +1,5 @@
-import { CredentialMaintenanceHold, inspectStoppedCurrentCanonicalCredentials, inspectStoppedCanonicalConversionCopy, inspectStoppedCanonicalConversion, prepareStoppedCanonicalCredentials, type CanonicalCredentialConversionPlan } from "./canonical-credential-store.js";
+import { CredentialMaintenanceHold, inspectStoppedCurrentCanonicalCredentials, inspectStoppedCanonicalConversionCopy,
+  inspectStoppedCanonicalConversion, prepareStoppedCanonicalCredentials, type CanonicalCredentialConversionPlan } from "./canonical-credential-store.js";
 import { z } from "zod";
 import { DuoCredentialFileSchema } from "../../../models/config/duo-credential.js";
 import { createDecipheriv, createHash } from "node:crypto";
@@ -110,7 +111,8 @@ function readErasureHistory(source: LegacySource, claim: StoppedControlProfileIn
   } else {
     const journalFile = sourceFile(journalPath, source.head.journal, 64_000), anchorFile = sourceFile(`${journalPath}.authority`, source.head.anchor, 4096);
     const journal = StoppedErasureJournal.parse(decodeSource(journalFile.bytes)), anchor = StoppedErasureAnchor.parse(decodeSource(anchorFile.bytes));
-    if (journal.epoch !== source.head.epoch || anchor.epoch !== journal.epoch || !sameDirectory(anchor, journalFile.identity) || journal.pending !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
+    if (journal.epoch !== source.head.epoch || anchor.epoch !== journal.epoch || !sameDirectory(anchor, journalFile.identity)
+      || journal.pending !== undefined) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
     erased = journal.erasedValueIds; retired = journal.retiredCommandIds;
   }
   return { erased, retired };
@@ -121,7 +123,9 @@ function readPriorDuo(source: LegacySource, claim: StoppedControlProfileInventor
   const duoFile = readPrivateFile(duoPath, { label: "protected.json", maxBytes: maxSourceBytes });
   let duoDocument: unknown;
   if (duoRow.state !== "never-initialized") {
-    if (duoFile === undefined || canonicalJsonStringify({ ...fileIdentityObservation(duoFile.identity, { preserveSafeNumbers: true }), digest: sourceHash(duoFile.bytes) }) !== canonicalJsonStringify(duoRow.document)) throw new Error("duo-document-custody-changed");
+    if (duoFile === undefined
+      || canonicalJsonStringify({ ...fileIdentityObservation(duoFile.identity, { preserveSafeNumbers: true }), digest: sourceHash(duoFile.bytes) })
+        !== canonicalJsonStringify(duoRow.document)) throw new Error("duo-document-custody-changed");
     const sealed = StoppedDuoDocumentEnvelopeSchema.parse(decodeSource(duoFile.bytes));
     if (sealed.installationId !== source.binding.installationId || sealed.profileId !== source.binding.profileId || sealed.keyId !== identity.keyId
       || sealed.revision !== duoRow.revision) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
@@ -212,7 +216,8 @@ function inspectResumedCredentialSource(admission: RuntimeAdmission, claim: Stop
 
 function inspectCurrentCredentialSource(admission: RuntimeAdmission, claim: StoppedControlProfileInventory) {
   const source = admission.stopped.readStoppedControlCredentialInventorySource(claim), captured = inspectStoppedCurrentCanonicalCredentials(admission, claim);
-  const document = inspectProtectedSettingsSource(captured.records.protected.value), chatgpt = captured.records.chatgpt.value === null ? undefined : ChatGptCredentialRecordSchema.parse(captured.records.chatgpt.value);
+  const document = inspectProtectedSettingsSource(captured.records.protected.value);
+  const chatgpt = captured.records.chatgpt.value === null ? undefined : ChatGptCredentialRecordSchema.parse(captured.records.chatgpt.value);
   return { records: captured.records, retired: captured.retired, copies: copyInspection(source, { document, chatgpt, keyDocument: captured.keyDocument },
     bytes => {
       const record = captured.decryptProtected(bytes);

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { DuoCredentialRecordSchema, DuoEnrollmentScopeSchema, DuoKeyChangeReceiptSchema, DuoKeyChangeSchema, DuoKeyNameSchema, DuoStoredCredentialSchema, type DuoEnrollmentScope, type DuoKeyChange, type DuoStoredCredential } from "../../../models/config/duo-credential-store.js";
+import { DuoCredentialRecordSchema, DuoEnrollmentScopeSchema, DuoKeyChangeReceiptSchema, DuoKeyChangeSchema, DuoKeyNameSchema,
+  DuoStoredCredentialSchema, type DuoEnrollmentScope, type DuoKeyChange, type DuoStoredCredential } from "../../../models/config/duo-credential-store.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { withOperationProof } from "./credential-safe-file.js";
 import { readStoredDuoRecord, encode, digest, duoSettingsKeyId } from "./canonical-credential-crypto.js";
@@ -155,7 +156,8 @@ function duoDiscard({ canonical, read, readHead, locked, retireHead, publishDuo,
           if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
           const { revision } = frame, { record, platformIds } = readStoredDuoRecord(frame.value), { head, key } = readHead();
           assertReenrolAccount(record, owner);
-          if (record.credentials.some(row => row.state === "ready" && !platformIds.includes(row.credentialId) && head.retired.includes(row.credentialId))) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+          if (record.credentials.some(row => row.state === "ready" && !platformIds.includes(row.credentialId)
+            && head.retired.includes(row.credentialId))) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
           const draft = [...new Set([...record.credentials.filter(row => row.scope.accountId === owner).map(row => row.credentialId), ...platformIds])];
           const kept = { ...record, credentials: record.credentials.filter(row => !draft.includes(row.credentialId)) };
           if (draft.length === 0) return;

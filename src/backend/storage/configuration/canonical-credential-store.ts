@@ -79,7 +79,8 @@ function chatLease(writes: CredentialWrites, chatLeasePath: string, bytes: Buffe
         if (file === undefined || !file.bytes.equals(bytes)) return false;
         identity = file.identity; return true;
       })) throw new CanonicalCredentialError("CREDENTIAL_BUSY");
-      active = true; epoch.value++;
+      active = true;
+      epoch.value++;
     });
   }
   function release() {

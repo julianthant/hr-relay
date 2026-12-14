@@ -157,7 +157,8 @@ export function prepareStoppedCanonicalCredentials(admission: RuntimeAdmission, 
         if (!noSymlinkAncestry(dirname(paths.records[kind]), ancestry) && kind !== "duo") throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
         const prior = readPrivateFile(paths.records[kind], { label: "protected.json", maxBytes }), bytes = seal(head, secret, kind, records[kind]);
         open(head, secret, kind, bytes);
-        return { kind, digest: digest(bytes), bytes: bytes.toString("base64"), prior: prior === undefined ? { state: "absent" } : { state: "present", ...fileIdentityObservation(prior.identity, { preserveSafeNumbers: true }), digest: digest(prior.bytes) } };
+        return { kind, digest: digest(bytes), bytes: bytes.toString("base64"),
+          prior: prior === undefined ? { state: "absent" } : { state: "present", ...fileIdentityObservation(prior.identity, { preserveSafeNumbers: true }), digest: digest(prior.bytes) } };
       }) });
     assertCurrent(); return deepFreeze({ operation, digest: digest(encode(operation)) });
   } catch (error) {
@@ -178,7 +179,8 @@ function publishConversion(paths: ReturnType<typeof fixedCanonicalPaths>, operat
     const publishIntent = () => { assertCurrent(); writePrivateStage(paths.operationPath, bytes); fsyncPath(paths.operations); };
     const legacy = Binding.extend({ schemaVersion: z.literal(1), keyId: z.uuid(), key: z.string() }).safeParse(parse(current.bytes));
     if (legacy.success) {
-      assertCurrent(); credentialKeyCustody.importStoppedLegacy(legacy.data, metadata => {
+      assertCurrent();
+      credentialKeyCustody.importStoppedLegacy(legacy.data, metadata => {
         if (canonicalJsonStringify(metadata) !== canonicalJsonStringify(operation.head.key)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
         publishIntent();
       });

@@ -51,10 +51,13 @@ function bindPublish({ epoch, admission, binding, options, ownedStages, assertCu
         return true;
       })) throw new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING");
       stageCreated = true;
-      assertCurrent(); replacementAttempted = true; epoch.value++;
+      assertCurrent();
+      replacementAttempted = true;
+      epoch.value++;
       replacePrivateFile(stage, path);
       options.afterReplace?.(kind ?? "head");
-      fsyncPath(dirname(path)); assertCurrent();
+      fsyncPath(dirname(path));
+      assertCurrent();
       const after = readPrivateFile(path, { label: "protected.json", maxBytes });
       assertPublished(after, identity, bytes);
     } catch (error) {

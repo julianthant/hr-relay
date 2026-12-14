@@ -1,4 +1,5 @@
-import { StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema, parseStoppedBrowserRootUpgradeSource, type StoppedBrowserRootsDocument, type StoppedBrowserRoot, BrowserRootSchema, BrowserRootsSchema } from "./browser-root-contract.js";
+import { StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema, parseStoppedBrowserRootUpgradeSource,
+  type StoppedBrowserRootsDocument, type StoppedBrowserRoot, BrowserRootSchema, BrowserRootsSchema } from "./browser-root-contract.js";
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
