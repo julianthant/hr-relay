@@ -237,8 +237,9 @@ async function checkObligations(branch: string | undefined, draft: string, { cur
   const head = merge ? gitText(["rev-parse", "--verify", "HEAD^2"]) : "HEAD";
   if (merge && shallow) gitText(["fetch", "--no-tags", "--unshallow", "origin", development, head]);
   const base = gitText(["merge-base", development, head]);
-  const { draftProblems } = await import("./names-check-obligations.ts");
-  const problems = draftProblems((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  const { draftReview } = await import("./names-check-obligations.ts");
+  const { problems, review } = draftReview((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  if (review.length) process.stdout.write(`No-behaviour declarations for review\n${review.join("\n")}\n`);
   if (problems.length) reject(problems.join("\n"));
 }
 
