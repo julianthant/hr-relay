@@ -16,12 +16,8 @@ export interface ReadModel {
 }
 
 const failureCode = "DASHBOARD_READ_MODEL_UNAVAILABLE";
-export class DashboardReadModelError extends Error {
-  readonly code = failureCode;
-  constructor(cause?: unknown) {
-    super(ERROR_CATALOG[failureCode].text, { cause });
-    this.name = "DashboardReadModelError";
-  }
+function unavailable(cause?: unknown): Error {
+  return Object.assign(new Error(ERROR_CATALOG[failureCode].text, { cause }), { name: "DashboardReadModelError", code: failureCode });
 }
 
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
@@ -56,12 +52,12 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
     const finish = () => { host.pending.delete(settle); signal.removeEventListener("abort", abort); };
     const abort = () => {
       finish();
-      reject(new DashboardReadModelError(signal.reason));
+      reject(unavailable(signal.reason));
     };
     const settle = (refused?: ReadonlySet<number>) => {
       if (host.position.state === "degraded" || refused?.has(mine) === true) {
         finish();
-        reject(new DashboardReadModelError());
+        reject(unavailable());
         return;
       }
       const current = request.kind === "model-open" ? host.opens.get(request.key)?.get(mine) : mine;
@@ -77,7 +73,7 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
       settle();
     } catch (error) {
       finish();
-      reject(new DashboardReadModelError(error));
+      reject(unavailable(error));
     }
   });
 }

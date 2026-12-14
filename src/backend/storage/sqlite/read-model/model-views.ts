@@ -114,12 +114,13 @@ export function activeRun(model: ModelEntities, key: ViewKey) {
   return run !== undefined && runClaim(run) !== undefined;
 }
 
-function renderModelView(replica: ViewHost, model: ModelEntities, key: ViewKey, pinned: boolean, seq: number) {
+function renderModelView(replica: ViewHost, model: ModelEntities, frame: { key: ViewKey; pinned: boolean; bodySeq: number }) {
+  const { key } = frame;
   const kind = key.split(":", 1)[0];
   replica.activity?.(`synchronous render ${kind} (${model.globals.notices.length} notices, ${model.runs.size} runs)`);
   const view = modelView(replica, model, key);
   replica.activity?.(`serialize ${kind}`);
-  return { key, pinned, bodySeq: seq, body: JSON.stringify(view) };
+  return { ...frame, body: JSON.stringify(view) };
 }
 
 export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey, seq: number): Publication | undefined {
@@ -129,7 +130,7 @@ export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey
     if (held !== undefined) return publication({ ...held, pinned });
   }
   if (key.startsWith("queue-day:")) return queueBody(replica, model, key, pinned);
-  const render = () => renderPublication(key, () => renderModelView(replica, model, key, pinned, seq));
+  const render = () => renderPublication(key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }));
   const id = runKey(key);
   const history = id === undefined ? key.startsWith("startup:") && replica.database !== replica.history : model.archived.has(id);
   if (notificationKey(key)) return historyResult(replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica, render)));
