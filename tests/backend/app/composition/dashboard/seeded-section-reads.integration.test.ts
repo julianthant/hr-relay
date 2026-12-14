@@ -18,6 +18,7 @@ import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/proj
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
+import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
@@ -165,12 +166,13 @@ it("reads the complete notification event when its status spans chunks", async (
 async function readEventStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
   let stream = "";
-  while (!stream.includes("notification-status")) {
+  for (;;) {
     const chunk = await reader.read();
-    if (chunk.done) return stream;
-    stream += decoder.decode(chunk.value);
+    if (chunk.done) throw new Error("stream closed before the notification event completed");
+    stream += decoder.decode(chunk.value, { stream: true });
+    const model = stream.indexOf('"model":"notification-status"');
+    if (model !== -1 && stream.indexOf("\n\n", model) !== -1) return stream;
   }
-  return stream;
 }
 
 async function refusalCode(response: Response): Promise<string> {
@@ -351,6 +353,13 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const stream = await notificationStatus(base, day);
     assert.match(stream, /"model":"notification-status"/u);
     assert.match(stream, /"state":"ready"/u);
+    const line = stream.split("\n").find(value => value.startsWith("data: ") && value.includes('"model":"notification-status"'));
+    assert.ok(line);
+    const event = DashboardStreamEnvelopeSchema.parse(JSON.parse(line.slice(6)));
+    assert.ok(event.type === "snapshot" || event.type === "change");
+    const status = event.rows.find(row => row.model === "notification-status");
+    assert.ok(status?.value.state === "available");
+    assert.equal(status.value.value.state, "ready");
     assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);
     assert.deepEqual(storeFiles(directory), before);
     assert.equal(await seeded.stop(), 0);
