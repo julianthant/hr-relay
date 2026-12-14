@@ -60,7 +60,7 @@ it("validates five refused GETs before closing the hub, server and lane", async 
     startColdModel: () => ({ runs: new Map(), archived: new Map() }), readColdModelPage: () => ({ rows: [], archive: [], next: undefined }),
   }));
   vi.doMock("../../../src/backend/storage/sqlite/read-lane-admission.js", () => ({
-    admitReadLane: () => ({ admission: { release: vi.fn() }, withProvedSource: (read: () => unknown) => read() }),
+    admitReadLane: () => ({ start: { stateRoot: "copy" }, admission: { release: vi.fn() }, withProvedSource: (read: () => unknown) => read() }),
     prepareReadLaneStart: vi.fn(),
   }));
   vi.doMock("../../../src/backend/app/composition/dashboard/queue-summaries.js", () => ({ composeQueueSummaries: () => ({}) }));
