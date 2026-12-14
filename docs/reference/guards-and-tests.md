@@ -608,11 +608,15 @@ consecutive comment lines. It looks for must, before, after, only, never, requir
 order, ordering and at module initialization. For each removed requirement, put one line in
 the Task PR body. Give the original block's starting line, the sentence with whitespace
 collapsed and one reference. Repeat the reference on each line if it covers several requirements.
+When the starting line holds only one removed requirement, you can leave out the sentence.
+A line without the sentence must name a location that holds exactly one removed requirement.
+An unknown compact location fails even if every requirement already has a citation or the diff removes none.
+Cite each requirement once in either form.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
-Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
+Obligation: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
 ```
 
 Use the exact literal case title from the test registration, the type alias or interface name,
