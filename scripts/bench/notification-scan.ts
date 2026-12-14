@@ -12,6 +12,7 @@ import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { decodeLaneDay } from "../../src/backend/runs/projections/run-queue-projection.js";
+import { readQueueDay } from "../../src/backend/runs/projections/read-model/queue-view.js";
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
@@ -89,11 +90,11 @@ async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read" | "mo
   if (model === undefined) throw new Error("notification-scan-bench-model-required");
   const started = systemClock.monotonicMs();
   await laneAuthorityMeta(lanes)();
-  const key = `queue-day:${searchPartitionDay(systemClock.now())}` as const;
-  if (model.body(key) !== undefined) throw new Error("notification-scan-bench-cached-startup-day");
-  const owner = new AbortController();
-  try { decodeLaneDay(await model.open(key, AbortSignal.any([owner.signal, AbortSignal.timeout(BARRIER_TIMEOUT_MS)]))); }
-  finally { owner.abort(); }
+  const day = searchPartitionDay(systemClock.now());
+  if (model.body(`queue-day:${day}`) !== undefined) throw new Error("notification-scan-bench-cached-startup-day");
+  const reply = await readQueueDay(model, day, { signal: AbortSignal.timeout(BARRIER_TIMEOUT_MS) },
+    { revision: 1, facts: { workers: [], startupPending: [] } });
+  decodeLaneDay(reply.body);
   return systemClock.monotonicMs() - started;
 }
 
