@@ -154,7 +154,7 @@ it("uploads Mac packages when the release command already published the tag", ()
     }
   `;
   const result = spawnSync("bash", ["-efo", "pipefail", "-c", github + script], {
-    env: { PATH: process.env.PATH, GITHUB_REPOSITORY: "example/relay", GITHUB_REF_NAME: "v1", GITHUB_SHA: "abc" }, encoding: "utf8",
+    env: { GITHUB_REPOSITORY: "example/relay", GITHUB_REF_NAME: "v1", GITHUB_SHA: "abc" }, encoding: "utf8",
   });
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split("\n")).toEqual([
