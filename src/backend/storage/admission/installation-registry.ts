@@ -7,7 +7,8 @@ import { createProfileAccountDeletion } from "./installation/profile-account-del
 import { createProfileDraftPublication, prepareIncompleteProfileDraft } from "./installation/profile-draft.js";
 import { assertOnboardingFinishPublicationDocument, createProfileOnboardingFinish } from "./installation/profile-onboarding-finish.js";
 import { createRegistryPublication, prepareProfileRegistryPublication, prepareRegistryWrite } from "./installation/registry-publication.js";
-import { equalLocator, fail, readLocator, type LeaseCustody } from "./installation-locator.js";
+import { equalLocator, fail, readLocator } from "./installation-locator.js";
+import type { LeaseCustody } from "./installation-runtime.js";
 
 export { readProfilePublicationRegistry, type ProfilePublicationRead } from "./installation/machine-registry.js";
 export { PROFILE_CUSTODY_PROOF } from "./installation/profile-registry-proof.js";

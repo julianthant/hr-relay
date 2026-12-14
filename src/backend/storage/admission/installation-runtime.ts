@@ -18,15 +18,14 @@ import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgr
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
 import { initializeInstallationWorkspace } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
-import { CONTROL, equalLocator, fail, leaseCustody, readLocator, type RuntimePair } from "./installation-locator.js";
+import { assertIssuedInstallationLease, assertRestoreHeld, issueInstallationLease, openLeaseCustody } from "./installation/lease-custody.js";
+import { CONTROL, equalLocator, fail, readLocator, type RuntimePair } from "./installation-locator.js";
 import { readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, preflightProfileFormats, prepareRegistryWrite } from "./installation-registry.js";
 
 export type { ExclusiveInstallationLease, InstallationLease } from "./installation/installation-types.js";
 export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export { consumeFixedLayoutPublication, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
-
-const { assertIssuedInstallationLease, assertRestoreHeld, issueInstallationLease, openLeaseCustody } = leaseCustody;
 
 export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
   return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);
@@ -120,8 +119,12 @@ function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseIn
   return openLeaseCustody({
     control, workspace, mode, lifetime, options,
   }, () => {
+    const recovery = mode === "exclusive" ? options?.recoverAuthorityRestore : undefined;
     const resolved = existsSync(join(control, "installation.json"))
-      ? readLocator(control, workspace, mode === "exclusive" ? options?.recoverAuthorityRestore : undefined)
+      ? readLocator(control, workspace, recovery && {
+        operationId: recovery.operationId,
+        assertHeld: () => assertRestoreHeld(workspace, recovery.restoreAdmission),
+      })
       : mode === "exclusive" && options?.defaultPair
         ? adoptInstallation(control, workspace, {
           defaultPair: options.defaultPair, verifyExisting: options.verifyExisting, initializeFresh: options.initializeFresh, machine: options.machine,
@@ -132,7 +135,7 @@ function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseIn
   });
 }
 
-type LeaseCustody = ReturnType<typeof acquireCustody>;
+export type LeaseCustody = ReturnType<typeof acquireCustody>;
 function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput, custody: LeaseCustody,
   { registryReads, registryPublication, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
     abortUnpublishedProfile, deleteProfileAccount, logout, publishRegistration }: ReturnType<typeof prepareLeaseMethods>): InstallationLease {

@@ -10,7 +10,7 @@ import { credentialKeyCustody } from "../../configuration/credential-key-custody
 import { digestPrivateAuthorityFile, readPrivateFile, sameDirectory } from "../../configuration/credential-safe-file.js";
 import { fileStatus, privateFileNumber } from "../../file-identity.js";
 import { assertRestoreRootMembership, restoreRetainedFilesDigest } from "../../maintenance/automatic-restore-files.js";
-import { LostStoreSchema } from "../lost-store.js";
+import { LostStoreSchema } from "../stopped-store-witness.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { DigestSchema, fail } from "./control-files.js";
 import { RuntimeLocatorSchema, type InstallationLocator } from "./locator-records.js";

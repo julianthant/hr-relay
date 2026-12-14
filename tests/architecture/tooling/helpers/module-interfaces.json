@@ -513,7 +513,7 @@
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/installation/lease-custody.ts"],
       "privateImporters": [
-        "src/backend/storage/admission/installation-locator.ts",
+        "src/backend/storage/admission/installation-runtime.ts",
         "src/backend/storage/admission/installation/control-upgrade-browser-plan.ts",
         "src/backend/storage/admission/installation/control-upgrade-inventory.ts",
         "src/backend/storage/admission/installation/control-upgrade-run.ts",
