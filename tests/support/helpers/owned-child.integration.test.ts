@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
@@ -142,4 +143,48 @@ it.each(["start", "stop"])("cancels stalled release after a failed %s without lo
   pending.resolve();
   await pending.promise;
   expect(removed).not.toHaveBeenCalled();
+});
+
+it.each(["exit", "during-stop"])("reaps a detached child after parent %s before release", async mode => {
+  let descendant = 0;
+  const release = vi.fn(() => {
+    expect(descendant).toBeGreaterThan(0);
+    expect(() => process.kill(descendant, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  });
+  const owned = await startOwnedChild({
+    command: process.execPath,
+    args: ["--import", testProcessImport(), probePath, mode],
+    readyMs: 5000,
+    stopMs: 1000,
+    async ready(child, signal) {
+      child.stderr.on("data", (data: Buffer) => { descendant = Number(data.toString()); });
+      await once(child.stdout, "data", { signal });
+    },
+    release,
+  });
+  if (mode === "exit") {
+    const exited = once(owned.child, "exit");
+    owned.child.stdin.end("exit");
+    await exited;
+    expect(process.kill(descendant, 0)).toBe(true);
+  }
+  await owned.stop();
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it("charges delayed release to the same stop budget as escalation", async () => {
+  const owned = await startOwnedChild({
+    command: process.execPath,
+    args: [probePath, "stall"],
+    readyMs: 5000,
+    stopMs: 2500,
+    async ready(child, signal) {
+      await once(child.stdout, "data", { signal });
+    },
+    release: signal => delay(2300, undefined, { signal }),
+  });
+  const start = performance.now();
+  await expect(owned.stop()).rejects.toMatchObject({ name: "ChildReleaseTimeoutError" });
+  expect(owned.child.signalCode).toBe("SIGKILL");
+  expect(performance.now() - start).toBeLessThan(4500);
 });
