@@ -12,7 +12,8 @@ import type { runRecordOf } from "./dashboard-harness.js";
 export function lane(database: Database, options: { queueView?: QueueView; history?: Database; limit?: number; hostLimit?: number; clock?: { monotonicMs(): number } } = {}) {
   const frames: ModelFrame[] = [];
   const host = createReadModel(request => { replica.request(request); }, options.hostLimit ?? options.limit);
-  const replica = createModelReplica({ database, queueView: options.queueView ?? (() => ({ value: [] })), history: options.history ?? database, notifications: notificationView, limit: options.limit, clock: options.clock,
+  const replica = createModelReplica({ database, queueView: options.queueView ?? (() => ({ value: [] })), history: options.history ?? database,
+    notifications: notificationView, limit: options.limit, clock: options.clock,
     emit: frame => {
       frames.push(frame);
       host.publish(frame);
