@@ -14,7 +14,6 @@ const saves = { reference: "test tests/a.test.ts | saves first", code: "it()" };
 const profile = { reference: "type src/b.ts | Profile", code: "type Profile = string;" };
 
 it.each([
-  { label: "compact line for a unique location", rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.ts | Profile", problems: [] },
   { label: "full line", rules: [onlyRule], draft: "Obligation: src/b.ts:2 | Only use known profiles. | type src/b.ts | Profile", problems: [] },
   {
     label: "full lines at a shared location",
@@ -27,6 +26,18 @@ it.each([
     rules: [onlyRule], draft: "Obligation: src/b.ts:3 | type src/b.ts | Profile",
     problems: [`${onlyRule.message} (missing enforcement reference)`],
   },
+  {
+    label: "stale full line beside the cited one",
+    rules: [onlyRule],
+    draft: "Obligation: src/b.ts:2 | Only use known profiles. | type src/b.ts | Profile\nObligation: src/b.ts:2 | Use profiles. | type src/b.ts | Profile",
+    problems: [],
+  },
+])("preserves the verdict for $label", ({ rules, draft, problems }) => {
+  expect(missingProofs(rules, [saves, profile], draft)).toEqual(problems);
+});
+
+it.each([
+  { label: "compact line for a unique location", rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.ts | Profile", problems: [] },
   {
     label: "compact line with an unresolved reference",
     rules: [onlyRule], draft: "Obligation: src/b.ts:2 | type src/b.ts | Profiles",
@@ -43,13 +54,7 @@ it.each([
     rules: [saveRule, orderRule], draft: "Obligation: src/a.ts:4 | test tests/a.test.ts | saves first",
     problems: [saveRule, orderRule].map(rule => `${rule.message} (location names 2 deleted obligations; cite the sentence)`),
   },
-  {
-    label: "stale full line beside the cited one",
-    rules: [onlyRule],
-    draft: "Obligation: src/b.ts:2 | Only use known profiles. | type src/b.ts | Profile\nObligation: src/b.ts:2 | Use profiles. | type src/b.ts | Profile",
-    problems: [],
-  },
-])("cites deleted obligations by $label", ({ rules, draft, problems }) => {
+])("checks a $label", ({ rules, draft, problems }) => {
   expect(missingProofs(rules, [saves, profile], draft)).toEqual(problems);
 });
 
