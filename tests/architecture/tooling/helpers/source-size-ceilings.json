@@ -26,10 +26,6 @@
     "src/backend/storage/sqlite/timeline-repository.ts": 303,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 757,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 327,
-    "src/dashboard/app/commands/command-dispatch.ts": 466,
-    "src/dashboard/app/commands/command-executor.ts": 317,
-    "src/dashboard/app/loaded-app.tsx": 1120,
-    "src/dashboard/client/index.ts": 478,
     "src/models/dashboard/run-detail.ts": 558,
     "src/models/dashboard/search.ts": 217,
     "src/models/dashboard/workbook-library.ts": 327,
@@ -131,9 +127,6 @@
     "src/backend/storage/sqlite/run-search-index.ts#createRunSearchIndex": 339,
     "src/backend/storage/sqlite/run-summaries.ts#createRunSummaries": 219,
     "src/backend/storage/sqlite/workbook-library-repository.ts#workbookLibraryRepository": 314,
-    "src/dashboard/app/commands/command-dispatch.ts#verifyShellCommandEffect": 207,
-    "src/dashboard/app/loaded-app.tsx#LoadedApp": 945,
-    "src/dashboard/client/index.ts#createDashboardClient": 358,
     "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208
   },
   "classes": {
