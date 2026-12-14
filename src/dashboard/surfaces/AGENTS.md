@@ -6,7 +6,7 @@ composition. Import the feature entry from the app or the sibling model for its 
 | Surface | Entry |
 | --- | --- |
 | Shell and assistant | `shell/hub-shell.tsx` renders the loaded shell, `shell/assistant-launcher.tsx` owns its entry control, and `notifications/notification-rail-model.ts` supplies the notification rail model. |
-| Queue and Logs | `queue/queue.tsx` and `run-detail/log-panel.tsx`. Read the corresponding `queue/queue-model.ts` or `run-detail/log-panel-model.ts` for presented states. |
+| Queue and Logs | `queue/queue.tsx` and `run-detail/log-panel.tsx`. Read `queue/queue-model.ts` and its private `queue/queue-*-model.ts` parts or `run-detail/log-panel-model.ts` for presented states. |
 | Confirm and intake | `run-start/run-start.tsx` and `run-start/run-launch.tsx` drive Confirm and launch presentation. `intake/intake.tsx` renders roster review and `intake/intake-command-model.ts` owns command verification. |
 | Settings | `settings/settings.tsx` renders Settings routes with the state and draft models under `settings/`. |
 | Explorer and Analytics | `explorer/explorer.tsx` and `activity/activity.tsx` supply pages to `../app/dashboard-takeovers.tsx`. |

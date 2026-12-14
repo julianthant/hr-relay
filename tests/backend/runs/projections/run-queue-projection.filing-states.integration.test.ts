@@ -14,7 +14,7 @@ import { RunContinuationRefusedError } from "../../../../src/backend/storage/sql
 import { RunContinuationSchema } from "../../../../src/models/run/continuation.js";
 import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
-import { queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
