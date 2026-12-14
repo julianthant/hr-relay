@@ -14,7 +14,7 @@ const launch = (args: string[]) => spawn(process.execPath,
   ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/ec-member-retry-controller.ts", import.meta.url)), ...args],
   { env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "ignore", "pipe", "ipc"] });
 
-const phaseLines = (output: string, prefix: string) => output.split("\n").filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length));
+const phaseLines = (output: string) => output.split("\n").filter(line => line.startsWith("EC phase ")).map(line => line.slice("EC phase ".length));
 
 vi.setConfig({ maxConcurrency: Math.min(5, availableParallelism()) });
 
@@ -55,7 +55,7 @@ for (const boundary of ["settlement", "settlement-failed", "parent-requested", "
     owner.on("message", value => { latest = value; });
     const owned: { workspace?: string } = {};
     context.onTestFinished(async ({ task }) => {
-      console.info("EC crash phases", { boundary, state: task.result?.state, marks, processes: phaseLines(output.join(""), "EC phase "), profile: phaseLines(output.join(""), "EC profile ") });
+      console.info("EC crash phases", { boundary, state: task.result?.state, marks, processes: phaseLines(output.join("")) });
       if (owner.exitCode === null && owner.signalCode === null) { owner.kill("SIGKILL"); await closed; }
       if (owned.workspace !== undefined) rmSync(owned.workspace, { recursive: true, force: true });
     });
