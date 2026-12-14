@@ -520,7 +520,7 @@ it("F executor replay holds writer exclusion while selecting checkpoint witnesse
  const descriptor = projectionDescriptor();
  const h = await executorHarness(descriptor, tempRoot("hrauto-replay-selection-"));
  const { database, clock, path } = h.authority;
- const contender = AuthorityDatabase.open({ path, busyTimeoutMs: 1, migrationOwner: "contender" }, clock);
+ const contender = AuthorityDatabase.open({ path, busyTimeoutMs: 1, migrationOwner: "contender" }, { clock });
  disposers.push(() => contender.close());
  database.authority.runs.enqueue(queuedRunFor(descriptor));
  assert.equal((await executeClaimedRun(h.deps, { ...claim(database, descriptor), signal: SIGNAL })).state, "done");

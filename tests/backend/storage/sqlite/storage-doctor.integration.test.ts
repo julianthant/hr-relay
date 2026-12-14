@@ -314,7 +314,7 @@ async function assertNestedRootRefused(boundary: Boundary, repoRoot: string, mar
 }
 
 function seedRedactionRun(authorityPath: string, event: string) {
-  const database = AuthorityDatabase_m2.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "redaction-test" }, clock);
+  const database = AuthorityDatabase_m2.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "redaction-test" }, { clock });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   database.authority.runs.enqueue(QUEUED_RUN);
   const e = QUEUED_RUN.envelope;

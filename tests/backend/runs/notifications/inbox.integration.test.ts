@@ -240,8 +240,7 @@ async function harness() {
   const profile = await createBoundProfileFixture({ sharedMachine: true }); profiles.push(profile);
   const clock = manualClock(new Date("2026-09-14T12:00:00Z"));
   const path = profile.path;
-  const open = () => AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "notification-test" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const open = () => AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "notification-test" }, { clock, credentials: boundProfileCredentials(profile.admission) });
   const inbox = (db: AuthorityDatabase) => createNotificationInbox({ authority: db, clock, ids: sequentialIdFactory("a"), actorId: "local-operator" });
   return { open, inbox, clock, path, lifetime: profile.lifetime, workspace: profile.workspace, profileId: profile.admission.profileBinding.profileId };
 }

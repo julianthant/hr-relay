@@ -16,7 +16,7 @@ export const historyClock = capturedInstantClock(HISTORY_NOW);
 export async function historyWorld(options: Readonly<{ terminalize?: boolean }> = {}) {
   const admitted = await foundationFixture();
   const { root, path } = admitted;
-  const open = () => AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "transaction-history-test" }, historyClock);
+  const open = () => AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "transaction-history-test" }, { clock: historyClock });
   let database = admitted.db;
   return { root, path, get database() { return database; }, get history() { return createTransactionHistory(database.authority); },
     commit(index: number, overrides: Parameters<typeof ledgerCommitFixture>[1] = {}) {

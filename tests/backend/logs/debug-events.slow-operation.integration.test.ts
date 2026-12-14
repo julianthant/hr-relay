@@ -156,8 +156,7 @@ describe("slow storage operations in the debug report", () => {
         sessionFactory: { probeProfile: async () => undefined, open: () => { throw new Error("no browser may open"); } },
         write: () => undefined,
         openDatabase(options, clock, slowOperation) {
-          const database = AuthorityDatabase.open(profile.admission, options, clock, undefined, undefined, undefined,
-            boundProfileCredentials(profile.admission), slowOperation);
+          const database = AuthorityDatabase.open(profile.admission, options, { clock, credentials: boundProfileCredentials(profile.admission), slowOperation });
           bindFixtureLogQueue(database);
           return database;
         },

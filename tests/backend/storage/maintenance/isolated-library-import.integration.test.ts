@@ -110,7 +110,7 @@ it("imports the library under derived IDs, reopens it through the normal entry p
 
   destination.closeDatabase();
   const reopened = AuthorityDatabase.open(destination.admission, { path: destination.authorityPath, busyTimeoutMs: 250, migrationOwner: "import-test" },
-    CLOCK, undefined, undefined, undefined, destination.credentials);
+    { clock: CLOCK, credentials: destination.credentials });
   try {
     assert.deepEqual(reopened.getMeta().installationId, binding(destination).installationId);
     assert.deepEqual(reopened.getMeta().profileId, binding(destination).profileId);
@@ -287,7 +287,7 @@ it("leaves the source's credentials, queued runs and workflow outputs behind whe
 
   destination.closeDatabase();
   const reopened = AuthorityDatabase.open(destination.admission, { path: destination.authorityPath, busyTimeoutMs: 250, migrationOwner: "import-test" },
-    CLOCK, undefined, undefined, undefined, destination.credentials);
+    { clock: CLOCK, credentials: destination.credentials });
   try {
     const catalog = reopened.authority.workbooks.catalog();
     assert.deepEqual(catalog.map(entry => entry.name).sort(), ["Dates saved", "Local dates", "Roster"]);

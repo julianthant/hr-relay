@@ -41,7 +41,7 @@ export function createSettingsAuthorityTestWorld() {
     const options = { path, busyTimeoutMs: 250, migrationOwner: "settings-test" };
     const credentialOptions = { stateRoot: root, ...(hooks === undefined ? {} : { hooks }) };
     const store = admission === undefined ? createCredentialStore(credentialOptions) : nativeCredentialStore({ ...credentialOptions, admission });
-    const database = admission === undefined ? AuthorityDatabase.open(options, clock) : NativeAuthorityDatabase.open(admission, options, clock, undefined, undefined, undefined, store); databases.push(database);
+    const database = admission === undefined ? AuthorityDatabase.open(options, { clock }) : NativeAuthorityDatabase.open(admission, options, { clock, credentials: store }); databases.push(database);
     const pair = { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot };
     seedInitialSettingsRuntimeConfig(database, capturedInstantClock(NOW), pair);
     const registered = profile.machine.readProfileRegistry().profiles.find(row => row.profileId === profile.admission.profileBinding.profileId);

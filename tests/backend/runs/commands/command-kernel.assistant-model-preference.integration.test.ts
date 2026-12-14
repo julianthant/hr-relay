@@ -45,8 +45,7 @@ async function harness(prepare?: CommandKernelDependencies["prepareAssistantMode
   try {
     const clock = manualClock(new Date(NOW));
     const credentials = boundProfileCredentials(profile.admission);
-    const initializer = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, clock,
-      undefined, undefined, undefined, credentials);
+    const initializer = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, { clock, credentials });
     owner.initializer = initializer;
     initializer.withAuthorityTransaction(repositories => {
       const initial = readBootSettings(repositories);

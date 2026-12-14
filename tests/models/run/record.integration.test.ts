@@ -46,7 +46,7 @@ describe("cross-date search authority read", () => {
     const databasePath = profile.path;
     const database = AuthorityDatabase.open(
       { path: databasePath, busyTimeoutMs: 1_000, migrationOwner: "search-malformed-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
+      { clock: manualClock(new Date("2026-08-28T16:00:00.000Z")) },
     );
     const raw = new DatabaseSync(databasePath);
     try {

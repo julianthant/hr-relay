@@ -63,12 +63,12 @@ export async function seedStorageReadFixture(runCount: number, additionalRuns: r
   const profile = await createBoundProfileFixture();
   const path = profile.path;
   const clock = manualClock(new Date(`${STORAGE_READ_FIXTURE_DAYS[0]}T09:00:00.000-07:00`));
-  const reader = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-reader" }, clock);
+  const reader = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-reader" }, { clock });
   const opened: AuthorityDatabase[] = [reader];
   let closeLogs: (() => void) | undefined;
   try {
     // Opened on the empty store: opening after the seed would validate every seeded row once more.
-    const writer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-writer" }, clock);
+    const writer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "storage-read-perf-writer" }, { clock });
     opened.push(writer);
     const spans = createTimelineEmitter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });
     const notes = createNoteTimelineWriter({ repository: reader.authority.timelineEvents, clock, pid: 4242 });

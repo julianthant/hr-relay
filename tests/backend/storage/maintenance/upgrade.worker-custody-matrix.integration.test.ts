@@ -269,8 +269,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
 
   const admission = s.profile.machine.profiles.admitProfile(s.profileId);
   try {
-    const database = ProfileAuthorityDatabase.open(admission, { path: s.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
-      undefined, undefined, undefined, createProfileCredentialStore({ admission, stateRoot: s.stateRoot }));
+    const database = ProfileAuthorityDatabase.open(admission, { path: s.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, { clock: systemClock, credentials: createProfileCredentialStore({ admission, stateRoot: s.stateRoot }) });
     try {
       const raw = new DatabaseSync(s.path, { readOnly: true });
       try { assert.equal(inspectNativeAuthority(raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION); } finally { raw.close(); }

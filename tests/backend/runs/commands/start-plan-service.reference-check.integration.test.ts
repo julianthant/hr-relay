@@ -56,8 +56,7 @@ const neither = compileWorkflow(defineWorkflow(base)).descriptor;
 
 async function harnessFor(descriptor: AnyWorkflowDescriptor) {
   const profile = await profileFixtures.create(); profiles.push(profile);
-  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, CLOCK,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: CLOCK, credentials: boundProfileCredentials(profile.admission) });
   databases.push(database);
   database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId: UUID_4 });
   const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock: CLOCK, sync: unexpectedWorkbookSync });

@@ -104,7 +104,7 @@ afterEach(_afterEachFixture0);
 
   it("two independent database readers and a restarted reader see the same committed identities", async () => {
     const w = await historyWorld(); cleanup.push(async () => await w.dispose()); w.commit(401);
-    const reader = AuthorityDatabase.open({ path: w.path, busyTimeoutMs: 250, migrationOwner: "second-history-reader" }, historyClock);
+    const reader = AuthorityDatabase.open({ path: w.path, busyTimeoutMs: 250, migrationOwner: "second-history-reader" }, { clock: historyClock });
     try {
       assert.deepEqual(createTransactionHistory(reader.authority).query(range), w.history.query(range));
       w.commit(402); assert.equal(createTransactionHistory(reader.authority).query(range).rows.length, 2);
@@ -231,7 +231,7 @@ function repository(database: DatabaseSync) {
     } });
 }
 function initialize(path: string): DatabaseSync {
-  AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-baseline" }, manualClock(new Date(ts))).close();
+  AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-baseline" }, { clock: manualClock(new Date(ts)) }).close();
   const database = new DatabaseSync(path, { enableForeignKeyConstraints: false });
   return database;
 }
@@ -241,7 +241,7 @@ afterEach(_afterEachFixture0);
 
   it("reads durable events from a separate producer process after lost notification and restart", async () => {
     const profile = await profileFixture(), path = profile.path;
-    const first = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-process-test" }, manualClock(new Date(ts)));
+    const first = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-process-test" }, { clock: manualClock(new Date(ts)) });
     first.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const owner = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
       configFingerprint: CONFIG_SNAPSHOT.fingerprint } });
@@ -278,7 +278,7 @@ afterEach(_afterEachFixture0);
       expect(rows.map((row) => row.cursor)).toEqual([1, 2]);
       expect(rows.map((row) => row.retentionDate)).toEqual(["2026-09-07", "2026-09-07"]);
       first.close();
-      const restarted = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-restarted" }, manualClock(new Date(ts)));
+      const restarted = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-restarted" }, { clock: manualClock(new Date(ts)) });
       try {
         expect(restarted.authority.timelineEvents.page({})).toEqual(rows);
         restarted.authority.timelineEvents.pruneLogs({ timelineBefore: "2026-09-08" });
@@ -318,7 +318,7 @@ afterEach(_afterEachFixture0);
   it("replays retained checkpoint and confirmation identities after the owner advances attempts", async () => {
     const path = (await profileFixture()).path;
     const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500,
-      migrationOwner: "timeline-replay-test" }, manualClock(new Date(ts)));
+      migrationOwner: "timeline-replay-test" }, { clock: manualClock(new Date(ts)) });
     try {
       seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, path);
       fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });

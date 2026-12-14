@@ -34,7 +34,7 @@ const realScheduler: MonotonicDeadlineScheduler = {
 export async function openDuoCeremonyLeaseDatabase(clock: Clock, profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture): Promise<AuthorityDatabase> {
   const profile = await profileFixture();
   const database = AuthorityDatabase.open(
-    { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
+    { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock },
   );
   closeFixtures.push(async () => { database.close(); await profile.close(); });
   return database;

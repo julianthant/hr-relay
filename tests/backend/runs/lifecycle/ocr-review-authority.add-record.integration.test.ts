@@ -179,8 +179,7 @@ it("durably creates, corrects and approves an operator-added record through nati
   assert.equal(new Set(contactPages.map(page => page.actions)).size, contactPages.length);
   const snapshot = repositories.ocrReviews.snapshots(runId)[0]; assert.ok(snapshot);
   await f.harness.manager.closeAll("worker-stop"); f.database.close();
-  const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-add-record-restart" }, f.clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-add-record-restart" }, { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
   f.harness.authority.replaceClosedDatabase(reopened);
   const reader = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID }, publishQueued: () => assert.fail("Unexpected enqueue") });
   const retained = readOcrReviewAuthority(reopened.authority, reader, runId); assert.ok(retained);

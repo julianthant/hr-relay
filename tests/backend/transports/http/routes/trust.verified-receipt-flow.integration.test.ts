@@ -463,7 +463,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     };
     const path = join(h.stateRoot, "state.db"), admission = boundProfileAdmission(path);
     const workerDatabase = AuthorityDatabase.open({ path,
-      busyTimeoutMs: 1000, migrationOwner: "bff-worker-test" }, h.clock);
+      busyTimeoutMs: 1000, migrationOwner: "bff-worker-test" }, { clock: h.clock });
     try {
       using _logs = bindFixtureLogFiles(workerDatabase, { path, stateRoot: h.stateRoot, admission });
       const workerSpans = createTimelineEmitter({ repository: workerDatabase.authority.timelineEvents, clock: h.clock, pid: 777 });

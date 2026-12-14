@@ -31,7 +31,7 @@ function currentConfig() {
 
 async function databaseWithSnapshotMissing(removed: string): Promise<string> {
   const path = await databasePath();
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "generation-test" }, CLOCK);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "generation-test" }, { clock: CLOCK });
   database.authority.configSnapshots.insert({ ...PREFERENCES_SNAPSHOT,
     configSnapshotId: SNAPSHOT_ID,
     revision: 1,
@@ -64,12 +64,12 @@ describe("strict current config snapshots", () => {
   for (const leaf of ["timeouts.taskMs", "timeouts.sessionAcquireMs", "timeouts.duoCeremonyLeaseGraceMs", "browser", "providers", "providers.geocodeNominatim.timeoutMs"]) {
     it(`refuses missing ${leaf} on boot and read without applying live defaults`, async () => {
       const path = await databaseWithSnapshotMissing(leaf);
-      assert.throws(() => AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "snapshot-test" }, CLOCK), /authority table settings_snapshots failed native record validation/u);
+      assert.throws(() => AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "snapshot-test" }, { clock: CLOCK }), /authority table settings_snapshots failed native record validation/u);
       assert.throws(() => AuthorityDatabase.stopped.inspectExistingReadOnly(path, 250), (error: unknown) => storageHealthCauseOf(error).code === "authority-record-invalid");
     });
   }
   it("preserves exact current snapshot bytes and refuses overwriting immutable evidence", async () => {
-    const path = await databasePath(); const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "snapshot-test" }, CLOCK);
+    const path = await databasePath(); const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "snapshot-test" }, { clock: CLOCK });
     const snapshot = { ...PREFERENCES_SNAPSHOT, configSnapshotId: SNAPSHOT_ID, revision: 1, fingerprint: sha256Hex(canonicalJsonStringify(currentConfig())), capturedAt: NOW, capturedBy: "local-operator", config: currentConfig(), provenance: {} };
     try {
       database.authority.configSnapshots.insert(snapshot);

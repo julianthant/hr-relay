@@ -77,7 +77,7 @@ describe("real runtime: dashboard shutdown drains children before parent kernel 
         assert.deepEqual(await post({ ...envelope(systemClock), type: "plan-worker-count",
           target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } }), { status: 200, state: "applied" });
       }
-      const roster = AuthorityDatabase.open(context.admission, { path: dbPath, busyTimeoutMs: 5_000, migrationOwner: "unit-test" }, systemClock, undefined, undefined, undefined, context.credentials);
+      const roster = AuthorityDatabase.open(context.admission, { path: dbPath, busyTimeoutMs: 5_000, migrationOwner: "unit-test" }, { clock: systemClock, credentials: context.credentials });
       let PL_1: WorkerPoolMember; let SEP_1: WorkerPoolMember;
       try {
         PL_1 = workerPoolMember(required(roster.authority.workerSlots.list(PL).find(slot => slot.retiredAt === null), "PL slot"));

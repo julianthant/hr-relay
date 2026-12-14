@@ -31,8 +31,7 @@ it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while
     const unrelated = await writer.stageDiagnostic(Buffer.from("unreferenced OCR stage"), { mediaType: "image/png" }, "ordinary"); unrelated.publish();
     const input = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: shared.ref });
     const reading = donePage(input).output;
-    const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "ocr-retention-proof" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(admission));
+    const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "ocr-retention-proof" }, { clock, credentials: boundProfileCredentials(admission) });
     function storeUnbound() {
       const raw = new DatabaseSync(profile.path);
       try { return insertUnboundOcrExtraction(raw, reading.extraction); } finally { raw.close(); }
@@ -51,8 +50,7 @@ it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while
     assert.deepEqual(readFileSync(profile.path), databaseBytes);
     assert.equal(existsSync(join(admission.artifactRoot, `${unrelated.ref.sha256}.artifact`)), false);
     assert.deepEqual(pendingDiagnosticArtifacts(admission), []);
-    const reopened = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "ocr-retention-proof" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(admission));
+    const reopened = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "ocr-retention-proof" }, { clock, credentials: boundProfileCredentials(admission) });
     try { assert.deepEqual(reopened.authority.ocrExtractions.get(stored.extractionId), stored); }
     finally { reopened.close(); }
   } finally { await profile.close(); }
@@ -161,7 +159,7 @@ async function fixture() {
   };
   const open = () => {
     try { const database = AuthorityDatabase.open(profile.admission, {path: profile.path,busyTimeoutMs:250,migrationOwner:"native-test"},
-      undefined, undefined, undefined, undefined, credentials); databases.add(database); return database; }
+      { credentials }); databases.add(database); return database; }
     catch (error) {
       if (error instanceof AuthoritySourceClosureUnprovedError) {
         owner.closureFailed = true; retainedFixtureOwners.push({ owner, error });

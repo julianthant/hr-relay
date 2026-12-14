@@ -43,8 +43,7 @@ it.each([42, 44, 46, 49, 50, 51, 52] as const)("upgrades populated schema-%d his
   const tables = ["assistant_proposals", "assistant_proposal_rows", "assistant_session_claims", "assistant_applied_edits", ...laterTables];
   const conversationId = randomUUID(), messageId = randomUUID(), now = systemClock.now().toISOString();
   try {
-    const fresh = AuthorityDatabase.open(profile.admission, options, systemClock, undefined, undefined, undefined,
-      boundProfileCredentials(profile.admission));
+    const fresh = AuthorityDatabase.open(profile.admission, options, { clock: systemClock, credentials: boundProfileCredentials(profile.admission) });
     try {
       fresh.bindAssistantEpoch(() => 1);
       const history = fresh.authority.assistantHistory;
@@ -90,8 +89,7 @@ it.each([42, 44, 46, 49, 50, 51, 52] as const)("upgrades populated schema-%d his
       assert.equal(backup.manifest.schemaVersion, fromSchemaVersion);
       assert.equal(backup.manifest.authorityContentFingerprint, original.authorityContentFingerprint);
 
-      const reopened = AuthorityDatabase.open(admission, options, systemClock, undefined, undefined, undefined,
-        createCredentialStore({ admission, stateRoot: profile.stateRoot }));
+      const reopened = AuthorityDatabase.open(admission, options, { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: profile.stateRoot }) });
       try {
         reopened.bindAssistantEpoch(() => 1);
         assert.equal(reopened.authority.assistantHistory.settleInterrupted(now), 1);

@@ -61,7 +61,7 @@ export async function openAuthorityHarness(profileFixture: () => Promise<BoundPr
   const root = fixture.stateRoot, path = fixture.path;
   let database = AuthorityDatabase.open(
     { path, busyTimeoutMs, migrationOwner: "unit-test" },
-    clock,
+    { clock },
   ); held.database = database;
   const config = existing ? database.authority.runtimeConfig.get() : database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   assert.ok(config);

@@ -44,8 +44,8 @@ function upgrade(database: DatabaseSync) {
     database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}; COMMIT`);
   } catch (error) { database.exec("ROLLBACK"); throw error; }
 }
-function open(path: string, clock: Parameters<typeof AuthorityDatabase.open>[1]) {
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, clock); world.databases.push(database);
+function open(path: string, clock: NonNullable<Parameters<typeof AuthorityDatabase.open>[1]>["clock"]) {
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, { clock }); world.databases.push(database);
   return database;
 }
 function close(database: AuthorityDatabase) { world.databases.splice(world.databases.indexOf(database), 1)[0]?.close(); }

@@ -22,8 +22,7 @@ for (const [inode, expected] of [[17n, 17], [high, "21110623253370482"]] as cons
     const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
       activity: { hasUnquiescedWork: () => true },
       prepareLogout(_profileId, owner) {
-        const opened = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "exact-logout-source" }, undefined,
-          undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
+        const opened = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "exact-logout-source" }, { credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
         database = opened;
         databaseBytes = readFileSync(f.path);
         const source = opened.logout.capturePendingLogoutSource();

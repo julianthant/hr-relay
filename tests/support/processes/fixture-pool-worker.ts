@@ -41,8 +41,7 @@ const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Num
 try {
   const machine = acquireSharedRuntimeAdmission(lock.workspace, lock);
   const selected = captureSelectedProfileStorage(machine), profile = machine.profiles.admitProfile(selected.profileId);
-  const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" }, systemClock,
-    undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+  const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" }, { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
   try {
     const ucpath = () => {
       const driver = healthyUcpathDriver();

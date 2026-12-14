@@ -107,8 +107,7 @@ function parkedUnknown(database: AuthorityDatabase, path: string, stateRoot: str
 
 it("refuses a Windows backup before publishing or capturing source data", async () => {
   const f = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "windows-refusal" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "windows-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
     const before = files(f.stateRoot), directory = join(f.stateRoot, "backups", "authority");
@@ -127,8 +126,7 @@ it("refuses a Windows backup before publishing or capturing source data", async 
 for (const platform of ["darwin", "linux"]) it(`preserves successful backup behavior under the ${platform} custody policy`, async () => {
   host.platform = platform;
   const f = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "non-windows-refusal-control" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "non-windows-refusal-control" }, { clock, credentials: boundProfileCredentials(f.admission) });
   try {
     const directory = join(f.stateRoot, "backups", "authority");
     const result = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock)
@@ -142,8 +140,7 @@ for (const platform of ["darwin", "linux"]) it(`preserves successful backup beha
 it("refuses a readable Windows restore before retaining suspect copies or changing authority", async () => {
   host.platform = "linux";
   const f = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-refusal" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
   let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
   try {
     const unknown = parkedUnknown(database, f.path, f.stateRoot);
@@ -170,8 +167,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
     catch (error) { failure = error; }
     assert.deepEqual(files(f.stateRoot), before, "unavailable Windows restore must preserve every authority/backup/credential byte");
     assert.equal(failure instanceof Error && "code" in failure && failure.code, "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE");
-    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-unknown-preserved" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-unknown-preserved" }, { clock, credentials: boundProfileCredentials(f.admission) });
     try {
       assert.deepEqual(reopened.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), unknown.intent);
       assert.deepEqual(reopened.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId), unknown.run);
@@ -182,8 +178,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
 it("preserves a pending Windows backup retirement before any backup is unlinked", async () => {
   host.platform = "linux";
   const f = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "retirement-refusal" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "retirement-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
   try {
     const directory = join(f.stateRoot, "backups", "authority");
     const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
@@ -310,8 +305,7 @@ it("refuses a Windows machine-control migration before archive copies or receipt
 it("refuses direct Windows account deletion before credential capture and preserves all profile files", async () => {
   const f = await createBoundProfileFixture();
   const profileId = f.admission.profileBinding.profileId;
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "deletion-unknown-preserved" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "deletion-unknown-preserved" }, { clock, credentials: boundProfileCredentials(f.admission) });
   parkedUnknown(database, f.path, f.stateRoot); database.close();
   const epoch = createProfileRegistry(f.machine).advanceSession(null);
   f.admission.release();
@@ -455,8 +449,7 @@ it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credentia
 
 it("refuses direct Windows backup source opening and native export before source capture", async () => {
   const f = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "direct-export-refusal" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "direct-export-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
   const before = files(f.stateRoot), open = nativeFs.openSync;
   let sourceOpens = 0;
   const observed = vi.spyOn(nativeFs, "openSync").mockImplementation((...args) => {
@@ -488,8 +481,7 @@ it("refuses startup Windows backup retirement before repair admission captures p
   host.platform = "linux";
   const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
   const directory = join(f.stateRoot, "backups", "authority");
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-retirement-refusal" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-retirement-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
   const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
   try {
     for (let index = 0; index < 4; index++) {
@@ -533,8 +525,7 @@ it("keeps the POSIX startup refusal for an unowned backup retirement marker", as
   host.platform = "linux";
   const f = await createBoundProfileFixture();
   const directory = join(f.stateRoot, "backups", "authority");
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-unowned-retirement" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-unowned-retirement" }, { clock, credentials: boundProfileCredentials(f.admission) });
   const service = new AuthorityBackupService(f.admission, database.backup, { directory, purpose: "clean-shutdown" }, clock);
   try { clock.advanceWall(1000); await service.request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration }); }
   finally { database.close(); }
@@ -613,8 +604,7 @@ for (const kind of ["backup admission", "restore context"] as const) it(`refuses
 for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Windows ${kind} before source capture and releases its borrowed owner`, async () => {
   host.platform = "linux";
   const f = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "early-derived-owner" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "early-derived-owner" }, { clock, credentials: boundProfileCredentials(f.admission) });
   try {
     await new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });

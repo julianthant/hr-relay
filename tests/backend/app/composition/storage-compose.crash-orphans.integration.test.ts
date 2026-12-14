@@ -118,7 +118,7 @@ it.skipIf(process.platform === "win32").each(crashPoints)("restarts after a hard
   let restart: RuntimeLifetimeLock | undefined;
   try {
     const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "crash-orphans-fixture" },
-      clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      { clock, credentials: boundProfileCredentials(profile.admission) });
     const manifest = await (async () => {
       try {
         const report = await new AuthorityBackupService(profile.admission, database.backup, { directory: directories.backups }, clock)

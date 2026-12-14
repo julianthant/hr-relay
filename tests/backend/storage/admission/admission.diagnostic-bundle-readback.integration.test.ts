@@ -60,7 +60,7 @@ async function fixture(): Promise<Fixture> {
   try {
     database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: 'entrypoint' },
-      manualClock(new Date(NOW)), undefined, undefined, undefined, boundProfileCredentials(profile.admission),
+      { clock: manualClock(new Date(NOW)), credentials: boundProfileCredentials(profile.admission) },
     );
   } catch (primary) {
     const failures: unknown[] = [primary];

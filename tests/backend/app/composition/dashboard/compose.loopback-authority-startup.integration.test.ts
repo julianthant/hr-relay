@@ -75,7 +75,7 @@ function openFixtureDatabase(input: unknown, clock?: Clock) {
   const options = AuthorityDatabaseOptionsSchema.parse(input);
   const owner = [...readyProfiles.values()].find(entry => join(entry.fixture.stateRoot, "state.db") === options.path)?.selected;
   assert.ok(owner);
-  return CanonicalAuthorityDatabase.open(owner.admission, options, clock, undefined, undefined, undefined, owner.credentials);
+  return CanonicalAuthorityDatabase.open(owner.admission, options, { clock, credentials: owner.credentials });
 }
 async function composeDashboardRuntime(input: DashboardComposeInput) {
   if (input.profile !== undefined) return composeFixtureDashboardRuntime(input);

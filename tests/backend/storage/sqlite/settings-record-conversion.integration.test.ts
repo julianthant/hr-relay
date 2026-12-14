@@ -72,7 +72,7 @@ it("upgrades schema 44, leaves Full access off, and persists an explicit opt-in 
       prior.map(snapshot => ({ ...z.record(z.string(), z.unknown()).parse(snapshot.preferences), assistantFullAccess: false })));
   }
   const open = () => {
-    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, f.clock);
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, { clock: f.clock });
     world.databases.push(database);
     return database;
   };
@@ -140,7 +140,7 @@ it("upgrades a schema-31 store: every settings value is kept, the later preferen
     assert.deepEqual(f.raw.prepare("PRAGMA foreign_key_check").all(), []);
   } finally { f.raw.close(); }
 
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, f.clock); world.databases.push(reopened);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, { clock: f.clock }); world.databases.push(reopened);
   assert.equal(f.execute(save(2, { "preferences.notifications.sound": { set: "none" }, "preferences.preventSleepWhileRunning": { set: false } }), reopened).state, "applied");
   assert.deepEqual(reopened.authority.settingsCurrent.get()?.settings, { concurrency: { defaultWorkers: 3 },
     preferences: { theme: "light", preventSleepWhileRunning: false, notifications: { sound: "none" } } });

@@ -110,8 +110,7 @@ async function proveLogoutReadback(world: LogoutRetentionWorld, operationId: str
   assert.equal(fresh.state, "active"); if (fresh.state !== "active") throw new Error("completed logout readback sign-in refused");
   assert.equal(fresh.profileId, profileId); assert.equal(fresh.epoch, source.epoch + 2);
   const admission = machine.profiles.admitProfile(fresh.profileId);
-  const database = AuthorityDatabase.open(admission, { path, openMode: "storage-doctor-read-only-no-migrate", busyTimeoutMs: 250, migrationOwner: "logout-readback" }, wall,
-    undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+  const database = AuthorityDatabase.open(admission, { path, openMode: "storage-doctor-read-only-no-migrate", busyTimeoutMs: 250, migrationOwner: "logout-readback" }, { clock: wall, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
   try {
     proveRecoveredRun({ database, admission, path, source, request, settled });
     if (predecessor) {

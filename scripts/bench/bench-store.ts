@@ -13,9 +13,9 @@ export function benchAdmission(...args: Parameters<typeof acquireEntrypointAdmis
 }
 
 export function benchAuthority(admission: Parameters<typeof AuthorityDatabase.open>[0], migrationOwner: string,
-  credentials: Parameters<typeof AuthorityDatabase.open>[6]) {
+  credentials: NonNullable<Parameters<typeof AuthorityDatabase.open>[2]>["credentials"]) {
   const path = benchPath(join(admission.stateRoot, "state.db"));
-  return AuthorityDatabase.open(admission, { path, busyTimeoutMs: 5000, migrationOwner }, systemClock, undefined, undefined, undefined, credentials);
+  return AuthorityDatabase.open(admission, { path, busyTimeoutMs: 5000, migrationOwner }, { clock: systemClock, credentials });
 }
 
 export function benchReader(path: string, timeout: number) {

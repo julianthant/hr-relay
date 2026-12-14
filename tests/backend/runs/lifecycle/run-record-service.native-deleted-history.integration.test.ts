@@ -194,7 +194,7 @@ it.each(["live-owner-overlap", "forged-deletion-owner"] as const)("refuses %s gl
     assert.equal(existsSync(output),false);
     assert.equal(permanent(w.path),bytes);
     assert.equal(raw.prepare("SELECT authority_generation FROM database_states WHERE id=1").get()?.authority_generation,generation+1);
-    assert.throws(()=>AuthorityDatabase.open({path:w.path,busyTimeoutMs:250,migrationOwner:"corrupt-history-reader"},capturedInstantClock(HISTORY_NOW)),fault === "live-owner-overlap" ? /confirmed-publication-owner-ambiguous/u : /confirmed-publication-deletion-settlement-mismatch/u);
+    assert.throws(()=>AuthorityDatabase.open({path:w.path,busyTimeoutMs:250,migrationOwner:"corrupt-history-reader"},{ clock: capturedInstantClock(HISTORY_NOW) }),fault === "live-owner-overlap" ? /confirmed-publication-owner-ambiguous/u : /confirmed-publication-deletion-settlement-mismatch/u);
     assert.equal(permanent(w.path),bytes);
   } finally { await w.dispose(); }
 });

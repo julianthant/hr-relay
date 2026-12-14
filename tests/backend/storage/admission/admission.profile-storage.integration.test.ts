@@ -96,7 +96,7 @@ for (const boundary of ["before-admission", "before-commit"] as const)
       const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active");
       owner = f.machine.profiles.admitProfile(active.profileId);
       database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "test" },
-        undefined, undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
+        { credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
       const db = database, at = "2026-09-06T12:01:00.000Z";
       const member = db.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, "person-lookup", 1, at));
       const before = db.authority.workerSlots.get(member.workerId), generation = db.getMeta().authorityGeneration;
@@ -125,8 +125,7 @@ async function fixture() {
   const session = createProfileSession({ admission: machine, machineRoot: machine.stateRoot,
     activity: { hasUnquiescedWork: () => busy },
     prepareLogout: (_profileId, owner) => {
-      logoutDatabase = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" }, systemClock,
-        undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
+      logoutDatabase = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" }, { clock: systemClock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
       return { source: logoutDatabase.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error instanceof Error ? error : new AggregateError([error], "logout-intent-publication-failed", { cause: error }); } };
     } });
   const registry = createProfileRegistry(machine);

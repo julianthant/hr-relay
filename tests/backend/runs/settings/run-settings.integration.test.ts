@@ -59,7 +59,7 @@ async function fixture() { const f = await settingsFixture(); cleanups.push(f.cl
 it("independent connections observe complete before/after selections and exclude competing writers", async () => {
 try {
 
-  const f = await fixture(); const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1, migrationOwner: "contender" }, f.clock);
+  const f = await fixture(); const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1, migrationOwner: "contender" }, { clock: f.clock });
   try {
     const old = f.create(); const original = selectActiveRunSettings(other.authority);
     f.database.withAuthorityTransaction(() => {

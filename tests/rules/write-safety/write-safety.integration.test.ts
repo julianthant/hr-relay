@@ -122,7 +122,7 @@ afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose
     disposers.splice(orphanDisposeIndex, 1);
     try {
     orphan.database.close();
-    const orphanDatabase = AuthorityDatabase.open({ path: orphan.authorityPath, busyTimeoutMs: 250, migrationOwner: "write-orphan-corruption" }, orphan.clock);
+    const orphanDatabase = AuthorityDatabase.open({ path: orphan.authorityPath, busyTimeoutMs: 250, migrationOwner: "write-orphan-corruption" }, { clock: orphan.clock });
     heldOrphan.database = orphanDatabase;
     const attempt = h.database.authority.writeAttempts.listByIntent(unresolved.writeIntentId)[0];
     const { parkedCode, message, authorityReason, ...identity } = unresolved;
@@ -170,7 +170,7 @@ async function databasePath(): Promise<string> {
 
 async function openDatabase(path: string | undefined = undefined, busyTimeoutMs = 250): Promise<AuthorityDatabase> {
   path ??= await databasePath();
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, CLOCK);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, { clock: CLOCK });
   openDatabases.push(database);
   databasePaths.set(database, path);
   return database;

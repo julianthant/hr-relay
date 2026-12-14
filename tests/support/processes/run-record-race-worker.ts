@@ -65,8 +65,7 @@ const admission = machine.profiles.admitProfile(basename(dirname(data.path)));
 const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot,
   });
 const database = AuthorityDatabase.open(admission, { path: data.path, busyTimeoutMs: 250, migrationOwner: "race-proof" },
-  clock, undefined, { afterFailureStorageStep: (step) => { if (step === "failure") pause(); } },
-  { afterClaimSelection: () => { if (data.operation.kind === "claim") pause(); } }, credentials);
+  { clock, terminalizationHooks: { afterFailureStorageStep: (step) => { if (step === "failure") pause(); } }, lifecycleHooks: { afterClaimSelection: () => { if (data.operation.kind === "claim") pause(); } }, credentials });
 bindFixtureLogQueue(database);
 const service = new RunRecordService({ database, clock, ids: { uuid: () => data.runId }, publishQueued: () => undefined },
   { afterCreateReservation: pause });

@@ -16,7 +16,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 async function liveStore() {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "in-session-backup" },
-    undefined, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { credentials: boundProfileCredentials(bound.admission) });
   const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
   await writer.ready;
   cleanups.push(async () => { await writer.close(); database.close(); await bound.close(); });

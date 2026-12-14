@@ -54,7 +54,7 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   profileFixtures.push(fixture);
   const database = AuthorityDatabase.open(
     { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    manualClock(new Date(NOW)),
+    { clock: manualClock(new Date(NOW)) },
   );
   testWorkerPorts(database, manualClock(new Date(NOW)), { path: fixture.path, descriptor: personLookupDescriptor, poolIndex: 1 });
   databases.push(database);

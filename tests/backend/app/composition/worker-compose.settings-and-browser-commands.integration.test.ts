@@ -227,7 +227,7 @@ it("F live worker selects the claim token after a later activation", async () =>
  let advanced = false;
  await composeWorkerRuntime({ ...composeInput({ repoRoot, clock, sessions: happySessionHarness(), poolIndex: POOL_INDEX_1 }),
   openDatabase: (options, openClock) => {
-   database = AuthorityDatabase.open(options, openClock);
+   database = AuthorityDatabase.open(options, { clock: openClock });
    bindFixtureLogQueue(database);
    return database;
   },

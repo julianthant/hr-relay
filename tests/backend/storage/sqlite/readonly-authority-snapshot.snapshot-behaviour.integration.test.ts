@@ -58,7 +58,7 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "readonly-snapshot-test" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     database.close();
     const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration;
     if (liveWal) {
@@ -224,7 +224,7 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-bytes" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     try {
       const before = inventory(admission.stateRoot);
       await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
@@ -245,7 +245,7 @@ it("refuses an owner image inside a transaction and the doctor reports an owner 
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-transaction" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     try {
       database.withAuthorityTransaction(() => {
         assert.throws(() => database.backup.writeCommittedImage(join(workspace, "owner-image-in-transaction.db")), /authority-image-inside-transaction/u);
@@ -269,7 +269,7 @@ it("reads the file now at the path when another database replaced it after the o
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-rename" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     try {
       const checkpoint = new DatabaseSync(path);
       try { checkpoint.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { checkpoint.close(); }

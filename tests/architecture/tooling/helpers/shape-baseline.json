@@ -317,12 +317,7 @@
   "shape/generic-file-name": {
     "src/models/events/types.ts": 1
   },
-  "shape/rest-tuple-params": {
-    "src/backend/storage/sqlite/authority-database.ts#open": 1,
-    "src/backend/storage/sqlite/authority-database.ts#openObserved": 1,
-    "tests/support/helpers/admission-fixture.ts": 1,
-    "tests/support/helpers/synthetic-database-admission.ts": 1
-  },
+  "shape/rest-tuple-params": {},
   "shape/timer-calls": {
     "src/dashboard/app/commands/command-readback.ts": 1,
     "src/dashboard/app/startup/first-screen.ts": 2,

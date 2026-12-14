@@ -47,7 +47,7 @@ async function personLookupReceipt() {
   profiles.push(profile);
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "evidence-receipt-guard" },
-    manualClock(new Date("2026-08-04T00:11:13.500Z")),
+    { clock: manualClock(new Date("2026-08-04T00:11:13.500Z")) },
   );
   testWorkerPorts(database, manualClock(new Date("2026-08-04T00:11:13.500Z")), { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
   databases.push(database);

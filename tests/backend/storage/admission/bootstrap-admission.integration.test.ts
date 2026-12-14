@@ -201,7 +201,7 @@ it("supported single-authority restore re-checks healthy without inventing repai
   const clock=manualClock(new Date("2026-09-19T12:00:00.000Z")), authorityPath=join(stateRoot,"state.db");
   try {
     copyFileSync(join(process.cwd(),"package.json"),join(workspace,"package.json"));
-    AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"preflight-restore"},clock,undefined,undefined,undefined,boundProfileCredentials(admission)).close();
+    AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"preflight-restore"},{ clock, credentials: boundProfileCredentials(admission) }).close();
     const backup=await withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, admission, operation,
       { clock, processLockRoot: join(workspace,rebuildRuntimeIsolation.processLockRoot) }).then(closure => backupStoppedAuthority(closure, admission, { stateRoot,
       clock, processLockRoot: join(workspace,rebuildRuntimeIsolation.processLockRoot), restore: operation, trigger: "schema-migration" })));

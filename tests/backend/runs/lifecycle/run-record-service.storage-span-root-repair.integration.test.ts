@@ -55,7 +55,7 @@ async function fixture(ambiguous=false) {
     path: authorityPath,
     busyTimeoutMs: 500,
     migrationOwner: "span-root-repair-test",
-  }, clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  }, { clock, credentials: boundProfileCredentials(profile.admission) });
   bindFixtureLogQueue(database);
   cleanups.push(() => { database.close(); });
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, profile.admission);
@@ -105,7 +105,7 @@ describe("offline missing run.queued recovery", () => {
     const stopped = f.admission.stopped.forStoppedMaintenance(operation);
     const options = { path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "repair-opening-test" };
     try {
-      assert.throws(() => AuthorityDatabase.open(stopped, options, f.clock), /profile-bound-authority-required/u);
+      assert.throws(() => AuthorityDatabase.open(stopped, options, { clock: f.clock }), /profile-bound-authority-required/u);
       assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: options, operation: { ...operation }, clock: f.clock }));
       assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: { ...options,
         path: join(f.stateRoot, "other.db") }, operation, clock: f.clock }), /profile-span-root-repair-path-refused/u);
@@ -153,7 +153,7 @@ describe("offline missing run.queued recovery", () => {
   it("appends one authority-derived marked SQLite root without changing prior records", async () => {
     const f = await fixture();
     const read = () => {
-      const db = AuthorityDatabase.open(f.admission, { path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "repair-verifier" }, f.clock);
+      const db = AuthorityDatabase.open(f.admission, { path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "repair-verifier" }, { clock: f.clock });
       try { return db.authority.timelineEvents.page({}); } finally { db.close(); }
     };
     const before = read();
@@ -225,10 +225,10 @@ describe("offline missing run.queued recovery", () => {
 
   it("refuses multiple exact admitted candidates without publishing a root",async()=>{
     const f=await fixture(true);
-    const database=AuthorityDatabase.open(f.admission,{path:f.authorityPath,busyTimeoutMs:500,migrationOwner:"repair-ambiguity-verifier"},f.clock);
+    const database=AuthorityDatabase.open(f.admission,{path:f.authorityPath,busyTimeoutMs:500,migrationOwner:"repair-ambiguity-verifier"},{ clock: f.clock });
     let before;try{before=database.authority.timelineEvents.page({});}finally{database.close();}
     await assert.rejects(()=>f.service.repair({ runId:f.run.envelope.runId }, f.operation),/2 matching planned entries/u);
-    const reopened=AuthorityDatabase.open(f.admission,{path:f.authorityPath,busyTimeoutMs:500,migrationOwner:"repair-ambiguity-verifier"},f.clock);
+    const reopened=AuthorityDatabase.open(f.admission,{path:f.authorityPath,busyTimeoutMs:500,migrationOwner:"repair-ambiguity-verifier"},{ clock: f.clock });
     try{assert.deepEqual(reopened.authority.timelineEvents.page({}),before);}finally{reopened.close();}
   });
 
@@ -250,7 +250,7 @@ describe("offline missing run.queued recovery", () => {
       path: f.authorityPath,
       busyTimeoutMs: 500,
       migrationOwner: "span-root-repair-test-mutate",
-    }, f.clock);
+    }, { clock: f.clock });
     try {
       const orphan = RunRecordSchema.parse({
         ...QUEUED_RUN,

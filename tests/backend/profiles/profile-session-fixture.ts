@@ -33,8 +33,7 @@ function openSession(input: SessionInput, resources: SessionResources) {
     prepareLogout(profileId, owner) {
       let database = databases.get(profileId);
       if (database === undefined) {
-        database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test" }, input.clock ?? systemClock,
-          undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
+        database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test" }, { clock: input.clock ?? systemClock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
         databases.set(profileId, database);
       }
       return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };

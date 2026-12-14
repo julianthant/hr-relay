@@ -68,7 +68,7 @@ const AUTHORITY_RECONSTRUCTION = {
 async function store(runs: readonly RunRecord[], write: (emit: (event: Readonly<Record<string, unknown>>) => void) => void) {
   const profile = await profiles.create(); heldProfiles.push(profile);
   const root = profile.stateRoot, authorityPath = profile.path;
-  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, clock);
+  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, { clock });
   try {
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     database.withAuthorityTransaction(() => {
@@ -145,7 +145,7 @@ describe("storage doctor on a long-lived timeline", () => {
   it("publishes a queued run as evidence when ordinary diagnostics already occupy 250 MiB of dashboard.db", async () => {
     const record = run(0);
     const f = await store([record], () => {});
-    const database = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, clock);
+    const database = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, { clock });
     try {
       const timeline = database.authority.timelineEvents;
       fillDiagnosticBudget(DatabaseSync, f.authorityPath, timeline, clock);

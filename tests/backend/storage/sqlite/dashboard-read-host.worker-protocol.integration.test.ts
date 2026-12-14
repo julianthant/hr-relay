@@ -226,7 +226,7 @@ async function archivedProfile() {
   const admission = machine.profiles.admitProfile(binding.profileId);
   cleanups.push(() => { admission.release(); });
   const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-worker-protocol" },
-    systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+    { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
   cleanups.push(() => { database.close(); });
   if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const nativeRun = runRecordOf({ seed: 861, enqueuedAt: systemClock.now().toISOString() });

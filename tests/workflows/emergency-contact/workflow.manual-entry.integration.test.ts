@@ -88,7 +88,7 @@ it("keeps hand-entered records after refused Retry at the gate and a database re
   await f.harness.manager.closeAll("worker-stop");
   f.database.close();
   const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-manual-entry-restart" },
-    f.clock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
   f.harness.authority.replaceClosedDatabase(reopened);
   const reader = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID },
     publishQueued: () => assert.fail("Restart must not enqueue a run") });

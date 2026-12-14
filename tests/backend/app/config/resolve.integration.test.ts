@@ -224,7 +224,7 @@ async function repoRootWithState() {
 function reopen(admission: RuntimeAdmission, credentials: CredentialStore, clock: TestClock): AuthorityDatabase {
   const database = NativeAuthorityDatabase.open(admission,
     { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    clock, undefined, undefined, undefined, credentials,
+    { clock, credentials },
   );
   openDatabases.push(database);
   return database;

@@ -61,8 +61,7 @@ it.each(workbookFormats.flatMap(format => (['terminal-run', 'plan', 'consumed-pl
       const verified = verifyStoppedBackupManifestAtPath(fresh, manifestPath);
       assert.equal(verified.manifest.schemaVersion, 24);
       assert.equal(verified.manifest.authorityContentFingerprint, originalFingerprint);
-      const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: 'selection-upgrade-readback' }, systemClock,
-        undefined, undefined, undefined, createCredentialStore({ admission: fresh, stateRoot: f.stateRoot }));
+      const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: 'selection-upgrade-readback' }, { clock: systemClock, credentials: createCredentialStore({ admission: fresh, stateRoot: f.stateRoot }) });
       try { assert.equal(database.authority.workbooks.lastUsed('person-lookup'), undefined); }
       finally { database.close(); }
     } finally { fresh.release(); }
