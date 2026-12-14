@@ -340,7 +340,7 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
     if (scenario === "software") {
       const attemptId = profile.storage.session.readOnboarding(draft.token, draft.operationId).methods.key.attemptId;
       assert.ok(attemptId);
-      const ready = profile.storage.session.confirmOnboardingDuo(draft.token, draft.operationId, "key", attemptId);
+      const ready = profile.storage.session.confirmOnboardingDuo({ token: draft.token, operationId: draft.operationId, method: "key", attemptId });
       assert.ok(ready.state === "onboarding" && ready.step === "ready");
       assert.equal(machine.readProfileRegistry().profiles.some(row => row.profileId === draft.profileId), false);
       const active = await profile.storage.session.completeOnboarding(draft.token, draft.operationId);

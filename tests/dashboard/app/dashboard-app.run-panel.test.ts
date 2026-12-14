@@ -223,8 +223,8 @@ for (const destination of ['confirm', 'other-run', 'no-run', 'sample-refused'] a
   const oneClick = IdentityGateDetailWireSchema.parse({ ...FIXTURE_IDENTITY_GATE, approvalShape: 'one-click' });
   const client: DashboardClient = { ...transport,
     runDetail: async (runId, signal) => ({ ...await transport.runDetail(runId, signal), captures: { state: 'absent', reason: 'not-captured' } }),
-    runSection: async (runId, section, cursor, signal) => runId === run.runId && section === 'identity-gate'
-      ? RunDetailSectionResponseSchema.parse({ section, payload: { state: 'available', value: oneClick } }) : transport.runSection(runId, section, cursor, signal),
+    runSection: async (runId, section, page) => runId === run.runId && section === 'identity-gate'
+      ? RunDetailSectionResponseSchema.parse({ section, payload: { state: 'available', value: oneClick } }) : transport.runSection(runId, section, page),
     subscribeDay: (input: Parameters<typeof transport.subscribeDay>[0]) => { input.onDay(FIXTURE_DAY_WIRE); input.onState({ state: 'live' }); return streamingRunPanel(input, client); },
     executeCommand: async (raw: unknown) => {
       const request = DashboardCommandRequestSchema.parse(raw);
@@ -261,11 +261,11 @@ for (const catchesUp of [false, true]) it(`retains stale Logs while the streamed
   const client: DashboardClient = { ...transport,
     runDetail: async (runId, signal) => ({ ...await transport.runDetail(runId, signal),
       rowRevision: ahead ? nextRevision : run.rowRevision, captures: { state: 'absent', reason: 'not-captured' } }),
-    runSection: async (runId, section, cursor, signal) => runId === run.runId && section === 'identity-gate'
+    runSection: async (runId, section, page) => runId === run.runId && section === 'identity-gate'
       ? RunDetailSectionResponseSchema.parse({ section, payload: { state: 'available', value: {
         ...FIXTURE_IDENTITY_GATE, expectedVersion: ahead ? nextRevision : run.rowRevision,
         actions: FIXTURE_IDENTITY_GATE.actions.map(action => ({ ...action, expectedVersion: ahead ? nextRevision : run.rowRevision })),
-      } } }) : transport.runSection(runId, section, cursor, signal),
+      } } }) : transport.runSection(runId, section, page),
     subscribeDay: input => {
       subscriptions.push(input);
       if (subscriptions.length === 1) { input.onDay(FIXTURE_DAY_WIRE); input.onState({ state: 'live' }); }

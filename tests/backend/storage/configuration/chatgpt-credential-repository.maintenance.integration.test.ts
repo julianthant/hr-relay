@@ -63,7 +63,8 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
     const originalSession = original.session; assert.ok(originalSession);
     await repository.withLock(async tx => { tx.replace({ ...original, revision: 2, session: { ...originalSession, accessToken: "synthetic-current-access", refreshToken: "synthetic-current-refresh" } }, 1); });
     const credentialPath = join(stateRoot, "credentials", "chatgpt-account.json"), currentBytes = readFileSync(credentialPath);
-    const report = await withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure, profile.admission, { stateRoot, processLockRoot, plan: false }, clock, operation));
+    const report = await withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure,
+      profile.admission, { stateRoot, processLockRoot, plan: false }, { clock, restore: operation }));
     assert.equal(report.credentials, "unchanged"); assert.equal(readFileSync(credentialPath).equals(currentBytes), true);
     const damaged = new DatabaseSync(profile.path);
     try { damaged.exec("DROP TABLE run_search"); } finally { damaged.close(); }

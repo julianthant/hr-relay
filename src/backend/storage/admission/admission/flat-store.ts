@@ -111,8 +111,8 @@ async function startCleanFlatStore(self: RuntimeAdmission, issue: IssueAdmission
     }
     const backup = await forStoppedFlatSource(self, issue);
     const { prepareStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
-    const closure = await prepareStoppedBackupClosure(browserClosure, backup, restore, systemClock,
-      join(lease.readInstallationContext().workspace, rebuildRuntimeIsolation.processLockRoot));
+    const closure = await prepareStoppedBackupClosure(browserClosure, backup, restore, { clock: systemClock,
+      processLockRoot: join(lease.readInstallationContext().workspace, rebuildRuntimeIsolation.processLockRoot) });
     if (!lease.flatStoreMigrationPending()) await backupFlatSource({ lease, restore }, backup, closure);
     await lease.startCleanFlatStore(restore, backup, closure);
   } catch (error) {

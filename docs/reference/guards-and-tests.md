@@ -274,7 +274,10 @@ missing results and files with no collected cases. A skipped or unstarted case c
 skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
 and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
 named by file and title, and so is a listed case that is not collected or that runs on another host.
-Add each new platform-gated case to the list with the one platform it runs on. The skip summary and
+Add each new platform-gated case to the list with the one platform it runs on. A unit test
+over [the skip-list loader](../../scripts/test/platform-skips.ts) fails task CI when an entry names
+a missing file or a title that no declared test in that file produces, so a rename or removal
+updates the list in the same PR. The skip summary and
 every error print even when a file fails. Errors only in red files keep the red receipt; any other
 error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
 Failed files retain the first diagnostic, including nested suite and hook failures.
@@ -299,9 +302,9 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
-On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares Windows
-inputs with `development`. Changes to the launcher, storage, native picker, Windows fixtures or runner
-inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
+Windows inputs with the development commit pinned by `package-paths`. Changes to the launcher,
+storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
 `NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
 registration or a registered proof is missing from Vitest. The gate requires success for matching
 changes and a skipped job otherwise.
@@ -347,9 +350,9 @@ serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on
 explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
 and syntax errors fail planning. The command emits the plan without running any tests.
 
-On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
-`origin/development`, overlays only the listed test files from the pushed tree and runs the
-listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
+On `task/**` pushes, the fast plan's `red-on-base` job uses the development commit pinned by
+`package-paths` as its base. It overlays only the listed test files from the merged tree onto that
+commit and runs the listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
 classifies every changed test path, including a path with no case change, with
 `project.matchesTestGlob`. A path that no base project matches fails the job with
 `not collected by any Vitest project`. It builds exactly one specification per listed file with the

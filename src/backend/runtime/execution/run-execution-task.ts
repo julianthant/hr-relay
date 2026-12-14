@@ -287,13 +287,13 @@ async function runArmed(env: TaskEnvironment, details: Invocation, prepared: Ret
     try {
       return await withBrowserActionNotes(clock,
         () => raceAbortable(
-          deps.sessions.withDriver(need, instanceSelection, controller.signal, (driver, captureScreenshot) => raceAbortable(
+          deps.sessions.withDriver(need, instanceSelection, controller.signal, { operation: (driver, captureScreenshot) => raceAbortable(
             capturedTask(capture, controller, captureScreenshot, requiredCapture => run({
               input: parsedInput, ctx: { ...ctxCommon, ...ctxExtras, driver,
                 captureScreenshot: task.impl.screenshots === "task" ? requiredCapture : undeclaredCapture(contract) },
             })),
             controller.signal, contract.id, retain,
-          ), { taskId: contract.id, nodeId: String(node.id), attempt: envelope.attempt, log: screenshotLog }),
+          ), screenshotOwner: { taskId: contract.id, nodeId: String(node.id), attempt: envelope.attempt, log: screenshotLog } }),
           controller.signal, contract.id, retain,
         ).catch((error: unknown) => rethrowOperationFailure(errors, error)),
         (actions) => {

@@ -34,8 +34,8 @@ type StoppedOpenAccess = {
   classify(database: AuthorityDatabase, intent: FixedLayoutActivation, backupPath: string, startup?: boolean): "prestate" | "committed";
 };
 
-function openLane(access: StoppedOpenAccess, ...args: [admission: RuntimeAdmission, path: string, busyTimeoutMs: number, laneImage: ReadLaneImage | undefined]): AuthorityDatabase {
-  const [admission, path, busyTimeoutMs, laneImage] = args;
+function openLane(access: StoppedOpenAccess, options: { admission: RuntimeAdmission, path: string, busyTimeoutMs: number, laneImage: ReadLaneImage | undefined }): AuthorityDatabase {
+  const { admission, path, busyTimeoutMs, laneImage } = options;
   admission.assertProfileRuntime();
   return access.open(admission, { path, busyTimeoutMs, migrationOwner: "dashboard-read-lane",
     openMode: "dashboard-read-worker-read-only-no-migrate" }, { clock: systemClock, laneImage });
@@ -47,8 +47,8 @@ function openStoppedStartupRecovery(access: StoppedOpenAccess, admission: Runtim
     migrationOwner: "startup-crash-recovery" }, { clock, purpose: "stopped-startup-recovery", slowOperation });
 }
 
-function openFixedLayoutSource(access: StoppedOpenAccess, ...args: [machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook]): AuthorityDatabase {
-  const [machine, admission, clock, slowOperation] = args;
+function openFixedLayoutSource(access: StoppedOpenAccess, options: { machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock, slowOperation?: SlowOperationHook }): AuthorityDatabase {
+  const { machine, admission, clock, slowOperation } = options;
   admission.upgrade.assertReadyStoppedProfileLayoutOwner(machine);
   return access.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250,
     migrationOwner: "fixed-layout-source", openMode: "storage-doctor-read-only-no-migrate" }, { clock, purpose: "stopped-layout-source", slowOperation });
@@ -64,8 +64,8 @@ function stoppedPublishFixedLayoutActivation(access: StoppedOpenAccess, admissio
   });
 }
 
-function openStoppedRestoreProjection(access: StoppedOpenAccess, ...args: [admission: RuntimeAdmission, input: unknown, clock?: Clock, slowOperation?: SlowOperationHook]): AuthorityDatabase {
-  const [admission, input, clock = systemClock, slowOperation] = args;
+function openStoppedRestoreProjection(access: StoppedOpenAccess, request: { admission: RuntimeAdmission, input: unknown, clock?: Clock, slowOperation?: SlowOperationHook }): AuthorityDatabase {
+  const { admission, input, clock = systemClock, slowOperation } = request;
   const options = AuthorityDatabaseOptionsSchema.parse(input);
   admission.stopped.assertStoppedRestoreProjection(options.path);
   if (options.openMode !== "read-write") throw new Error("profile-restore-projection-mode-refused");
@@ -75,8 +75,8 @@ function openStoppedRestoreProjection(access: StoppedOpenAccess, ...args: [admis
   return access.open(admission, options, { clock, purpose: "stopped-restore-projection", slowOperation });
 }
 
-function openStoppedSpanRootRepair(access: StoppedOpenAccess, ...args: [admission: RuntimeAdmission, input: unknown, operation: OfflineMaintenanceOperation, clock?: Clock]): AuthorityDatabase {
-  const [admission, input, operation, clock = systemClock] = args;
+function openStoppedSpanRootRepair(access: StoppedOpenAccess, request: { admission: RuntimeAdmission, input: unknown, operation: OfflineMaintenanceOperation, clock?: Clock }): AuthorityDatabase {
+  const { admission, input, operation, clock = systemClock } = request;
   admission.stopped.assertStoppedProfile(operation);
   const options = AuthorityDatabaseOptionsSchema.parse(input);
   if (options.path !== join(admission.stateRoot, "state.db") || options.openMode !== "read-write") throw new Error("profile-span-root-repair-path-refused");
@@ -112,8 +112,9 @@ function stoppedConvertStartupUpgradeLogout(access: StoppedOpenAccess, admission
   });
 }
 
-async function resumeBoundPendingLogout(access: StoppedOpenAccess, ...args: [machine: RuntimeAdmission, input: LogoutOperation, services: PendingLogoutServices, clock?: Clock]): Promise<LogoutContext> {
-  const [machine, input, services, clock = systemClock] = args;
+async function resumeBoundPendingLogout(access: StoppedOpenAccess, options: { machine: RuntimeAdmission,
+  input: LogoutOperation, services: PendingLogoutServices, clock?: Clock }): Promise<LogoutContext> {
+  const { machine, input, services, clock = systemClock } = options;
   return resumePendingLogout({ machine, input, services }, clock, openLogoutInspection.bind(undefined, access));
 }
 

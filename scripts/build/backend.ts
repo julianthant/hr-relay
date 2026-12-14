@@ -28,7 +28,8 @@ function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string
         const location = packagedRoot === undefined ? target : join(packagedRoot, relative(ROOT, target));
         return JSON.stringify(relative(outdir, location).split(sep).join("/"));
       };
-      const contents = text.replace(SOURCE_META, (_match, ...[url, directory, , specifier]: (string | undefined)[]) => {
+      const contents = text.replace(SOURCE_META, (_match, ...captures: (string | undefined)[]) => {
+        const [url, directory, , specifier] = captures;
         if (url !== undefined) return `new URL(${fromBundle(path)}, import.meta.url).href`;
         if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, import.meta.url))`;
         const target = resolve(dirname(path), specifier ?? "");

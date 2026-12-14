@@ -45,7 +45,7 @@ it("upgrades a stopped schema-40 profile and indexes the latest OCR review", asy
       assert.equal(originalReviews.length, 2);
     } finally { start.close(); }
 
-    const result = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, f.clock);
+    const result = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock: f.clock });
     assert.deepEqual(result, { state: "upgraded", fromSchemaVersion: 40, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     const directory = join(profile.stateRoot, "backups", "authority");
     const [backup] = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));

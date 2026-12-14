@@ -39,9 +39,9 @@ function assertRetainedRoots(bases: Set<string>, source: { stateRoot: string }, 
 }
 
 export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
-  ...plan: [nextGeneration: number, nextHandle: number, clock: Clock]): BrowserRootsDocument {
-  let [nextGeneration, nextHandle] = plan;
-  const clock = plan[2];
+  plan: Readonly<{ nextGeneration: number; nextHandle: number; clock: Clock }>): BrowserRootsDocument {
+  let { nextGeneration, nextHandle } = plan;
+  const { clock } = plan;
   const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   if (source !== requireStoppedControlProfileInventory(claim)) throw new BrowserRootUnavailableError();
   source.assertHeld(); source.lifetime.assertSourceCustody();
@@ -51,7 +51,7 @@ export function planStoppedBrowserRoots(admission: RuntimeAdmission, claim: Stop
     : custody.settingsAuthority.record.saved?.settings ?? custody.settingsAuthority.record.initialization.settings.settings;
   const config = resolveConfigWithProvenance(settings, { primaryDisplay: null }, clock,
     { stateRoot: source.stateRoot, artifactRoot: source.artifactRoot }).config;
-  const retained = retainedBrowserProfiles(source.stateRoot, custody, config.paths.browserProfileRoot, { workerDirectory: workerProfileDirectory });
+  const retained = retainedBrowserProfiles(source.stateRoot, custody, config.paths.browserProfileRoot, { browserClosure: { workerDirectory: workerProfileDirectory } });
   const roots: BrowserRoot[] = [];
   const relativePath = (path: string) => RelativePath.parse(relative(source.machineRoot, path).split(sep).join("/"));
   const bases = new Set([config.paths.browserProfileRoot, ...custody.configSnapshots.map(snapshot => snapshot.config.paths.browserProfileRoot)

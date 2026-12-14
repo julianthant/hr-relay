@@ -34,20 +34,20 @@ export type TransactionDriverOperation<Result> = (
 ) => Promise<Result>;
 
 export interface TransactionSessionHost {
-  withDriver<Result>(...args: [
+  withDriver<Result>(
     need: SessionNeed,
     instance: string | undefined,
     signal: AbortSignal,
-    operation: (driver: BrowserDriver, captureScreenshot: () => Promise<void>) => Promise<Result>,
+    options: { operation: (driver: BrowserDriver, captureScreenshot: () => Promise<void>) => Promise<Result>,
     screenshotOwner?: Readonly<{ taskId: TaskId; nodeId: string; attempt: number; log: Pick<TaskLogger, "warn">; sampleLabels?: readonly string[] }>,
-  ]): Promise<Result>;
-  withTransactionDriver<Result>(...args: [
+  }): Promise<Result>;
+  withTransactionDriver<Result>(
     need: SessionNeed,
     instance: string | undefined,
     signal: AbortSignal,
-    operation: TransactionDriverOperation<Result>,
+    options: { operation: TransactionDriverOperation<Result>,
     screenshotOwner?: Readonly<{ taskId: TaskId; nodeId: string; attempt: number; log: Pick<TaskLogger, "warn">; sampleLabels?: readonly string[] }>,
-  ]): Promise<Result>;
+  }): Promise<Result>;
   closeAll(reason: "parked"): Promise<void>;
 }
 

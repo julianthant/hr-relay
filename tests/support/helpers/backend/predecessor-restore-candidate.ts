@@ -70,7 +70,7 @@ async function stageRestore(replaced: boolean) {
   const manifest = await backupParkedWrite(f);
   const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.stopped.forStoppedMaintenance(operation);
   operation.consume();
-  await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, systemClock, profileBrowserClosure);
+  await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, { clock: systemClock, browserClosure: profileBrowserClosure });
   const profile = stopped.restore.captureProfileRestore(operation), current = BrowserRootsSchema.parse(JSON.parse(readFileSync(browserPath, "utf8")));
   const prior = StoppedBrowserRootsV1Schema.parse({ schemaVersion: 1, installationId: current.installationId,
     revision: current.revision, nextGeneration: current.nextGeneration, roots: current.roots.map(({ handle: _handle, ...row }) => row) });

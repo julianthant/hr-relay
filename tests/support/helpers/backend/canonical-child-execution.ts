@@ -122,9 +122,9 @@ function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: Retu
         () => executeClaimedRun({ ...deps, lifecycle: workerRunLifecyclePort(lifecycle), descriptor: execution, childRuns,
           ...options?.resources?.(lifecycle, run),
           ...(checkpointPublication === undefined ? {} : { publishCheckpoint: checkpointPublication(lifecycle, run, resolve) }) },
-          { run, claim, signal }), run.envelope.browserMode, { runId: run.envelope.runId,
+          { run, claim, signal }), { browserMode: run.envelope.browserMode, screenshotContext: { runId: run.envelope.runId,
           descriptorFingerprint: run.envelope.contractFingerprint,
-          ...(run.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: run.envelope.captureBrowserScreenshots }) });
+          ...(run.envelope.captureBrowserScreenshots === undefined ? {} : { captureBrowserScreenshots: run.envelope.captureBrowserScreenshots }) } });
       return { run, claim, outcome };
     } catch (error) {
       const kind = error instanceof Error ? "ERROR" : error === null ? "NULL" : error === undefined ? "UNDEFINED" : "OTHER";

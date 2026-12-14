@@ -79,8 +79,8 @@ export async function openProfileRuntime({ env, input, repoRoot, machine, clock 
   let onboardingDuo = input.onboardingDuo;
   if (onboardingDuo === undefined) {
     const browsers = join(machine.stateRoot, "browsers"), browserRoot = join(browsers, PROFILE_ONBOARDING_BROWSER_DIRECTORY);
-    ensureChildDirectory(machine.stateRoot, browsers, "onboarding browsers", 0o700, 0o700);
-    ensureChildDirectory(browsers, browserRoot, "onboarding browsers", 0o700, 0o700);
+    ensureChildDirectory(machine.stateRoot, browsers, "onboarding browsers", { creationMode: 0o700, requiredMode: 0o700 });
+    ensureChildDirectory(browsers, browserRoot, "onboarding browsers", { creationMode: 0o700, requiredMode: 0o700 });
     onboardingDuo = createProfileOnboardingDuoProvider({ browserRoots: createBrowserRoots(machine), browserRoot, extensionDirectory: join(realpathSync(repoRoot), "fast-duo"),
       clock, copySignin: input.copySignin, ...(input.copySignin === undefined ? {} : copySigninFixtureBrowser()), closeProofMs: ConfigSchema.shape.browser.parse(undefined).closeProofMs });
   }

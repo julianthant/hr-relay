@@ -18,7 +18,7 @@ export interface AnalyticsStoryOptions {
 
 export function analyticsStoryReport(options: AnalyticsStoryOptions = {}): ActivityReportHook {
   const { scenario = "normal", held = false, browsePending = false, notice = "" } = options;
-  return (...[, range, browse, , enabled]) => {
+  return (_client, range, browse, { enabled }) => {
     const data = useMemo(() => activitySample(enabled && !held ? range : ACTIVITY_SAMPLE_RANGE, scenario), [enabled, range]);
     const browsed = useMemo(() => browse === null || data.state !== "loaded" || data.report.runs === undefined || browsePending ? undefined : activityDrilldown(data.report.runs, browse), [browse, data]);
     const exportCsv = useCallback((): ReturnType<ReturnType<ActivityReportHook>["exportCsv"]> =>

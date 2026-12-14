@@ -32,7 +32,7 @@ it("refuses a schema rollback that retains the enrolled current witness", async 
       using raw = new DatabaseSync(profile.path);
       restoreSchema42AssistantStorage(raw);
     }
-    await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, hostFacts, systemClock), witnessRefusal);
+    await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { hostFacts, clock: systemClock }), witnessRefusal);
   } finally { await profile.close(); }
 });
 
@@ -62,7 +62,7 @@ it.each([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const)("upgrades supporte
   const f = await readyBoundEight("idle", sourceVersion);
   try {
     const before = rawEight(f.path);
-    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
+    const result = await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     assert.deepEqual(result, { state: "upgraded", fromSchemaVersion: sourceVersion, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     const upgraded = new DatabaseSync(f.path, { readOnly: true });
     try {
@@ -97,7 +97,7 @@ it.each([11, 12] as const)('upgrades populated schema %s workbooks without repla
     assert.equal(inspectNativeAuthority(raw, version).schemaVersion, version);
   } finally { raw.close(); }
   try {
-    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock)).state, 'upgraded');
+    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock })).state, 'upgraded');
     const admission = f.machine.profiles.admitProfile(f.claim);
     try {
       const database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: 'workbook-upgrade-proof' }, systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: f.stateRoot }));
@@ -119,10 +119,10 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
     const id = `${extraction.sourceSha256}#${extraction.sourcePage}#${extraction.formType}`;
     const before = rawEight(f.path).artifacts;
     assert.equal(before?.length, historicalOcrExtractions().length);
-    await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock);
+    await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     const restore = f.acquireRestore();
     try {
-      const stopped = await f.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, f.claim, restore, systemClock, hostFacts);
+      const stopped = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
       try {
         const directory = join(f.stateRoot, "backups", "authority");
         const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
@@ -168,7 +168,7 @@ it.each(["artifact-id", "source-column", "payload"] as const)("refuses a stopped
     try { insertMalformedLegacyOcrExtraction(raw, fault); } finally { raw.close(); }
     const rows = rawEight(f.path), sourceBytes = readFileSync(f.path);
     const before = storageTree(f.stateRoot), machineBefore = storageTree(join(f.machine.stateRoot, "machine"));
-    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock),
+    await assert.rejects(upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock }),
       /authority table artifacts failed native record validation/u);
     assert.deepEqual(rawEight(f.path), rows);
     assert.deepEqual(readFileSync(f.path), sourceBytes);
@@ -188,8 +188,8 @@ it.each(([17, 18] as const).flatMap(version => (["run", "terminal-run", "plan", 
     try {
       const bytes = readFileSync(f.path), before = rawEight(f.path, version);
       await assert.rejects(owner === "run"
-        ? upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)
-        : upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock), /workbook_reference_schema_upgrade_unproved/u);
+        ? upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: systemClock })
+        : upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock }), /workbook_reference_schema_upgrade_unproved/u);
       assert.deepEqual(readFileSync(f.path), bytes);
       assert.deepEqual(rawEight(f.path, version), before);
       const raw = new DatabaseSync(f.path, { readOnly: true });

@@ -192,7 +192,6 @@
     "src/backend/storage/sqlite/authority-inspection.ts": 4,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 2,
     "src/backend/storage/sqlite/authority-stopped-reads.ts": 1,
-    "src/backend/storage/sqlite/authority-stored-rows.ts": 1,
     "src/backend/storage/sqlite/authority-upgrades.ts": 1,
     "src/backend/storage/sqlite/backup-inspection.ts": 1,
     "src/backend/storage/sqlite/backup-service.ts": 2,
@@ -209,7 +208,6 @@
     "src/backend/storage/sqlite/settings-record-conversion.ts": 1,
     "src/backend/storage/sqlite/storage-doctor.ts": 4,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 1,
-    "src/dashboard/state/activity-wiring-adapter.ts": 1,
     "src/models/fields/workbook-fields.ts": 1,
     "src/models/run/start-plan.ts": 1,
     "tests/backend/storage/admission/installation.control-upgrade-steps.test.ts": 2,
@@ -343,6 +341,12 @@
   },
   "shape/generic-file-name": {
     "src/models/events/types.ts": 1
+  },
+  "shape/rest-tuple-params": {
+    "src/backend/storage/sqlite/authority-database.ts#open": 1,
+    "src/backend/storage/sqlite/authority-database.ts#openObserved": 1,
+    "tests/support/helpers/admission-fixture.ts": 1,
+    "tests/support/helpers/synthetic-database-admission.ts": 1
   },
   "shape/timer-calls": {
     "src/dashboard/app/commands/command-readback.ts": 1,

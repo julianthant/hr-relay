@@ -158,7 +158,7 @@ type DeletionRegistry = Readonly<{
 }>;
 
 export function resumeAccountDeletion(location: Location, journal: string, assertHeld: () => void,
-  ...[registry, stoppedForward = false]: [registry: DeletionRegistry, stoppedForward?: boolean]): void {
+  { registry, stoppedForward = false }: Readonly<{ registry: DeletionRegistry; stoppedForward?: boolean }>): void {
   assertHeld();
   assertMaintenanceCustodyAvailable("account-deletion");
   let plan = stoppedForward ? StoppedAccountDeletionSchema.parse(json(journal)) : AccountDeletionSchema.parse(json(journal));

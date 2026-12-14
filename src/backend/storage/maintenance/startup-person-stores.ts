@@ -123,7 +123,7 @@ async function upgradeSettings(context: StartupRun) {
         try {
           const admission = machine.profiles.admitStoppedProfileSettingsUpgrade(profileId, operation); owned.push(admission);
           await withReusableReadonlyAuthoritySnapshots(() => upgradeProtectedSettings(
-            admission, profileBrowserClosure, operation, clock, processLockRoot, readableWorkflowDescriptors()));
+            admission, profileBrowserClosure, operation, { clock, processLockRoot, descriptors: readableWorkflowDescriptors() }));
           AuthorityDatabase.stopped.sealStartupEvidencePlan(machine, profileId, dependencies.startupBuild());
         } catch (error) {
           if (hasUnprovedSourceClosure(error)) throw error;
@@ -192,7 +192,7 @@ export function createStartupPersonStores(dependencies: StartupPersonStoreDepend
         () => initializePersonStores({ dependencies, workspace, lifetime, hostFacts, clock })));
     },
     async prepareApplicationDataWorkspace(sourceWorkspace: string, targetWorkspace: string, lifetime: RuntimeLifetimeLock,
-      ...[hostFacts, clock = systemClock]: [hostFacts: HostConfigFacts, clock?: Clock]) {
+      { hostFacts, clock = systemClock }: { hostFacts: HostConfigFacts; clock?: Clock }) {
       await prepareLayout({ dependencies, workspace: sourceWorkspace, lifetime, hostFacts, clock }, targetWorkspace, prepareRegisteredPersonStores);
     },
   });

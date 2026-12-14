@@ -80,7 +80,7 @@ describe("offline exact-backup restore", () => {
 
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async (stagedPath, restoreAdmission) => {
       const stagedAdmission = admissionFor(stagedPath).stopped.stoppedRestoreProjection(stagedPath, restoreAdmission);
-      const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(stagedAdmission, databaseOptions(stagedPath), CLOCK);
+      const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection({ admission: stagedAdmission, input: databaseOptions(stagedPath), clock: CLOCK });
       assert.equal("projections" in staged,false);
       assert.deepEqual(staged.authority.commands.get(UUID_1),COMMAND_FIXTURES[0]);
       staged.close();

@@ -208,6 +208,10 @@ describe("workbook payload migration 38", () => {
         const again = await f.run();
         assert.equal(again.state, "already-upgraded");
         assert.equal(again.compaction, undefined);
+        assert.equal(vacuums, 0);
+        const reopened = await f.run();
+        assert.equal(reopened.state, "already-upgraded");
+        assert.equal(reopened.compaction, undefined);
       } finally { later.mockRestore(); }
       assert.equal(vacuums, 0);
       assert.equal(statSync(f.path).size, sizeFailed);

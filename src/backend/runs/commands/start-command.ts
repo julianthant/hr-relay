@@ -105,8 +105,8 @@ function reviewRerun(dependencies: CommandKernelDependencies, repositories: Auth
   if (plan.rerun !== undefined) {
     let current;
     try {
-      current = buildRerunPlan(repositories, descriptor, plan.rerun.source, plan.planned, plan.rerun.acknowledgment, plan.stepOmissions,
-        dependencies.authority.runLifecycle?.evidenceSchemaHash);
+      current = buildRerunPlan(repositories, descriptor, plan.rerun.source, { planned: plan.planned, acknowledgment: plan.rerun.acknowledgment, stepOmissions: plan.stepOmissions,
+        schemaReader: dependencies.authority.runLifecycle?.evidenceSchemaHash });
     } catch (error) {
       if (error instanceof RunContinuationRefusedError) reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
       if (!(error instanceof RerunRefusedError)) throw error;

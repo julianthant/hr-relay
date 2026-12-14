@@ -33,10 +33,10 @@ function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<st
 
 export function enumerateProfileCredentialMembership<Custody extends CredentialMembershipCustody>(
   admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string,
-  ...[browserClosure, ownedWriter, ownedCredentialStages = []]: [
-    browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">,
-    ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>, ownedCredentialStages?: readonly string[],
-  ]) {
+  browserClosure: Pick<ProfileBrowserClosure, "workerDirectory"> & Readonly<{
+    ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>; ownedCredentialStages?: readonly string[];
+  }>) {
+  const { ownedWriter, ownedCredentialStages = [] } = browserClosure;
   admission.assertLive();
   const root = admission.stateRoot, flat = admission.upgrade.profileMaintenanceSchemaVersion() === 6;
   if (admission.artifactRoot !== join(root, "artifacts")) throw new Error("profile-inventory-artifact-root-unavailable");
@@ -63,7 +63,7 @@ type MembershipInput<Custody extends CredentialMembershipCustody> = {
 
 function membershipWalk<Custody extends CredentialMembershipCustody>(input: MembershipInput<Custody>) {
   const { root, custody, savedBrowserRoot, browserClosure, registry, assertPath } = input;
-  const profiles = retainedBrowserProfiles(root, custody, savedBrowserRoot, browserClosure, registry);
+  const profiles = retainedBrowserProfiles(root, custody, savedBrowserRoot, { browserClosure, registry });
   const browserRootPaths = [...new Set([...configuredBrowserRoots(root, custody, savedBrowserRoot), ...profiles.map(profile => profile.profileRoot)])];
   for (const path of browserRootPaths) assertPath(path);
   if (browserRootPaths.some(path => browserRootPaths.some(other => other !== path && path.startsWith(`${other}${sep}`)))) throw new Error("profile-inventory-browser-root-ambiguous");

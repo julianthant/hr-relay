@@ -36,7 +36,7 @@ export async function readyProfileOnboarding(session: Pick<ReturnType<typeof cre
   const started = await session.startOnboardingDuo(draft.token, draft.operationId, "key");
   const attemptId = started.methods.key.attemptId;
   if (attemptId === undefined) throw new Error("fixture onboarding attempt missing");
-  session.confirmOnboardingDuo(draft.token, draft.operationId, "key", attemptId);
+  session.confirmOnboardingDuo({ token: draft.token, operationId: draft.operationId, method: "key", attemptId });
   return session.readOnboarding(draft.token, draft.operationId);
 }
 

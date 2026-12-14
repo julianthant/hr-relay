@@ -31,6 +31,14 @@ the operator; red required checks prevent merging.
 ## Workflows and checks
 
 `Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes.
+Task CI tests the pushed head merged with `origin/development`. The `package-paths` job pins
+development at checkout. Both workflows fetch complete history for task merges and record that
+same development SHA in each merge summary. The package and fast path filters compare the pinned
+commit with the local merge. The fast checks, docs, selected macOS and Windows proofs and the
+`development` gate all use the merged tree.
+If Git reports a conflict, merge development into the task branch, resolve the conflicts and
+push again. For a missing commit or other Git failure, check the checkout and Git diagnostics.
+
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`

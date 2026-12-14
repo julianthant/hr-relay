@@ -117,7 +117,8 @@ function fixtureJson(path: string, value: unknown): void {
 
 export async function convertHistoricalIncompleteProfileFixture(fixture: { workspace: string; lifetime: RuntimeLifetimeLock }): Promise<void> {
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
-  try { await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe); }
+  try { await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } },
+    { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }); }
   finally { maintenance.release(); }
 }
 

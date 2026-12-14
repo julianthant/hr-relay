@@ -87,7 +87,7 @@ it("retains search focus and stale rows while superseding browse requests, guard
   let state: ReturnType<typeof useActivityWiring>;
   function Scene() {
     const [browse, setBrowse] = useState<import("../../../src/dashboard/surfaces/activity/activity-drilldown-model.js").ActivityBrowse | null>({ metric: "completed", page: 0 });
-    state = useActivityWiring(client, selected.report, browse, sources, true);
+    state = useActivityWiring(client, selected.report, browse, { sources, enabled: true });
     return createElement(ActivityView, { data: state.data, browse: state.browse, pending: state.pending, notice: state.notice, selection: browse, onSelection: setBrowse, range: selected.report, today: selected.report.to, onRange: () => {} });
   }
   try {
@@ -115,7 +115,7 @@ it("starts one cold population request under the dashboard's Strict Mode", async
   const root = createRoot(host);
   let state: ReturnType<typeof useActivityWiring> | undefined;
   function Scene() {
-    state = useActivityWiring(client, { from: selected.report.from, to: selected.report.to }, null, sources, true);
+    state = useActivityWiring(client, { from: selected.report.from, to: selected.report.to }, null, { sources, enabled: true });
     return null;
   }
   try {
@@ -135,7 +135,10 @@ it("keeps initial loading, read refusal, empty success and client replacement se
   failing.activityPopulation = vi.fn(async () => { throw new DashboardClientError({ kind: "http", code: "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED", message: "private detail", status: 409 }); });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   let state: ReturnType<typeof useActivityWiring>;
-  function Scene({ current }: { current: ActivityClient }) { state = useActivityWiring(current, selected.report, null, sources, true); return null; }
+  function Scene({ current }: { current: ActivityClient }) {
+    state = useActivityWiring(current, selected.report, null, { sources, enabled: true });
+    return null;
+  }
   try {
     await act(async () => root.render(createElement(Scene, { current: client })));
     assert.equal(state!.data.state, "loading");
@@ -169,7 +172,10 @@ it("holds the settled report, with export refused, while another range loads, an
   let state: ReturnType<typeof useActivityWiring>;
   const current = (): ReturnType<typeof useActivityWiring> => state;
   const total = () => { const data = current().data; if (data.state !== "loaded") throw new Error(`loaded expected, got ${data.state}`); return data.report.total; };
-  function Scene({ range }: { range: { from: string; to: string } }) { state = useActivityWiring(client, range, null, sources, true); return null; }
+  function Scene({ range }: { range: { from: string; to: string } }) {
+    state = useActivityWiring(client, range, null, { sources, enabled: true });
+    return null;
+  }
   try {
     await act(async () => root.render(createElement(Scene, { range: first.report })));
     assert.equal(current().data.state, "loading");
@@ -194,7 +200,10 @@ it("holds the settled report, with export refused, while another range loads, an
 it("a cold view with no client and no command binding is unavailable and holds nothing", async () => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   let state: ReturnType<typeof useActivityWiring>;
-  function Scene() { state = useActivityWiring(undefined, { from: "2026-08-01", to: "2026-08-07" }, null, sources, true); return null; }
+  function Scene() {
+    state = useActivityWiring(undefined, { from: "2026-08-01", to: "2026-08-07" }, null, { sources, enabled: true });
+    return null;
+  }
   try {
     await act(async () => root.render(createElement(Scene)));
     assert.deepEqual(state!.data, { state: "unavailable", reason: ERROR_CATALOG.DASHBOARD_READ_FAILED.text });

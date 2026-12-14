@@ -59,7 +59,7 @@ export async function inspectAndUpgradeRegisteredPersonStores(context: StartupCo
         await withStoppedMachineStorage(workspace, lifetime, async machine => {
           const { upgradeProfileAtStartup } = await import("./upgrade.js");
           const report = await withReusableReadonlyAuthoritySnapshots(() => upgradeProfileAtStartup(
-            profileBrowserClosure, machine, profileId, hostFacts, clock, stage => logStartupUpgradeStage(workspace, clock, stage)));
+            profileBrowserClosure, machine, profileId, { hostFacts, clock, onStage: stage => logStartupUpgradeStage(workspace, clock, stage) }));
           if ((report.state !== "upgraded" && report.state !== "already-upgraded") || report.toSchemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new Error("profile-startup-upgrade-unproved");
           if (report.compaction === "failed") logStartupUpgradeStage(workspace, clock, "compaction-failed");
         });

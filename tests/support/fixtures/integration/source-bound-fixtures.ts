@@ -209,5 +209,5 @@ async function executeRun(context: HarnessContext, resources: ExecutionContext, 
   const executing = descriptors.resolve(claimed.envelope.workflow); assert.ok(executing);
   return withBoundRunConfigFingerprint(manager, claimed.envelope.configFingerprint, () => executeClaimedRun({ ...common, sessions: manager, descriptor: executing, writeSequencer: sequencer }, {
     run: claimed, claim: { workerId: WorkerIdSchema.parse(slot.workerId), claimGeneration: claimed.claimGeneration }, signal: new AbortController().signal,
-  }), claimed.envelope.browserMode, { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint });
+  }), { browserMode: claimed.envelope.browserMode, screenshotContext: { runId: claimed.envelope.runId, descriptorFingerprint: claimed.envelope.contractFingerprint } });
 }

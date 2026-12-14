@@ -65,7 +65,7 @@ describe("read-only Context Data projection", () => {
     assert.equal(JSON.stringify(payload).includes("edit"), false);
     assert.equal(current.database.getMeta().authorityGeneration, generation);
     assert.deepEqual(current.database.authority.runCheckpoints.get(
-      source.envelope.workflow, source.envelope.itemId, "crm-dates", source.envelope.attempt, 1,
+      { workflowId: source.envelope.workflow, itemId: source.envelope.itemId, nodeId: "crm-dates", attempt: source.envelope.attempt, claimGeneration: 1 },
     ), checkpoint);
   });
 
@@ -311,7 +311,7 @@ describe("read-only Context Data projection", () => {
     assert.equal(current.database.getMeta().authorityGeneration, generation);
     assert.deepEqual(current.database.authority.runs.get(source.envelope.runId), beforeRun);
     assert.deepEqual(current.database.authority.runCheckpoints.get(
-      source.envelope.workflow, source.envelope.itemId, "crm-dates", source.envelope.attempt, 1,
+      { workflowId: source.envelope.workflow, itemId: source.envelope.itemId, nodeId: "crm-dates", attempt: source.envelope.attempt, claimGeneration: 1 },
     ), checkpoint);
   });
 });

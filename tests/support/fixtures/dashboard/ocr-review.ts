@@ -9,7 +9,8 @@ import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 export function ocrReviewPageFixture(runId: string = SOURCE_RUN_ID, revision = 1, formType: OcrFormType = "emergency-contact") {
   const source = sourceFixture(2, formType);
   const seed = { review: buildOcrReviewSeed({ sourceRunId: RunIdSchema.parse(runId), roster: null,
-    accounting: accountOcrPages(source.manifest, READING_ID, source.inputs.map((input, index) => donePage(input, index === 0 ? "Example, Avery" : "Example, Robin")), formType) }), identities: [] };
+    accounting: accountOcrPages(source.manifest, READING_ID,
+      source.inputs.map((input, index) => donePage(input, index === 0 ? "Example, Avery" : "Example, Robin")), { formType }) }), identities: [] };
   const review = OcrReviewRevisionSchema.parse({ id: `${runId}#${revision}`, sourceRunId: runId, revision, seed,
     records: initialOcrReviewRecords(seed), actorId: "local-operator", createdAt: READ_AT,
     origin: revision === 1 ? { kind: "checkpoint", key: "fixture-read-result", digest: "a".repeat(64),

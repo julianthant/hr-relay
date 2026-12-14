@@ -80,7 +80,7 @@ export function rebuildCommitInput(
   repositories: WriteBindingRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,
-  ...[run, intent, arm = "recovery-probe"]: [run: RunRecord, intent: WriteIntentRecord, arm?: WriteResolutionArm]
+  { run, intent, arm = "recovery-probe" }: { run: RunRecord, intent: WriteIntentRecord, arm?: WriteResolutionArm }
 ): unknown {
   try {
     const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, run);

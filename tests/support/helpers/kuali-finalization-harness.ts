@@ -162,7 +162,7 @@ function ownedHarness(held: FinalizationOwner, resources: Omit<FinalizationHarne
         manager,
         FINALIZATION_CONFIG_FINGERPRINT,
         work,
-        "headless", { runId: FINALIZATION_RUN_ID, descriptorFingerprint: separationsKualiFinalizationDescriptor.contractFingerprint },
+        { browserMode: "headless", screenshotContext: { runId: FINALIZATION_RUN_ID, descriptorFingerprint: separationsKualiFinalizationDescriptor.contractFingerprint } },
       ),
     dispose: async (): Promise<void> => {
       if (held.failure !== undefined) throw held.failure;
