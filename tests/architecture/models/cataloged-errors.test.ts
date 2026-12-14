@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, it } from "vitest";
-import { CATALOG_HTTP_STATUS, type CatalogHttpStatusTable } from "../../../src/backend/transports/http/routes/failure-http.js";
-import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
+import { CATALOG_HTTP_STATUS } from "../../../src/backend/transports/http/routes/failure-http.js";
+import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../src/models/failures/error-catalog.js";
 import { auditCountAllowlist, gitVisibleFiles, type CountAllowlist } from "../support/helpers/guard-files.js";
 
 const BASELINE_PATH = "tests/architecture/tooling/helpers/cataloged-errors-baseline.json";
@@ -132,7 +132,7 @@ describe("catalogued errors", () => {
     assert.deepEqual(Object.keys(CATALOG_HTTP_STATUS).sort(), Object.keys(ERROR_CATALOG).sort());
     const { DASHBOARD_READ_FAILED: removed, ...withoutRow } = CATALOG_HTTP_STATUS;
     // @ts-expect-error A table without a row for one catalog code must fail typecheck.
-    const incomplete: CatalogHttpStatusTable = withoutRow;
+    const incomplete: Record<ErrorCatalogCode, unknown> = withoutRow;
     assert.equal(Object.hasOwn(incomplete, "DASHBOARD_READ_FAILED"), false);
     assert.deepEqual(removed, { status: 500, retryable: false });
   });
