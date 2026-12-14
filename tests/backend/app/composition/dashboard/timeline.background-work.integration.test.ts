@@ -8,7 +8,7 @@ import { NotificationTriggerEventSchema } from "../../../../../src/rules/notific
 import { RunClaimTokenSchema } from "../../../../../src/models/run/worker.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { startNotificationPolling } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
-import { readNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
+import { readNotificationSources } from "../../../../support/helpers/backend/notification-source-oracle.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
