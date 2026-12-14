@@ -98,7 +98,8 @@ it("preserves the original readiness failure through cleanup", async () => {
 });
 
 it("keeps a frozen readiness error as the cause when release also fails", async () => {
-  const failure = Object.freeze(new Error("invalid handshake"));
+  const failure = new Error("invalid handshake");
+  Object.freeze(failure);
   const cleanup = new Error("release failed");
   const start = startOwnedChild({
     command: process.execPath,
