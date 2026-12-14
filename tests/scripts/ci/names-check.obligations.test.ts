@@ -297,3 +297,23 @@ it.each([note, fullNote])("requires a unique deleted location for %s", prefix =>
   const shared = prefix.replace("src/b.ts:2", saveRule.location).replace(onlyRule.text, saveRule.text);
   expect(missingProofs([saveRule, orderRule], [], shared + "note").join("\n")).toContain("location names 2 deleted obligations");
 });
+
+it.each(["Stale sentence.", "Stale | sentence."])("reports a mismatched none sentence even beside a valid citation: %s", sentence => {
+  const stale = `Obligation: src/b.ts:2 | ${sentence} | none | reason`;
+  const review: string[] = [];
+  const draft = `Obligation: src/b.ts:2 | ${profile.reference}\n${stale}`;
+  expect(missingProofs([onlyRule], [profile], draft, review)).toEqual(["src/b.ts:2: unknown deleted obligation sentence"]);
+  expect(review).toEqual([stale]);
+});
+
+it.each(["none | reason", "title | none | reason"])("keeps %s inside the test title in full and compact references", title => {
+  const proof = { reference: `test tests/b.test.ts | ${title}`, code: "it()" };
+  const stale = `Obligation: src/b.ts:9 | Stale sentence. | ${proof.reference}`;
+  const review: string[] = [];
+  expect(missingProofs([], [], stale, review)).toEqual([]);
+  for (const prefix of ["", `${onlyRule.text} | `]) {
+    const draft = `Obligation: src/b.ts:2 | ${prefix}${proof.reference}\n${stale}`;
+    expect(missingProofs([onlyRule], [proof], draft, review)).toEqual([]);
+  }
+  expect(review).toEqual([]);
+});
