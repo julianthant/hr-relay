@@ -18,11 +18,8 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 - Install with `npm ci`. In a staging or development checkout, start both services with `npm run dashboard`, the backend with `npm run backend`, or the web app with `npm run web`. A detached copy must record its branch via `npm run profile -- <branch>`.
 - Start production with `npm run dashboard:prod`. Use `npm run preview -- --scenario everyday` in a task worktree and `npm run cli` for the CLI.
-- Before every push, run `node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD`.
-  Add a [Red-On-Base-Exception trailer](docs/reference/guards-and-tests.md#ci-scheduling) for each listed case you did not write to fail first,
-  including moves, splits, renames and harness-only changes. Rerun the planner after committing trailers.
-- Run `npm run names:check` before the first push and before opening a PR. Before every `fleet done --pushed` or `fleet done --prepare-metadata`, check the exact head you hand off. Set `draft` to the ticket's `pr-body.md` path and run `npm run names:check -- --draft "$draft" --branch "$(git branch --show-current)" --base development --title "$(sed -n '1s/^Title: //p' "$draft")"`. Resolve every flagged passage and rerun the check until it passes on that head. Confirm that `Closes #<n>` appears on its own line in the body. Draft mode skips that check.
-- Privacy: `npm run privacy:check` before publication
+- Before every push, run `node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD`. Add a [Red-On-Base-Exception trailer](docs/reference/guards-and-tests.md#ci-scheduling) for each listed case you did not write to fail first, including moves, splits, renames and harness-only changes. Rerun the planner after committing trailers.
+- Run `npm run names:check` before the first push and before opening a PR. Before every `fleet done --pushed` or `fleet done --prepare-metadata`, check the exact head you hand off. Set `draft` to the ticket's `pr-body.md` path and run `npm run names:check -- --draft "$draft" --branch "$(git branch --show-current)" --base development --title "$(sed -n '1s/^Title: //p' "$draft")"`. Resolve every flagged passage and rerun the check until it passes on that head. Confirm that `Closes #<n>` appears on its own line in the body. Draft mode skips that check. Run `npm run privacy:check` before publication.
 
 ## Code style
 
