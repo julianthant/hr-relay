@@ -7,7 +7,7 @@ import { startOwnedChild } from "./owned-child.js";
 const probePath = fileURLToPath(new URL("../processes/owned-child-probe.ts", import.meta.url));
 const launch = { command: process.execPath, prefixArgs: [probePath] };
 
-function probe(mode: string, release?: (signal: AbortSignal) => Promise<void>) {
+function probe(mode: string, release?: (signal: AbortSignal, assertActive: () => void) => Promise<void> | void) {
   return startOwnedChild({
     command: launch.command,
     args: [...launch.prefixArgs, mode],
@@ -206,13 +206,67 @@ it("never starts a synchronous release after its budget expires", async () => {
   const closed = once(owned.child, "close");
   owned.child.kill("SIGTERM");
   await closed;
-  const now = performance.now.bind(performance);
-  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(now()).mockImplementation(() => now() + 3000);
+  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(2190);
   try {
     await expect(owned.stop()).rejects.toMatchObject({
       cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
     });
     expect(release).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("rejects group proof observed after the stop deadline without a release callback", async () => {
+  const owned = await probe("clean");
+  const closed = once(owned.child, "close");
+  owned.child.kill("SIGTERM");
+  await closed;
+  expect(owned.child.exitCode).toBe(0);
+  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(2201);
+  try {
+    await expect(owned.stop()).rejects.toMatchObject({ name: "ChildStopTimeoutError" });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it.each(["sync", "microtask"])("rejects a late %s release before the timer runs", async mode => {
+  let offset = 0;
+  const now = performance.now.bind(performance);
+  const release = vi.fn(() => {
+    if (mode === "microtask") return Promise.resolve().then(() => { offset = 3000; });
+    offset = 3000;
+  });
+  const owned = await probe("fail", release);
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + offset);
+  try {
+    await expect(owned.stop()).rejects.toMatchObject({
+      name: "ChildExitError",
+      exitCode: 23,
+      cause: { errors: [{ name: "ChildReleaseTimeoutError" }] },
+    });
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("refuses a mutation after a wait crosses the release deadline before timer delivery", async () => {
+  let offset = 0;
+  const now = performance.now.bind(performance);
+  const remove = vi.fn();
+  const owned = await probe("clean", async (signal, assertActive) => {
+    await Promise.resolve();
+    offset = 300;
+    expect(signal.aborted).toBe(false);
+    assertActive();
+    remove();
+  });
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + offset);
+  try {
+    await expect(owned.stop()).rejects.toMatchObject({ name: "ChildReleaseTimeoutError" });
+    expect(remove).not.toHaveBeenCalled();
   } finally {
     clock.mockRestore();
   }
