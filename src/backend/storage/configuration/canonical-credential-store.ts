@@ -15,9 +15,8 @@ import { duoSettings } from "./canonical-duo-settings.js";
 import { duoCommit } from "./canonical-duo-commit.js";
 import { type CanonicalCredentialKind, type CanonicalCredentialRecord, CanonicalCredentialError } from "./canonical-credential-errors.js";
 
-export { type CanonicalCredentialKind, type CanonicalCredentialRecord, CanonicalCredentialError, CredentialMaintenanceHold } from "./canonical-credential-errors.js";
-export { CanonicalCredentialPublicationSourceSchema, type CanonicalCredentialPublicationSource, CanonicalCredentialHeadSchema,
-  type CanonicalCredentialHead } from "./canonical-credential-format.js";
+export { type CanonicalCredentialRecord, CanonicalCredentialError, CredentialMaintenanceHold } from "./canonical-credential-errors.js";
+export { CanonicalCredentialPublicationSourceSchema, CanonicalCredentialHeadSchema } from "./canonical-credential-format.js";
 export const MAX_CANONICAL_CREDENTIAL_BYTES = maxBytes;
 export { CanonicalCredentialOperationSchema, canonicalCredentialHeadReading } from "./canonical-credential-paths.js";
 export * from "./canonical-credential-startup.js";
