@@ -22,7 +22,6 @@ function store(): DatabaseSync {
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version < WORKER_CUSTODY_SCHEMA_VERSION)) for (const statement of migration.statements) database.exec(statement);
   const predecessor = WORKER_CUSTODY_SCHEMA_VERSION - 1;
   database.exec(`PRAGMA application_id=${String(AUTHORITY_APPLICATION_ID)}; PRAGMA user_version=${String(predecessor)}`);
-  // Its ids differ from every run id, so the retained-reference check sees no closure run here.
   database.prepare("INSERT INTO database_states VALUES(1,?,0,?,NULL,'unbuilt',?,?)").run(predecessor, NOW, "99999999-9999-4999-8999-999999999999", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
   createSettingsActivationRepositories({ database,
     mutate: work => work().result,
@@ -48,15 +47,14 @@ const unrelated = () => run({ runId: UUID_6, itemId: UUID_7, traceId: "pl-170001
 
 function insertRun(database: DatabaseSync, record: RunRecord): void {
   const stored = runRecordColumns(record, RunRecordSchema);
-  // Schema 22 stored a claim's worker lifetime on its lifecycle; the current run grammar has none.
   const lifecycle = JSON.parse(String(stored.lifecycle_json)) as { lifecycle: Record<string, unknown> };
   const columns = record.lifecycle.state === "claimed" ? { ...stored, lifecycle_json: canonicalJsonStringify({ ...lifecycle, lifecycle: { ...lifecycle.lifecycle, workerLifetime: LIFETIME } }) } : stored;
   database.prepare(`INSERT INTO runs(${Object.keys(columns).join(",")}) VALUES(${Object.keys(columns).map(() => "?").join(",")})`).run(...Object.values(columns));
 }
 
-function insertCommand(database: DatabaseSync, id: string, family: string, request: object, targetId: string | null = null): void {
+function insertCommand(database: DatabaseSync, id: string, family: string, request: object): void {
   const json = canonicalJsonStringify(request);
-  database.prepare("INSERT INTO commands VALUES(?,?,'local-operator',NULL,?,?,?,'succeeded',?,?,?)").run(id, family, targetId, "a".repeat(64), json, json, NOW, NOW);
+  database.prepare("INSERT INTO commands VALUES(?,?,'local-operator',NULL,?,?,?,'succeeded',?,?,?)").run(id, family, null, "a".repeat(64), json, json, NOW, NOW);
   database.prepare("INSERT INTO command_audits VALUES(?,?,NULL,?,?)").run(id, id, canonicalJsonStringify({ request }), NOW);
 }
 
