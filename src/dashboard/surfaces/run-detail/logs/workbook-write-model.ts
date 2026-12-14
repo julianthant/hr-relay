@@ -3,7 +3,7 @@ import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { LogDecision } from "./log-decision-model.js";
 import type { LogStep } from "./log-feed-model.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
-import type { DashboardCommandRequest } from "../../../../rules/commands/commands.js";
+import type { CommandRequest, DashboardCommandRequest } from "../../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { SPREADSHEET_FIELDS } from '../../../../models/fields/workbook-fields.js';
@@ -43,19 +43,28 @@ export function workbookReferenceTimelineEvent(choice: WorkbookReferenceChoice, 
       && native.spanPath === anchor.spanPath && (anchor.nodeId === undefined || native.nodeId === anchor.nodeId);
   });
 }
-export function workbookReferenceMatchesReplay(choice: WorkbookReferenceChoice, command: DashboardCommandRequest, detail: RunDetailWire): boolean {
+type ReferenceReplay = Extract<CommandRequest, { type: "resolve-workbook-reference-row" }>;
+
+function referenceAnchorMatches(choice: WorkbookReferenceChoice, detail: RunDetailWire): boolean {
+  return choice.native.runId === detail.runId && choice.native.traceId === detail.header.traceId
+    && choice.native.spanPath === detail.header.traceId && choice.native.attempt === detail.header.attempt;
+}
+function referenceGateSettled(choice: WorkbookReferenceChoice, command: ReferenceReplay, detail: RunDetailWire): boolean {
   const event = workbookReferenceTimelineEvent(choice, detail);
-  return command.family === 'run' && command.type === 'resolve-workbook-reference-row'
-    && detail.runId === command.target.runId && detail.rowRevision >= command.target.expectedVersion
-    && choice.native.runId === detail.runId && choice.native.traceId === detail.header.traceId
-    && choice.native.spanPath === detail.header.traceId && choice.native.attempt === detail.header.attempt
-    && (choice.native.eventId === deriveStableUuid('workbook-reference-row-selected', command.commandId)
-      && String(choice.native.nodeId) === String(command.target.gateId)
-      || detail.rowRevision > command.target.expectedVersion && event?.state === 'done' && event.native?.nodeId?.valueOf() === command.target.gateId.valueOf())
-    && choice.libraryId === command.target.libraryId && choice.typeId === command.target.typeId
+  return choice.native.eventId === deriveStableUuid('workbook-reference-row-selected', command.commandId)
+    && String(choice.native.nodeId) === String(command.target.gateId)
+    || detail.rowRevision > command.target.expectedVersion && event?.state === 'done' && event.native?.nodeId?.valueOf() === command.target.gateId.valueOf();
+}
+function referenceTargetMatches(choice: WorkbookReferenceChoice, command: ReferenceReplay): boolean {
+  return choice.libraryId === command.target.libraryId && choice.typeId === command.target.typeId
     && choice.referenceDigest === command.target.referenceDigest && choice.key === command.target.key
     && choice.resolution.state === 'resolved' && choice.resolution.workbookVersion === command.target.workbookVersion
     && choice.resolution.selected.sheetId === command.payload.sheetId && choice.resolution.selected.rowId === command.payload.rowId;
+}
+export function workbookReferenceMatchesReplay(choice: WorkbookReferenceChoice, command: DashboardCommandRequest, detail: RunDetailWire): boolean {
+  return command.family === 'run' && command.type === 'resolve-workbook-reference-row'
+    && detail.runId === command.target.runId && detail.rowRevision >= command.target.expectedVersion
+    && referenceAnchorMatches(choice, detail) && referenceGateSettled(choice, command, detail) && referenceTargetMatches(choice, command);
 }
 function referenceValues(candidate: Extract<WorkbookReferenceChoice['resolution'], { state: 'resolved' }>['selected']): string {
   return candidate.values.map(cell => `${SPREADSHEET_FIELDS.find(field => field.id === cell.fieldId)?.label ?? cell.fieldId}: ${cell.value === null ? '(empty)' : typeof cell.value === 'object' ? cell.value.value : String(cell.value)}`).join(' · ');
