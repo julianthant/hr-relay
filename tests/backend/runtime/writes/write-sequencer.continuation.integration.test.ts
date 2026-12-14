@@ -19,9 +19,12 @@ import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/
 import { recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testRunLifecycle, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_EID,
-  WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
-  writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID,
+  WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const { harness, claimRunning, contextFor, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);

@@ -24,9 +24,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX64_PATTERN = /^[0-9a-f]{64}$/;
 const TRACE_PATTERN = /^[a-z0-9]{2,4}-(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]-[0-9a-f]{4}$/;
-const TASK_ID_PATTERN =
-  /^(?:(?:ucpath|crm|onbase|kuali|servicenow|i9|new-kronos|old-kronos|sharepoint|extraction|normalization|ocr|roster|workbooks)|workflow:[a-z0-9]+(?:-[a-z0-9]+)*)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
-/** `ContractFieldPathSchema`'s grammar, restated. */
+const TASK_ID_PATTERN = /^(?:(?:ucpath|crm|onbase|kuali|servicenow|i9|new-kronos|old-kronos|sharepoint|extraction|normalization|ocr|roster|workbooks)|workflow:[a-z0-9]+(?:-[a-z0-9]+)*)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FIELD_PATH_PATTERN = /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$/;
 
 const UuidSchema = z.string().regex(UUID_PATTERN, "must be a UUID");
@@ -40,23 +38,15 @@ export const SpanTaskIdSchema = z.string().regex(TASK_ID_PATTERN, "must be <regi
 export const SpanFieldPathSchema = z.string().regex(FIELD_PATH_PATTERN, "must be a dot-delimited camelCase object path");
 
 const JsonValueWireSchema: z.ZodType<unknown> = z.lazy(() => z.union([
-  z.null(),
-  z.boolean(),
-  z.number().finite(),
-  z.string(),
+  z.null(), z.boolean(), z.number().finite(), z.string(),
   z.array(JsonValueWireSchema),
   z.record(z.string(), JsonValueWireSchema),
 ]));
 
 export type SpanOutcomeWire = z.infer<typeof SpanOutcomeWireSchema>;
 
-const BaseFields = {
-  ts: IsoInstantSchema,
-  workflow: SlugSchema,
-  pid: PositiveIntSchema,
-} as const;
+const BaseFields = { ts: IsoInstantSchema, workflow: SlugSchema, pid: PositiveIntSchema } as const;
 
-/** Run/task span identity — `(runId, attempt, spanPath)`. */
 const RunSpanIdentityFields = {
   runId: UuidSchema,
   attempt: PositiveIntSchema,
@@ -65,14 +55,16 @@ const RunSpanIdentityFields = {
   parentSpanPath: SpanPathSchema.optional(),
 } as const;
 
-/** Worker/browser span identity — `(workerId, spanPath)`; never a run id. */
+const RunSpanFields = { ...BaseFields, ...RunSpanIdentityFields } as const;
+
 const WorkerSpanIdentityFields = {
   workerId: SlugSchema,
   spanPath: SpanPathSchema,
   parentSpanPath: SpanPathSchema.optional(),
 } as const;
 
-/** The run's immutable identity attributes, stamped at enqueue and never re-derived by a projector. */
+const WorkerSpanFields = { ...BaseFields, ...WorkerSpanIdentityFields } as const;
+
 const AuthorityReconstructionRepairSchema = z.strictObject({
   kind: z.literal("authority-reconstruction"),
   repairedAt: IsoInstantSchema,
@@ -85,22 +77,16 @@ const AuthorityReconstructionRepairSchema = z.strictObject({
 const RunQueuedSchema = z.strictObject({
   t: z.literal("run.queued"),
   kind: z.literal("run"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   itemId: UuidSchema,
-  /** SCOPE axis — delegated iff present. */
   parentRunId: UuidSchema.optional(),
-  /** SHAPE axis, stamped ONCE. */
   shape: RowShapeSchema,
   priority: RunPrioritySchema,
   dryRun: z.boolean(),
-    /** The step keys this run omits; the typed facts stay in run authority, never in a span. */
   omittedSteps: z.array(SlugSchema).min(1).optional(),
   retryOf: UuidSchema.optional(),
-    /** Present only on a Restart-from-start attempt; a Resume carries `retryOf` alone. */
   recovery: RunRecoveryModeSchema.optional(),
   actorId: SlugSchema,
-    /** The exact title/subtitle the confirmation surface showed. */
   title: z.string().min(1),
   subtitle: z.string().min(1).optional(),
   descriptorVersion: PositiveIntSchema,
@@ -120,15 +106,13 @@ const RunQueuedSchema = z.strictObject({
 const RunClaimedSchema = z.strictObject({
   t: z.literal("run.claimed"),
   claimGeneration: z.number().int().positive().optional(),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   workerId: SlugSchema,
 });
 
 const RunRequeuedSchema = z.strictObject({
   t: z.literal("run.requeued"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   cause: RequeueCauseSchema,
   nextAttempt: PositiveIntSchema,
 });
@@ -136,8 +120,7 @@ const RunRequeuedSchema = z.strictObject({
 const TaskSpanStartedSchema = z.strictObject({
   t: z.literal("span.started"),
   kind: z.literal("task"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   name: z.string().min(1),
   system: BrowserSystemIdSchema.optional(),
 });
@@ -145,41 +128,38 @@ const TaskSpanStartedSchema = z.strictObject({
 const WorkerSpanStartedSchema = z.strictObject({
   t: z.literal("span.started"),
   kind: WorkerExecutionSpanKindSchema,
-  ...BaseFields,
-  ...WorkerSpanIdentityFields,
+  ...WorkerSpanFields,
   name: z.string().min(1),
   system: BrowserSystemIdSchema.optional(),
 });
 
 const GateOpenedSchema = z.strictObject({
   t: z.literal("gate.opened"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   gate: SlugSchema,
 });
 
-/** A dry run's transaction node; its parity twin in the span emitter carries why it is not a `span.ended`. */
 const TransactionPreviewedSchema = z.strictObject({
   t: z.literal("transaction.previewed"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   node: SlugSchema,
-    /* `not-observed` is the fourth verdict: the probe settled the node before anything was staged, so no page was prepared and no subject was read. */
   subject: TransactionSubjectMatchSchema,
   externalCommit: z.literal("none"),
 });
 
-/** The strict wire twin of the kernel-only durable-fence beat. */
 const TransactionFencedSchema = z.strictObject({
   t: z.literal("transaction.fenced"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   node: SlugSchema,
   taskId: SpanTaskIdSchema,
 });
 
-/** An observed data point's redacted value; the parity twin of the kernel's `RedactedFieldSchema`, restated arm-for-arm under one classification rule. */
 export const SpanDataClassificationSchema = DataClassificationSchema;
+const TransformedSpanFields = {
+  key: z.string(),
+  state: z.literal("transformed"),
+  classification: SpanDataClassificationSchema,
+} as const;
 const RedactedSpanValueSchema = z.discriminatedUnion("transform", [
   z.strictObject({
     key: z.string(),
@@ -189,33 +169,25 @@ const RedactedSpanValueSchema = z.discriminatedUnion("transform", [
     rawValue: JsonValueWireSchema.optional(),
   }),
   z.strictObject({
-    key: z.string(),
-    state: z.literal("transformed"),
-    classification: SpanDataClassificationSchema,
+    ...TransformedSpanFields,
     transform: z.literal("last4"),
     value: z.string().max(4, "must contain at most four characters"),
     rawValue: JsonValueWireSchema.optional(),
   }),
   z.strictObject({
-    key: z.string(),
-    state: z.literal("transformed"),
-    classification: SpanDataClassificationSchema,
+    ...TransformedSpanFields,
     transform: z.literal("digest"),
     value: Hex64Schema,
     rawValue: JsonValueWireSchema.optional(),
   }),
   z.strictObject({
-    key: z.string(),
-    state: z.literal("transformed"),
-    classification: SpanDataClassificationSchema,
+    ...TransformedSpanFields,
     transform: z.literal("basename"),
     value: z.string(),
     rawValue: JsonValueWireSchema.optional(),
   }),
   z.strictObject({
-    key: z.string(),
-    state: z.literal("transformed"),
-    classification: SpanDataClassificationSchema,
+    ...TransformedSpanFields,
     transform: z.literal("count"),
     value: z.number().int().nonnegative(),
     rawValue: JsonValueWireSchema.optional(),
@@ -230,7 +202,6 @@ const RedactedSpanValueSchema = z.discriminatedUnion("transform", [
   }),
 ]).superRefine(refineLocalEvidenceTransformPair);
 
-/** One recorded point; see `src/backend/logs/span-emitter.ts` for why it carries no `system`. */
 export const ObservedDataPointWireSchema = z.strictObject({
   direction: ObservedDataDirectionSchema,
   field: SpanFieldPathSchema,
@@ -239,11 +210,9 @@ export const ObservedDataPointWireSchema = z.strictObject({
 });
 export type ObservedDataPointWire = z.infer<typeof ObservedDataPointWireSchema>;
 
-/** The observed-log emission; its parity twin in the span emitter carries the reasoning. */
 const DataObservedSchema = z.strictObject({
   t: z.literal("data.observed"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   nodeId: SlugSchema,
   taskId: SpanTaskIdSchema,
   observedAt: IsoInstantSchema,
@@ -252,26 +221,20 @@ const DataObservedSchema = z.strictObject({
 
 const GateResolvedSchema = z.strictObject({
   t: z.literal("gate.resolved"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   gate: SlugSchema,
-  /** Descriptor-validated display/audit key, never the gate's decision payload. */
   resolutionKey: SlugSchema,
-    /** The schema-parsed result lives in authority; this is its digest. */
   resultHash: Hex64Schema,
 });
 
 const TaskSpanEndedSchema = z.strictObject({
   t: z.literal("span.ended"),
   kind: z.literal("task"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   outcome: SpanOutcomeWireSchema,
   failureId: UuidSchema.optional(),
-  /** Display-safe summary; never the only failure evidence. */
   errorSummary: z.string().min(1).optional(),
   diagnosticSafetyVersion: DiagnosticSafetyVersionSchema.optional(),
-    /* Present only on `skipped`, and only when the executor recorded a reason; absence means no reason was recorded. */
   notRunReason: TerminalNotRunReasonSchema.optional(),
 }).superRefine((event, context) => {
   if (event.outcome !== "skipped" && event.notRunReason !== undefined) {
@@ -288,8 +251,7 @@ const RunSpanEndedSchema = z.strictObject({
   workerId: SlugSchema.optional(),
   claimGeneration: z.number().int().positive().optional(),
   kind: z.literal("run"),
-  ...BaseFields,
-  ...RunSpanIdentityFields,
+  ...RunSpanFields,
   outcome: SpanOutcomeWireSchema,
   failureId: UuidSchema.optional(),
 });
@@ -297,14 +259,12 @@ const RunSpanEndedSchema = z.strictObject({
 const WorkerSpanEndedSchema = z.strictObject({
   t: z.literal("span.ended"),
   kind: WorkerExecutionSpanKindSchema,
-  ...BaseFields,
-  ...WorkerSpanIdentityFields,
+  ...WorkerSpanFields,
   outcome: SpanOutcomeWireSchema,
   errorSummary: z.string().min(1).optional(),
   diagnosticSafetyVersion: DiagnosticSafetyVersionSchema.optional(),
 });
 
-/** A plain union on purpose: `span.started`/`span.ended` appear for task, run, worker and browser identities, so `t` alone cannot discriminate. */
 export const SpanEventWireSchema = z.union([
   RunQueuedSchema,
   RunClaimedSchema,
@@ -323,11 +283,8 @@ export const SpanEventWireSchema = z.union([
 export type SpanEventWire = z.infer<typeof SpanEventWireSchema>;
 export type RunQueuedWire = z.infer<typeof RunQueuedSchema>;
 
-/* ── the notes stream ──────────────────────────────────────────────── */
-
 export const NoteLevelSchema = z.enum(["step", "success", "error", "waiting", "warn", "debug"]);
 
-/** Closed key/value union for note fields. New notes keep original values as text. */
 export const NoteFieldWireSchema = z.discriminatedUnion("kind", [
   z.strictObject({ key: z.string().min(1), kind: z.literal("text"), value: z.string() }),
   z.strictObject({ key: z.string().min(1), kind: z.literal("count"), value: z.number().int().nonnegative() }),
@@ -404,7 +361,6 @@ const NoteBodyFields = {
   }).optional(),
 } as const;
 
-/** Same `SpanRef` addressing as spans — a note attributes to its exact task attempt or worker lifetime. */
 export const NoteWireSchema = z.union([
   z.strictObject({ ...NoteBodyFields, ...RunSpanIdentityFields, recoveryActivityId: UuidSchema.optional() }),
   z.strictObject({ ...NoteBodyFields, ...WorkerSpanIdentityFields }),
@@ -419,7 +375,6 @@ export const NoteWireSchema = z.union([
 });
 export type NoteWire = z.infer<typeof NoteWireSchema>;
 
-/** Serve retained note text, including older notes with no safety stamp. */
 export function projectNoteForOperator(noteInput: unknown, _protectedInput?: boolean): NoteWire {
   return NoteWireSchema.parse(noteInput);
 }

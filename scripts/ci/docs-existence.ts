@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { draftLines, markdownPage } from "./markdown-tree.ts";
 import { isDocsImpactTrigger } from "./names-check.ts";
 
 const MAP = "docs/reference/codebase-structure.md";
@@ -17,6 +18,8 @@ interface DocsInput {
   scripts: readonly string[];
 }
 
+type PageLine = ReturnType<typeof markdownPage>["lines"][number];
+type Fragments = PageLine["fragments"];
 type Tree = ReturnType<typeof readTree>;
 interface Mention { path: string; found: boolean; resolved?: string }
 
@@ -35,7 +38,8 @@ function namesScript(name: string, placeholder: boolean, scripts: readonly strin
 function scriptProblems({ texts, scripts }: DocsInput): string[] {
   const problems: string[] = [];
   for (const [file, text] of Object.entries(texts)) {
-    for (const [, name = "", mark = ""] of text.matchAll(NPM_RUN)) {
+    const content = file.endsWith(".md") ? markdownPage(text).scripts.join("\n") : text;
+    for (const [, name = "", mark = ""] of content.matchAll(NPM_RUN)) {
       if (!namesScript(name, mark !== "", scripts)) problems.push(`${file}: npm run ${name} names no script in package.json`);
     }
   }
@@ -43,17 +47,21 @@ function scriptProblems({ texts, scripts }: DocsInput): string[] {
 }
 
 function linkedPages(index: string, text: string): string[] {
-  return [...text.matchAll(/\]\(([^)\s#]+)(?:#[^)\s]*)?\)/gu)].map(([, target = ""]) => posix.join(posix.dirname(index), target));
+  return markdownPage(text).lines.flatMap(line => linkPaths(index, line.links));
 }
 
 function indexProblems({ texts, tracked }: DocsInput): string[] {
   const root = linkedPages(INDEX, required(texts, INDEX));
+  const folders = new Map<string, string[]>();
   return tracked
     .filter((page) => page.startsWith("docs/") && page.endsWith(".md") && page !== INDEX)
     .filter((page) => {
       const folder = `${posix.dirname(page)}/README.md`;
-      const local = folder === page || folder === INDEX || !tracked.includes(folder) ? [] : linkedPages(folder, required(texts, folder));
-      return !root.includes(page) && !local.includes(page);
+      if (root.includes(page)) return false;
+      if (folder === page || folder === INDEX || !tracked.includes(folder)) return true;
+      const local = folders.get(folder) ?? linkedPages(folder, required(texts, folder));
+      folders.set(folder, local);
+      return !local.includes(page);
     })
     .map((page) => `${page}: no row in ${INDEX} or its folder's README.md`);
 }
@@ -93,15 +101,15 @@ function expand(token: string): string[] {
   return choices.split(",").flatMap((choice) => expand(token.replace(whole, choice)));
 }
 
-function mapPaths(text: string): string[] {
-  return [...text.matchAll(/`([^`]+)`/gu)]
-    .map(([, token = ""]) => token)
-    .filter((token) => PATH_SHAPE.test(token) && (token.endsWith("/") || FILE_TYPE.test(token)) && !UNTRACKED.test(token))
+function mapPaths(fragments: Fragments): string[] {
+  return fragments.filter(fragment => fragment.code).map(fragment => fragment.value)
+    .filter(token => PATH_SHAPE.test(token) && (token.endsWith("/") || FILE_TYPE.test(token)) && !UNTRACKED.test(token))
     .flatMap(expand);
 }
 
-function rowMentions(line: string, base: string, tree: Tree, paths = mapPaths): Mention[] {
-  const [, first = "", ...rest] = line.split(/(?<!\\)\|/u);
+function rowMentions(fragments: Fragments, base: string, tree: Tree, paths = mapPaths): Mention[] {
+  const first = fragments.filter(part => part.column === 0);
+  const rest = fragments.filter(part => part.column > 0);
   const locate = (path: string, roots: string[]): Mention => {
     const resolved = roots.map((root) => root + path).find(tree.has);
     return resolved === undefined ? { path, found: false } : { path, resolved, found: true };
@@ -116,7 +124,7 @@ function rowMentions(line: string, base: string, tree: Tree, paths = mapPaths): 
   }
   const near = owners.flatMap((path) => folders(path).reverse());
   const roots = [...near, base, "", "src/"].filter((root) => root !== "./");
-  const described = paths(rest.join("|")).map((path) => {
+  const described = paths(rest).map((path) => {
     const mention = locate(path, roots);
     if (mention.found || path.replace(/\/$/u, "").includes("/")) return mention;
     return { path, found: tree.hasName(path) };
@@ -124,21 +132,28 @@ function rowMentions(line: string, base: string, tree: Tree, paths = mapPaths): 
   return [...column, ...described];
 }
 
+function* passages(text: string, purpose: "existence" | "impact") {
+  let section = "";
+  let folder = "";
+  for (const line of markdownPage(text, purpose).lines) {
+    if (line.heading) {
+      section = line.heading;
+      folder = "";
+    }
+    for (const [index, part] of line.fragments.entries()) {
+      const prior = line.fragments[index - 1];
+      if (part.code && part.value.endsWith("/") && prior && !prior.code && prior.value.endsWith("relative to ")) folder = part.value;
+    }
+    yield { ...line, section, folder, row: line.fragments.some(part => part.column >= 0) };
+  }
+}
+
 function mapProblems({ texts, tracked }: DocsInput): string[] {
   const tree = readTree(tracked);
   const problems: string[] = [];
-  let section = "";
-  let base = "";
-  for (const line of required(texts, MAP).split("\n")) {
-    const heading = /^#+ (.+)$/u.exec(line)?.[1];
-    if (heading !== undefined) {
-      section = heading;
-      base = "";
-    }
-    base = /relative to `([^`]+\/)`/u.exec(line)?.[1] ?? base;
-    const mentions = line.startsWith("|")
-      ? rowMentions(line, base, tree)
-      : mapPaths(line).map((path) => ({ path, found: tree.hasName(path) }));
+  for (const { fragments, section, folder, row } of passages(required(texts, MAP), "existence")) {
+    const mentions = row ? rowMentions(fragments, folder, tree)
+      : mapPaths(fragments).map(path => ({ path, found: tree.hasName(path) }));
     for (const { path, found } of mentions) {
       if (!found) problems.push(`${MAP}: ${section}: ${path} is not in the tree`);
     }
@@ -154,56 +169,39 @@ function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 }
 
-function* declarations(body: string) {
-  let closing: RegExp | undefined;
-  for (const [index, line] of body.split(/\r?\n/u).entries()) {
-    if (/Docs unaffected/iu.test(line)) yield { line, index, blocked: closing !== undefined };
-    if (closing) {
-      if (closing.test(line)) closing = undefined;
-      continue;
-    }
-    const fence = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
-    const tag = /^ {0,3}<(pre|code|script|style|textarea|template)\b/iu.exec(line)?.[1];
-    if (fence) closing = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`, "u");
-    else if (tag) closing = new RegExp(`</${tag}\\s*>`, "iu");
-    else if (line.replace(/<!--[\s\S]*?-->/gu, "").includes("<!--")) closing = /-->/u;
-    if (tag && closing?.test(line)) closing = undefined;
-  }
-}
-
 function exemptions(body: string): Set<string> {
   const pages = new Set<string>();
-  for (const { line, index, blocked } of declarations(body)) {
-    const error = `Invalid Docs unaffected declaration on line ${index + 1}: ${line}`;
-    if (blocked || !line.startsWith("Docs unaffected:") || /Docs unaffected/iu.test(line.slice("Docs unaffected:".length))) {
-      throw new Error(error);
-    }
-    const visible = line.split("<!--")[0] ?? "";
-    const [, page = "", reason = ""] = /^Docs unaffected:\s*`?(docs\/reference\/[^\s`]+\.md)`?\s+—\s+(.+)$/u.exec(visible) ?? [];
-    const words = reason.replace(/<[^>]+>|`[^`]*`/gu, "").split(/\s+/u).filter((word) => /\p{L}/u.test(word));
+  for (const { raw, number, visible } of draftLines(body)) {
+    if (!/Docs unaffected/iu.test(raw)) continue;
+    const error = `Invalid Docs unaffected declaration on line ${number}: ${raw}`;
+    if (!raw.startsWith("Docs unaffected:") || /Docs unaffected/iu.test(raw.slice("Docs unaffected:".length))) throw new Error(error);
+    if (!visible) throw new Error(`${error}. Use a top-level paragraph with a blank line after any list or quote.`);
+    const [, page = "", reason = ""] = /^Docs unaffected:\s*(`?docs\/reference\/[^\s`]+\.md`?)\s+—\s+(.+)$/u.exec(visible.replaceAll("\0", " ")) ?? [];
+    const words = reason.split(/\s+/u).filter(word => /\p{L}/u.test(word));
     const placeholder = /\b(?:to[ -]?do|tbd|fixme|xxx|placeholder|lorem ipsum|specific reason of at least three words)\b/iu;
     const prompt = /^(?:add|enter|insert|provide|write|replace|fill in)\b.*\b(?:reason|explanation|here|this)\b/iu;
     if (words.length < 3 || placeholder.test(reason) || prompt.test(reason)) {
       throw new Error(`${error}. Expected Docs unaffected: docs/reference/<page>.md — <specific reason of at least three words>`);
     }
-    pages.add(page);
+    pages.add(page.replaceAll("`", ""));
   }
   return pages;
 }
 
-function linkPaths(page: string, text: string): string[] {
+function linkPaths(page: string, links: string[]): string[] {
   const paths: string[] = [];
-  for (const [, target = ""] of text.matchAll(/\]\(<?([^\s)>?#]+)/gu)) {
-    if (/^(?:[a-z]+:|\/\/)/iu.test(target)) continue;
+  for (const link of links) {
+    const target = link.split(/[?#]/u)[0];
+    if (!target || /^(?:[a-z]+:|\/\/)/iu.test(target)) continue;
     const path = decodeURIComponent(target);
     paths.push(path.startsWith("/") ? path.slice(1) : posix.join(posix.dirname(page), path));
   }
   return paths;
 }
 
-function prosePaths(text: string): string[] {
-  const visible = text.replace(/\[[^\]]*\]\([^)]+\)/gu, "").replace(/https?:\/\/\S+/gu, "");
-  const paths = mapPaths(visible);
+function prosePaths(fragments: Fragments): string[] {
+  const visible = fragments.map(part => part.value).join(" ").replace(/https?:\/\/\S+/gu, "");
+  const paths = mapPaths(fragments);
   for (const [name] of visible.matchAll(/(?<![\w./-])[\w.-]+\.[a-z0-9]+\b/giu)) {
     if (FILE_TYPE.test(name)) paths.push(name);
   }
@@ -214,38 +212,38 @@ function prosePaths(text: string): string[] {
 function addedLines(base: string, page: string): Set<number> {
   const patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "-U0", "--inter-hunk-context=0", base, "HEAD", "--", page);
   const lines = new Set<number>();
-  for (const [, start, count = "1"] of patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gmu)) {
+  for (const [, start, count = "1"] of patch.matchAll(/(?:^|\n)@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gu)) {
     const first = Number(start);
     for (let line = first; line < first + Number(count); line += 1) lines.add(line);
   }
   return lines;
 }
 
-function referencePaths(page: string, text: string, folder: string, tree: Tree) {
-  const paths = page === MAP && text.startsWith("|")
-    ? rowMentions(text, folder, tree, prosePaths).map(({ path, resolved }) => resolved ?? tree.unique(path))
-    : prosePaths(text).map((path) => {
+type Passage = PageLine & { row: boolean; folder: string };
+
+function referencePaths(page: string, line: Passage, tree: Tree) {
+  const { row, fragments, folder, links } = line;
+  const paths = page === MAP && row
+    ? rowMentions(fragments, folder, tree, prosePaths).map(({ path, resolved }) => resolved ?? tree.unique(path))
+    : prosePaths(fragments).map((path) => {
       const owned = posix.join(folder, path);
       const root = posix.normalize(path);
       if (tree.has(owned)) return owned;
       return tree.has(root) ? root : tree.unique(root);
     });
-  return [...paths, ...linkPaths(page, text)];
+  return [...paths, ...linkPaths(page, links)];
 }
 
 function pageProblems(page: string, base: string, tree: Tree, changed: ReadonlyMap<string, string>): string[] {
   const added = changed.has(page) ? addedLines(base, page) : new Set<number>();
   const problems: string[] = [];
-  let folder = "";
-  for (const [index, text] of git("show", `HEAD:${page}`).split("\n").entries()) {
-    if (/^#+ /u.test(text)) folder = "";
-    folder = /relative to `([^`]+\/)`/u.exec(text)?.[1] ?? folder;
-    if (added.has(index + 1)) continue;
-    const matches = referencePaths(page, text, folder, tree)
+  for (const line of passages(git("show", `HEAD:${page}`), "impact")) {
+    if (added.has(line.number)) continue;
+    const matches = referencePaths(page, line, tree)
       .flatMap((path) => path === undefined ? [] : changed.get(path.replace(/\/+$/u, "")) ?? [])
       .filter(isDocsImpactTrigger);
     const path = matches.find((name) => !name.endsWith("/")) ?? matches[0];
-    if (path) problems.push(`${page}:${index + 1}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${text}`);
+    if (path) problems.push(`${page}:${line.number}: ${path} changed. Update this passage or explain with Docs unaffected: ${page} — <reason>. ${line.raw}`);
   }
   return problems;
 }

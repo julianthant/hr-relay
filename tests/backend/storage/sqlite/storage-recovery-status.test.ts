@@ -1,5 +1,5 @@
 import { forceExactFileMetadata } from "../../../support/helpers/exact-file-metadata.js";
-import { AuthorityRestoreJournalSchema } from "../../../../src/backend/storage/admission/installation.js";
+import { AuthorityRestoreJournalSchema } from "../../../../src/backend/storage/admission/installation-recovery.js";
 import { linkSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

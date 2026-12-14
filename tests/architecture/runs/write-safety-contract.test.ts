@@ -11,7 +11,9 @@ import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-
 import { probeVerdictSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { taskStoreRegistry } from "../../../src/backend/app/registries/task-registry.js";
 import { fixtureDescriptor } from "../../support/fixtures/descriptor-fixtures.js";
-import { buildWriteFixtureRegistry, createWriteFixtureWorld, WriteFixtureCommit, WriteFixtureProofSchema, WriteFixtureSaveCommit, writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { WriteFixtureCommit, WriteFixtureProofSchema, WriteFixtureSaveCommit } from "../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../support/fixtures/write-sequencer-descriptors.js";
 
 
 function commitContracts(): readonly AnyCommitTaskContract[] {

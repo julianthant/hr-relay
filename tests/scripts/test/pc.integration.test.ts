@@ -9,6 +9,7 @@ const green = "tests/models/a.test.ts";
 const red = "tests/backend/b.integration.test.ts";
 const other = process.platform === "win32" ? "darwin" : "win32";
 const roots: string[] = [];
+const testSettings = { RELAY_TEST_RAM_MB: "2048", RELAY_TEST_TIME_SCALE: "2.5" };
 type Listed = { file: string; title: string; platform: string };
 const listed = (title: string): Listed => ({ file: green, title, platform: other });
 afterEach(() => {
@@ -20,20 +21,22 @@ function fixture(reportFiles?: (selected: readonly string[]) => readonly string[
   const base = realpathSync(mkdtempSync(join(tmpdir(), "relay-pc-run-")));
   roots.push(base);
   const root = join(base, "checkout");
-  const workflow = join(root, ".github/workflows/checks.yml");
-  mkdirSync(dirname(workflow), { recursive: true });
-  writeFileSync(workflow, 'env:\n  RELAY_TEST_RAM_MB: "2048"\n  RELAY_TEST_TIME_SCALE: "2.5"\n');
+  const settings = join(root, "scripts/test/test-settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, JSON.stringify(testSettings));
   writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { node: `>=${process.versions.node}` } }));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "--quiet");
   git("add", ".");
   git("-c", "user.name=PC fixture", "-c", "user.email=pc@example.invalid", "commit", "--quiet", "-m", "base");
   const commands: string[][] = [];
+  const envs: NodeJS.ProcessEnv[] = [];
   const resultFile = join(base, "result.json");
   const host: PcHost = {
     root, resultFile, tempParent: base, env: {},
-    run: async (program, args) => {
+    run: async (program, args, env) => {
       commands.push([program, ...args]);
+      envs.push(env);
       const listing = args.find(arg => arg.startsWith("--json="))?.slice("--json=".length);
       if (listing) writeFileSync(listing, JSON.stringify([green, red].map(file => ({ file: join(root, file) }))));
       const report = args[3] === "--vitest-report" ? args[4] : undefined;
@@ -46,7 +49,7 @@ function fixture(reportFiles?: (selected: readonly string[]) => readonly string[
       return ran.includes(red) ? 1 : 0;
     },
   };
-  return { host, commands, resultFile, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
+  return { host, commands, envs, resultFile, sha: git("rev-parse", "HEAD"), read: () => pcResultSchema.parse(JSON.parse(readFileSync(resultFile, "utf8"))) };
 }
 
 function captured() {
@@ -88,6 +91,23 @@ describe("full-suite run command", () => {
     expect(f.commands).toEqual([]);
     expect(existsSync(f.resultFile)).toBe(false);
     expect(stderr.mock.calls).toEqual([[`test:pc could not run: Node ${process.versions.node} is below ${floor}\n`]]);
+  });
+
+  it("gives every command the memory and time scale from the test settings file", async () => {
+    const f = fixture();
+    await expect(runPc(["--sha", f.sha], f.host)).resolves.toBe(1);
+    expect(f.envs).not.toHaveLength(0);
+    for (const env of f.envs) expect(env).toMatchObject(testSettings);
+  });
+
+  it.each(Object.keys(testSettings))("refuses to run before any command when the test settings file lacks %s", async key => {
+    const f = fixture();
+    writeFileSync(join(f.host.root, "scripts/test/test-settings.json"), JSON.stringify({ ...testSettings, [key]: undefined }));
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await expect(runPc(["--sha", f.sha], f.host)).resolves.toBe(2);
+    expect(f.commands).toEqual([]);
+    expect(stderr.mock.calls).toEqual([[`test:pc could not run: Missing test setting ${key} in scripts/test/test-settings.json\n`]]);
   });
 
   it("writes a strict result listing each red file with its first error", async () => {

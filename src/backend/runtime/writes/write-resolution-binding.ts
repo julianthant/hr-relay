@@ -211,7 +211,7 @@ function checkTarget(input: WriteResolutionBindingInput, node: TransactionRuntim
 function checkKey(input: WriteResolutionBindingInput, node: TransactionRuntimeNode): WriteBindingCheckResult {
   const { descriptor, run, intent, arm } = input;
   try {
-    rebuildCommitInput(input.repositories, descriptor, node, run, intent, arm);
+    rebuildCommitInput(input.repositories, descriptor, node, { run, intent, arm });
   } catch (error) {
     const keyFailure = error instanceof WriteCommitInputRebuildError
       ? error.failure

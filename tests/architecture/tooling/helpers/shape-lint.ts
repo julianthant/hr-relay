@@ -11,12 +11,14 @@ import {
   hasGenericFileName,
   isValueExportFile,
   reactComponentFindings,
+  restTupleFindings,
   SHAPE_ARM_RULES,
   SHAPE_RULE_FIXES,
   valueExportExcess,
 } from "./shape-arms.js";
 
 export const SHAPE_LINT_CONFIG = ".oxlintrc.shape.json";
+const TYPED_REST_CANDIDATE = /\.\.\.\s*(?:\[|\{|\/|[^\s,;()[\].]+\s*[:/])/u;
 const ROOTS = ["src", "scripts", "tests", "electron"];
 const OXLINT = join(REPO_ROOT, "node_modules/oxlint/bin/oxlint");
 const baselineSchema = z.record(z.string().min(1), z.record(z.string().min(1), z.number().int().positive()));
@@ -49,8 +51,12 @@ function runOxlint(cwd: string): Baseline {
     throw new Error("Shape Oxlint failed without reporting a diagnostic.");
   }
 
+  return countDiagnostics(report.diagnostics, cwd);
+}
+
+function countDiagnostics(diagnostics: z.infer<typeof oxlintReport>["diagnostics"], cwd: string): Baseline {
   const counts = new Map<string, Map<string, number>>();
-  for (const { code, filename, message } of report.diagnostics) {
+  for (const { code, filename, message } of diagnostics) {
     const rule = code?.match(/^([\w-]+)\(([\w-]+)\)$/u);
     if (!rule || !filename) throw new Error(`Cannot audit Oxlint diagnostic in ${filename ?? cwd}: ${message}`);
     const key = `${rule[1]}/${rule[2]}`;
@@ -69,10 +75,14 @@ function visibleShapeFiles(cwd: string): string[] {
 
 export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Baseline {
   const measured = runOxlint(cwd);
+  const restCandidates: string[] = [];
   const genericFileNames: Record<string, number> = {};
   const defaults: Record<string, number> = {};
   const valueExports: Record<string, number> = {};
   for (const file of files) {
+    if (/^(src|tests|scripts|electron)\/.*\.[cm]?tsx?$/u.test(file) && TYPED_REST_CANDIDATE.test(readFileSync(join(cwd, file), "utf8"))) {
+      restCandidates.push(file);
+    }
     if (hasGenericFileName(file)) genericFileNames[file] = 1;
     if (/^scripts\/(bench|test)\/.*\.[cm]?[jt]sx?$/u.test(file)) {
       const count = failureDefaults(file, readFileSync(join(cwd, file), "utf8"));
@@ -84,6 +94,7 @@ export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Basel
   }
   return {
     ...measured,
+    [SHAPE_ARM_RULES.restTupleParams]: restTupleFindings(cwd, restCandidates),
     ...reactComponentFindings(cwd, files),
     ...effectAndTimerFindings(cwd, files, (path) => readFileSync(path, "utf8")),
     [SHAPE_ARM_RULES.failureDefault]: defaults,

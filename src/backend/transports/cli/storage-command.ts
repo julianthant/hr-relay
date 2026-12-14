@@ -155,7 +155,7 @@ async function upgradeCommand(isolation: RuntimeIsolation, rest: readonly string
     if (rest.includes("--machine-control")) return await upgradeMachine(rest, admission, clock, operation);
     const { upgradeStorage } = await import("../../storage/maintenance/upgrade.js");
     const report = await upgradeStorage(profileBrowserClosure, admission,{ stateRoot: admission.stateRoot,
-      processLockRoot: join(offlineMaintenanceWorkspace(operation), isolation.processLockRoot), plan: rest.includes("--plan") }, clock, operation);
+      processLockRoot: join(offlineMaintenanceWorkspace(operation), isolation.processLockRoot), plan: rest.includes("--plan") }, { clock, restore: operation });
     operation.release();
     return { output: rest.includes("--json") ? JSON.stringify(report, null, 2) : [
       `storage upgrade: ${report.state} (v${String(report.fromSchemaVersion)} → v${String(report.toSchemaVersion)})`,
@@ -184,7 +184,8 @@ async function upgradeMachine(rest: readonly string[], admission: RuntimeAdmissi
   const { composeStoppedControlCredentialInventory } = await import("../../app/composition/profile-credential-inventory.js");
   const { hostConfigFacts } = await import("../../../models/config/host-display.js");
   const { workerBootstrapEnvironment } = await import("../../../models/config/secrets.js");
-  const report = await upgradeStoppedMachineControl(admission, { plan: rest.includes("--plan"), hostFacts: hostConfigFacts(workerBootstrapEnvironment()) }, clock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+  const report = await upgradeStoppedMachineControl(admission, { plan: rest.includes("--plan"), hostFacts: hostConfigFacts(workerBootstrapEnvironment()) },
+    { clock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   operation.release();
   return { output: rest.includes("--json") ? JSON.stringify(report) : `storage upgrade: machine-control ${report.state} (${String(report.profileCount)} profiles)\nruntime access: ${report.runtimeAccess}${report.state === "planned" ? "\nBrowser closure will be checked when the upgrade runs." : ""}`, exitCode: 0 };
 }

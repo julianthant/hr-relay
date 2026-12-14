@@ -51,8 +51,8 @@ it("recovers through exact product and lifecycle journals after equivalent runti
   assert.deepEqual(replay.affectedTargets, applied.affectedTargets);
   assert.equal(h.database.authority.runs.listByItem({ workflow: h.descriptor.id, itemId: source.envelope.itemId }).length, count);
   assert.equal(canonicalJsonStringify(h.fresh(source)), original);
-  assert.equal(canonicalJsonStringify(h.database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId,
-    checkpoint.attempt, checkpoint.claimGeneration)), originalCheckpoint);
+  assert.equal(canonicalJsonStringify(h.database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId,
+    attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration })), originalCheckpoint);
   assert.deepEqual(h.world.events, ["read:absent", "read:absent"]);
 });
 

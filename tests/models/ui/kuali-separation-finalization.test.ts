@@ -1,3 +1,7 @@
+import { KualiStageSeparationFinalization } from "../../../src/models/systems/kuali/stage-separation-finalization.js";
+import {
+  KualiFinalizationReadBackSchema, KualiFinalizationStagingSchema, KualiPayrollTitleCodeSchema, KualiSavedFinalizationProofSchema,
+} from "../../../src/models/ui/kuali-separation-finalization.js";
 import { kualiFinalizationVariablesInput, unfinalizedKualiFieldsInput } from "../../support/helpers/kuali-finalization-input-fixtures.js";
 import { recordingDriver, invocation } from "../../support/helpers/backend/kuali-task-world.js";
 import { default as assert } from "node:assert/strict";
@@ -38,6 +42,8 @@ describe("Kuali separation finalization — the staged-variables fold", () => {
     const fields = kualiFinalizationFields(VARIABLES);
     assert.deepEqual(Object.keys(fields).sort(), [...KUALI_FINALIZATION_FIELD_NAMES].sort());
 
+    assert.deepEqual({ finalPay: fields.finalPay, requestAcknowledged: fields.requestAcknowledged,
+      submittedTerminationTemplate: fields.submittedTerminationTemplate }, KUALI_FINALIZATION_ASSERTIONS);
     assert.equal(fields.finalPay, "does-not-need-final-pay-student");
     assert.equal(KUALI_FINALIZATION_ASSERTIONS.finalPay, "does-not-need-final-pay-student");
     assert.equal(fields.requestAcknowledged, true);
@@ -155,6 +161,7 @@ describe("Kuali separation finalization — the read-back comparison", () => {
     const expected = kualiFinalizationFields(VARIABLES);
     const mismatches = compareKualiFinalizationFields(expected, UNFINALIZED);
     assert.deepEqual(mismatches.map((entry) => entry.field), [...KUALI_FINALIZATION_FIELD_NAMES]);
+    assert.deepEqual(mismatches.map(entry => entry.field), Object.keys(expected));
     const byField = new Map(mismatches.map((entry) => [entry.field, entry]));
 
 
@@ -300,3 +307,38 @@ describe("Kuali task wrappers at their semantic-driver boundary", () => {
   });
 });
 }
+
+it("separates staged fields from saved proof", () => {
+  const stage = KualiStageSeparationFinalization.example;
+  assert.deepEqual(KualiFinalizationStagingSchema.parse(stage), stage);
+  assert.throws(() => KualiSavedFinalizationProofSchema.parse(stage));
+});
+
+it("bounds single-line payroll codes", () => {
+  assert.equal(KualiPayrollTitleCodeSchema.parse("A".repeat(32)), "A".repeat(32));
+  for (const text of [" A", "A ", "a\nb", "a\tb", "é", "A".repeat(33)]) assert.throws(() => KualiPayrollTitleCodeSchema.parse(text));
+});
+
+it("requires a full existing comment snapshot", () => {
+  const input = { ...kualiFinalizationVariablesInput(), observedExistingComments: "First line\nSecond line" };
+  assert.deepEqual(KualiFinalizationVariablesSchema.parse(input), input);
+  assert.throws(() => KualiFinalizationVariablesSchema.parse({ ...input, observedExistingComments: undefined }));
+});
+
+it("requires the named staged page state", () => {
+  const stage = KualiStageSeparationFinalization.example;
+  assert.throws(() => KualiFinalizationStagingSchema.parse({ ...stage, stagedPageState: undefined }));
+  assert.throws(() => KualiFinalizationStagingSchema.parse({ ...stage, stagedPageState: "other" }));
+});
+
+it("requires mismatches for absence after reload", () => {
+  const stage = KualiStageSeparationFinalization.example;
+  const { actionId, documentNumber, observedEid, observedAt, previousFields: observedFields } = stage;
+  const mismatches = compareKualiFinalizationFields(stage.stagedFields, observedFields);
+  const absent = { state: "absent", actionId, documentNumber, observedEid, observedAt, observedFields, mismatches };
+  assert.deepEqual(KualiFinalizationReadBackSchema.parse(absent), absent);
+  assert.throws(() => KualiFinalizationReadBackSchema.parse({ ...absent, mismatches: [] }));
+  const failed = { state: "unknown", reason: "reload failed", observedAt };
+  assert.deepEqual(KualiFinalizationReadBackSchema.parse(failed), failed);
+  assert.throws(() => KualiFinalizationReadBackSchema.parse({ ...failed, state: "absent" }));
+});

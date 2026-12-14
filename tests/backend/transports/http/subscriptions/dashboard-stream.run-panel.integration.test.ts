@@ -7,11 +7,9 @@ import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/no
 import { SectionUnavailableError, TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { readCommittedRunNotes } from "../../../../../src/backend/runs/queries/run-detail.js";
-import {
-  createDashboardStreamHub,
-  type DashboardStreamConnection,
-  type DashboardStreamHub,
-} from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { createDashboardStreamHub, type DashboardStreamConnection, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { CatalogedError } from "../../../../../src/models/failures/cataloged-error.js";
+import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { dashboardEventStreamBody } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
@@ -20,15 +18,7 @@ import type { DashboardStreamEnvelope, StreamRow } from "../../../../../src/mode
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
-import {
-  claimRunOf,
-  DAY,
-  queuedEventOf,
-  taskEventsOf,
-  traceOf,
-  uuidOf,
-  type DashboardWorld,
-} from "../../../../support/helpers/backend/dashboard-harness.js";
+import { claimRunOf, DAY, queuedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { expectReadDiagnostic, heldReader, manualTimers, panelOf } from "./dashboard-stream.panel-reader.js";
 const profileFixtures = createProfileFixtureSet();
@@ -560,6 +550,21 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(timers.live(), 1, "the failed read is read again");
   });
 
+  it("streams the catalog refusal when its private diagnostic is empty", async () => {
+    const { w, hub, reader, timers } = await harness();
+    seedTwoRuns(w);
+    const connection = await hub.connect({ day: DAY, run: R });
+    reader.reads[0]?.reject(new CatalogedError("DASHBOARD_READ_MODEL_UNAVAILABLE", {
+      disposition: "unavailable", retryable: true, wireText: "catalog",
+    }, ""));
+    const [snapshot] = await take(connection, 2);
+    assert.deepEqual(snapshotOf(snapshot).rows[0]?.value, { state: "refused", error: {
+      state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE",
+      message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true,
+    } });
+    assert.equal(timers.live(), 1);
+  });
+
   it.each([false, true])("settles an empty panel rejection and names a nested schema cause when present (%s)", async schema => {
     const { w, hub, reader, timers, diagnostics } = await harness();
     seedTwoRuns(w);
@@ -569,6 +574,7 @@ describe("dashboard stream run panel rows", () => {
     const refused = snapshotOf(snapshot).rows[0]?.value;
     if (refused?.state !== "refused") assert.fail("expected the failed read to be refused");
     assert.equal(refused.error.code, "DASHBOARD_READ_FAILED");
+    assert.equal(refused.error.retryable, true);
     expectReadDiagnostic(diagnostics, schema ? "SCHEMA_INVALID" : "ROW_REFUSAL_UNDESCRIBED");
     assert.equal(timers.live(), 1, "the failed read is read again");
   });

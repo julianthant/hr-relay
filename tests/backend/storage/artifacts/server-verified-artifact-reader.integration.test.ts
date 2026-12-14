@@ -8,7 +8,7 @@ import { describe,it } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import type {
-VerifiedArtifactIoKind,
+  VerifiedArtifactIoKind, VerifiedArtifactMemoryPhase,
 } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { createServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
@@ -385,7 +385,7 @@ describe("server verified artifact reader", () => {
         const retained: number[] = [];
         const reader = createServerVerifiedArtifactReader({
           admission: RuntimeAdmission.issue.syntheticRoots(join(workspace, ".tracker/data"), join(workspace, ARTIFACT_ROOT)),
-          observeRetainedBytes(_phase, bytes) {
+          observeRetainedBytes(_phase: VerifiedArtifactMemoryPhase, bytes) {
             retained.push(bytes);
           },
         });
@@ -401,10 +401,10 @@ describe("server verified artifact reader", () => {
     }
     assert.deepEqual(peaks, [4 * 64 * 1024, 4 * 64 * 1024, 4 * 64 * 1024]);
 
-    const source = await readFile(
-      new URL("../../../../src/backend/storage/artifacts/server-verified-artifact-reader.ts", import.meta.url),
-      "utf8",
-    );
+    const modules = ["server-verified-artifact-reader", "verified-artifact-io", "artifact-snapshot", "artifact-json-tokens",
+      "artifact-json-stack", "artifact-envelope", "artifact-payload", "verified-byte-lease"];
+    const source = (await Promise.all(modules.map(name =>
+      readFile(new URL(`../../../../src/backend/storage/artifacts/${name}.ts`, import.meta.url), "utf8")))).join("\n");
     assert.doesNotMatch(source, /\breadFile(?:Sync)?\s*\(|Buffer\.concat\s*\(|Readable\.from\s*\(/u);
     assert.deepEqual(
       source.split("\n")

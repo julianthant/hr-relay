@@ -5,7 +5,9 @@ import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtu
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-import { absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
 import { reconstructConfirmedOperation } from "../../../../src/models/events/confirmed-operation.js";
 
@@ -47,6 +49,9 @@ describe("parked write read-only recheck", () => {
     assert.ok(confirmed);
     const restored = reconstructConfirmedOperation(h.database.authority, confirmed);
     assert.equal(restored.ledger.proofSource, "recovery-probe");
+    assert.throws(() => reconstructConfirmedOperation({
+      ...h.database.authority, runCheckpoints: { get: () => undefined },
+    }, confirmed), /confirmed-history-checkpoint-missing/u);
     assert.equal(h.kernel.execute(command).state, "already-applied");
   });
 

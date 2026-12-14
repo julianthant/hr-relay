@@ -33,7 +33,7 @@ import { BASELINE_JPEG_BASE64 as BASELINE_JPEG_BASE64_m1 } from "../../support/f
 import { readImageGeometry as readImageGeometry_m1 } from "../../support/fixtures/image-geometry.js";
 import { fictionalSeparationDocument as fictionalSeparationDocument_m5,reconcileFictionalSeparation as reconcileFictionalSeparation_m5 } from "../../support/fixtures/plan1-separation-operation.js";
 import { mappedTransactionHarness as mappedTransactionHarness_m3,rerunValuesDeps as rerunValuesDeps_m3,rerunValuesHarness as rerunValuesHarness_m3 } from "../../support/fixtures/rerun-values-fixtures.js";
-import { absentProbeEvidence as absentProbeEvidence_m3 } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence as absentProbeEvidence_m3 } from "../../support/fixtures/write-sequencer-contracts.js";
 import { makeWorld as makeWorld_m3 } from "../../support/helpers/backend/dashboard-harness.js";
 import { MOCK_DIST_DIR as MOCK_DIST_DIR_m1 } from "../../support/helpers/dashboard/served-fixtures/bundle.js";
 import { diagnosticGalleryOrigin as diagnosticGalleryOrigin_m2 } from "../../support/helpers/dashboard/served-fixtures/diagnostic-gallery-origin.js";
@@ -120,8 +120,6 @@ const JPEG_ARTIFACT_ID = "00000000-1000-4000-8000-000000000001";
 const BUNDLE_PATH = `/api/v1/diagnostic-bundles/${FIXTURE_DIAGNOSTIC_BUNDLE_m1.bundleId}`;
 
 async function withFixture(diagnosticFixture: "restricted-jpeg" | undefined, check: (server: FixtureServer_m1) => Promise<void>): Promise<void> {
-  // API-only unit evidence, never browser or build clearance. No static request
-  // is made. The mock spec separately requires the real working-tree stamp.
   const options = {
     distDir: MOCK_DIST_DIR_m1,
     bundle: { proof: "unverified", reason: "diagnostic API-only unit test; no static bundle is requested or rendered" } as const,
@@ -387,7 +385,7 @@ describe_m5("fictional separation run through production authority", () => {
         assert_m5.ok(count < 128, "bounded complete log traversal");
         const cursor = page.nextCursor.value;
         assert_m5.ok(!cursors.has(cursor), "log cursor must advance"); cursors.add(cursor);
-        const next = await client.runSection(server.runId, "logs", cursor);
+        const next = await client.runSection(server.runId, "logs", { cursor });
         assert_m5.equal(next.section, "logs");
         if (next.section !== "logs") throw new Error("separation-pagination-section-mismatch");
         page = appendLogPage_m5(page, cursor, next.payload);

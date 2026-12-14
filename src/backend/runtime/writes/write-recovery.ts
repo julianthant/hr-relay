@@ -46,7 +46,7 @@ export function requireParkedWriteCheckTarget(repositories: Pick<AuthorityReposi
     || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`) throw new WorkerControlRefusal("parked-check-authority-changed");
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories });
   if (node.id !== target.nodeId || descriptor.id !== target.workflowId) throw new WorkerControlRefusal("parked-check-node-changed");
-  return { run, intent, node, commitInput: rebuildCommitInput(repositories, descriptor, node, run, intent) };
+  return { run, intent, node, commitInput: rebuildCommitInput(repositories, descriptor, node, { run, intent }) };
 }
 
 function requireParkedRun(run: RunRecord, target: ParkedWriteCheckTarget) {

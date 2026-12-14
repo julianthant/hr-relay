@@ -2,7 +2,11 @@ import { CLOCK, AFTER_NOW, seedTerminalAuthority, testRoot, admissionFor, openDa
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { existsSync, readFileSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
-import { ATOMIC_WRITE_COMMIT as HISTORICAL_ATOMIC_WRITE_COMMIT, COMMAND_FIXTURES, HASH_A, HASH_B, NOW, UUID_1, UUID_2, UUID_7, UUID_8, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import {
+  ATOMIC_WRITE_COMMIT as HISTORICAL_ATOMIC_WRITE_COMMIT, HASH_A, HASH_B, NOW, UUID_1, UUID_2, UUID_7, UUID_8,
+  WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING,
+} from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { completionFromAuthorization } from "../../../../src/models/run/completion.js";
 import { currentAtomicWriteFixture, atomicWriteCheckpoint, releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import assert from "node:assert/strict";

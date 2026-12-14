@@ -37,7 +37,6 @@ export function observePid(pid: number): PidObservation {
   );
 }
 
-// Observe OS birth identity as well as PID occupancy to detect PID reuse.
 export function observeProcessIdentity(pid: number): ProcessIdentityObservation {
   const parsedPid = PositiveIntSchema.parse(pid);
   if (parsedPid === process.pid && selfProcessIdentity !== undefined) return selfProcessIdentity;
@@ -46,60 +45,15 @@ export function observeProcessIdentity(pid: number): ProcessIdentityObservation 
   return observed;
 }
 
-// This process's birth identity cannot change while it is alive. Other pids are observed every time.
 let selfProcessIdentity: ProcessIdentityObservation | undefined;
 
 function observeUncachedProcessIdentity(parsedPid: number): ProcessIdentityObservation {
   if (observePid(parsedPid).state === "gone") return { state: "gone" };
   if (process.platform === "linux") {
-    try {
-      const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-      const stat = readFileSync(`/proc/${String(parsedPid)}/stat`, "utf8");
-      const closeParen = stat.lastIndexOf(")");
-      if (closeParen === -1) throw new Error("process stat has no closing command delimiter");
-      const fieldsAfterCommand = stat.slice(closeParen + 2).trim().split(/\s+/u);
-      const startTicks = fieldsAfterCommand[19];
-      if (bootId.length === 0 || startTicks === undefined || !/^\d+$/u.test(startTicks)) {
-        throw new Error("process stat has no valid start-time ticks or boot identity");
-      }
-      return {
-        state: "alive",
-        identity: ProcessStartIdentitySchema.parse({
-          platform: "linux",
-          startToken: `${bootId}:${startTicks}`,
-        }),
-      };
-    } catch (error) {
-      if (errnoOf(error) === "ENOENT" && observePid(parsedPid).state === "gone") {
-        return { state: "gone" };
-      }
-      throw new Error(`could not observe Linux start identity for pid ${String(parsedPid)}`, {
-        cause: error,
-      });
-    }
+    return observeLinuxIdentity(parsedPid);
   }
   if (process.platform === "darwin") {
-    const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(parsedPid)], {
-      encoding: "utf8",
-      env: { LANG: "C", LC_ALL: "C", TZ: "UTC" },
-    });
-    const rawStart = result.stdout.trim();
-    const startTimeMs = Date.parse(`${rawStart} UTC`);
-    if (result.status === 0 && rawStart.length > 0 && Number.isFinite(startTimeMs)) {
-      return {
-        state: "alive",
-        identity: ProcessStartIdentitySchema.parse({
-          platform: "darwin",
-          startToken: String(Math.floor(startTimeMs / 1000)),
-        }),
-      };
-    }
-    if (observePid(parsedPid).state === "gone") return { state: "gone" };
-    throw new Error(
-      `could not observe Darwin start identity for pid ${String(parsedPid)}: `
-      + `${result.stderr.trim() || `ps exited ${String(result.status)}`}`,
-      { cause: result.error },
-    );
+    return observeDarwinIdentity(parsedPid);
   }
   if (process.platform === "win32") {
     const script = `(Get-Process -Id ${String(parsedPid)} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`;
@@ -131,4 +85,56 @@ function signalProcess(pid: number): unknown {
     return error;
   }
   return undefined;
+}
+
+function observeLinuxIdentity(parsedPid: number): ProcessIdentityObservation {
+  try {
+    const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const stat = readFileSync(`/proc/${String(parsedPid)}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen === -1) throw new Error("process stat has no closing command delimiter");
+    const fieldsAfterCommand = stat.slice(closeParen + 2).trim().split(/\s+/u);
+    const startTicks = fieldsAfterCommand[19];
+    if (bootId.length === 0 || startTicks === undefined || !/^\d+$/u.test(startTicks)) {
+      throw new Error("process stat has no valid start-time ticks or boot identity");
+    }
+    return {
+      state: "alive",
+      identity: ProcessStartIdentitySchema.parse({
+        platform: "linux",
+        startToken: `${bootId}:${startTicks}`,
+      }),
+    };
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT" && observePid(parsedPid).state === "gone") {
+      return { state: "gone" };
+    }
+    throw new Error(`could not observe Linux start identity for pid ${String(parsedPid)}`, {
+      cause: error,
+    });
+  }
+}
+
+function observeDarwinIdentity(parsedPid: number): ProcessIdentityObservation {
+  const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(parsedPid)], {
+    encoding: "utf8",
+    env: { LANG: "C", LC_ALL: "C", TZ: "UTC" },
+  });
+  const rawStart = result.stdout.trim();
+  const startTimeMs = Date.parse(`${rawStart} UTC`);
+  if (result.status === 0 && rawStart.length > 0 && Number.isFinite(startTimeMs)) {
+    return {
+      state: "alive",
+      identity: ProcessStartIdentitySchema.parse({
+        platform: "darwin",
+        startToken: String(Math.floor(startTimeMs / 1000)),
+      }),
+    };
+  }
+  if (observePid(parsedPid).state === "gone") return { state: "gone" };
+  throw new Error(
+    `could not observe Darwin start identity for pid ${String(parsedPid)}: `
+    + `${result.stderr.trim() || `ps exited ${String(result.status)}`}`,
+    { cause: result.error },
+  );
 }

@@ -1,7 +1,7 @@
 import { default as assert } from "node:assert/strict";
 import { describe } from "vitest";
 import { it } from "vitest";
-import { RunEvidenceReceiptSchema } from "../../../src/models/trust/evidence.js";
+import { EvidenceFactSchema, RunEvidenceReceiptSchema } from "../../../src/models/trust/evidence.js";
 import type { AnyTaskContract } from "../../../src/models/task/task-contract.js";
 import { ActionEvidenceSchema } from "../../../src/models/trust/evidence.js";
 import { projectReceiptForOperator } from "../../../src/models/trust/evidence.js";
@@ -28,6 +28,13 @@ const SATISFIED_FACT = {
   source: { kind: "system", taskId: "ucpath/search-person", observedAt: INSTANT },
   value: { state: "transformed", key: "employeeId", classification: "direct-identifier", transform: "last4", value: "1234" },
 };
+
+it("keeps typed assertions distinct from observed facts", () => {
+  const source = { kind: "operator-assertion", taskId: SATISFIED_FACT.source.taskId, step: "reading", assertedAt: INSTANT };
+  assert.deepEqual(EvidenceFactSchema.parse({ ...SATISFIED_FACT, source }).source, source);
+  assert.throws(() => EvidenceFactSchema.parse({ ...SATISFIED_FACT, source: { ...source, observedAt: INSTANT } }));
+  assert.throws(() => EvidenceFactSchema.parse({ ...SATISFIED_FACT, source: { ...source, kind: "system" } }));
+});
 
 const RECEIPT = {
   composition: 5,

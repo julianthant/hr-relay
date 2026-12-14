@@ -239,11 +239,11 @@ function runClaim(loop: WorkerLoop, active: {
       ...(deps.artifacts === undefined ? {} : { artifacts: deps.artifacts }),
       ...(deps.artifactProjector === undefined ? {} : { artifactProjector: deps.artifactProjector }),
     }, { run, claim, signal: runController.signal }),
-    run.envelope.browserMode,
-    {
+    { browserMode: run.envelope.browserMode,
+    screenshotContext: {
       runId: run.envelope.runId,
       descriptorFingerprint: run.envelope.contractFingerprint,
-    },
+    } },
   );
 }
 

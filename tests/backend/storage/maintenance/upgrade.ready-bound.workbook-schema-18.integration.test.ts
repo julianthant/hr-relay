@@ -19,8 +19,8 @@ it.each(workbookFormats.flatMap(format => (["run", "terminal-run", "plan", "cons
   try {
     const before = rawEight(f.path, 18);
     const upgraded = await (owner === "run"
-      ? upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, systemClock)
-      : upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: false, hostFacts }, systemClock));
+      ? upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: systemClock })
+      : upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock }));
     assert.equal(upgraded.state, "upgraded");
     const manifests = readdirSync(join(f.stateRoot, "backups", "authority")).filter(name => name.endsWith(".manifest.json"));
     assert.equal(manifests.length, 1);

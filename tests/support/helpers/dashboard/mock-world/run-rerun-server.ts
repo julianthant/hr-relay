@@ -38,7 +38,7 @@ export type RerunSourceKind = "completed" | "failed" | "cancelled" | "dry-run" |
 
 export async function startRunRerunServer(sourceKind: RerunSourceKind = "completed") {
   assertServedBundle(MOCK_DIST_DIR, { proof: "working-tree" });
-  const h = await launchHarness("reject-active", seedInitialSettingsRuntimeConfig, undefined, undefined, undefined, true);
+  const h = await launchHarness("reject-active", seedInitialSettingsRuntimeConfig, undefined, { durableSpans: true });
   const held: { harness: typeof h; primary?: unknown; server?: ReturnType<typeof createServer> } = { harness: h };
   retainedRunRerunFixtureOwners.add(held);
   try {

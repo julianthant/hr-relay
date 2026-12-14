@@ -38,9 +38,8 @@ const LATER = "2026-07-31T17:05:00.000Z";
 const MUCH_LATER = "2026-07-31T18:00:00.000Z";
 
 const { openDatabase, claimOne, cleanup: cleanupClaims } =
-  createRunClaimFixtures(CLOCK, roots, databases, WORKER_START_REQUEST, WORKER_ID);
+  createRunClaimFixtures(CLOCK, roots, databases, { request: WORKER_START_REQUEST, workerId: WORKER_ID });
 
-/** A second queued run for the same workflow, distinguishable by id and priority. */
 function siblingRun(overrides: Readonly<Record<string, unknown>>, envelope: Readonly<Record<string, unknown>> = {}) {
   return {
     ...QUEUED_RUN,
@@ -92,7 +91,7 @@ describe("run claim store", () => {
     assert.equal(cancelled.state, "applied");
     assert.equal(database.authority.runs.get(RUN_ID)?.version, claimed.version + 3);
     assert.deepEqual(database.authority.runs.get(RUN_ID)?.lifecycle, { state: "terminal", outcome: "cancelled", endedAt: LATER });
-    assert.deepEqual(database.authority.runCheckpoints.get(WORKFLOW_ID, ITEM_ID, "searching", 1, claimed.claimGeneration), checkpoint);
+    assert.deepEqual(database.authority.runCheckpoints.get({ workflowId: WORKFLOW_ID, itemId: ITEM_ID, nodeId: "searching", attempt: 1, claimGeneration: claimed.claimGeneration }), checkpoint);
   });
 
   it("atomically refuses a claim after the dashboard active generation advances", async () => {
@@ -258,8 +257,6 @@ describe("run claim store", () => {
       () => database.authority.runs.claimNext({ workflow: WORKFLOW_ID, workerId: WORKER_ID, now: LATER }),
       new RegExp(`already holds active run ${first.envelope.runId}`),
     );
-    // A second, distinct worker takes the other row — parallelism is worker
-    // count, and nothing about the first claim blocks it.
     const claimMember3 = database.authority.workerSlots.get(`${WORKFLOW_ID}-worker-2`);
     if (claimMember3 === undefined) throw new Error("fixture-claim-member-required");
     const second = database.authority.runs.claimNext({ workflow: WORKFLOW_ID, workerId: `${WORKFLOW_ID}-worker-2`, now: LATER });
@@ -391,8 +388,7 @@ describe("run claim store", () => {
       now: LATER,
     });
     if (running.state !== "applied") throw new Error("running transition should apply");
-    // A RUNNING row is not a park: the watch must not announce a run nobody is
-    // waiting on.
+    assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "running");
     assert.deepEqual(database.authority.runs.listParkedAtGate(), []);
 
     const parked = database.authority.runs.transition({
@@ -433,7 +429,6 @@ describe("run claim store", () => {
     });
     if (renamed.state !== "applied") throw new Error("rename should apply");
     assert.equal(renamed.run.displayName, "Sampleworker, Casefixture");
-    // The rename advanced the version, so the SAME expected version is stale.
     assert.equal(
       database.authority.runs.updatePresentation({
         runId: RUN_ID,

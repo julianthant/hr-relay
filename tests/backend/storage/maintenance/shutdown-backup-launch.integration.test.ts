@@ -44,9 +44,9 @@ it.each(["matching", "different", "unavailable"] as const)("verifies a shutdown 
   const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
   const scans = () => sql.mock.calls.filter(([query]) => query === "SELECT * FROM command_audits ORDER BY id").length;
   let source: number[] | undefined, faultObserved = false;
-  const backup = shutdownBackupAfterProbe(async (...args) => {
+  const backup = shutdownBackupAfterProbe(async options => {
     source = [checks(), scans()];
-    await profileBrowserClosure.probeClosed(...args);
+    await profileBrowserClosure.probeClosed(options);
     if (digest !== "matching") images.mockImplementationOnce(() => {
       faultObserved = true;
       if (digest === "unavailable") throw new Error("fixture-image-unavailable");
@@ -79,7 +79,7 @@ it.each(["matching", "different", "unavailable"] as const)("verifies a shutdown 
 });
 
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
-type ProbeOwner = Parameters<typeof profileBrowserClosure.probeClosed>[4];
+type ProbeOwner = Parameters<typeof profileBrowserClosure.probeClosed>[0]["owner"];
 
 const changes: { custody: string; refusal: string; change: (fixture: Fixture, owner: ProbeOwner) => void }[] = [
   { custody: "source file identity", refusal: "authority-readonly-source-changed", change(fixture) {
@@ -100,9 +100,10 @@ it.each(changes)("refuses to publish a shutdown backup after a change to the $cu
   const fixture = await createBoundProfileFixture();
   fixture.admission.release();
   fixture.machine.release();
-  const backup = shutdownBackupAfterProbe(async (...args) => {
-    await profileBrowserClosure.probeClosed(...args);
-    change(fixture, args[4]);
+  const backup = shutdownBackupAfterProbe(async options => {
+    const { owner } = options;
+    await profileBrowserClosure.probeClosed(options);
+    change(fixture, owner);
   });
   try {
     await assert.rejects(backup(fixture.workspace, fixture.lifetime), error => {
@@ -204,8 +205,8 @@ function killAfterInspection({ f }: WorkSession): Promise<void> {
     import { createShutdownBackupLaunch } from "./src/backend/storage/maintenance/shutdown-backup-launch.ts";
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({ withStoppedMachineStorage, isStartupProfileHeld: () => false,
-      startupBuild: currentBuildId, profileBrowserClosure: { ...profileBrowserClosure, async probeClosed(...args) {
-        await profileBrowserClosure.probeClosed(...args);
+      startupBuild: currentBuildId, profileBrowserClosure: { ...profileBrowserClosure, async probeClosed(options) {
+        await profileBrowserClosure.probeClosed(options);
         process.kill(process.pid, "SIGKILL");
       } } });
     await backupRegisteredPeopleAtCleanShutdown(process.argv[1], lifetime);
@@ -220,8 +221,8 @@ const interruptedQuits: { end: string; withRun?: true; held: boolean; interrupt:
     await assert.rejects(quit(f.workspace), AutomaticShutdownBackupError);
   } },
   { end: "a crash after the inspection", held: false, async interrupt({ f }) {
-    await assert.rejects(quit(f.workspace, async (...args) => {
-      await profileBrowserClosure.probeClosed(...args);
+    await assert.rejects(quit(f.workspace, async options => {
+      await profileBrowserClosure.probeClosed(options);
       throw new Error("shutdown-crash-fixture");
     }), AutomaticShutdownBackupError);
   } },

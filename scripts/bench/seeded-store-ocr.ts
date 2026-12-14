@@ -101,7 +101,7 @@ async function runStep(runtime: ReturnType<typeof execution>, lifecycle: RunReco
   const outcome = await withBoundRunConfigFingerprint(sessions, run.envelope.configFingerprint, () => executeClaimedRun({
     ...deps, descriptor, publishCheckpoint: createOcrCheckpointPublication(lifecycle, run, resolve),
   }, { run, claim: { workerId, claimGeneration: run.claimGeneration }, signal: new AbortController().signal }),
-  run.envelope.browserMode, { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
+  { browserMode: run.envelope.browserMode, screenshotContext: { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint } });
   if (outcome.state === "failed") {
     const failure = deps.authority.authority.failures.get(outcome.failureId);
     assert.ok(failure);

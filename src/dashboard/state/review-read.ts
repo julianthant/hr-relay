@@ -19,7 +19,7 @@ export function rememberReview(client: DashboardClient, selection: LogSelection,
 
 export async function readRunReview(client: Pick<DashboardClient, "runDetail" | "runSection">, selection: LogSelection, signal: AbortSignal, hostedRunIds: readonly string[] = []): Promise<ReviewPage> {
   const { row } = selection;
-  const [detail, section] = await Promise.all([client.runDetail(row.runId, signal), client.runSection(row.runId, "review", undefined, signal, hostedRunIds)]);
+  const [detail, section] = await Promise.all([client.runDetail(row.runId, signal), client.runSection(row.runId, "review", { signal, hostedRunIds })]);
   if (detail.runId !== row.runId || detail.header.workflowId !== row.workflowId || detail.header.traceId !== row.traceId
     || detail.header.attempt !== row.attempt || detail.rowRevision !== row.rowRevision || !detail.availableSections.includes("review")) {
     throw new Error("RUN_REVIEW_IDENTITY_MISMATCH");

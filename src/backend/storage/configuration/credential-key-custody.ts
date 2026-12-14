@@ -64,11 +64,7 @@ export function selectedCredentialSecretStore(): CredentialSecretStore {
   return fixture === undefined ? osCredentialSecretStore : fixtureCredentialSecretStore(fixture);
 }
 
-export function createCredentialKeyCustody(store: CredentialSecretStore = {
-  get: name => selectedCredentialSecretStore().get(name),
-  set: (name, secret) => { selectedCredentialSecretStore().set(name, secret); },
-  delete: name => { selectedCredentialSecretStore().delete(name); },
-}, profile: RuntimeProfile = runtimeProfile) {
+function keyReader(store: CredentialSecretStore, profile: RuntimeProfile) {
   const account = (binding: Binding) => `${profile === "production" ? "" : profile + ":"}${binding.installationId}:${binding.profileId}`;
   function get(binding: Binding): string | null {
     try { return store.get(account(binding)); }
@@ -82,6 +78,15 @@ export function createCredentialKeyCustody(store: CredentialSecretStore = {
     if (digest(keyBytes(key)) !== metadata.data.keyDigest) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_MISMATCH");
     return { schemaVersion: 1 as const, installationId: metadata.data.installationId, profileId: metadata.data.profileId, keyId: metadata.data.keyId, key };
   }
+  return { account, get, read };
+}
+
+export function createCredentialKeyCustody(store: CredentialSecretStore = {
+  get: name => selectedCredentialSecretStore().get(name),
+  set: (name, secret) => { selectedCredentialSecretStore().set(name, secret); },
+  delete: name => { selectedCredentialSecretStore().delete(name); },
+}, profile: RuntimeProfile = runtimeProfile) {
+  const { account, get, read } = keyReader(store, profile);
   function assertAbsent(identity: z.infer<typeof IdentitySchema>): void {
     IdentitySchema.parse(identity);
     if (get(identity) !== null) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_MISMATCH");

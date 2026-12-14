@@ -467,3 +467,61 @@ it("preserves each run's state order when four runs send interleaved notes", asy
     try { await writer.close(); } finally { await dispose(); }
   }
 });
+
+it("commits pending debug appends before a prune removes them", async () => {
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
+  const faults: Error[] = [];
+  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
+  try {
+    await writer.ready;
+    const events = ssePair();
+    const inserts = Promise.all(events.map(event => writer.appendDebug(event)));
+    writer.publish({ kind: "prune", debugBefore: "2026-11-29" });
+    await writer.waitForPending();
+    assert.deepEqual(await inserts, ["inserted", "inserted"]);
+    using dashboard = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
+    for (const event of events) assert.equal(dashboard.prepare("SELECT id FROM debug_events WHERE id=?").get(event.eventId), undefined);
+    assert.deepEqual(faults, []);
+  } finally {
+    try { await writer.close(); } finally { await dispose(); }
+  }
+});
+
+it("keeps committed debug appends when a prune aborts before writer replay", async () => {
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
+  const dashboardPath = join(stateRoot, "dashboard.db");
+  const events = ssePair();
+  const faults: Error[] = [];
+  const errors: string[] = [];
+  let beforeReplay: unknown[] | undefined;
+  let starts = 0;
+  const writer = startLogWriter({
+    statePath: path, root: stateRoot, maxWaitMs: 60_000, onFault: error => faults.push(error),
+    createWorker(entry, options) {
+      if (++starts === 2) {
+        using db = new DatabaseSync(dashboardPath);
+        beforeReplay = db.prepare("SELECT id FROM debug_events ORDER BY cursor").all().map(row => row.id);
+        db.exec("DROP TRIGGER abort_debug_prune");
+      }
+      const worker = new Worker(entry, options);
+      worker.once("error", error => errors.push(String(error)));
+      return worker;
+    },
+  });
+  try {
+    await writer.ready;
+    using db = new DatabaseSync(dashboardPath);
+    db.exec(`CREATE TRIGGER abort_debug_prune BEFORE DELETE ON debug_events
+      BEGIN SELECT RAISE(ABORT, 'debug-prune-aborted'); END`);
+    const receipts = Promise.all(events.map(event => writer.appendDebug(event)));
+    writer.publish({ kind: "prune", debugBefore: "2026-11-29" });
+    const [results] = await Promise.all([receipts, writer.waitForPending()]);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /debug-prune-aborted/u);
+    assert.deepEqual(beforeReplay, events.map(event => event.eventId));
+    assert.deepEqual(results, ["existing", "existing"]);
+    assert.deepEqual(faults, []);
+  } finally {
+    try { await writer.close(); } finally { await dispose(); }
+  }
+});

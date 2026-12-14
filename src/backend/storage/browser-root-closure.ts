@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type { Clock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { requireRuntimeAdmission } from "./admission/admission-identity.js";
 import type { RuntimeAdmission } from "./admission/admission.js";
@@ -78,7 +77,7 @@ async function probeAdmittedRoots(admission: RuntimeAdmission, profiles: readonl
   else forgetClosed(lifetime, present);
 }
 
-type FlatSource = NonNullable<Parameters<ProfileBrowserClosure["probeClosed"]>[5]>;
+type FlatSource = NonNullable<Parameters<ProfileBrowserClosure["probeClosed"]>[0]["flatSource"]>;
 
 async function probeFlatRoots(owner: RuntimeAdmission | InstallationLease, profiles: readonly RetainedBrowserProfile[],
   options: BrowserProfileProbeOptions, flatSource: FlatSource | undefined): Promise<void> {
@@ -128,7 +127,7 @@ async function probeFlatRoot(owner: RuntimeAdmission | InstallationLease, root: 
 export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFactory): ProfileBrowserClosure {
   return {
     workerDirectory: workerProfileDirectory,
-    async probeClosed(profiles, timing, clock: Clock, signal, owner, flatSource) {
+    async probeClosed({ profiles, timing, clock, signal, owner, flatSource }) {
       const options = createProbe({ ...timing, clock, signal });
       if ("assertLive" in owner && !owner.checks.isFlatBackup()) await probeAdmittedRoots(requireRuntimeAdmission(owner), profiles, options);
       else await probeFlatRoots(owner, profiles, options, flatSource);

@@ -17,7 +17,8 @@ import { rerunsInOneClick } from "../../../../src/dashboard/surfaces/run-start/r
 import { sourceBadge, type StepRow } from "../../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { Plan1Output, plan1Contract, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { rerunValuesDeps } from "../../../support/fixtures/rerun-values-fixtures.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
@@ -26,7 +27,8 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { projectWorkflowStartSteps } from "../../../../src/backend/runs/queries/bootstrap.js";
 import { projectStartRows, startRowWire } from "../../../../src/backend/runs/start/step-selection.js";
-import { restoreRerunDraft, selectedStepKeys } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
+import { restoreRerunDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-restore.js";
+import { selectedStepKeys } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import type { RerunValuesSnapshot } from "../../../../src/models/dashboard/rerun-values.js";
 
@@ -129,7 +131,8 @@ async function runThrough(h: Harness, dryRun: boolean, stepOmissions?: readonly 
   for (const child of h.database.authority.runs.listChildren(root.envelope.runId)) {
 
     const { configFingerprint, browserMode, contractFingerprint } = child.envelope;
-    await withBoundRunConfigFingerprint(h.manager, configFingerprint, () => h.execute(child), browserMode, { runId: child.envelope.runId, descriptorFingerprint: contractFingerprint });
+    await withBoundRunConfigFingerprint(h.manager, configFingerprint, () => h.execute(child), { browserMode,
+      screenshotContext: { runId: child.envelope.runId, descriptorFingerprint: contractFingerprint } });
   }
   if (h.fresh(root).lifecycle.state !== "terminal") await h.execute(root);
   return h.fresh(root);

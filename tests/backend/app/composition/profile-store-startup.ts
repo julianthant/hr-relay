@@ -150,7 +150,7 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
     const host = hostConfigFacts({});
     const unboundSource = join(workspace, "startup-profile-unused-source");
     if (existsSync(unboundSource)) throw new Error("profile-startup-unbound-source-required");
-    await timedAsync("fixed layout admission", () => storage.prepareApplicationDataWorkspace(unboundSource, workspace, lifetime, host));
+    await timedAsync("fixed layout admission", () => storage.prepareApplicationDataWorkspace(unboundSource, workspace, lifetime, { hostFacts: host }));
     await timedAsync("person-store startup", () => storage.initializeRegisteredPersonStores(workspace, lifetime, host));
     if (fixtureKeys && recoveryOpens() !== 1) throw new Error("profile-startup-fixture-recovery-unproved");
     await timedAsync("pending backup closure", () => completePendingShutdownBackup({

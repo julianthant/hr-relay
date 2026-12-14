@@ -6,7 +6,8 @@ import { claimEventOf, DAY, declareProjectionWorker, instantOffsetOf, taskEvents
   type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { WorkerBrowserObservationSchema } from "../../../../src/models/run/worker-control.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
-import { WRITE_FIXTURE_NODE_ID, writeFixtureDescriptor, WriteFixturePrepare } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_NODE_ID, WriteFixturePrepare } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());

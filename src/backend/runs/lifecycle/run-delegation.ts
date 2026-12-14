@@ -145,8 +145,8 @@ function retainedCheckpoint(repositories: AuthorityRepositories, run: RunRecord,
   continuation: NonNullable<RunRecord["envelope"]["continuation"]>, nodeId: string) {
   const reference = continuation.checkpoints.find(row => row.nodeId === nodeId);
   if (reference === undefined) return;
-  const retained = repositories.runCheckpoints.get(run.envelope.workflow, run.envelope.itemId,
-    nodeId, reference.attempt, reference.claimGeneration);
+  const retained = repositories.runCheckpoints.get({ workflowId: run.envelope.workflow, itemId: run.envelope.itemId,
+    nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
   if (retained === undefined || retained.runId !== reference.runId || continuationEvidenceDigest(retained) !== reference.digest)
     throw new RunContinuationRefusedError("delegation-accounting-upstream-checkpoint-unavailable");
   if (repositories.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, nodeId, run.envelope.attempt)

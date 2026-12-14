@@ -201,7 +201,7 @@ it("refuses attempting and UNKNOWN parked parent writes at delegation admission 
   const native = delegationAdmission.admitDelegation;
   let observed = 0;
   const probe = vi.spyOn(delegationAdmission, "admitDelegation").mockImplementationOnce((...args) => {
-    assertDelegationWriteRecoveryRefusals(native, ...args);
+    assertDelegationWriteRecoveryRefusals({ native, args });
     observed++;
     return native(...args);
   });

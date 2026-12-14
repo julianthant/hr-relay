@@ -14,10 +14,10 @@ import { recordingLogger } from "../../../support/helpers/phase1f-executor-harne
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { testRunLifecycle, testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import {
-  absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID,
   writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor, writeFixtureTraversalDescriptor,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createCommitProbe, probingSequencer, type CommitProbe } from "./write-sequencer-commit-probe.js";
 
 const { harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();

@@ -159,7 +159,7 @@ it("refuses a readable Windows restore before retaining suspect copies or changi
     }, async (path, restoreOperation) => {
       const staged = f.admission.stopped.stoppedRestoreProjection(path, restoreOperation);
       try {
-        const copy = AuthorityDatabase.stopped.openStoppedRestoreProjection(staged, { path, busyTimeoutMs: 250, migrationOwner: "restore-refusal-projection" }, clock);
+        const copy = AuthorityDatabase.stopped.openStoppedRestoreProjection({ admission: staged, input: { path, busyTimeoutMs: 250, migrationOwner: "restore-refusal-projection" }, clock });
         copy.close();
       } finally { staged.release(); }
     }, clock, undefined, boundProfileCredentials(f.admission));
@@ -610,7 +610,6 @@ for (const kind of ["backup admission", "restore context"] as const) it(`refuses
     backup?.release(); if (stopped !== f.admission) stopped.release(); operation.release(); await f.close();
   }
 });
-
 for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Windows ${kind} before source capture and releases its borrowed owner`, async () => {
   host.platform = "linux";
   const f = await createBoundProfileFixture();
@@ -625,7 +624,7 @@ for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Wi
   const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, {
     authorityPath: f.path, suspectDirectory: join(f.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot,
   }, async () => { throw new Error("projection must not run for refused restore"); }, clock, undefined, boundProfileCredentials(f.admission));
-  const closure = kind === "stopped backup" ? await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, clock, processLockRoot) : undefined;
+  const closure = kind === "stopped backup" ? await prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, { clock, processLockRoot }) : undefined;
   const before = files(f.workspace), spawn = children.spawnSync;
   let captures = 0;
   const observed = vi.spyOn(children, "spawnSync").mockImplementation((command, args, options) => {
@@ -637,14 +636,16 @@ for (const kind of ["newest restore", "stopped backup"] as const) it(`refuses Wi
     let failure: unknown;
     try {
       if (kind === "newest restore") await restore.restoreNewest(operation);
-      else { assert.ok(closure); await backupStoppedAuthority(closure, f.admission, f.stateRoot, clock, processLockRoot, operation, "schema-migration"); }
+      else {
+        assert.ok(closure);
+        await backupStoppedAuthority(closure, f.admission, { stateRoot: f.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });
+      }
     } catch (error) { failure = error; }
     assert.equal(captures, 0, "refused operation must not derive an owner by capturing source bytes");
     observed.mockRestore(); syncBuiltinESMExports(); assert.deepEqual(files(f.workspace), before);
     assert.ok(failure instanceof StorageMaintenanceCustodyUnavailableError);
   } finally { observed.mockRestore(); syncBuiltinESMExports(); operation.release(); await f.close(); }
 });
-
 for (const json of [false, true]) it(`reports canonical Windows custody refusal from a valid machine-control command (JSON: ${json})`, async () => {
   host.platform = "linux";
   const f = await createHistoricalIncompleteProfileFixture();
@@ -665,7 +666,6 @@ for (const json of [false, true]) it(`reports canonical Windows custody refusal 
     }
   } finally { machine.release(); await f.close(); }
 });
-
 it("keeps the current Windows machine-control command a no-work success", async () => {
   const f = await createBoundProfileFixture();
   f.admission.release(); f.machine.release();

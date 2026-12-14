@@ -168,6 +168,10 @@ it("resolves aliased Hono receivers and imported registrars at their call sites"
     nested.post("/unguarded", handler);
   }`;
   const attach = "const alias = app; attachChild(deps, alias);";
+  const ordered = fixtureRegistrations(`${guard} ${attach} app.get("/last", handler);`, unguarded);
+  assert.deepEqual(ordered.registrations.map(route => [route.method, route.path]), [
+    ["use", "/guarded"], ["post", "/guarded"], ["post", "/unguarded"], ["get", "/last"],
+  ]);
   const table = { "/guarded": "operatorMutationIngressGuard" as const };
   assert.deepEqual(auditOperatorMutationAdmission(fixtureRegistrations(`${guard} ${attach}`, unguarded), table).violations,
     ["POST /unguarded is browser-reachable but has no admission row"]);

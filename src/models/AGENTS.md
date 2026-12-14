@@ -10,7 +10,7 @@ canonical schema from the module that owns the value.
 | Dashboard wire values | `dashboard/bootstrap.ts`, `dashboard/projection.ts`, and `dashboard/run-detail.ts` own their resource schemas. `intake/wire.ts` owns intake and `ocr/review-record.ts` owns reviewed OCR records. |
 | Host and durable storage config | `config/authority-schema-versions.ts` declares supported authority versions, `config/authority.ts` describes authority tables, and `storage/storage-status.ts` owns the shared status grammar. |
 | UI contracts and evidence | `ui/driver.ts` owns shared driver contracts. Import operation-specific UI facts from the matching `ui/` file and evidence shapes from `trust/evidence.ts`. |
-| Failure vocabulary | `failures/error-catalog.ts` joins the private catalog fragments. `failures/error-origins.ts` owns the closed origin vocabulary. |
+| Failure vocabulary | `failures/error-catalog.ts` joins the private catalog fragments. `failures/error-origins.ts` owns the closed origin vocabulary. An error class that carries a catalog code extends `CatalogedError` from `failures/cataloged-error.ts`. |
 
 Derive public types from their schema. Keep nested storage and wire objects strict. Reuse the
 smallest owning schema so importing a leaf does not start a larger registration graph. Keep these

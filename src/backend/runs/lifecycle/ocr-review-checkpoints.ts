@@ -82,7 +82,7 @@ export function publishedCheckpoint(repositories: AuthorityRepositories, run: Ru
     run.envelope.itemId, reference.nodeId, run.envelope.attempt)
     .find(row => checkpointRecordKey(row) === key);
   const publication = checkpoint === undefined ? undefined : repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
-    checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration)));
+    checkpointLookupKey(checkpoint)));
   return { checkpoint, publication };
 }
 

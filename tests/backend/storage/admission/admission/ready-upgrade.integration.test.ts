@@ -11,17 +11,17 @@ it("keeps a ready upgrade owner revoked when a mismatched source check lands rig
   const fixture = await readyBoundEight(), operation = fixture.acquireRestore();
   const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase.stopped);
   let fingerprint: string | undefined;
-  const final = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation((...args) => {
-    const result = inspect(...args);
-    const [admission, path, , , mode] = args;
-    if (mode === undefined) {
+  const final = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation(options => {
+    const result = inspect(options);
+    const { admission, path, snapshotLifetime } = options;
+    if (snapshotLifetime === undefined) {
       fingerprint = result.authorityContentFingerprint;
       queueMicrotask(() => assert.throws(() => admission.upgrade.assertAuthorityBackupSource(path, "mismatched"), /profile-stopped-upgrade-source-changed/u));
     }
     return result;
   });
   try {
-    const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     try {
       assert.ok(fingerprint);
       const qualified = fingerprint;
@@ -40,7 +40,7 @@ it("checks machine liveness after the offline-maintenance checks and before the 
   const offline = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOfflineMaintenance");
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
   try {
-    const owner = await fixture.machine.upgrade.forStartupProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+    const owner = await fixture.machine.upgrade.forStartupProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
     owner.release();
     const firstOffline = Math.min(...offline.mock.invocationCallOrder);
     const firstRead = sql.mock.invocationCallOrder.find(order => order > firstOffline);

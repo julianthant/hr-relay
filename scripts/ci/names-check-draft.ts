@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { decodeHTMLStrict } from "entities";
-import { parse, postprocess, preprocess } from "micromark";
+import { draftLines } from "./markdown-tree.ts";
 
 interface DraftOptions {
   issue?: string;
@@ -47,63 +46,19 @@ function declarations(owned: string[]) {
   return { required, implied };
 }
 
-const interruptions = new Set(["codeText", "htmlText", "image", "autolink"]);
-const textTokens = new Set(["data", "characterEscapeValue", "characterReference"]);
-const textContainers = new Set([
-  "emphasis", "emphasisText", "strong", "strongText", "link", "label", "labelText", "characterEscape",
-]);
-
-function visibleContext(ancestors: string[]): boolean {
-  const block = ancestors.indexOf("paragraph");
-  return block >= 0 && plainParagraph(ancestors.slice(0, block + 1))
-    && ancestors.slice(block + 1).every(type => textContainers.has(type));
-}
-
-function plainParagraph(ancestors: string[]): boolean {
-  return ancestors.at(-1) === "paragraph" && ancestors.every(type => type === "content" || type === "paragraph");
-}
-
-function visibleLines(body: string) {
-  const closing: string[] = [];
-  const endOfLine = /[ \t]*(?:\r?\n|$)/uy;
-  const lines: string[] = [];
-  const ancestors: string[] = [];
-  const events = postprocess(parse().document().write(preprocess()(body, "utf8", true)));
-  for (const [action, token, context] of events) {
-    if (action === "exit") {
-      ancestors.pop();
-      continue;
-    }
-    const visible = visibleContext(ancestors);
-    const line = token.start.line - 1;
-    if (visible && interruptions.has(token.type)) {
-      lines[line] = (lines[line] ?? "") + "\n";
-    }
-    if (visible && textTokens.has(token.type)) {
-      const source = context.sliceSerialize(token);
-      const text = token.type === "characterReference" ? decodeHTMLStrict(source) : source;
-      lines[line] = (lines[line] ?? "") + text;
-      endOfLine.lastIndex = token.end.offset;
-      if (plainParagraph(ancestors) && token.start.column === 1 && /^Closes #\d+[ \t]*$/u.test(text) && endOfLine.test(body)) {
-        closing.push(text.trim());
-      }
-    }
-    ancestors.push(token.type);
-  }
-  return { lines: lines.map(line => line.trim()), closing };
-}
-
 function hasReason(lines: string[], path: string, required: Map<string, string>): boolean {
   return lines.some((line, index) => {
     if (line !== path && required.get(line) !== path) return false;
-    return /^Reason:[ \t]+\S/u.test(lines[index + 1] ?? "");
+    return /^Reason:[ \t]+\S/u.test((lines[index + 1] ?? "").replaceAll("\0", " "));
   });
 }
 
 export function draftProblems(options: DraftOptions): string[] {
   if (!options.issue || !/^[1-9]\d*$/u.test(options.issue)) return ["expected --issue <number>"];
   if (!options.draft) return ["expected --draft <path>"];
-  const { lines, closing } = visibleLines(readFileSync(options.draft, "utf8"));
+  const draft = draftLines(readFileSync(options.draft, "utf8"));
+  const closing = draft.filter(line => line.plain && /^Closes #\d+[ \t]*$/u.test(line.raw)).map(line => line.raw.trimEnd());
+  const lines = draft.map(line => line.visible.trim());
   const expected = `Closes #${options.issue}`;
   const problems = closing.length === 1 && closing[0] === expected ? [] : [`expected only ${expected}`];
   const { required, implied } = declarations(options.owned);

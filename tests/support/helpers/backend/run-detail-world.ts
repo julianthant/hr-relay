@@ -9,19 +9,7 @@ import { type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflo
 import { HASH_A, HASH_B, NOW } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sqliteRunReader } from "../canonical-run-reader.js";
 
-
-
-
-
-export function createRunDetailTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
-  const worlds: DashboardWorld[] = [];
-
-  async function world(): Promise<DashboardWorld> {
-    const created = await makeWorld({ profileFixture });
-    worlds.push(created);
-    return created;
-  }
-
+function detailSchema() {
   const DATE_VALUE_SCHEMA = z.strictObject({
     state: z.enum(["present", "absent"]),
     value: z.string().optional(),
@@ -37,34 +25,36 @@ export function createRunDetailTestWorld(profileFixture: () => Promise<BoundProf
 
   const OUTPUT_SCHEMA_HASH = deriveSchemaHash(OUTPUT_SCHEMA, "output");
 
-  const DATE_FIELDS = [
-    { nodeId: "crm-dates", fieldPath: "invitedOn.value", label: "Invited on" },
-    { nodeId: "crm-dates", fieldPath: "startsOn.value", label: "Starts on" },
-    { nodeId: "crm-dates", fieldPath: "completedOn.value", label: "Completed on" },
-  ] as const;
-
   const EXACT_DESCRIPTOR = {
     id: "person-lookup",
     version: 1,
     contractFingerprint: HASH_A,
     nodes: [{ kind: "task", id: "crm-dates", uses: { output: OUTPUT_SCHEMA } }],
   } as unknown as AnyWorkflowDescriptor;
+  return { OUTPUT_SCHEMA_HASH, EXACT_DESCRIPTOR };
+}
 
-  function descriptorView(fields: readonly Readonly<{ nodeId: string; fieldPath: string; label: string }>[]
-    = DATE_FIELDS): RunDetailDescriptorView {
-    return {
-      capabilities: { editData: { fields } },
-      dataOrigins: [{
-        nodeId: "crm-dates",
-        step: "CRM dates",
-        taskId: "crm-read",
-        role: "task",
-        dir: "read",
-        system: "crm",
-        feeds: [],
-      }],
-    };
-  }
+function descriptorView(fields: readonly Readonly<{ nodeId: string; fieldPath: string; label: string }>[]): RunDetailDescriptorView {
+  return {
+    capabilities: { editData: { fields } },
+    dataOrigins: [{
+      nodeId: "crm-dates",
+      step: "CRM dates",
+      taskId: "crm-read",
+      role: "task",
+      dir: "read",
+      system: "crm",
+      feeds: [],
+    }],
+  };
+}
+
+function detailDependencies(EXACT_DESCRIPTOR: AnyWorkflowDescriptor) {
+  const DATE_FIELDS = [
+    { nodeId: "crm-dates", fieldPath: "invitedOn.value", label: "Invited on" },
+    { nodeId: "crm-dates", fieldPath: "startsOn.value", label: "Starts on" },
+    { nodeId: "crm-dates", fieldPath: "completedOn.value", label: "Completed on" },
+  ] as const;
 
   function depsOf(
     current: DashboardWorld,
@@ -82,7 +72,7 @@ export function createRunDetailTestWorld(profileFixture: () => Promise<BoundProf
       stateRoot: current.stateRoot,
       projection: current.projection,
       authority: current.authority,
-      descriptors: { resolve: () => descriptorView(options.fields) },
+      descriptors: { resolve: () => descriptorView(options.fields ?? DATE_FIELDS) },
       canonical: {
         reader,
         database: options.database ?? current.database,
@@ -92,13 +82,16 @@ export function createRunDetailTestWorld(profileFixture: () => Promise<BoundProf
       },
     };
   }
+  return depsOf;
+}
 
-  function sourceRun(current: DashboardWorld, input: Parameters<typeof runRecordOf>[0]) {
-    const run = runRecordOf(input);
-    current.database.authority.runs.enqueue(run);
-    return run;
-  }
+function sourceRun(current: DashboardWorld, input: Parameters<typeof runRecordOf>[0]) {
+  const run = runRecordOf(input);
+  current.database.authority.runs.enqueue(run);
+  return run;
+}
 
+function checkpointBuilder(OUTPUT_SCHEMA_HASH: ReturnType<typeof detailSchema>["OUTPUT_SCHEMA_HASH"]) {
   function checkpointFor(
     run: ReturnType<typeof runRecordOf>,
     overrides: Readonly<{
@@ -140,7 +133,20 @@ export function createRunDetailTestWorld(profileFixture: () => Promise<BoundProf
   function storeCheckpoint(current: DashboardWorld, record: ReturnType<typeof checkpointFor>) {
     current.database.authority.runCheckpoints.insert(record);
   }
+  return { checkpointFor, storeCheckpoint };
+}
 
+export function createRunDetailTestWorld(profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
+  const worlds: DashboardWorld[] = [];
+
+  async function world(): Promise<DashboardWorld> {
+    const created = await makeWorld({ profileFixture });
+    worlds.push(created);
+    return created;
+  }
+  const { OUTPUT_SCHEMA_HASH, EXACT_DESCRIPTOR } = detailSchema();
+  const depsOf = detailDependencies(EXACT_DESCRIPTOR);
+  const { checkpointFor, storeCheckpoint } = checkpointBuilder(OUTPUT_SCHEMA_HASH);
   const RUN_ID = uuidOf(1);
   const cleanup = async () => {
     for (const w of worlds.splice(0)) await w.dispose();

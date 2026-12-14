@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
 import { assertTimelineOwner } from "../authority-run-evidence.js";
 import type { AuthorityConnection } from "../authority-repositories/connection.js";
 import type { AuthorityDatabase } from "../authority-database.js";
@@ -50,7 +51,7 @@ export function bindNativeRepositories(connection: NativeRepositoryBinding) {
     exclusiveSessionLeases: () => createExclusiveSessionLeaseRepository({ database, read, mutate: work => authorityWrite("exclusive_session_leases", work) }),
     ocrReviews: () => createOcrReviewRepository({ database, read, mutate: authorityWrite }),
     workerSlots: () => createWorkerSlotRepository({ database, mutate: work => authorityWrite("worker_slots", work) }),
-    notificationMetadata: () => createNotificationMetadataRepositories({ database, mutate: (table, work) => {
+    notificationMetadata: () => createNotificationMetadataRepositories({ database, state, changeLogHighWater, readAuthorityChanges, mutate: (table, work) => {
       if (state.depth === 0 || state.mode !== "authority") throw new Error("notification-metadata-transaction-required");
       return authorityWrite(table, work);
     } }),
