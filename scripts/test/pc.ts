@@ -9,6 +9,7 @@ import { nodeMeetsFloor } from "../../src/rules/preflight/node-floor.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, readVitestListing, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
 import { maskTestDiagnostic } from "./test-diagnostic.js";
+import { readTestSettings } from "./test-settings.js";
 
 const projects = ["unit", "integration", "architecture"];
 const vitest = "node_modules/vitest/vitest.mjs";
@@ -81,13 +82,7 @@ function readResult(report: string, files: readonly string[], context: { sha: st
 }
 
 function suiteEnvironment(host: PcHost, temp: string): NodeJS.ProcessEnv {
-  const workflow = readFileSync(join(host.root, ".github/workflows/checks.yml"), "utf8");
-  const fromCi = ["RELAY_TEST_RAM_MB", "RELAY_TEST_TIME_SCALE"].map((key): [string, string] => {
-    const value = new RegExp(`^  ${key}: "([0-9.]+)"$`, "mu").exec(workflow)?.[1];
-    if (!value) throw new Error(`Missing CI test environment: ${key}`);
-    return [key, value];
-  });
-  return { ...host.env, ...Object.fromEntries(fromCi), RELAY_TEST_NATIVE: "1", TMPDIR: temp, TEMP: temp, TMP: temp };
+  return { ...host.env, ...readTestSettings(host.root), RELAY_TEST_NATIVE: "1", TMPDIR: temp, TEMP: temp, TMP: temp };
 }
 
 async function checked(host: PcHost, env: NodeJS.ProcessEnv, program: string, args: readonly string[]) {

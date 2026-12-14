@@ -1,0 +1,4 @@
+{
+  "RELAY_TEST_RAM_MB": "2048",
+  "RELAY_TEST_TIME_SCALE": "2.5"
+}

@@ -471,7 +471,7 @@
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["scripts/ci/docs-existence.ts"],"count":4,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["scripts/ci/names-check-obligations.ts"],"count":2,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7682261427"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["scripts/ci/names-check.ts"],"count":3,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
-  {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["scripts/test/pc.ts"],"count":2,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
+  {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["scripts/test/pc.ts"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["scripts/test/red-on-base-proof.ts"],"count":2,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["scripts/test/vitest-api.ts"],"count":2,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
   {"path":"tests/architecture/tooling/helpers/text-parsing-baseline.json","key":["tests/architecture/app/build-id-roots.test.ts"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3164#issuecomment-7671905191"},
