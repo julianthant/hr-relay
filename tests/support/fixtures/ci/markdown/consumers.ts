@@ -27,8 +27,8 @@ function docs(label: string, body: string): MarkdownCase {
 
 const rollout = rolloutSections[0];
 
-function passage(label: string, path: string, before: string, after = before, errors = [path + " changed"]): MarkdownCase {
-  return { cli: "docs", label, body: "", errors, page: { path, before, after } };
+function passage(label: string, path: string, before: string, after = before): MarkdownCase {
+  return { cli: "docs", label, body: "", errors: [path + " changed"], page: { path, before, after } };
 }
 
 export const cases: MarkdownCase[] = [
@@ -39,7 +39,7 @@ export const cases: MarkdownCase[] = [
   passage("renamed heading", "src/plan.ts", rollout.base, rollout.renamed),
   passage("shifted heading", "src/plan.ts", rollout.base, rollout.shifted),
   passage("inserted heading", "src/plan.ts", rollout.base, rollout.inserted),
-  passage("corrected passage copied into history", "src/plan.ts", rollout.base, rollout.corrected, []),
+  { ...passage("corrected passage copied into history", "src/plan.ts", rollout.base, rollout.corrected), errors: [] },
   names("plain declarations", draft),
   names("false opener", "    ~~~\n" + draft),
   names("comment opener in code", "Use `<!--`.\n\n" + draft),

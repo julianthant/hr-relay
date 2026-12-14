@@ -161,6 +161,10 @@ function mapProblems({ texts, tracked }: DocsInput): string[] {
   return problems;
 }
 
+export function checkDocsExistence(input: DocsInput): string[] {
+  return [...scriptProblems(input), ...indexProblems(input), ...mapProblems(input)];
+}
+
 function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 }
