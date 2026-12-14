@@ -7,14 +7,19 @@ import { expect, it, vi } from "vitest";
 it.each(["0", "201"])("rejects %s editor samples before opening a profile copy", async runs => {
   const entry = new URL("../../../scripts/bench/settings-editor.ts", import.meta.url);
   let stderr = "";
+  let closed: Promise<unknown[]> | undefined;
   await expect(startOwnedChild({
     command: process.execPath,
     args: ["--import", "tsx", fileURLToPath(entry), "development", "--runs", runs],
     readyMs: scaledMs(30_000),
     stopMs: 500,
-    async ready(child, signal) {
+    async ready(child) {
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
-      await once(child, "close", { signal });
+      closed = once(child, "close");
+      await closed;
+    },
+    async release() {
+      await closed;
     },
   })).rejects.toMatchObject({ name: "ChildExitError", exitCode: 1 });
   expect(stderr).toContain("ZodError");
