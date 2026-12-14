@@ -605,25 +605,25 @@ verify the linked evidence and approval. CI checks URL format offline.
 The same scan checks removed requirements, including deleted files, block comments and
 consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
-the Task PR body. Give the original block's starting line, the sentence with whitespace
-collapsed and one reference. Repeat the reference on each line if it covers several requirements.
-When the starting line holds only one removed requirement, you can leave out the sentence.
-A line without the sentence must name a location that holds exactly one removed requirement.
-An unknown compact location fails even if every requirement already has a citation or the diff removes none.
-Cite each requirement once in either form.
+the Task PR body. Use the original block's starting line. Each location must identify exactly
+one deleted obligation. Cite it once. Unknown or shared locations, malformed lines and
+duplicates fail, including a full and compact citation for the same location.
+
+Start a full citation with `Obligation:` and include the exact deleted sentence with whitespace
+collapsed. Start a compact citation with `Proof:` and omit the sentence. The prefix determines
+the form even when a sentence or test title contains a vertical bar or the word `none`.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
-Obligation: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
-Obligation: src/report.ts:5 | Review only. | none | Records the reviewer's clearance.
-Obligation: src/list.ts:7 | none | Names an alias for the same registration.
+Proof: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
+Proof: src/report.ts:5 | none | Records the reviewer's clearance.
+Proof: src/list.ts:7 | none | Names an alias for the same registration.
 ```
 
-If the scanner flags a note that states no behaviour, use `none | <reason>`. Give a nonblank
-reason of at most 200 characters on one line. The location must identify exactly one deleted
-obligation even when the line includes the sentence. Draft and closing-line checks list these
-declarations under “No-behaviour declarations for review”.
+If the scanner flags a note that states no behaviour, use `Proof: <location> | none | <reason>`.
+Give a nonblank reason of at most 200 characters on one line. Draft and closing-line checks
+list these declarations under “No-behaviour declarations for review”.
 
 **Reviewer checklist** — Read each deleted note and its reason. Accept each `none` or raise
 FIX. Always raise FIX if the deleted text states required behaviour.
