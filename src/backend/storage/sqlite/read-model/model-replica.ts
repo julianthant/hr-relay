@@ -83,7 +83,7 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
 }
 
 export interface NotificationView {
-  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read: { key: NotificationKey; checkClosing(): void }): unknown;
+  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read: { key: NotificationKey; checkClosing(this: void): void }): unknown;
   update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): boolean;
 }
 
@@ -255,6 +255,7 @@ function rebuildExpired(replica: Replica): boolean {
 }
 
 function recover(replica: Replica, error: unknown): boolean {
+  if (error instanceof ModelReadCancelled) return false;
   const expired = rebuildExpired(replica);
   if (error instanceof AuthoritySnapshotChangedError && !expired) return true;
   if (replica.rebuildStartedAt === undefined) return invalidate(replica, false);
@@ -268,10 +269,7 @@ function step(replica: Replica): boolean {
   if (rebuildExpired(replica)) return invalidate(replica, true);
   const { entities, cursor, offset } = replica;
   try { return offset !== undefined || entities === undefined || cursor === undefined ? coldLoad(replica) : follow(replica, entities, cursor); }
-  catch (error) {
-    if (error instanceof ModelReadCancelled) return false;
-    return recover(replica, error);
-  }
+  catch (error) { return recover(replica, error); }
 }
 
 export function createModelReplica(input: { readonly database: AuthorityDatabase; readonly history: AuthorityDatabase; readonly emit: Replica["emit"];
