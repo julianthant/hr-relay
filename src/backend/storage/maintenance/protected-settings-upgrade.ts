@@ -11,7 +11,8 @@ import { assertStoppedBackupClosure, prepareStoppedBackupClosure, type ProfileBr
 import { backupStoppedAuthority } from "./upgrade.js";
 
 export async function upgradeProtectedSettings(admission: RuntimeAdmission, browserClosure: ProfileBrowserClosure,
-  operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string, descriptors: readonly AnyWorkflowDescriptor[] = []): Promise<"current" | "upgraded"> {
+  operation: OfflineMaintenanceOperation, ...context: [clock: Clock, processLockRoot: string, descriptors?: readonly AnyWorkflowDescriptor[]]): Promise<"current" | "upgraded"> {
+  const [clock, processLockRoot, descriptors = []] = context;
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   const owner = createStoppedProtectedSettingsStore(admission), source = owner.read();
   if (source === undefined) throw new Error("protected-settings-upgrade-source-missing");

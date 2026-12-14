@@ -27,7 +27,8 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { projectWorkflowStartSteps } from "../../../../src/backend/runs/queries/bootstrap.js";
 import { projectStartRows, startRowWire } from "../../../../src/backend/runs/start/step-selection.js";
-import { restoreRerunDraft, selectedStepKeys } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
+import { restoreRerunDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-restore.js";
+import { selectedStepKeys } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import type { RerunValuesSnapshot } from "../../../../src/models/dashboard/rerun-values.js";
 

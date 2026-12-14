@@ -4,7 +4,7 @@ import ts from "typescript";
 import { dashboardFiles, readRepoFile, DASHBOARD_ROOTS } from "./helpers/design-rules.js";
 
 const DIALOG_SIZES = new Set(["sm", "md", "lg"]);
-const DYNAMIC_TONE_FILES = new Set(["src/dashboard/app/loaded-app.tsx"]);
+const DYNAMIC_TONE_FILES = new Set(["src/dashboard/app/workspace-main.tsx"]);
 
 export function consistencyViolations(path: string, text: string): readonly string[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -40,7 +40,7 @@ describe("dashboard consistency", () => {
   it("passes the clean fixture and fails the violating one", () => {
     assert.deepEqual(consistencyViolations("good.tsx", GOOD), []);
     assert.equal(consistencyViolations("bad.tsx", BAD).length, 5);
-    const worker = "src/dashboard/app/loaded-app.tsx";
+    const worker = "src/dashboard/app/workspace-main.tsx";
     assert.deepEqual(consistencyViolations(worker, '<Notice tone={busy ? "warning" : "info"} />'), []);
     assert.match(consistencyViolations(worker, '<Notice tone={busy ? "warning" : "danger"} />')[0], /FailureNotice/u);
   });
@@ -48,6 +48,15 @@ describe("dashboard consistency", () => {
     const files = dashboardFiles(DASHBOARD_ROOTS, [".tsx"]);
     assert.ok(files.length > 0);
     assert.deepEqual(files.flatMap(path => consistencyViolations(path, readRepoFile(path))), []);
+  });
+  it("takes every dynamic tone in the exempt file from stopped-worker toasts, which are warnings", () => {
+    const [path] = DYNAMIC_TONE_FILES;
+    const text = readRepoFile(path);
+    assert.deepEqual([...text.matchAll(/<(?:Banner|Notice)\b[^>]*?\btone=\{([^}]*)\}/gu)].map(match => match[1]), ["warning.tone"]);
+    assert.match(text, /stoppedWorkerToasts\([^)]*\)\s*\.map\(warning => <Notice\b/u);
+    const toasts = readRepoFile("src/dashboard/app/commands/worker-startup-toast.ts");
+    assert.match(toasts, /interface WorkerStartupToast \{\s*readonly tone: "warning";/u);
+    assert.match(toasts, /function stoppedWorkerToasts\(.*\): WorkerStartupToast\[\]/u);
   });
   it("offers only the sm, md and lg dialog sizes, with no viewer width override", () => {
     assert.match(readRepoFile("src/dashboard/ds/primitives/primitives-overlay.tsx"), /DsDialogSize = "sm" \| "md" \| "lg";/u);
