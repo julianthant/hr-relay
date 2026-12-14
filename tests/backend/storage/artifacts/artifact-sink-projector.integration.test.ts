@@ -243,3 +243,21 @@ describe("G ordered publication and durable intent", () => {
     } finally { await f.dispose(); }
   });
 });
+
+it("rolls back both head and acknowledgement after replacement and refuses replay", async () => {
+  const f = await fixture();
+  try {
+    const old = await f.seed();
+    f.db.authority.artifactOutbox.insert(update(2));
+    const projector = f.make(f.db, undefined, point => {
+      if (point === "after-ack") throw new Error("interrupt settlement");
+    });
+    await assert.rejects(projector.projectOutbox([id(2)]), /interrupt settlement/u);
+    const replaced = readFileSync(f.path);
+    assert.notDeepEqual(replaced, old.bytes);
+    assert.deepEqual(f.file().head, old.head);
+    assert.equal(f.db.authority.artifactOutbox.get(id(2))?.state, "pending");
+    await assert.rejects(f.make().projectOutbox([id(2)]), /prepared-conflict/u);
+    assert.deepEqual(readFileSync(f.path), replaced);
+  } finally { await f.dispose(); }
+});

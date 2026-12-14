@@ -467,3 +467,22 @@ it("preserves each run's state order when four runs send interleaved notes", asy
     try { await writer.close(); } finally { await dispose(); }
   }
 });
+
+it("commits pending debug appends before a prune removes them", async () => {
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
+  const faults: Error[] = [];
+  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
+  try {
+    await writer.ready;
+    const events = ssePair();
+    const inserts = Promise.all(events.map(event => writer.appendDebug(event)));
+    writer.publish({ kind: "prune", debugBefore: "2026-11-29" });
+    await writer.waitForPending();
+    assert.deepEqual(await inserts, ["inserted", "inserted"]);
+    using dashboard = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
+    for (const event of events) assert.equal(dashboard.prepare("SELECT id FROM debug_events WHERE id=?").get(event.eventId), undefined);
+    assert.deepEqual(faults, []);
+  } finally {
+    try { await writer.close(); } finally { await dispose(); }
+  }
+});

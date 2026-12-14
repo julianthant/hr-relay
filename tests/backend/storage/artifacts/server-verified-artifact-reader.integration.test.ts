@@ -401,10 +401,10 @@ describe("server verified artifact reader", () => {
     }
     assert.deepEqual(peaks, [4 * 64 * 1024, 4 * 64 * 1024, 4 * 64 * 1024]);
 
-    const source = await readFile(
-      new URL("../../../../src/backend/storage/artifacts/server-verified-artifact-reader.ts", import.meta.url),
-      "utf8",
-    );
+    const modules = ["server-verified-artifact-reader", "verified-artifact-io", "artifact-snapshot", "artifact-json-tokens",
+      "artifact-json-stack", "artifact-envelope", "artifact-payload", "verified-byte-lease"];
+    const source = (await Promise.all(modules.map(name =>
+      readFile(new URL(`../../../../src/backend/storage/artifacts/${name}.ts`, import.meta.url), "utf8")))).join("\n");
     assert.doesNotMatch(source, /\breadFile(?:Sync)?\s*\(|Buffer\.concat\s*\(|Readable\.from\s*\(/u);
     assert.deepEqual(
       source.split("\n")
