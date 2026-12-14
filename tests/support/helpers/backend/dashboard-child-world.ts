@@ -57,6 +57,26 @@ async function closeWorkers(stops: (() => Promise<void>)[], unresolved: (() => P
   if (failures.length) throw new AggregateError(failures, "Worker closure unconfirmed");
 }
 
+async function drainCleanups(cleanups: Cleanup[], barrier: () => Promise<void>) {
+  const errors: unknown[] = [];
+  function retain(error: unknown, steps: Cleanup[]): never {
+    cleanups.unshift(...steps);
+    throw new AggregateError(error === errors.at(-1) ? errors : [...errors, error], "Worker closure unconfirmed", { cause: error });
+  }
+
+  const pending = cleanups.splice(0);
+  for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
+    try { await step(); }
+    catch (error) {
+      errors.push(error);
+      if (step === barrier) retain(error, [...pending, step]);
+    }
+  }
+  try { await barrier(); }
+  catch (error) { retain(error, []); }
+  return errors;
+}
+
 export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => void, releaseAdmissionFixture: (root: string) => void) {
   const PL = WorkflowIdSchema.parse("person-lookup");
   const STUB_CLI_PATH = join(process.cwd(), "tests", "support", "processes", "worker-stub-cli.ts");
@@ -96,23 +116,8 @@ export function createDashboardChildTestWorld(releaseAdmissionFixtures: () => vo
     };
   }
 
-  function retain(errors: unknown[], error: unknown, steps: Cleanup[]): never {
-    cleanups.unshift(...steps);
-    throw new AggregateError(error === errors.at(-1) ? errors : [...errors, error], "Worker closure unconfirmed", { cause: error });
-  }
-
   async function cleanup() {
-    const errors: unknown[] = [];
-    const pending = cleanups.splice(0);
-    for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
-      try { await step(); }
-      catch (error) {
-        errors.push(error);
-        if (step === barrier) retain(errors, error, [...pending, step]);
-      }
-    }
-    try { await barrier(); }
-    catch (error) { retain(errors, error, []); }
+    const errors = await drainCleanups(cleanups, barrier);
     releaseAdmissionFixtures();
     for (const root of roots.splice(0)) { try { releaseAdmissionFixture(root); rmSync(root, { recursive: true, force: true }); } catch (error) { errors.push(error); } }
     if (errors.length > 0) throw new AggregateError(errors, `afterEach cleanup failed (${String(errors.length)} error(s))`);
