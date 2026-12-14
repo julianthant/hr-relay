@@ -49,9 +49,11 @@ async function waitForGroups(groups: number[], deadline: number) {
   return true;
 }
 
-async function terminate(pid: number, stopMs: number, cleanup: unknown[]) {
-  const deadline = performance.now() + stopMs;
-  const killDeadline = deadline + 2000;
+const killGraceMs = 2000;
+const cancellationMarginMs = 50;
+
+async function terminate(pid: number, killDeadline: number, cleanup: unknown[]) {
+  const deadline = killDeadline - killGraceMs;
   const groups = new Set([pid]);
   try {
     discoverGroups(groups, deadline);
@@ -74,27 +76,30 @@ async function terminate(pid: number, stopMs: number, cleanup: unknown[]) {
   }
 }
 
-async function releaseFolder({ release, stopMs }: StartOptions) {
+async function releaseFolder({ release, stopMs }: StartOptions, deadline: number) {
   if (!release) return;
   const controller = new AbortController();
+  const remaining = Math.max(0, Math.min(stopMs, Math.floor(deadline - performance.now() - cancellationMarginMs)));
   const timeout = Promise.withResolvers<never>();
-  const timer = setTimeout(() => {
-    const error = Object.assign(new Error(`Child folder release timed out after ${stopMs} ms`), {
+  function cancel() {
+    const error = Object.assign(new Error(`Child folder release timed out after ${remaining} ms`), {
       name: "ChildReleaseTimeoutError",
     });
     timeout.reject(error);
     controller.abort(error);
-  }, stopMs);
+  }
+  const timer = setTimeout(cancel, remaining);
+  if (!remaining) cancel();
   try {
-    await Promise.race([release(controller.signal), timeout.promise]);
+    await Promise.race([timeout.promise, Promise.resolve().then(() => release(controller.signal))]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function finish(errors: unknown[], options: StartOptions) {
+async function finish(errors: unknown[], options: StartOptions, deadline: number) {
   try {
-    await releaseFolder(options);
+    await releaseFolder(options, deadline);
   } catch (error) {
     errors.push(error);
   }
@@ -147,16 +152,17 @@ export async function startOwnedChild(options: StartOptions) {
     options.signal?.throwIfAborted();
     child = spawn(options.command, options.args, { detached: true });
   } catch (error) {
-    await finish([error], options);
+    await finish([error], options, performance.now() + options.stopMs + killGraceMs);
     throw error;
   }
   child.on("error", error => errors.push(error));
   let stopping: Promise<void> | undefined;
   async function shutdown() {
+    const deadline = performance.now() + options.stopMs + killGraceMs;
     const running = child.exitCode === null && child.signalCode === null;
     const cleanup: unknown[] = [];
     try {
-      if (child.pid !== undefined) await terminate(child.pid, options.stopMs, cleanup);
+      if (child.pid !== undefined) await terminate(child.pid, deadline, cleanup);
     } catch (error) {
       cleanup.push(error);
     }
@@ -166,7 +172,7 @@ export async function startOwnedChild(options: StartOptions) {
         errors.push(exitError(child));
       }
     }
-    await finish([...errors, ...cleanup], options);
+    await finish([...errors, ...cleanup], options, deadline);
   }
   function stop() {
     return stopping ??= shutdown();
