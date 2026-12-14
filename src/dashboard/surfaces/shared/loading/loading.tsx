@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { Field, ResultRow, SectionLabel, Skeleton, Table, TBody, TD, TH, THead, TR, dsBorder, dsRadius, dsSurface, dsText, useSkeletonWait } from "../../../ds/ui.js";
+import { Field, ResultRow, SectionLabel, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
+import { dsBorder, dsRadius, dsSurface, dsText } from "../../../ds/theme/tokens.js";
+import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
 import { cn } from "../../../lib/class-names.js";
 
 /** A placeholder region: mounted at once with the settled size, invisible until the read has been slow. */

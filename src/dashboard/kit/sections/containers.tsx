@@ -18,8 +18,8 @@ import {
   THead,
   TR,
   Table,
-  dsText,
 } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 import { Section } from "./section.js";
 import { QUEUE_SAMPLE } from "./specimens.js";
 import { AttentionCard, BannerStack, ChipRowSpecimen, ProvenanceWell } from "./containers-column.js";

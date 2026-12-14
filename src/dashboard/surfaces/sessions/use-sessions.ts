@@ -4,7 +4,7 @@ import { createSessionPreviewPort } from "./session-preview-port.js";
 import { useSessionAddFeedback, useSessionPreviewCommands } from "./session-preview-command-model.js";
 import type { SessionCommandBinding, SessionPreviewCommandPort } from "./session-preview-contract.js";
 import { sessionsFromDay, sessionsUnavailable, type SessionsViewState } from "./sessions-view-model.js";
-import { useToasts } from "../../ds/ui.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type SessionsHarness = (catalog: readonly WorkflowCatalogEntry[]) => Readonly<{ initial: SessionsViewState; port: SessionPreviewCommandPort }>;
 

@@ -2,16 +2,16 @@ import { useState, type ComponentPropsWithoutRef } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
-import { BareButton, Chip, dsBorder, dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/ui.js";
+import { BareButton, Chip } from "../../ds/ui.js";
+import { dsBorder, dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { useServedView } from "../../state/served-clock.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
 import { DryRunMark } from "../run-detail/run-state-chips.js";
 import { StatusBadge } from "../shared/status/status.js";
 import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
-import {
-  groupQueueAttempts, queueGateAge, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire,
-} from "./queue-model.js";
+import { groupQueueAttempts } from "./queue-items-model.js";
+import { queueGateAge, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import type { linkedRunPresentation, RowView } from "./queue-row-model.js";
 
 export function HeaderChips({

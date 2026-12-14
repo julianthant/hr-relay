@@ -13,8 +13,8 @@ import {
   Input,
   MetaLine,
   Well,
-  dsIcon,
 } from "../../../ds/ui.js";
+import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import {
   isTerminalQueueStatus,

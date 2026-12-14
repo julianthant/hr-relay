@@ -218,11 +218,18 @@ function checkDocsImpact(request: Request, body: string): void {
   if (result.status !== 0) process.exit(1);
 }
 
-async function checkObligations(branch: string | undefined, draft: string): Promise<void> {
+function prepareDraft() {
   const sparse = gitText(["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"]) === "true";
-  const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
   const current = gitText(["branch", "--show-current"]);
   const merge = sparse && !current;
+  if (merge && !existsSync("node_modules/typescript")) {
+    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
+  }
+  return { current, merge };
+}
+
+async function checkObligations(branch: string | undefined, draft: string, { current, merge }: ReturnType<typeof prepareDraft>): Promise<void> {
+  const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
   if (!merge && branch && current !== branch) {
     reject(report(branch, "requested topic does not match the current checkout"));
   }
@@ -230,11 +237,9 @@ async function checkObligations(branch: string | undefined, draft: string): Prom
   const head = merge ? gitText(["rev-parse", "--verify", "HEAD^2"]) : "HEAD";
   if (merge && shallow) gitText(["fetch", "--no-tags", "--unshallow", "origin", development, head]);
   const base = gitText(["merge-base", development, head]);
-  if (merge && !existsSync("node_modules/typescript")) {
-    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
-  }
-  const { draftProblems } = await import("./names-check-obligations.ts");
-  const problems = draftProblems((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  const { draftReview } = await import("./names-check-obligations.ts");
+  const { problems, review } = draftReview((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  if (review.length) process.stdout.write(`No-behaviour declarations for review\n${review.join("\n")}\n`);
   if (problems.length) reject(problems.join("\n"));
 }
 
@@ -271,8 +276,9 @@ async function main(): Promise<void> {
   }
   if (request.closingLine || request.draft !== undefined) {
     const body = readFileSync(request.draft ?? 0, "utf8");
+    const checkout = prepareDraft();
     checkDocsImpact(request, body);
-    if (request.closingLine) await checkObligations(request.branch, body);
+    await checkObligations(request.branch, body, checkout);
   }
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);

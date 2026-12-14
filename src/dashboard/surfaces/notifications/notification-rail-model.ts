@@ -1,6 +1,6 @@
 import type { InboxWiring } from "../../state/inbox-wiring-adapter.js";
 import { useCallback, useEffect, useRef } from "react";
-import { useToasts } from "../../ds/ui.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
 import type { NotificationControl, NotificationDestination, NotificationItem, NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";

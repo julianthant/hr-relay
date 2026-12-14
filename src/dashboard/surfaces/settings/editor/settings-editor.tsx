@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
 import { Form } from "@heroui/react";
-import { Banner, Button, FailureNotice, FormGroup, PageHeading, Spinner, dsText, Notice } from "../../../ds/ui.js";
+import { Banner, Button, FailureNotice, FormGroup, PageHeading, Spinner, Notice } from "../../../ds/ui.js";
+import { dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
 import { settingsSectionGroups, formatSetting } from "./settings-draft-model.js";

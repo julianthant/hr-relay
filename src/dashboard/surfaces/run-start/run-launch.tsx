@@ -1,4 +1,4 @@
-import { useToasts } from "../../ds/ui.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { ComponentProps } from "react";
 import { RunStartDialog } from "./run-start.js";
 import { runLaunchAppliedToast, type useRunLaunch } from "./run-launch-model.js";

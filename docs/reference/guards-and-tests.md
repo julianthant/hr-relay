@@ -560,6 +560,13 @@ case; a negative control establishes that the actual guard rejects the defect. A
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
+and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
+and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
+when removing uses. Read Markdown through [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Use `markdownBlocks` for CommonMark and GFM nodes, `draftLines` for top-level PR prose and
+`markdownPage` for documentation links, table cells and source lines.
+
 The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
 child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
 fixed local ports. The [clone lifecycle](../../scripts/bench/profile-clone.ts) owns preparation.
@@ -599,24 +606,40 @@ verify the linked evidence and approval. CI checks URL format offline.
 The same scan checks removed requirements, including deleted files, block comments and
 consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
 order, ordering and at module initialization. For each removed requirement, put one line in
-the Task PR body. Give the original block's starting line, the sentence with whitespace
-collapsed and one reference. Repeat the reference on each line if it covers several requirements.
+the Task PR body. Use the original block's starting line. Each location must identify exactly
+one deleted obligation. Cite it once. Unknown or shared locations, malformed lines and
+duplicates fail, including a full and compact citation for the same location.
+
+Start a full citation with `Obligation:` and include the exact deleted sentence with whitespace
+collapsed. Start a compact citation with `Proof:` and omit the sentence. The prefix determines
+the form even when a sentence or test title contains a vertical bar or the word `none`.
 
 ```text
 Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
 Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
-Obligation: src/logger.ts:2 | Never use debugger. | lint .oxlintrc.json | no-debugger
+Proof: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
+Proof: src/report.ts:5 | none | Records the reviewer's clearance.
+Proof: src/list.ts:7 | none | Names an alias for the same registration.
 ```
 
-Use the exact literal case title from the test registration, the type alias or interface name,
+If the scanner flags a note that states no behaviour, use `Proof: <location> | none | <reason>`.
+Give a nonblank reason of at most 200 characters on one line. Draft and closing-line checks
+list these declarations under “No-behaviour declarations for review”.
+
+**Reviewer checklist** — Read each deleted note and its reason. Accept each `none` or raise
+FIX. Always raise FIX if the deleted text states required behaviour.
+
+For enforcement references, use the exact literal case title from the test registration, the type alias or interface name,
 or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
 use the title template. The case, declaration or rule setting must exist at the topic head and
 change against the development merge base. Moving it within the file does not count.
 Disabled tests and suites do not count. Reviewers judge whether the cited change enforces the requirement.
 
 The architecture check looks for changed candidates on push. The Task metadata check verifies
-each reference against those candidates. Run `npm run names:check -- --closing-line < pr-body.md`
-with a draft that includes the closing line. When passing a branch name locally, check out that
+each reference against those candidates. Draft mode (`npm run names:check -- --draft pr-body.md`)
+runs the same check against the merge base of `HEAD` with `origin/development`, so a passing draft
+gets the same verdict from the Task metadata check. `npm run names:check -- --closing-line < pr-body.md`
+also requires the closing line. When passing a branch name locally, check out that
 branch first. In a shallow PR merge checkout the command fetches the parents’ history first.
 Historical prose and descriptive table legends can use “before” or “after” without requiring enforcement.
 
@@ -681,7 +704,8 @@ directory when its suffix is unique. Moving or removing the directory flags its 
 Editing a file inside the directory keeps the directory reference valid.
 The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
 `scripts/ci/names-check.ts`. A change to any other file named in the same passage still
-flags it. Update each reported passage.
+flags it. A link identifies its destination. A filename in a code block counts on the line
+where it appears. Update each reported passage.
 If the page still describes the behavior, give a specific reason of at least three words on its own
 line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
 Start at column zero and write the explanation in prose. The check reports the line number for

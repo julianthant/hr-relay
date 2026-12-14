@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { FileText, Plus, X } from "lucide-react";
-import { Button, IconButton, dsIcon } from "../../ds/ui.js";
+import { Button, IconButton } from "../../ds/ui.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import { RunListRow } from "../../ds/primitives/run-list.js";
 import { SpreadsheetSection } from "./run-spreadsheet-picker.js";
 

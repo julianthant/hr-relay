@@ -4,7 +4,7 @@ import { readDisposableProfileWorkspace, readRuntimeProfile } from "../../../mod
 import { defineRuntimeIsolation, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 
-import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
+import { runtimeBranch, branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
 
 export const runtimeProfile = readRuntimeProfile();
 
@@ -17,20 +17,20 @@ export const rebuildRuntimeIsolation = defineRuntimeIsolation({
   processLockRoot: ".tracker/data/locks",
   browserProfileRoot: ".tracker/data/browsers",
   browserSessionNamespace: "hrauto-rebuild",
-}, runtimeProfile);
+}, runtimeProfile, runtimeBranch);
 
 let fixtureWorkspace: string | undefined;
 
 export function copySigninFixtureWorkspace(): string | undefined { return fixtureWorkspace; }
 
 export function useCopySigninFixtureWorkspace(workspace: string): void {
-  if (runtimeProfile === "production" || fixtureWorkspace !== undefined || disposableProfileWorkspace !== undefined) throw new Error("copy-signin-target-refused");
+  if (runtimeProfile === "production" || runtimeBranch !== undefined || fixtureWorkspace !== undefined || disposableProfileWorkspace !== undefined) throw new Error("copy-signin-target-refused");
   fixtureWorkspace = workspace;
 }
 
 export function applicationDataWorkspace(host?: ApplicationDataHostFacts, profile: RuntimeProfile = runtimeProfile): string {
   if (host === undefined && profile === runtimeProfile) {
-    const workspace = fixtureWorkspace ?? disposableProfileWorkspace;
+    const workspace = runtimeBranch?.workspace ?? fixtureWorkspace ?? disposableProfileWorkspace;
     if (workspace !== undefined) return workspace;
   }
   return installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile);
