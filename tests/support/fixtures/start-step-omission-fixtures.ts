@@ -33,7 +33,7 @@ const ASSERTING_READING: StepManualDeclaration = {
 const BARE_FOLDING: StepManualDeclaration = { form: FOLDING_FORM, produces: {}, skips: ["fold"] };
 const BARE_AUDITING: StepManualDeclaration = { form: AUDITING_FORM, produces: {}, skips: ["audit"] };
 
-function omissionDescriptor(
+export function omissionDescriptor(
   id: string,
   code: string,
   reading: StepManualDeclaration,

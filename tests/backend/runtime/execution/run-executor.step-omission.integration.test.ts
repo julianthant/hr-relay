@@ -346,6 +346,7 @@ describe("executor step omission", () => {
     const failureId = run.lifecycle.state === "terminal" ? run.lifecycle.failureId : undefined;
     assert.ok(failureId !== undefined);
     const failure = database.authority.failures.get(failureId);
+    assert.deepEqual(database.authority.runCheckpoints.listByAttempt(lyingDescriptor.id, QUEUED_RUN.envelope.itemId, "read", 1), []);
     assert.equal(failure?.nodeId, "read");
     assert.match(failure?.summary ?? "", /producer for node "read" returned a value the node's output schema refuses at: disposition, providerState/u);
   });
