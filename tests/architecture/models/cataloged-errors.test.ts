@@ -15,7 +15,7 @@ const CATALOG_CODES: ReadonlySet<string> = new Set(Object.keys(ERROR_CATALOG));
 const PLAIN_BASES = new Set(["Error", "AggregateError"]);
 const MAPPERS = {
   "src/backend/transports/http/routes/failure-status.ts": ["AggregateError", "CredentialMaintenanceHold", "MalformedCommandJsonError", "PreflightAdmissionRefusal",
-    "PreflightObservationChangedError", "RerunRefusedError", "z.ZodError"],
+    "PreflightObservationChangedError", "PreflightObservationChangedError", "RerunRefusedError", "z.ZodError"],
   "src/backend/transports/http/routes/service-failure.ts": ["DiagnosticBundleBytesMissingError", "DiagnosticBundleCorruptError",
     "ProjectionDegradedError", "ProtectedSubjectDisplayRefusedError", "RequestIdentityRefusedError", "SectionUnavailableError",
     "StartStepOmissionRefusedError", "TargetNotFoundError"],
@@ -84,18 +84,17 @@ function isCatalogType(type: ts.Type, checker: ts.TypeChecker): boolean {
   return constraint !== undefined && constraint !== type && isCatalogType(constraint, checker);
 }
 
-function declaresCatalogCode(node: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
-  for (const member of node.members) {
-    if (ts.isConstructorDeclaration(member)) {
-      if (member.parameters.some(parameter => ts.isParameterPropertyDeclaration(parameter, member)
-        && parameter.name.getText() === "code" && isCatalogType(checker.getTypeAtLocation(parameter), checker))) return true;
-    } else if (ts.isPropertyDeclaration(member) && member.name.getText() === "code") {
-      const value = unwrap(member.initializer);
-      if (value && ts.isStringLiteralLike(value) && CATALOG_CODES.has(value.text)) return true;
-      if (isCatalogType(checker.getTypeAtLocation(member), checker)) return true;
-    }
-  }
-  return false;
+function declaresCatalogCode(node: ts.ClassLikeDeclaration, instance: ts.Type, checker: ts.TypeChecker): boolean {
+  const code = checker.getPropertyOfType(instance, "code");
+  if (!code) return false;
+  return code.declarations?.some(declaration => {
+    const owner = ts.isParameter(declaration) ? declaration.parent.parent : declaration.parent;
+    if (owner !== node) return false;
+    if (isCatalogType(checker.getTypeOfSymbolAtLocation(code, declaration), checker)) return true;
+    if (!ts.isPropertyDeclaration(declaration) && !ts.isParameter(declaration)) return false;
+    const value = unwrap(declaration.initializer);
+    return value !== undefined && isCatalogType(checker.getTypeAtLocation(value), checker);
+  }) ?? false;
 }
 
 function plainError(type: ts.Type, program: ts.Program): boolean {
@@ -115,10 +114,10 @@ function catalogCodedPlainErrors(path: string): string[] {
   assert.ok(source, path);
   const names: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isClassLike(node) && declaresCatalogCode(node, checker)) {
+    if (ts.isClassLike(node) && node.heritageClauses) {
       const type = checker.getTypeAtLocation(node);
       const instance = type.getConstructSignatures()[0]?.getReturnType() ?? type;
-      if (plainError(instance, program)) names.push(node.name?.text ?? "<anonymous>");
+      if (declaresCatalogCode(node, instance, checker) && plainError(instance, program)) names.push(node.name?.text ?? "<anonymous>");
     }
     ts.forEachChild(node, visit);
   };
@@ -128,13 +127,13 @@ function catalogCodedPlainErrors(path: string): string[] {
 
 function instanceofTargets(path: string, text: string): string[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const targets = new Set<string>();
+  const targets: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) targets.add(node.right.getText());
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) targets.push(node.right.getText());
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return [...targets].sort();
+  return targets.sort();
 }
 
 function auditPlainErrors(found: ReadonlyMap<string, number>, baseline: CountAllowlist): string[] {
@@ -146,7 +145,13 @@ function auditPlainErrors(found: ReadonlyMap<string, number>, baseline: CountAll
 }
 
 function auditBranches(path: string, text: string, allowed: readonly string[]): string[] {
-  return instanceofTargets(path, text).filter(target => !allowed.includes(target))
+  const remaining = [...allowed];
+  return instanceofTargets(path, text).filter(target => {
+    const index = remaining.indexOf(target);
+    if (index < 0) return true;
+    remaining.splice(index, 1);
+    return false;
+  })
     .map(target => `${path}: new instanceof ${target} branch; extend CatalogedError and declare its disposition instead.`);
 }
 
