@@ -7,6 +7,19 @@ bulkResultCounts,
 } from "../../../../src/dashboard/app/commands/bulk-dispatch.js";
 import { BulkRunCommandResponseSchema } from "../../../../src/rules/commands/commands.js";
 
+const uuid = (n: number) => `1a000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const applied = { outcome: "applied", replayed: false, detail: "cancelled" };
+const conflict = { outcome: "conflict", currentVersion: 4, detail: "the row changed" };
+const refused = { outcome: "refused", code: "invalid-state", detail: "already ended" };
+const errored = { outcome: "errored", detail: "threw" };
+
+function vectorOf(...results: readonly Record<string, unknown>[]) {
+  const response = BulkRunCommandResponseSchema.parse({ state: "vector", bulkCommandId: uuid(1), type: "cancel", requestedCount: results.length,
+    results: results.map((result, index) => ({ ...result, runId: uuid(10 + index), commandId: uuid(20 + index) })) });
+  if (response.state !== "vector") throw new Error("fixture must be a bulk vector");
+  return response;
+}
+
 describe("the complete bulk result vector", () => {
   it("keeps every outcome bucket, including zeros, and distinguishes a clean pass", () => {
     const response = BulkRunCommandResponseSchema.parse({
@@ -52,5 +65,21 @@ describe("the complete bulk result vector", () => {
     });
     if (response.state !== "vector") throw new Error("fixture must be a bulk vector");
     assert.equal(bulkClosingAssurance(response), "needs-review");
+  });
+
+  it("counts each refusal arm in its own bucket beside the empty ones", () => {
+    const counts = { applied: 0, conflict: 0, refused: 0, errored: 0 };
+    assert.deepEqual(bulkResultCounts(vectorOf(conflict)), { ...counts, conflict: 1 });
+    assert.deepEqual(bulkResultCounts(vectorOf(refused)), { ...counts, refused: 1 });
+    assert.deepEqual(bulkResultCounts(vectorOf(errored)), { ...counts, errored: 1 });
+    assert.deepEqual(bulkResultCounts(vectorOf(applied, refused, errored)), { applied: 1, conflict: 0, refused: 1, errored: 1 });
+  });
+
+  it("takes its one closing assurance from the results alone", () => {
+    assert.equal(bulkClosingAssurance(vectorOf(applied)), "clean");
+    for (const unsettled of [conflict, refused, errored]) {
+      assert.equal(bulkClosingAssurance(vectorOf(unsettled)), "needs-review");
+      assert.equal(bulkClosingAssurance(vectorOf(applied, unsettled)), "needs-review");
+    }
   });
 });

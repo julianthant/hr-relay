@@ -45,6 +45,15 @@ describe("dashboard consistency", () => {
     assert.ok(files.length > 0);
     assert.deepEqual(files.flatMap(path => consistencyViolations(path, readRepoFile(path))), []);
   });
+  it("takes every dynamic tone in the exempt file from stopped-worker toasts, which are warnings", () => {
+    const [path] = DYNAMIC_TONE_FILES;
+    const text = readRepoFile(path);
+    assert.deepEqual([...text.matchAll(/<(?:Banner|Notice)\b[^>]*?\btone=\{([^}]*)\}/gu)].map(match => match[1]), ["warning.tone"]);
+    assert.match(text, /stoppedWorkerToasts\([^)]*\)\s*\.map\(warning => <Notice\b/u);
+    const toasts = readRepoFile("src/dashboard/app/commands/worker-startup-toast.ts");
+    assert.match(toasts, /interface WorkerStartupToast \{\s*readonly tone: "warning";/u);
+    assert.match(toasts, /function stoppedWorkerToasts\(.*\): WorkerStartupToast\[\]/u);
+  });
   it("offers only the sm, md and lg dialog sizes, with no viewer width override", () => {
     assert.match(readRepoFile("src/dashboard/ds/primitives/primitives-overlay.tsx"), /DsDialogSize = "sm" \| "md" \| "lg";/u);
     assert.doesNotMatch(readRepoFile("src/dashboard/surfaces/run-detail/logs/log-presentation.css"), /\.log-viewer-dialog\s*\{[^}]*\b(max-)?width\s*:/u);

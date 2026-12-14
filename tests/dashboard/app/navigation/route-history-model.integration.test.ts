@@ -74,3 +74,12 @@ it("a newer door wins even while a confirmed native replay is in flight", async 
   assert.equal(location.search,"?archive=");
   assert.deepEqual(history.go.mock.calls,[[1],[-1]]);
 });
+it("a newer Back press revokes the guard callback of the earlier one", async () => {
+  const history=await mountHistory();
+  await history.pop(1,"?day=2026-08-02");
+  await history.pop(2,"?settings=display");
+  await history.pop(0,"?archive=");
+  assert.deepEqual(history.go.mock.calls,[[1],[2]]);
+  await act(async () => history.confirm());
+  assert.deepEqual(history.go.mock.calls,[[1],[2]], "the earlier target is not replayed");
+});
