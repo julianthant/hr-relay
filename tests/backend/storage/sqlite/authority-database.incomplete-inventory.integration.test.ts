@@ -99,9 +99,10 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
         const inventory = AuthorityDatabase.stopped.readIncompleteOnboardingInventory(child);
         assert.equal(inventory.empty, true);
         assert.deepEqual(inventory.counts.map(row => row.table), AUTHORITY_TABLE_REGISTRY.map(table => table.name));
-        for (const [table, count] of [["commands", 1], ["command_audits", 1], ["settings", 1], ["settings_snapshots", 2], ["workbook_types", 1], ["workbook_payloads", 0], ["exclusive_session_leases", 0]] as const) {
+        const expectedCounts = [["commands", 1], ["command_audits", 1], ["settings", 1], ["settings_snapshots", 2], ["workbook_types", 1], ["workbook_payloads", 0], ["exclusive_session_leases", 0]] as const;
+        expectedCounts.forEach(([table, count]) => {
           assert.equal(inventory.counts.find(row => row.table === table)?.count, count);
-        }
+        });
         assert.equal(inventory.artifactReferenceCount, 0);
       } finally { child.release(); }
       const dashboard = join(f.profileRoot, "dashboard.db"), displaced = join(f.workspace, "displaced-dashboard.db");
@@ -127,48 +128,54 @@ for (const problem of ["operator-command", "operator-audit", "extra-audit", "com
       try {
         const { initial, active, repositories } = initialize(database);
         const app = AppSettingsSchema.parse(JSON.parse(z.object({ payload_json: z.string() }).parse(database.prepare("SELECT payload_json FROM settings").get()).payload_json));
-        if (problem === "operator-command" || problem === "operator-audit") {
-          const request = CommandRequestSchema.parse(COMMAND_FIXTURES[1]); insertNativeCommand(database, request);
-          if (problem === "operator-audit") {
-            const audit = CommandAuditRecordSchema.parse({ auditId: randomUUID(), request, result: { state: "conflict", commandId: request.commandId, currentVersion: 1, message: "fixture conflict" }, completedAt: initial.capturedAt, versionChanges: [], affectedDependencyIds: [] });
-            database.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES(?,?,NULL,?,?)")
-              .run(audit.auditId, request.commandId, JSON.stringify(audit), audit.completedAt);
-            settleNativeCommand(database, audit);
+        function changeInitialization() {
+          if (problem === "operator-command" || problem === "operator-audit") {
+            const request = CommandRequestSchema.parse(COMMAND_FIXTURES[1]); insertNativeCommand(database, request);
+            if (problem === "operator-audit") {
+              const audit = CommandAuditRecordSchema.parse({ auditId: randomUUID(), request, result: { state: "conflict", commandId: request.commandId, currentVersion: 1, message: "fixture conflict" }, completedAt: initial.capturedAt, versionChanges: [], affectedDependencyIds: [] });
+              database.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES(?,?,NULL,?,?)")
+                .run(audit.auditId, request.commandId, JSON.stringify(audit), audit.completedAt);
+              settleNativeCommand(database, audit);
+            }
+            inspectNativeAuthority(database);
           }
-          inspectNativeAuthority(database);
+          if (problem === "extra-audit") {
+            const raw = z.object({ payload_json: z.string() }).parse(database.prepare("SELECT payload_json FROM command_audits").get());
+            const audit = z.object({ auditId: z.string() }).passthrough().parse(JSON.parse(raw.payload_json)); audit.auditId = randomUUID();
+            database.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES(?,?,NULL,?,?)")
+              .run(audit.auditId, app.initialization.commandId, JSON.stringify(audit), initial.capturedAt);
+          }
+          if (problem === "command-parent") corruptFixture(database, "UPDATE commands SET parent_id=id");
+          if (problem === "command-unfinished") database.prepare("UPDATE commands SET state='admitted',outcome_json=NULL").run();
+          if (problem === "command-outcome") database.prepare("UPDATE commands SET outcome_json=json_set(outcome_json,'$.auditId',?)").run(randomUUID());
+          if (problem === "saved-settings") {
+            const saved = { revision: 2, settings: {}, settingsFingerprint: app.initialization.settings.settingsFingerprint, commandId: app.initialization.commandId,
+              commandFingerprint: "a".repeat(64), auditId: app.initialization.auditId, committedAt: initial.capturedAt };
+            database.prepare("UPDATE settings SET revision=2,payload_json=?").run(JSON.stringify({ ...app, saved }));
+          }
+          if (problem === "missing-settings") database.exec("DELETE FROM settings");
         }
-        if (problem === "extra-audit") {
-          const raw = z.object({ payload_json: z.string() }).parse(database.prepare("SELECT payload_json FROM command_audits").get());
-          const audit = z.object({ auditId: z.string() }).passthrough().parse(JSON.parse(raw.payload_json)); audit.auditId = randomUUID();
-          database.prepare("INSERT INTO command_audits(id,command_id,code,payload_json,created_at) VALUES(?,?,NULL,?,?)")
-            .run(audit.auditId, app.initialization.commandId, JSON.stringify(audit), initial.capturedAt);
+        function changeSnapshot() {
+          if (problem === "advanced-snapshot") {
+            corruptFixture(database, "UPDATE settings_snapshots SET revision=2,payload_json=json_set(payload_json,'$.revision',2) WHERE id=?", active.configSnapshotId);
+          }
+          if (problem === "unbound-snapshot" || problem === "intermediate-startup") {
+            const next = { ...active, configSnapshotId: randomUUID(), capturedAt: "2026-07-31T17:02:00.000Z" };
+            database.prepare("INSERT INTO settings_snapshots(id,revision,fingerprint,payload_json,captured_at) VALUES(?,?,?,?,?)")
+              .run(next.configSnapshotId, next.revision, next.fingerprint, JSON.stringify(next), next.capturedAt);
+            if (problem === "intermediate-startup") repositories.runtimeConfig.activate({ settingsRevision: 1, settingsFingerprint: app.initialization.settings.settingsFingerprint,
+              configSnapshotId: next.configSnapshotId, configFingerprint: next.fingerprint, activatedAt: next.capturedAt });
+            inspectNativeAuthority(database);
+          }
+          if (problem === "snapshot-fingerprint") corruptFixture(database, "UPDATE settings_snapshots SET fingerprint=?,payload_json=json_set(payload_json,'$.fingerprint',?) WHERE id=?", "0".repeat(64), "0".repeat(64), initial.configSnapshotId);
+          if (problem === "snapshot-native-column") corruptFixture(database, "UPDATE settings_snapshots SET captured_at=? WHERE id=?", active.capturedAt, initial.configSnapshotId);
+          if (problem === "snapshot-schema") corruptFixture(database, "UPDATE settings_snapshots SET payload_json=json_set(payload_json,'$.unowned',1) WHERE id=?", initial.configSnapshotId);
+          if (problem === "initial-snapshot-binding") corruptFixture(database, "UPDATE settings_snapshots SET captured_at=?,payload_json=json_set(payload_json,'$.capturedAt',?) WHERE id=?", active.capturedAt, active.capturedAt, initial.configSnapshotId);
+          if (problem === "active-snapshot-time") database.prepare("UPDATE settings SET updated_at=?,payload_json=json_set(payload_json,'$.active.activatedAt',?)").run(initial.capturedAt, initial.capturedAt);
+          if (problem === "active-generation") database.prepare("UPDATE settings SET payload_json=json_set(payload_json,'$.active.generation',3)").run();
         }
-        if (problem === "command-parent") corruptFixture(database, "UPDATE commands SET parent_id=id");
-        if (problem === "command-unfinished") database.prepare("UPDATE commands SET state='admitted',outcome_json=NULL").run();
-        if (problem === "command-outcome") database.prepare("UPDATE commands SET outcome_json=json_set(outcome_json,'$.auditId',?)").run(randomUUID());
-        if (problem === "saved-settings") {
-          const saved = { revision: 2, settings: {}, settingsFingerprint: app.initialization.settings.settingsFingerprint, commandId: app.initialization.commandId,
-            commandFingerprint: "a".repeat(64), auditId: app.initialization.auditId, committedAt: initial.capturedAt };
-          database.prepare("UPDATE settings SET revision=2,payload_json=?").run(JSON.stringify({ ...app, saved }));
-        }
-        if (problem === "missing-settings") database.exec("DELETE FROM settings");
-        if (problem === "advanced-snapshot") {
-          corruptFixture(database, "UPDATE settings_snapshots SET revision=2,payload_json=json_set(payload_json,'$.revision',2) WHERE id=?", active.configSnapshotId);
-        }
-        if (problem === "unbound-snapshot" || problem === "intermediate-startup") {
-          const next = { ...active, configSnapshotId: randomUUID(), capturedAt: "2026-07-31T17:02:00.000Z" };
-          database.prepare("INSERT INTO settings_snapshots(id,revision,fingerprint,payload_json,captured_at) VALUES(?,?,?,?,?)")
-            .run(next.configSnapshotId, next.revision, next.fingerprint, JSON.stringify(next), next.capturedAt);
-          if (problem === "intermediate-startup") repositories.runtimeConfig.activate({ settingsRevision: 1, settingsFingerprint: app.initialization.settings.settingsFingerprint,
-            configSnapshotId: next.configSnapshotId, configFingerprint: next.fingerprint, activatedAt: next.capturedAt });
-          inspectNativeAuthority(database);
-        }
-        if (problem === "snapshot-fingerprint") corruptFixture(database, "UPDATE settings_snapshots SET fingerprint=?,payload_json=json_set(payload_json,'$.fingerprint',?) WHERE id=?", "0".repeat(64), "0".repeat(64), initial.configSnapshotId);
-        if (problem === "snapshot-native-column") corruptFixture(database, "UPDATE settings_snapshots SET captured_at=? WHERE id=?", active.capturedAt, initial.configSnapshotId);
-        if (problem === "snapshot-schema") corruptFixture(database, "UPDATE settings_snapshots SET payload_json=json_set(payload_json,'$.unowned',1) WHERE id=?", initial.configSnapshotId);
-        if (problem === "initial-snapshot-binding") corruptFixture(database, "UPDATE settings_snapshots SET captured_at=?,payload_json=json_set(payload_json,'$.capturedAt',?) WHERE id=?", active.capturedAt, active.capturedAt, initial.configSnapshotId);
-        if (problem === "active-snapshot-time") database.prepare("UPDATE settings SET updated_at=?,payload_json=json_set(payload_json,'$.active.activatedAt',?)").run(initial.capturedAt, initial.capturedAt);
-        if (problem === "active-generation") database.prepare("UPDATE settings SET payload_json=json_set(payload_json,'$.active.generation',3)").run();
+        changeInitialization();
+        changeSnapshot();
       } finally { database.close(); }
       const before = readFileSync(f.databasePath), continuity = readFileSync(f.controlPath);
       await assert.rejects(reclassify(f),
