@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe,it,vi } from "vitest";
 import { applyDashboardDayPatch } from "../../../../src/dashboard/client/queries/day-state.js";
-import { lookupBatchId, queueBatches, queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { lookupBatchId, queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { queueBatches } from "../../../../src/dashboard/surfaces/queue/queue-batches-model.js";
 import { RunSessionRecordSchema } from "../../../../src/models/run/session.js";
 import { DESCRIPTORS, workflowQueueCapabilities } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { declareProjectionWorker, instantOffsetOf,makeWorld,DAY as PROJECTION_DAY,queuedEventOf,runRecordOf,uuidOf as runUuidOf,taskEventsOf, workerMemberOf } from "../../../support/helpers/backend/dashboard-harness.js";

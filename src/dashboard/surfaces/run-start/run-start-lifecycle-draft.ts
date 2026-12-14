@@ -7,6 +7,7 @@ import { useDashboardCommandBinding, useDashboardClient } from "../../state/clie
 import type { TypedInputDraft, TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
+import * as launchRows from "./run-launch-draft-rows.js";
 import type { LaunchDraft } from "./run-launch-draft-model.js";
 import { createRunLaunchService, type RerunLaunchSource } from "./run-launch-model.js";
 import { workflowById } from "./run-start-model.js";
@@ -118,7 +119,7 @@ function useLaunchSteps({ draft, workflow, customizeSteps }: StepFacts, typedVal
   const forcedByStep = useMemo(() => new Map([...forcedStepOmissions(steps, selectedStepKeys), ...stoppedByStep]), [steps, selectedStepKeys, stoppedByStep]);
   const handOffByStep = useMemo(() => handOffStepOmissions(steps, selectedStepKeys), [steps, selectedStepKeys]);
   const rows = useMemo(() => startRowsOf({ steps, rows: workflow?.rows }), [steps, workflow?.rows]);
-  const inputDriven = useCallback((row: StepRow): boolean => launchDraft.rowInputDriven(workflow, typedValues, row), [workflow, typedValues]);
+  const inputDriven = useCallback((row: StepRow): boolean => launchRows.rowInputDriven(workflow, typedValues, row), [workflow, typedValues]);
   const openRowDrafts = useMemo(() => customizeSteps && !interruptedRerun ? rows.flatMap(row => {
     if (row.form === undefined || inputDriven(row) || !rowFieldsOpen(row, selectedStepKeys, manualRows)) return [];
     return [{ row, form: row.form, draft: stepDrafts[row.key] ?? initialStepOmissionDraft(row.form) }];

@@ -54,10 +54,11 @@ export function LogPreview({ selection, onAction }: { selection?: LogSelection; 
     current.timeline : scenario.timeline, steps: answerSteps(current, id, { optionId: "cancel-run", label: "Cancel run" }) }));
   const title = scenarioTitle(scenarioId, selected, scenario.subject);
   const controls = previewControls(scenarioId, selection, onAction);
-  return <LogPanel key={basis} status={selection === undefined ? undefined : <RunStateChips row={selection.row} />}
-    title={title} steps={steps} timeline={timeline} initialStepId={scenarioId === "preview" ? preview?.initialStepId : undefined}
+  return <LogPanel key={basis} title={title} steps={steps} timeline={timeline}
     onDecision={scenarioId === "selected" ? undefined : decide}
-    onCancelRun={scenarioId === "selected" ? undefined : cancelPreview} {...controls} />;
+    onCancelRun={scenarioId === "selected" ? undefined : cancelPreview}
+    header={{ status: selection === undefined ? undefined : <RunStateChips row={selection.row} />, ...controls }}
+    body={{ initialStepId: scenarioId === "preview" ? preview?.initialStepId : undefined }} />;
 }
 
 const PREVIEW_ANSWERED_AT = IsoInstantSchema.parse("2026-08-03T16:41:05.000Z");
@@ -88,7 +89,7 @@ function scenarioTitle(id: string, selected: ReturnType<typeof selectedLogPresen
 function previewControls(id: string, selection?: LogSelection, onAction?: DashboardActionHandler) {
   const controls = id === "preview" || id === "selected";
   return {
-    headerActions: controls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
+    runActions: controls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
     rerun: controls ? rerunAction(selection, onAction) : undefined,
   };
 }

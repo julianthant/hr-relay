@@ -27,6 +27,9 @@ export function failureStatus(
 ): { status: 400 | 403 | 404 | 409 | 500 | 503; body: Record<string, unknown> } {
   const cataloged = catalogedError(error);
   if (cataloged !== undefined) return httpFailure(cataloged, wireError);
+  if (error instanceof Error && error.name === "DashboardReadModelError" && "code" in error && error.code === "DASHBOARD_READ_MODEL_UNAVAILABLE") {
+    return { status: 503, body: wireError(error.code, ERROR_CATALOG[error.code].text, true) };
+  }
   if (error instanceof CredentialMaintenanceHold) {
     return { status: CATALOG_HTTP_STATUS.refused, body: wireError(error.code, ERROR_CATALOG[error.code].text, false) };
   }
