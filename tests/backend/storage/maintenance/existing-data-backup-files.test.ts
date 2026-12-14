@@ -15,7 +15,6 @@ function fixture() {
   const protectedPath = join(stateRoot, "credentials", "protected.json");
   const browserPath = join(stateRoot, "browsers", "w1", "ucpath", "Default", "Preferences");
   for (const directory of [stateRoot, control, dirname(report), dirname(protectedPath), dirname(browserPath)]) mkdirSync(directory, { recursive: true, mode: 0o700 });
-  // This boundary inventories bytes only; these bytes cannot qualify a native database or prove closure.
   writeFileSync(database, Buffer.from([0, 255, 7, 3]), { mode: 0o600 });
   writeFileSync(report, "status\nretained\n", { mode: 0o600 });
   writeFileSync(protectedPath, "opaque protected owner", { mode: 0o600 });
@@ -104,6 +103,7 @@ it("records raw companion bytes and explicit absence, preserves excluded owners,
       assert.equal(statSync(entry.path).ino, entry.inode);
     }
     for (const suffix of ["", "-wal", "-shm"]) assert.deepEqual(readFileSync(join(f.root, "files", "profile", `state.db${suffix}`)), readFileSync(`${f.database}${suffix}`));
+    assert.deepEqual(readFileSync(join(f.root, "files", "profile", "state.db")), Buffer.from([0, 255, 7, 3]));
     for (const name of ["credentials", "browsers", "locks", ".runtime-owner.json"]) assert.equal(existsSync(join(f.root, "files", "profile", name)), false);
     assert.equal(existsSync(join(f.stateRoot, "backups")), false);
   } finally { f.close(); }
@@ -216,7 +216,7 @@ it("resumes when an interruption left the next copy's parent directories empty",
     const inode = statSync(packet).ino;
     const parent = join(copied, "reports", "batch", "daily");
     mkdirSync(parent, { recursive: true, mode: 0o700 });
-
+    assert.equal(existsSync(join(parent, "detail.csv")), false);
     writeFlatArchiveCopies(f.root, source.document, source.assertCurrent);
     verifyCopies(f.root, files);
     assert.equal(statSync(packet).ino, inode);
