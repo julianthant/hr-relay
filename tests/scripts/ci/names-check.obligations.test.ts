@@ -315,6 +315,9 @@ it.each(["none | reason", "title | none | reason"])("keeps %s inside the test ti
   const stale = `Obligation: src/b.ts:9 | Stale sentence. | ${proof.reference}`;
   const review: string[] = [];
   expect(missingProofs([], [], stale, review)).toEqual([]);
+  const known = stale.replace("src/b.ts:9", "src/b.ts:2");
+  const valid = `Obligation: src/b.ts:2 | ${profile.reference}`;
+  expect(missingProofs([onlyRule], [proof, profile], `${valid}\n${known}`, review)).toEqual([]);
   for (const prefix of ["", `${onlyRule.text} | `]) {
     const draft = `Obligation: src/b.ts:2 | ${prefix}${proof.reference}\n${stale}`;
     expect(missingProofs([onlyRule], [proof], draft, review)).toEqual([]);
