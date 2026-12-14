@@ -7,7 +7,12 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { sourceBoundReadDescriptor,sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
-import { absentProbeEvidence,buildWriteFixtureRegistry,writeFixtureDescriptor,writeFixtureDocumentDescriptor,writeFixtureMemoDescriptor,writeFixtureOmittableDescriptor,writeFixtureParallelDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  writeFixtureDescriptor, writeFixtureDocumentDescriptor, writeFixtureMemoDescriptor,
+  writeFixtureOmittableDescriptor, writeFixtureParallelDescriptor,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());

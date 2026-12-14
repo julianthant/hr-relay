@@ -33,11 +33,7 @@ import {
   findGateDecision,
   gateDecisionFor,
 } from "../../../src/models/trust/gate-decisions.js";
-import {
-  WRITE_FIXTURE_TASK_IDS,
-  WriteFixtureCommit,
-  WriteFixtureSaveCommit,
-} from "../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_TASK_IDS, WriteFixtureCommit, WriteFixtureSaveCommit } from "../../support/fixtures/write-sequencer-contracts.js";
 import { namedFileOutputDescriptor } from "../../support/fixtures/named-file-output-workflow.js";
 
 const RECEIPT_DESCRIPTORS = [...DESCRIPTORS, ...CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor), ...STEP_PROOF_DESCRIPTORS, namedFileOutputDescriptor];

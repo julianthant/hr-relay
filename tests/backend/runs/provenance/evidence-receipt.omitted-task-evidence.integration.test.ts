@@ -1,3 +1,4 @@
+import { deriveCheckpointOutputDigest } from "../../../../src/models/run/result.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createStepOmissionTestWorld, type Fixture } from "../../../support/helpers/backend/step-omission-world.js";
 import assert from "node:assert/strict";
@@ -135,6 +136,12 @@ describe("evidence receipt under step omission", () => {
   });
 
   it("refuses a citation whose output digest is not the row's own value", async () => {
+    const fixture = await omittedStepFixture({ citeForeignOutputDigest: true });
+    const citation = fixture.result.dependencies.find(row => String(row.nodeId) === ASSERTED_NODE);
+    const checkpoint = fixture.checkpoints.find(row => String(row.nodeId) === ASSERTED_NODE);
+    assert.ok(citation?.state === "asserted" && checkpoint);
+    assert.match(citation.outputDigest, /^[a-f0-9]{64}$/u);
+    assert.notEqual(citation.outputDigest, deriveCheckpointOutputDigest(checkpoint.output));
     await assert.rejects(
       async () => deriveRunEvidenceReceipt(receiptInput(await omittedStepFixture({ citeForeignOutputDigest: true }))),
       /the terminal derive did not consume the value this row carries/u,

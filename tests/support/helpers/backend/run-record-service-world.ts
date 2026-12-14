@@ -1,4 +1,6 @@
 import { testProcessImport } from "../../compiled-process.js";
+import { fork, type Serializable } from "node:child_process";
+import { connectRaceWorker, closeRaceConnections, failureTerminalRequest } from "./run-record-race.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { randomUUID } from "node:crypto";
@@ -19,17 +21,12 @@ import { RuntimeConfigClaimTokenSchema } from "../../../../src/models/config/run
 import { RunRecordSchema, runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
-import { CONFIG_SNAPSHOT, NOW, UUID_1, UUID_6, HASH_C, LATER, WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT } from "../../fixtures/phase1c-contract-fixtures.js";
+import { CONFIG_SNAPSHOT, NOW, UUID_1, WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, WORKFLOW_ID } from "../../fixtures/phase1f-run-fixtures.js";
 import { testWorkerPorts, testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 import type { AuthorityLifecycleHooks, AuthorityTerminalizationHooks } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
-import { on, once } from "node:events";
-import { fork, type Serializable } from "node:child_process";
-import { z } from "zod";
-
-
 
 export const CANONICAL_WORKER_ID = "person-lookup-worker-1";
 const WORKER_ID = CANONICAL_WORKER_ID;
@@ -44,10 +41,73 @@ export function recoverInterruptedTestRun(database: AuthorityDatabase, clock: Cl
     now: clock.now().toISOString() }, lifetime));
 }
 
-export function createRunRecordServiceTestWorld() {
-  const cleanups: (() => void | Promise<void>)[] = [];
-  const serviceDatabases = new WeakMap<RunRecordService, AuthorityDatabase>();
+function created(service: RunRecordService, request: CreateRunRequest) {
+  const outcome = service.create(request);
+  assert.equal(outcome.state, "applied");
+  if (outcome.state !== "applied") throw new Error("create did not apply");
+  return outcome.run;
+}
 
+function parkedWriteIntent(database: AuthorityDatabase, run: RunRecord,
+  input: Readonly<{ writeIntentId: string; code: "unknown" | "operator-required"; message: string }>) {
+  const proof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId: run.envelope.runId,
+    attempt: run.envelope.attempt, afterPrepareSpanPath: `${run.envelope.traceId}/termination/prepare` };
+  const bindingProofDigest = deriveWriteBindingProofDigest(proof);
+  const intent = { ...WRITE_INTENT_ATTEMPTING, writeIntentId: input.writeIntentId,
+    workflowId: run.envelope.workflow, itemId: run.envelope.itemId, runId: run.envelope.runId,
+    runAttempt: run.envelope.attempt, bindingProof: proof, bindingProofDigest };
+  database.withAuthorityTransaction(repositories => {
+    fenceWriteFixture(database, { intent, attempt: { ...WRITE_ATTEMPT, writeIntentId: intent.writeIntentId,
+      runId: intent.runId, runAttempt: intent.runAttempt, bindingProof: proof, bindingProofDigest } });
+    repositories.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+      expectedVersion: intent.version, code: input.code, message: input.message, now: NOW,
+      authorityReason: deriveWriteAuthorityReason(input.code === "unknown" ? "post-click-verifier-unknown"
+        : "manual-confirmation-required", "probe", input.message) });
+  });
+  const parked = database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(parked && parked.status === "parked");
+  return parked;
+}
+
+function runService(database: AuthorityDatabase, clock: ReturnType<typeof manualClock>) {
+  let next = 100;
+  const published: RunRecord[] = [];
+  const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
+  const service = new RunRecordService({ database, clock,
+    ids: { uuid: () => `10000000-0000-4000-8000-${String(next++).padStart(12, "0")}` },
+    publishQueued: (run) => {
+      assert.equal(database.authority.runs.get(run.envelope.runId)?.version, 1);
+      const display = protectedSubjectDisplay(retainedRunProtectedBindings(run), () => ({ title: "Synthetic run" }));
+      emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, ...display }));
+      database.afterAuthorityCommit(() => published.push(run));
+    },
+  });
+  return { service, published };
+}
+
+async function raceConnection(data: Serializable, lifetime: RuntimeLifetimeLock) {
+  const worker = fork(new URL("../../../support/processes/run-record-race-worker.ts", import.meta.url), [String(lifetime.port)], {
+    execArgv: ["--import", testProcessImport()], stdio: ["pipe", "pipe", "pipe", "ipc"],
+  });
+  worker.stdout?.resume(); worker.stderr?.resume();
+  return connectRaceWorker(worker, data, lifetime);
+}
+
+function databaseCloser(database: AuthorityDatabase, clock: Clock, options?: { interrupted: boolean }) {
+  let databaseClosed = false, databaseCloseFailure: { error: unknown } | undefined;
+  const closeDatabase = () => {
+    if (databaseCloseFailure !== undefined) throw databaseCloseFailure.error;
+    if (databaseClosed) return;
+    try {
+      if (options?.interrupted === true) detachBoundFixtureWorkers(database);
+      else releaseSeededWriteOwners(database, clock.now().toISOString());
+      database.close(); databaseClosed = true;
+    } catch (error) { databaseCloseFailure = { error }; throw error; }
+  };
+  return closeDatabase;
+}
+
+function fixtureFactory(cleanups: (() => void | Promise<void>)[], serviceDatabases: WeakMap<RunRecordService, AuthorityDatabase>) {
   async function fixture(
     terminalizationHooks?: AuthorityTerminalizationHooks,
     lifecycleHooks?: AuthorityLifecycleHooks,
@@ -64,16 +124,7 @@ export function createRunRecordServiceTestWorld() {
       terminalizationHooks,
       lifecycleHooks,
     );
-    let databaseClosed = false, databaseCloseFailure: { error: unknown } | undefined;
-    const closeDatabase = () => {
-      if (databaseCloseFailure !== undefined) throw databaseCloseFailure.error;
-      if (databaseClosed) return;
-      try {
-        if (options?.interrupted === true) detachBoundFixtureWorkers(database);
-        else releaseSeededWriteOwners(database, clock.now().toISOString());
-        database.close(); databaseClosed = true;
-      } catch (error) { databaseCloseFailure = { error }; throw error; }
-    };
+    const closeDatabase = databaseCloser(database, clock, options);
     cleanups.push(closeDatabase);
     const snapshot = options?.nativePaths === true ? { ...CONFIG_SNAPSHOT, ...resolveConfigWithProvenance({}, { primaryDisplay: null }, clock,
       { stateRoot: root, artifactRoot: profile.admission.artifactRoot }) } : CONFIG_SNAPSHOT;
@@ -83,18 +134,7 @@ export function createRunRecordServiceTestWorld() {
       generation: active.generation, settingsRevision: active.settingsRevision,
       settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint,
     });
-    let next = 100;
-    const published: RunRecord[] = [];
-    const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-    const service = new RunRecordService({ database, clock,
-      ids: { uuid: () => `10000000-0000-4000-8000-${String(next++).padStart(12, "0")}` },
-      publishQueued: (run) => {
-        assert.equal(database.authority.runs.get(run.envelope.runId)?.version, 1);
-        const display = protectedSubjectDisplay(retainedRunProtectedBindings(run), () => ({ title: "Synthetic run" }));
-        emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, ...display }));
-        database.afterAuthorityCommit(() => published.push(run));
-      },
-    });
+    const { service, published } = runService(database, clock);
     serviceDatabases.set(service, database);
     const request: CreateRunRequest = {
       commandId: UUID_1, code: "pl", matchKey: "synthetic-item", workflow: WORKFLOW_ID,
@@ -109,23 +149,10 @@ export function createRunRecordServiceTestWorld() {
     return { database, service, clock, request, runtimeConfig, published, root, lifetime: profile.lifetime, admission: profile.admission, machine: profile.machine,
       async closeController() { closeDatabase(); await profile.closeController(); } };
   }
+  return fixture;
+}
 
-  async function interruptedFixture({ dryRun, ...options }: { nativePaths?: boolean; dryRun?: boolean } = {}) {
-    const f = await fixture(undefined, undefined, { interrupted: true, ...options });
-    const lock = f.lifetime;
-    const run = runningRun(f.service, dryRun === undefined ? f.request : { ...f.request, dryRun }, f.runtimeConfig);
-    return { ...f, lock, run, recoveryRequest: { commandId: randomUUID(), runId: run.envelope.runId,
-      expectedVersion: run.version, claim: { workerId: WORKER_ID, claimGeneration: run.claimGeneration },
-      now: f.clock.now().toISOString() } };
-  }
-
-  function created(service: RunRecordService, request: CreateRunRequest) {
-    const outcome = service.create(request);
-    assert.equal(outcome.state, "applied");
-    if (outcome.state !== "applied") throw new Error("create did not apply");
-    return outcome.run;
-  }
-
+function runningFixture(serviceDatabases: WeakMap<RunRecordService, AuthorityDatabase>) {
   function runningRun(service: RunRecordService, request: CreateRunRequest, runtimeConfig: unknown) {
     const database = serviceDatabases.get(service);
     if (database === undefined) throw new Error("run-service-fixture-owner-missing");
@@ -163,159 +190,21 @@ export function createRunRecordServiceTestWorld() {
     if (running.state !== "applied") throw new Error("running transition refused");
     return running.run;
   }
+  return runningRun;
+}
 
-  function parkedWriteIntent(database: AuthorityDatabase, run: RunRecord,
-    input: Readonly<{ writeIntentId: string; code: "unknown" | "operator-required"; message: string }>) {
-    const proof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId: run.envelope.runId,
-      attempt: run.envelope.attempt, afterPrepareSpanPath: `${run.envelope.traceId}/termination/prepare` };
-    const bindingProofDigest = deriveWriteBindingProofDigest(proof);
-    const intent = { ...WRITE_INTENT_ATTEMPTING, writeIntentId: input.writeIntentId,
-      workflowId: run.envelope.workflow, itemId: run.envelope.itemId, runId: run.envelope.runId,
-      runAttempt: run.envelope.attempt, bindingProof: proof, bindingProofDigest };
-    database.withAuthorityTransaction(repositories => {
-      fenceWriteFixture(database, { intent, attempt: { ...WRITE_ATTEMPT, writeIntentId: intent.writeIntentId,
-        runId: intent.runId, runAttempt: intent.runAttempt, bindingProof: proof, bindingProofDigest } });
-      repositories.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-        expectedVersion: intent.version, code: input.code, message: input.message, now: NOW,
-        authorityReason: deriveWriteAuthorityReason(input.code === "unknown" ? "post-click-verifier-unknown"
-          : "manual-confirmation-required", "probe", input.message) });
-    });
-    const parked = database.authority.writeIntents.get(intent.writeIntentId);
-    assert.ok(parked && parked.status === "parked");
-    return parked;
-  }
-
-  const RaceEventSchema = z.discriminatedUnion("type", [
-    z.strictObject({ type: z.enum(["ready", "reserved"]) }),
-    z.strictObject({ type: z.literal("error"), message: z.string() }),
-    z.strictObject({ type: z.literal("result"), outcome: z.discriminatedUnion("state", [
-      z.strictObject({ state: z.enum(["applied", "applied-already"]), run: RunRecordSchema }),
-      z.strictObject({ state: z.literal("refused"), refusal: z.strictObject({ reason: z.enum(["none-eligible", "lost"]) }) }),
-    ]) }),
-  ]);
-
-  async function raceConnection(data: Serializable, lifetime: RuntimeLifetimeLock) {
-    const worker = fork(new URL("../../../support/processes/run-record-race-worker.ts", import.meta.url), [String(lifetime.port)], {
-      execArgv: ["--import", testProcessImport()], stdio: ["pipe", "pipe", "pipe", "ipc"],
-    });
-    worker.stdout?.resume(); worker.stderr?.resume();
-    const events = on(worker, "message");
-    const closed = once(worker, "close").then(values => ({ values }), (error: unknown) => ({ error }));
-    let released = false;
-    const connection = {
-      pid: worker.pid,
-      run: () => { worker.send("run"); },
-      terminalFailure: (request: ReturnType<typeof failureTerminalRequest>) => {
-        worker.send({ type: "terminal-failure", request: { commandId: request.commandId, terminal: request.terminal } });
-      },
-      release: async () => {
-        if (released || worker.exitCode !== null || worker.signalCode !== null) return;
-        const input = worker.stdin;
-        if (input === null) throw new Error("race worker release pipe missing");
-        await new Promise<void>((resolve, reject) => {
-          const failed = (error: Error): void => { reject(error); };
-          input.once("error", failed);
-          input.write(Buffer.from([1]), error => {
-            if (error !== null && error !== undefined) reject(error);
-            else { input.removeListener("error", failed); resolve(); }
-          });
-        });
-        released = true;
-      },
-      close: async () => {
-        try {
-          if (worker.exitCode !== null || worker.signalCode !== null) throw new Error("race worker exited before close");
-          worker.send("close");
-          const result = await closed;
-          if ("error" in result) throw result.error;
-          const [code, signal] = z.tuple([z.number().int().nullable(), z.string().nullable()]).parse(result.values);
-          assert.equal(code, 0, "race worker close failed"); assert.equal(signal, null, "race worker close failed");
-        } catch (error) {
-          if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
-          const cleanup = await closed;
-          if ("error" in cleanup) throw new AggregateError([error, cleanup.error], "race worker and owned process closure failed", { cause: error });
-          throw error;
-        } finally {
-          const closeEvents = events.return?.bind(events);
-          assert.ok(closeEvents, "race worker message iterator must support close");
-          await closeEvents();
-        }
-      },
-      next: async () => {
-        const event = await events.next();
-        if (event.done) throw new Error("race worker ended before its expected event");
-        return RaceEventSchema.parse(event.value[0]);
-      },
-    };
-    try {
-      await lifetime.share(worker);
-      const inherited = await events.next();
-      assert.equal(inherited.done, false);
-      assert.deepEqual(inherited.value?.[0], { type: "inherited" });
-      worker.send(data);
-      return { ...connection, ready: await connection.next() };
-    } catch (error) {
-      if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
-      const cleanup = await closed;
-      if ("error" in cleanup) throw new AggregateError([error, cleanup.error], "race fixture startup and owned process closure failed", { cause: error });
-      await events.return?.();
-      throw error;
-    }
-  }
-
-  async function closeRaceConnections(connections: Awaited<ReturnType<typeof raceConnection>>[]) {
-    const released = await Promise.allSettled(connections.map(connection => connection.release()));
-    const closed = await Promise.allSettled(connections.map(connection => connection.close()));
-    const failures = [...released, ...closed].flatMap(result => {
-      if (result.status !== "rejected") return [];
-      const failure: unknown = result.reason;
-      return [failure];
-    });
-    if (failures.length !== 0) throw new AggregateError(failures, "race fixture process closure failed", { cause: failures[0] });
-  }
-
-  function failureTerminalRequest(run: RunRecord, commandId: string) {
-    const claim = runClaim(run); assert.ok(claim);
-    return {
-      kind: "failure" as const,
-      commandId,
-      terminal: {
-        failure: {
-          failureId: UUID_6,
-          fingerprint: HASH_C,
-          runId: run.envelope.runId,
-          traceId: run.envelope.traceId,
-          attempt: run.envelope.attempt,
-          workflowId: run.envelope.workflow,
-          nodeId: "crm-dates",
-          taskId: "crm/read-onboarding-dates",
-          code: "CRM_UNAVAILABLE",
-          summary: "CRM onboarding dates were unavailable",
-          transient: true,
-          writeState: "not-attempted",
-          causeChain: [{
-            code: "CRM_UNAVAILABLE",
-            summary: "CRM returned an unavailable response",
-            role: "primary",
-            transient: true,
-          }],
-          remediation: [{ kind: "retry-when-served", message: "Retry after CRM is available" }],
-          occurredAt: LATER,
-        },
-        authorization: {
-          kind: "failed" as const,
-          runId: run.envelope.runId,
-          workflowId: run.envelope.workflow,
-          attempt: run.envelope.attempt,
-          descriptorVersion: run.envelope.descriptorVersion,
-          contractFingerprint: run.envelope.contractFingerprint,
-          expectedVersion: run.version,
-          claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
-          authorizedAt: LATER,
-          failureId: UUID_6,
-        },
-      },
-    };
+export function createRunRecordServiceTestWorld() {
+  const cleanups: (() => void | Promise<void>)[] = [];
+  const serviceDatabases = new WeakMap<RunRecordService, AuthorityDatabase>();
+  const fixture = fixtureFactory(cleanups, serviceDatabases);
+  const runningRun = runningFixture(serviceDatabases);
+  async function interruptedFixture({ dryRun, ...options }: { nativePaths?: boolean; dryRun?: boolean } = {}) {
+    const f = await fixture(undefined, undefined, { interrupted: true, ...options });
+    const lock = f.lifetime;
+    const run = runningRun(f.service, dryRun === undefined ? f.request : { ...f.request, dryRun }, f.runtimeConfig);
+    return { ...f, lock, run, recoveryRequest: { commandId: randomUUID(), runId: run.envelope.runId,
+      expectedVersion: run.version, claim: { workerId: WORKER_ID, claimGeneration: run.claimGeneration },
+      now: f.clock.now().toISOString() } };
   }
   const cleanup = async () => {
     const failures: unknown[] = [];

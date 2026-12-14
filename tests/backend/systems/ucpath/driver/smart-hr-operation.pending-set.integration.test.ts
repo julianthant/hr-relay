@@ -68,6 +68,7 @@ describe("Transactions in Progress exact-set join", () => {
   it("refuses changed, newly appeared and ambiguous rows before selection", () => {
     const first = transactionRow();
     const second = transactionRow({ transactionId: "T009000002" });
+    assert.throws(() => joinPendingSweepGridRows(sweepTarget([first]), []));
     assert.throws(
       () => joinPendingSweepGridRows(sweepTarget([first]), [gridRow({ effectiveDate: "06/12/2026" })]),
       /joined 0 Transactions in Progress rows/u,
@@ -197,7 +198,7 @@ describe("browser dispatch of a fenced click", () => {
         element.addEventListener("pointerdown", () => {
           element.textContent = "pressed";
           const resume = performance.now() + 700;
-          while (performance.now() < resume) { /* Hold this event turn across the cutoff. */ }
+          while (performance.now() < resume) continue;
         });
         element.addEventListener("click", () => { element.textContent = "clicked"; });
       });
@@ -453,7 +454,10 @@ describe("Transactions in Progress selection at the delete boundary", () => {
     try {
       const page = await browser.newPage();
       await routeSweepFixture(page, false);
-      await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
+      const staging = await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
+      assert.deepEqual(staging.selected.map(selection => selection.transactionId), [transactionRow().transactionId]);
+      assert.equal(await page.locator('[id="SELECT$0"]').isChecked(), true);
+      assert.equal(await page.locator('[id="SELECT$1"]').isChecked(), false);
       const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
       await assert.rejects(
         ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability),

@@ -7,17 +7,11 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { UUID_5, UUID_6, UUID_7, UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
-  WRITE_FIXTURE_ITEM_ID,
-  WRITE_FIXTURE_KEY,
-  WRITE_FIXTURE_KEY_DIGEST,
-  WRITE_FIXTURE_NODE_ID,
-  WRITE_FIXTURE_OBSERVATION,
-  WRITE_FIXTURE_RUN_ID,
-  WRITE_FIXTURE_STAGED_STATE,
-  WRITE_FIXTURE_WORKER_ID,
+  WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID,
+  WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_WORKER_ID,
   WRITE_FIXTURE_WORKFLOW_ID,
-  writeFixtureQueuedRun,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 export function writeGuardBindingProof(runId: string, proofId = UUID_7, leaseId = UUID_6) {
   return {
