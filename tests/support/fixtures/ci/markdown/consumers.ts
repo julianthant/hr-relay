@@ -9,21 +9,29 @@ const absent = "missing " + implied;
 const unexplained = "missing reason for " + implied;
 const prefix = "Docs unaffected: " + MAP_PAGE + " — ";
 
-function names(label: string, body: string, ...errors: string[]) {
+interface MarkdownCase {
+  cli: "names" | "docs";
+  label: string;
+  body: string;
+  errors: string[];
+  page?: { path: string; before: string; after: string };
+}
+
+function names(label: string, body: string, ...errors: string[]): MarkdownCase {
   return { cli: "names", label, body, errors };
 }
 
-function docs(label: string, body: string) {
+function docs(label: string, body: string): MarkdownCase {
   return { cli: "docs", label, body, errors: ["Invalid Docs unaffected declaration on line"] };
 }
 
 const rollout = rolloutSections[0];
 
-function passage(label: string, path: string, before: string, after = before, errors = [path + " changed"]) {
+function passage(label: string, path: string, before: string, after = before, errors = [path + " changed"]): MarkdownCase {
   return { cli: "docs", label, body: "", errors, page: { path, before, after } };
 }
 
-export const cases = [
+export const cases: MarkdownCase[] = [
   passage("table row owner", compose, dashboardMap),
   passage("shortened path", discovery, discoveryMap),
   passage("same text under different owners", "src/a/plan.ts", planSections),

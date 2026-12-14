@@ -5,9 +5,7 @@ import { cases, implied } from "../../support/fixtures/ci/markdown/consumers.js"
 import { MAP_PAGE } from "../../support/fixtures/docs-existence.js";
 import { commitFiles, draftResult, git, withTask } from "../../support/helpers/names-check-cases.js";
 
-it.each(cases)("$cli checks $label", (fixture) => {
-  const { cli, body, errors } = fixture;
-  const page = "page" in fixture ? fixture.page : undefined;
+it.each(cases)("$cli checks $label", ({ cli, body, errors, page }) => {
   withTask(root => {
     if (cli === "docs") {
       commitFiles(root, page ? { [MAP_PAGE]: page.before, [page.path]: "export const old = 1;" } : { [MAP_PAGE]: "See `src/implied.ts`." });
