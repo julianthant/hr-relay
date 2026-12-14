@@ -32,10 +32,15 @@ export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: s
   return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);
 }
 
-export function prepareFixedLayoutPublication(...inputs: [lease: InstallationLease, machine: RuntimeAdmission, operation: OfflineMaintenanceOperation,
-  input: FixedLayoutIntent, sources: readonly Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>[]]): Promise<FixedLayoutPublication> {
-  const [lease, machine, operation, input, sources] = inputs;
-  return prepareLayoutPublication({ lease, readLocator: () => lease.locator, machine, operation, input, sources });
+export function prepareFixedLayoutPublication(options: Readonly<{
+  lease: InstallationLease;
+  machine: RuntimeAdmission;
+  operation: OfflineMaintenanceOperation;
+  input: FixedLayoutIntent;
+  sources: readonly Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>[];
+}>): Promise<FixedLayoutPublication> {
+  const { lease } = options;
+  return prepareLayoutPublication({ ...options, readLocator: () => lease.locator });
 }
 export function assertInstallationLease(value: InstallationLeaseIdentity): asserts value is InstallationLease {
   assertIssuedInstallationLease(value);
@@ -163,9 +168,8 @@ function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput,
     completeStoppedLogout(admission: RuntimeAdmission, input: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void {
       logout.completeStoppedLogout(this, { admission, input, restore, source });
     },
-    publishStoppedLogoutSettlement(...args: Parameters<InstallationLease["publishStoppedLogoutSettlement"]>): void {
-      const [admission, expected, input, restore, source] = args;
-      logout.publishStoppedLogoutSettlement(this, { admission, expected, input, restore, source });
+    publishStoppedLogoutSettlement(options: Parameters<InstallationLease["publishStoppedLogoutSettlement"]>[0]): void {
+      logout.publishStoppedLogoutSettlement(this, options);
     },
     ...registryPublication,
     publishProfileRegistration(operation: z.infer<typeof SignUpOperationSchema>, profile: RuntimeAdmission, proof?: StartupRegistrationProof) {

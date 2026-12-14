@@ -77,7 +77,7 @@ async function probeAdmittedRoots(admission: RuntimeAdmission, profiles: readonl
   else forgetClosed(lifetime, present);
 }
 
-type FlatSource = NonNullable<Parameters<ProfileBrowserClosure["probeClosed"]>[5]>;
+type FlatSource = NonNullable<Parameters<ProfileBrowserClosure["probeClosed"]>[0]["flatSource"]>;
 
 async function probeFlatRoots(owner: RuntimeAdmission | InstallationLease, profiles: readonly RetainedBrowserProfile[],
   options: BrowserProfileProbeOptions, flatSource: FlatSource | undefined): Promise<void> {
@@ -127,7 +127,7 @@ async function probeFlatRoot(owner: RuntimeAdmission | InstallationLease, root: 
 export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFactory): ProfileBrowserClosure {
   return {
     workerDirectory: workerProfileDirectory,
-    async probeClosed(...[profiles, timing, clock, signal, owner, flatSource]: Parameters<ProfileBrowserClosure["probeClosed"]>) {
+    async probeClosed({ profiles, timing, clock, signal, owner, flatSource }) {
       const options = createProbe({ ...timing, clock, signal });
       if ("assertLive" in owner && !owner.checks.isFlatBackup()) await probeAdmittedRoots(requireRuntimeAdmission(owner), profiles, options);
       else await probeFlatRoots(owner, profiles, options, flatSource);
