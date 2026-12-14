@@ -3,10 +3,9 @@ import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import { catalogedError } from "../../../../models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { preflightRunnerTimeout } from "../../../../models/preflight/preflight.js";
-import { CanonicalCredentialError, CredentialMaintenanceHold } from "../../../storage/configuration/canonical-credential-store.js";
 import { PreflightAdmissionRefusal, PreflightObservationChangedError } from "../../../../rules/preflight/preflight-admission.js";
 import { RerunRefusedError } from "../../../runs/start/rerun.js";
-import { CATALOG_HTTP_STATUS, httpFailure } from "./failure-http.js";
+import { httpFailure } from "./failure-http.js";
 import { refusalFailure, serviceFailure } from "./service-failure.js";
 
 export type WireError = z.infer<typeof WireErrorSchema>;
@@ -29,12 +28,6 @@ export function failureStatus(
   if (cataloged !== undefined) return httpFailure(cataloged, wireError);
   if (error instanceof Error && error.name === "DashboardReadModelError" && "code" in error && error.code === "DASHBOARD_READ_MODEL_UNAVAILABLE") {
     return { status: 503, body: wireError(error.code, ERROR_CATALOG[error.code].text, true) };
-  }
-  if (error instanceof CredentialMaintenanceHold) {
-    return { status: CATALOG_HTTP_STATUS.refused, body: wireError(error.code, ERROR_CATALOG[error.code].text, false) };
-  }
-  if (error instanceof CanonicalCredentialError) {
-    return { status: CATALOG_HTTP_STATUS.failed, body: wireError(error.code, ERROR_CATALOG[error.code].text, false) };
   }
   if (error instanceof z.ZodError) {
     return { status: 400, body: wireError("SCHEMA_INVALID", z.prettifyError(error), false) };
