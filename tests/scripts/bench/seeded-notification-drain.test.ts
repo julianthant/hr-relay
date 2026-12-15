@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { hello, publicationEnvelope, snapshotEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
+import { hello, PUBLISHED_ROW, publicationEnvelope, snapshotEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
 import { drainSeededRuns, backlogLimitMs, publishedRunCount, waitForNotificationBacklog } from "../../../scripts/bench/seeded-notification-drain.js";
 
 it("waits until every seeded run has a published notification and reports the wait", async () => {
@@ -61,10 +61,10 @@ it.each([[0, 60_000], [893, 149_300], [18_240, 1_884_000]])("bounds a backlog of
 
 function seededDatabase() {
   const database = new DatabaseSync(":memory:");
-  database.exec("CREATE TABLE notifications (run_id TEXT, publications_json TEXT)");
-  const insert = database.prepare("INSERT INTO notifications VALUES (?, ?)");
+  database.exec("CREATE TABLE notifications (run_id TEXT, publications_json TEXT, id TEXT, version INTEGER)");
+  const insert = database.prepare("INSERT INTO notifications VALUES (?, ?, ?, 1)");
   for (const [run, letter] of [["z", "b"], ["a", "a"], ["other", "c"]] as const) {
-    insert.run(run, JSON.stringify([{ sourceId: letter.repeat(64) }]));
+    insert.run(run, JSON.stringify([{ sourceId: letter.repeat(64) }]), letter === "a" ? PUBLISHED_ROW.notificationId : letter);
   }
   return database;
 }
@@ -141,4 +141,71 @@ it("replays inside retention when pc:1 is evicted and advances after a fresh sna
   };
   await drainSeededRuns(database, ["a"], open, 3_000);
   expect(requests).toEqual(["fresh", "pc:245", "pc:546"]);
+});
+
+function gapPublication(cursor: number) {
+  const notification = { kind: "backfill-gap", channel: "ping", count: 1, publicationId: "d".repeat(64), actorId: "local-operator",
+    notificationId: "00000000-0000-4000-8000-000000000222", severity: "error", title: "Notification history is incomplete",
+    state: "pinned", occurredAt: PUBLISHED_ROW.occurredAt };
+  return publicationEnvelope({ cursor: `pc:${String(cursor)}`, listed: notification,
+    publication: { sourceId: "c".repeat(64), actorId: notification.actorId, durable: "created", notification } });
+}
+
+function retainedStream(boundary: number, options: { live?: boolean; includeInbox?: boolean; gapNotice?: boolean } = {}) {
+  const requests: number[] = [];
+  const log = [
+    { cursor: boundary, kind: "snapshot" },
+    { cursor: 11, kind: "publication" },
+  ];
+  let head = 12;
+  function open(_signal: AbortSignal, headers?: HeadersInit) {
+    const cursor = Number(new Headers(headers).get("Last-Event-ID")?.slice(3) ?? 0);
+    requests.push(cursor);
+    const events = [hello(`pc:${String(head)}`)];
+    const replay = log.filter(entry => entry.cursor > cursor);
+    if (cursor === 0 || replay.some(entry => entry.kind === "snapshot")) {
+      if (cursor > 0 && options.gapNotice) log.push({ cursor: head + 1, kind: "gap" });
+      head += 3;
+      const rows = options.includeInbox ? [{ model: "notification-list", key: "local-operator", value: { state: "available", value: [PUBLISHED_ROW] } }] : [];
+      events.push({ ...snapshotEnvelope(`pc:${String(head)}`, []), rows });
+    } else {
+      events.push({ type: "health", state: "live" });
+      if (options.live) events.push(snapshotEnvelope(`pc:${String(++head)}`, []));
+      if (replay.some(entry => entry.kind === "publication") || options.live) {
+        events.push(publicationEnvelope({ cursor: options.live ? `pc:${String(++head)}` : "pc:11" }));
+      }
+      for (const entry of replay) if (entry.kind === "gap") events.push(gapPublication(entry.cursor));
+      events.push({ type: "change", topic: "dashboard-day", after: `pc:${String(cursor)}`, cursor: `pc:${String(++head)}`, position: 0, rows: [] });
+    }
+    return Promise.resolve(frames(...events));
+  }
+  return { open, requests };
+}
+
+it("searches back to the snapshot boundary immediately before the final publication", async () => {
+  using database = seededDatabase();
+  const stream = retainedStream(10);
+  await drainSeededRuns(database, ["a"], stream.open, 4_000);
+  expect(stream.requests).toContain(10);
+  expect(stream.requests.length).toBeLessThanOrEqual(10);
+});
+
+it("recognises a delivered inbox row when a later boundary prevents replay of its publication", async () => {
+  using database = seededDatabase();
+  const stream = retainedStream(12, { includeInbox: true, gapNotice: true });
+  await drainSeededRuns(database, ["a"], stream.open, 4_000);
+  expect(stream.requests).toContain(12);
+});
+
+it("does not take an inbox row alone as proof that the serial publisher caught up", async () => {
+  using database = seededDatabase();
+  const stream = retainedStream(12, { includeInbox: true });
+  await expect(drainSeededRuns(database, ["a"], stream.open, 4_000)).rejects.toThrow("run-detail-bench-stream-closed");
+});
+
+it("keeps reading a resumed live stream through a snapshot and its queued publication", async () => {
+  using database = seededDatabase();
+  const stream = retainedStream(0, { live: true });
+  await drainSeededRuns(database, ["a"], stream.open, 2_000);
+  expect(stream.requests).toEqual([0, 1]);
 });
