@@ -31,6 +31,7 @@ function envelopeLabel(event: ReturnType<typeof DashboardStreamEnvelopeSchema.pa
 function runPanel(data: string, runId: string, seen: string[]) {
   const event = DashboardStreamEnvelopeSchema.parse(JSON.parse(data.slice(6)));
   seen.push(envelopeLabel(event));
+  if (event.type === "reset-required") return "reset";
   if (!("rows" in event)) return undefined;
   for (const row of event.rows) {
     if (row.model !== "run-panel" || row.key !== runId) continue;
@@ -44,15 +45,30 @@ async function takeRunPanel(origin: string, target: { runId: string; day: string
   const path = `/events/v1?topics=${encodeURIComponent(`dashboard-day:${target.day},run:${target.runId}`)}`;
   const deadline = new RequestDeadline(`GET ${path}`, deadlineMs);
   const seen: string[] = [];
+  let resets = 0;
   try {
-    return await readRunPanel(await fetch(origin + path, { signal: deadline.signal }), target.runId, seen);
+    for (;;) {
+      const panel = await readRunPanel(await fetch(origin + path, { signal: deadline.signal }), target.runId, seen);
+      if (panel !== "reset") return { panel, resets };
+      resets += 1;
+    }
   } catch (cause) {
-    throw deadline.named(cause, `; envelopes: ${seen.join(", ") || "none"}`);
+    throw deadline.named(cause, `; resets: ${String(resets)}; envelopes: ${seen.join(", ") || "none"}`);
   }
 }
 
+const StreamRetryRefusal = z.object({ code: z.enum(["STORAGE_SNAPSHOT_CHANGED", "DASHBOARD_SNAPSHOT_OVERTAKEN"]), retryable: z.literal(true) });
+
+async function streamRefusal(response: Response, seen: string[]) {
+  const body: unknown = await response.json().catch((error: unknown) => error);
+  const retry = response.status === 503 ? StreamRetryRefusal.safeParse(body) : undefined;
+  if (retry?.success !== true) throw new Error(`run-detail-bench-stream-status: ${String(response.status)}`, { cause: body });
+  seen.push(`503:${retry.data.code}`);
+  return "reset" as const;
+}
+
 async function readRunPanel(response: Response, runId: string, seen: string[]) {
-  if (!response.ok || response.body === null) throw new Error(`run-detail-bench-stream-status: ${String(response.status)}`);
+  if (!response.ok || response.body === null) return streamRefusal(response, seen);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
@@ -102,12 +118,12 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
     routes.push({ route: suffix || "/", ms: systemClock.monotonicMs() - started, bytes });
   }
   const started = systemClock.monotonicMs();
-  const panel = await takeRunPanel(origin, { runId, day }, deadlineMs);
-  return { routes, panelMs: systemClock.monotonicMs() - started, panel };
+  const { panel, resets } = await takeRunPanel(origin, { runId, day }, deadlineMs);
+  return { routes, panelMs: systemClock.monotonicMs() - started, streamResets: resets, panel };
 }
 
 const route = (name: string) => z.strictObject({ route: z.literal(name), ms: z.number(), bytes: z.int() });
-const RunDetailTrial = z.strictObject({ panelMs: z.number(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
+const RunDetailTrial = z.strictObject({ panelMs: z.number(), streamResets: z.int().nonnegative(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
 
 async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
   const [{ rebuildRuntimeIsolation }, { composeProfileRuntime },
@@ -176,8 +192,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
 async function sampleReads(origin: string, runId: string, day: string, repetitions: number) {
   const results = [];
   for (let index = 0; index < repetitions; index++) {
-    const { routes, panelMs } = await measureRunDetailReads(origin, runId, day);
-    results.push({ routes, panelMs });
+    const { routes, panelMs, streamResets } = await measureRunDetailReads(origin, runId, day);
+    results.push({ routes, panelMs, streamResets });
   }
   return results;
 }
