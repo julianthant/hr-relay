@@ -70,7 +70,7 @@ export type EditableWorkbookWire = z.infer<typeof EditableWorkbookWireSchema>;
 export const SavedWorkbookSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: z.number().int().positive(), createdAt: IsoInstantSchema, savedAt: IsoInstantSchema, workbook: EditableWorkbookSchema }).refine(record => record.workbook.libraryId === record.libraryId && Date.parse(record.savedAt) >= Date.parse(record.createdAt));
 export type SavedWorkbook = z.infer<typeof SavedWorkbookSchema>;
 export const SavedWorkbookWireSchema = z.strictObject({ libraryId: WorkbookIdSchema, version: z.number().int().positive(), createdAt: IsoInstantSchema, savedAt: IsoInstantSchema, workbook: EditableWorkbookWireSchema }).refine(record => record.workbook.libraryId === record.libraryId && Date.parse(record.savedAt) >= Date.parse(record.createdAt));
-export type SavedWorkbookWire = z.infer<typeof SavedWorkbookWireSchema>;
+type SavedWorkbookWire = z.infer<typeof SavedWorkbookWireSchema>;
 export function encodeWorkbookCellValue(value: EditableWorkbook["sheets"][number]["rows"][number]["cells"][number]["value"]): z.infer<typeof WorkbookCellValueWireSchema> {
   return value instanceof Date ? { type: "date", value: IsoInstantSchema.parse(value.toISOString()) } : value;
 }

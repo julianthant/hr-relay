@@ -11,7 +11,7 @@ import { FieldSchema, WorkbookCellValueWireSchema, EditableWorkbookWireSchema } 
 
 export {
   EditableWorkbookSchema, EditableWorkbookWireSchema, type EditableWorkbook, type EditableWorkbookWire,
-  SavedWorkbookSchema, type SavedWorkbook, SavedWorkbookWireSchema, type SavedWorkbookWire,
+  SavedWorkbookSchema, type SavedWorkbook, SavedWorkbookWireSchema,
   encodeWorkbookCellValue, encodeEditableWorkbook, decodeEditableWorkbook, encodeSavedWorkbook,
   decodeSavedWorkbook, WorkbookSummarySchema, type WorkbookSummary, WorkbookListWireSchema,
   WorkbookCreateRequestSchema, WorkbookImportRequestSchema, WorkbookImportResultSchema, WorkbookSaveRequestSchema,

@@ -13,10 +13,10 @@ import {
 } from "./workbook-compatibility.js";
 
 export {
-  WorkbookSourceSelectionSchema, WorkflowWorkbookSelectionRecordSchema, WorkflowWorkbookSelectionInputSchema,
+  WorkflowWorkbookSelectionRecordSchema, WorkflowWorkbookSelectionInputSchema,
   type WorkflowWorkbookSelectionRecord, WorkbookFieldRequirementSchema, WorkbookCheckRequirementSchema,
-  WorkbookRequirementDeclarationSchema, WorkflowWorkbookRequirementSchema, type WorkflowWorkbookRequirement,
-  WorkbookMappedFieldSchema, workbookFieldCoverage, WorkbookCompatibilitySchema, type WorkbookCompatibility,
+  WorkbookRequirementDeclarationSchema, type WorkflowWorkbookRequirement,
+  workbookFieldCoverage, WorkbookCompatibilitySchema, type WorkbookCompatibility,
   WorkbookActiveSelectionSchema, WorkbookActiveSnapshotRequestSchema,
 } from "./workbook-compatibility.js";
 
@@ -75,7 +75,7 @@ export function projectWorkbookCompatibility(workflowsInput: readonly WorkflowWo
 
 const NameSchema = z.string().refine(value => value.trim().length > 0);
 
-export const WorkbookLibraryTagsSchema = z.array(z.string().min(1).max(40).refine(tag => tag.trim() === tag, { message: "tags are trimmed" })).max(20)
+const WorkbookLibraryTagsSchema = z.array(z.string().min(1).max(40).refine(tag => tag.trim() === tag, { message: "tags are trimmed" })).max(20)
   .refine(tags => new Set(tags.map(tag => tag.toLowerCase())).size === tags.length, { message: "tags must be unique" });
 export const WorkbookCloneRequestSchema = z.strictObject({ name: NameSchema, tags: WorkbookLibraryTagsSchema.optional() });
 export const WorkbookLocalImportRequestSchema = WorkbookImportRequestSchema.safeExtend({
@@ -118,7 +118,7 @@ export const WorkbookLibrarySyncRecordSchema = z.discriminatedUnion("result", [
   z.strictObject({ url: WorkbookLinkSchema.shape.url, finishedAt: IsoInstantSchema, result: z.literal("failed"), code: ErrorCatalogCodeSchema }),
 ]);
 
-export const WorkbookLibrarySyncStatusSchema = z.strictObject({
+const WorkbookLibrarySyncStatusSchema = z.strictObject({
   state: z.enum(["idle", "running"]),
   lastFinishedAt: IsoInstantSchema.optional(), lastResult: z.enum(["ok", "failed"]).optional(), lastFailureCode: ErrorCatalogCodeSchema.optional(),
 }).refine(sync => (sync.lastFinishedAt === undefined) === (sync.lastResult === undefined)
