@@ -11,19 +11,23 @@ import { useCsvExport, type ActivitySummary, type ActivityViewState, type CsvExp
 
 const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytics.workflows.every(row => finished(row) === 0);
 
+type ActivityPeriod = Readonly<{ range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void }>;
+type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData }>;
+
 type ReportBodyProps = Readonly<{
   data: ActivityViewState; range: ActivityDateRange; workflow: string; held: boolean; pending: boolean; blocked: boolean;
-  browse?: ActivityDrilldownData; selection?: ActivityBrowse | null; onSelection?: ActivitySelectionHandler; onRetry?: () => void;
+  browsing?: ActivityBrowsing; onRetry?: () => void;
 }>;
 
-function ReportContent({ data, range, workflow, held, pending, blocked, browse, selection, onSelection, onRetry }: ReportBodyProps) {
+function ReportContent({ data, range, workflow, held, pending, blocked, browsing, onRetry }: ReportBodyProps) {
   if (data.state === "loading") return <ActivitySkeleton />;
   if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
-  if (selection && onSelection) return <ActivityDrilldown report={data.report} selection={selection} onSelection={onSelection} browse={browse} pending={pending} blocked={blocked} onRetry={onRetry} />;
+  if (browsing?.selection) return <ActivityDrilldown report={data.report} selection={browsing.selection} onSelection={browsing.onSelection}
+    browse={browsing.browse} pending={pending} blocked={blocked} onRetry={onRetry} />;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />;
   return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsLocked={held}
-    onOpenRuns={onSelection && data.report.runs ? (metric, id) => onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;
+    onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;
 }
 
 function ReportBody(props: ReportBodyProps) {
@@ -32,8 +36,8 @@ function ReportBody(props: ReportBodyProps) {
   </div>;
 }
 
-function ReportToolbar({ range, today, onRange, reading, loaded, held, workflow, onWorkflow, locked, csv }: Readonly<{
-  range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void; reading: boolean; loaded?: ActivitySummary;
+function ReportToolbar({ period: { range, today, onRange }, reading, loaded, held, workflow, onWorkflow, locked, csv }: Readonly<{
+  period: ActivityPeriod; reading: boolean; loaded?: ActivitySummary;
   held: boolean; workflow: string; onWorkflow: (workflow: string) => void; locked: boolean; csv: CsvExport;
 }>) {
   const disabled = !loaded || noRuns(loaded.analytics) || locked || csv.exporting;
@@ -59,27 +63,27 @@ function reportFacts(data: ActivityViewState, range: ActivityDateRange, chosen: 
   return { loaded, workflow, held };
 }
 
-function browseTarget(loaded: ActivitySummary | undefined, selection: ActivityBrowse | null | undefined, onSelection: ActivitySelectionHandler | undefined) {
-  return loaded && selection && onSelection ? { report: loaded, selection, onSelection } : undefined;
+function browseTarget(loaded: ActivitySummary | undefined, browsing: ActivityBrowsing | undefined) {
+  return loaded && browsing?.selection ? { report: loaded, selection: browsing.selection, onSelection: browsing.onSelection } : undefined;
 }
 
-export function ActivityView({ data, range, today, onRange, onExport, onRetry, notice, selection, onSelection, browse, pending = false, reading = false, blocked = false }: {
-  data: ActivityViewState; range: ActivityDateRange; today: string;
-  onRange: (range: ActivityDateRange) => void; onRetry?: () => void;
+export function ActivityView({ data, period, browsing, onExport, onRetry, notice, pending = false, reading = false, blocked = false }: {
+  data: ActivityViewState; period: ActivityPeriod; browsing?: ActivityBrowsing; onRetry?: () => void;
   onExport?: (format: "csv" | "xlsx") => void | Promise<void>; notice?: string;
-  browse?: ActivityDrilldownData; pending?: boolean; reading?: boolean; blocked?: boolean;
-  selection?: ActivityBrowse | null; onSelection?: ActivitySelectionHandler;
+  pending?: boolean; reading?: boolean; blocked?: boolean;
 }) {
   const [chosen, setWorkflow] = useState("all");
+  const { range } = period;
   const { loaded, workflow, held } = reportFacts(data, range, chosen, blocked);
   const csv = useCsvExport(data, onExport);
-  const target = browseTarget(loaded, selection, onSelection);
+  const target = browseTarget(loaded, browsing);
+  const browse = browsing?.browse;
   const hideNotice = !!target && browse?.state === "unavailable";
   return <section aria-label="Analytics report" className="settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
-    {!target && <ReportToolbar range={range} today={today} onRange={onRange} reading={reading} loaded={loaded} held={held}
+    {!target && <ReportToolbar period={period} reading={reading} loaded={loaded} held={held}
       workflow={workflow} onWorkflow={setWorkflow} locked={pending || blocked || !onExport} csv={csv} />}
     <ReportNotices error={csv.error} notice={loaded && !hideNotice ? notice : undefined} />
-    <ReportBody data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browse={browse} selection={selection} onSelection={onSelection} onRetry={onRetry} />
+    <ReportBody data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing} onRetry={onRetry} />
   </section>;
 }
