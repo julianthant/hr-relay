@@ -188,7 +188,7 @@ describe("development pull requests", () => {
 });
 
 describe("separate event and admitted proof workflows", () => {
-  it("keeps the expected entry and reusable workflows", () => {
+  it("keeps the workflow allowlist and promotion triggers", () => {
     expect(readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter(name => /\.ya?ml$/u.test(name)).sort()).toEqual([
       "checks.yml", "development.yml", "pr.yml", "production.yml", "release.yml", "staging.yml",
     ]);
@@ -204,6 +204,9 @@ describe("separate event and admitted proof workflows", () => {
     expect(productionTrigger).toContain("pull_request:\n    branches: [main]");
     expect(productionTrigger).toMatch(/workflow_dispatch:\n {4}inputs:\n {6}title:\n[^\n]*\n {8}required: true/u);
     expect(productionTrigger).toContain("push:\n    branches: [main]");
+  });
+
+  it("runs portable jobs inline in Staging and calls reusable checks for Production", () => {
     expect(staging).not.toContain("uses: ./.github/workflows/");
     expect(job(staging, "changes")).toContain("workflow: 'portable'");
     expect(job(production, "checks")).toContain("uses: ./.github/workflows/checks.yml");
@@ -272,6 +275,7 @@ describe("separate event and admitted proof workflows", () => {
 
   it.each(["failure", "cancelled", "skipped"])("rejects a %s required staging result", result => {
     const plan = planFor("portable");
+    expect(job(staging, "staging")).toContain("needs: [names, unit]");
     const ok = { names: { result: "success" }, unit: { result: "success" } };
     expect(summary(staging, "staging", plan, { outcomes: ok })).toBe("success");
     expect(summary(staging, "staging", plan, { outcomes: { ...ok, unit: { result } } })).toBe("failure");

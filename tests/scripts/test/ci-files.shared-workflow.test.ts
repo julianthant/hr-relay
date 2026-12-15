@@ -16,7 +16,6 @@ import {
 const { development, pr, staging, production, checks } = workflowSources;
 
 const taskBranch = "task/ci/demo";
-
 function expectNodeVersionPins(body: string, name: string): void {
   const uses = body.match(/uses: actions\/setup-node@/gu)?.length ?? 0;
   const pins = body.match(/node-version-file: \.node-version/gu)?.length ?? 0;
@@ -167,8 +166,9 @@ describe("separate event and admitted proof workflows", () => {
       if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
       const workflow = expandActions(readFileSync(new URL(file.name, directory), "utf8"));
       expect(workflow).not.toContain("test:coverage");
-      if (file.name !== "checks.yml") expect(file.name === "staging.yml" ? staging : workflow).not.toContain("--coverage");
-      if (file.name === "staging.yml") expect(staging).not.toMatch(/COVERAGE_FLAGS:|coverage-ubuntu/u);
+      if (file.name === "staging.yml") expect(workflow).not.toMatch(/(?<!\$\{COVERAGE_FLAGS:\+)--coverage/u);
+      else if (file.name !== "checks.yml") expect(workflow).not.toContain("--coverage");
+      if (file.name === "staging.yml") expect(staging).not.toMatch(/--coverage|COVERAGE_FLAGS:|coverage-ubuntu/u);
     }
     const coverage = job(checks, "coverage");
     const condition = coverage.match(/^ {4}if: (.+)$/mu)?.[1];
@@ -196,24 +196,24 @@ describe("separate event and admitted proof workflows", () => {
   });
 
   it.each(["portable", "release"] as const)("requires perf and smoke through the shipped %s gate and publication shell", workflow => {
-    const source = workflow === "portable" ? staging : checks;
+    const checks = workflow === "portable" ? staging : workflowSources.checks;
     const positive = workflow === "portable" ? portableResults : releaseResults;
     const plan = planFor(workflow);
     for (const name of ["perf", "smoke"]) {
       for (const result of ["failure", "cancelled", "skipped"]) {
         const outcomes = { ...positive, [name]: { result } };
-        expect(summary(source, "unit", plan, { outcomes })).toBe("failure");
-        expect(publication(source, plan, outcomes)).toBe("upload=false\n");
+        expect(summary(checks, "unit", plan, { outcomes })).toBe("failure");
+        expect(publication(checks, plan, outcomes)).toBe("upload=false\n");
       }
       const missing: Record<string, { result: string }> = { ...positive };
       delete missing[name];
-      expect(summary(source, "unit", plan, { outcomes: missing })).toBe("failure");
+      expect(summary(checks, "unit", plan, { outcomes: missing })).toBe("failure");
     }
     const draft = planFor(workflow, { draft: true });
     const skipped = { ...positive, perf: { result: "skipped" }, smoke: { result: "skipped" } };
-    expect(summary(source, "unit", draft, { outcomes: skipped })).toBe("success");
+    expect(summary(checks, "unit", draft, { outcomes: skipped })).toBe("success");
     for (const name of ["perf", "smoke"]) {
-      expect(summary(source, "unit", draft, { outcomes: { ...skipped, [name]: { result: "success" } } })).toBe("failure");
+      expect(summary(checks, "unit", draft, { outcomes: { ...skipped, [name]: { result: "success" } } })).toBe("failure");
     }
   });
 
@@ -249,7 +249,8 @@ describe("separate event and admitted proof workflows", () => {
 
   it("retains explicit budgets and complete inner/outer fences without nested admission", () => {
     for (const workflow of [checks, staging]) {
-      expect(workflow.split("\njobs:\n")[1]).not.toContain("group: ci-runners");
+      if (workflow === checks) expect(workflow).not.toContain("group: ci-runners");
+      else expect(workflow.split("\njobs:\n")[1]).not.toContain("group: ci-runners");
       expect(job(workflow, "changes")).toContain("scripts/test/ci-plan.ts', 'plan'");
       expect(job(workflow, "unit")).toContain("!cancelled()");
       expect(job(workflow, "unit")).not.toContain("train");
