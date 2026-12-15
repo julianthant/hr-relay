@@ -66,36 +66,44 @@ function confirmed(state: Delivery) {
     || target.notices().some(row => state.delivered.has(FingerprintSchema.parse(row.source))));
 }
 
-function consumeStream(state: Delivery, listener: boolean) {
+function recordPublication(state: Delivery, event: Extract<DashboardStreamEnvelope, { type: "notification-publication" }>) {
+  const { sourceId, notification } = event.publication;
+  state.delivered.add(sourceId);
+  if (state.target?.source === sourceId) return "delivered";
+  if (notification.kind === "backfill-gap" && confirmed(state)) return "delivered";
+  return undefined;
+}
+
+function consumeListener(state: Delivery) {
   let generation: number | undefined;
-  let head = 0;
-  let live = false;
   return (event: DashboardStreamEnvelope) => {
     if (event.type === "reset-required") return "reset";
-    if (event.type === "hello") {
-      generation = event.projectionGeneration;
-      head = Number(event.cursor.slice(3));
-    }
-    if (event.type === "health" && event.state === "live") {
-      live = true;
-      if (listener) state.live = generation;
-    }
-    if (event.type === "notification-publication") {
-      state.delivered.add(event.publication.sourceId);
-      if (state.target?.source === event.publication.sourceId) return "delivered";
-      if (event.publication.notification.kind === "backfill-gap" && confirmed(state)) return "delivered";
-    }
-    if (!listener && event.type === "snapshot" && !live) return "gap";
-    if (!listener && event.type === "change" && Number(event.cursor.slice(3)) > head) return "replayed";
+    if (event.type === "hello") generation = event.projectionGeneration;
+    if (event.type === "health" && event.state === "live") state.live = generation;
+    if (event.type === "notification-publication") return recordPublication(state, event);
     return undefined;
   };
 }
 
-async function listen(open: OpenStream, signal: AbortSignal, state: Delivery) {
+function consumeProbe(state: Delivery) {
+  let head = 0;
+  let live = false;
+  return (event: DashboardStreamEnvelope) => {
+    if (event.type === "reset-required") return "reset";
+    if (event.type === "hello") head = Number(event.cursor.slice(3));
+    if (event.type === "health" && event.state === "live") live = true;
+    if (event.type === "notification-publication") return recordPublication(state, event);
+    if (event.type === "snapshot" && !live) return "gap";
+    if (event.type === "change" && Number(event.cursor.slice(3)) > head) return "replayed";
+    return undefined;
+  };
+}
+
+async function followStream(open: OpenStream, signal: AbortSignal, state: Delivery) {
   for (;;) {
     signal.throwIfAborted();
     const response = await open(signal);
-    const result = await readBenchStream(response, consumeStream(state, true), []);
+    const result = await readBenchStream(response, consumeListener(state), []);
     state.live = undefined;
     if (result === "delivered") return;
     await delay(POLL_MS, undefined, { signal });
@@ -113,7 +121,7 @@ async function probe(open: OpenStream, signal: AbortSignal, state: Delivery) {
       const response = await open(signal, {
         "Last-Event-ID": requested, "Dashboard-Projection-Generation": String(generation),
       });
-      const result = await readBenchStream(response, consumeStream(state, false), []);
+      const result = await readBenchStream(response, consumeProbe(state), []);
       if (result === "delivered") return;
       if (result === "gap" || state.target?.notices().some(row => row.cursor === requested && row.generation === generation)) {
         nextCursor.set(generation, cursor + 1);
@@ -132,7 +140,7 @@ export async function drainSeededRuns(database: DatabaseSync, runIds: readonly s
   const fail = (error: unknown) => {
     if (!signal.aborted) controller.abort(error);
   };
-  const listener = expected === 0 ? undefined : listen(open, signal, state).catch(fail);
+  const listener = expected === 0 ? undefined : followStream(open, signal, state).catch(fail);
   let replay: Promise<void> | undefined;
   try {
     const backlog = await waitForNotificationBacklog({ expected, limitMs, pollMs: POLL_MS,
