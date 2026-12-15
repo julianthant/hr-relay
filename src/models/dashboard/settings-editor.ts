@@ -1,10 +1,12 @@
-/** Complete Settings projection; auxiliary authorities remain independent. */
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { SETTINGS_CATALOG } from "../config/catalog.js";
 import { isRetiredSettingsPath, SettingsPatchSchema, SettingsRuntimeStatusSchema } from "../config/settings.js";
 import { HostConfigFactsSchema } from "../config/host-display.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsNameSchema, ProtectedSettingsReadbackSchema, ProtectedStoreEntriesSchema } from "../config/protected-settings.js";
+import {
+  PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsNameSchema, ProtectedSettingsReadbackSchema,
+  ProtectedStoreEntriesSchema,
+} from "../config/protected-settings.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../rules/identity/ids.js";
 import {
   EditableSettingsSectionIdSchema, SettingsControlSchema, deploymentLeafSchema,
@@ -45,6 +47,20 @@ export const EditableSettingsLeafWireSchema = z.strictObject({
     || leaf.minimum !== (control.input === "number" ? control.minimum : undefined)) {
     context.addIssue({ code: "custom", message: "settings input type mismatch" });
   }
+  validateLeafValues(leaf, context);
+  validateProvenance(leaf, key, context);
+});
+
+function validateProvenance(leaf: EditableSettingsLeafWire, key: string, context: z.RefinementCtx): void {
+  if ((leaf.source === "settings") !== (leaf.settingsValue !== undefined)
+    || canonicalJsonStringify(leaf.effectiveValue ?? null) !== canonicalJsonStringify((leaf.source === "settings" ? leaf.settingsValue : leaf.defaultValue) ?? null)
+    || leaf.validity !== (leaf.effectiveValue === undefined ? "unset" : "valid")
+    || leaf.activationScope !== (key.startsWith("daemon.") ? "next-idle" : "new-runs")) {
+    context.addIssue({ code: "custom", message: "settings value provenance mismatch" });
+  }
+}
+
+function validateLeafValues(leaf: EditableSettingsLeafWire, context: z.RefinementCtx): void {
   const valuePath = leaf.path.replace(".*.", ".FY2000.");
   const valid = new Map<EditorValue, boolean>();
   for (const name of ["effectiveValue", "activeValue", "defaultValue", "settingsValue"] as const) {
@@ -56,13 +72,7 @@ export const EditableSettingsLeafWireSchema = z.strictObject({
       context.addIssue({ code: "custom", path: [name], message: "invalid settings value" });
     }
   }
-  if ((leaf.source === "settings") !== (leaf.settingsValue !== undefined)
-    || canonicalJsonStringify(leaf.effectiveValue ?? null) !== canonicalJsonStringify((leaf.source === "settings" ? leaf.settingsValue : leaf.defaultValue) ?? null)
-    || leaf.validity !== (leaf.effectiveValue === undefined ? "unset" : "valid")
-    || leaf.activationScope !== (key.startsWith("daemon.") ? "next-idle" : "new-runs")) {
-    context.addIssue({ code: "custom", message: "settings value provenance mismatch" });
-  }
-});
+}
 export type EditableSettingsLeafWire = z.infer<typeof EditableSettingsLeafWireSchema>;
 export const EditableSettingsSectionWireSchema = z.strictObject({
   id: EditableSettingsSectionIdSchema, label: z.string().min(1), description: z.string().min(1),
@@ -107,11 +117,15 @@ export const EditableSettingsWireSchema = z.strictObject({
   const currentJobEndDate = `annualDates.FY${String(document.currentFiscalYear)}.jobEndDate`;
   if (requiredEditorKeys.some(key => !keys.includes(key)) || keys.filter(key => key.startsWith("annualDates.")).join("\0") !== currentJobEndDate
     || keys.some(key => !requiredEditorMembership.has(key) && key !== currentJobEndDate)) issue("editable settings inventory membership mismatch");
+}).superRefine((document, context) => {
+  const issue = (message: string): void => context.addIssue({ code: "custom", message });
   for (const section of document.sections) for (const leaf of section.leaves) {
     if (settingsSectionFor(leaf.path) !== section.id) issue("editable setting is in the wrong section");
     if (document.runtimeStatus.state === "current" && canonicalJsonStringify(leaf.activeValue ?? null) !== canonicalJsonStringify(leaf.effectiveValue ?? null)) issue("current settings values disagree with active values");
   }
   for (const [key, value] of Object.entries(document.deployment)) if (!z.safeParse(deploymentLeafSchema(key), value).success) issue("invalid deployment fact type");
+}).superRefine((document, context) => {
+  const issue = (message: string): void => context.addIssue({ code: "custom", message });
   const persisted = document.runtimeStatus.state === "current" ? document.runtimeStatus.identity : document.runtimeStatus.persisted;
   const active = document.runtimeStatus.state === "current" ? document.runtimeStatus.identity : document.runtimeStatus.active;
   if (document.revision !== persisted.settingsRevision || document.settingsSchemaHash !== persisted.settingsSchemaHash

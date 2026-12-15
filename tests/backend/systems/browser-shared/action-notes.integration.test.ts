@@ -8,7 +8,7 @@ import { RUN_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { NoteWireSchema } from "../../../../src/models/events/types.js";
+import { NoteWireSchema } from "../../../../src/models/events/span-wire.js";
 
 {
 

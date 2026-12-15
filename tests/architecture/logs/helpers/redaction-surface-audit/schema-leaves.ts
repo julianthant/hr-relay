@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ObservedDataPointWireSchema } from "../../../../../src/models/events/types.js";
+import { ObservedDataPointWireSchema } from "../../../../../src/models/events/span-wire.js";
 import { RedactedContactValueSchema } from "../../../../../src/models/processing/normalization/normalize-contact.js";
 import { RedactedFieldSchema, RedactedValueSchema } from "../../../../../src/rules/redaction/redaction.js";
 

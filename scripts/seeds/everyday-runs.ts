@@ -1,5 +1,5 @@
 import { taskSpanPath } from "../../src/backend/logs/span-emitter.js";
-import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/types.js";
+import { SpanEventWireSchema, type SpanEventWire } from "../../src/models/events/span-wire.js";
 import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { CompareReferenceFields, referenceComparisonForGate } from "../../src/models/processing/workbooks/reference-fields.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";

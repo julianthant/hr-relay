@@ -11,7 +11,7 @@ import { artifactReferencesIn } from "../../src/backend/storage/sqlite/artifact-
 import { readMetaRow } from "../../src/backend/storage/sqlite/authority-connection.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
-import { SpanEventWireSchema } from "../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../src/models/events/span-wire.js";
 import { NotificationRecordSchema } from "../../src/models/notifications/notifications.js";
 import { CommandIdSchema, ConfigSnapshotIdSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../src/rules/identity/ids.js";
 import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identifiers.js";
