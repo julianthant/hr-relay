@@ -92,14 +92,7 @@ export function defineCanonicalField<S extends z.ZodType>(spec: {
   if (spec.evidence === "resolved" && spec.auditNote !== undefined) {
     throw new Error(`canonical field ${spec.id} is resolved and must not carry an auditNote`);
   }
-  if (spec.aliases.length === 0) throw new Error(`canonical field ${spec.id} needs at least one alias`);
-  const normalizedAliases = spec.aliases.map((alias) => normalizeHeader(alias));
-  if (new Set(normalizedAliases).size !== normalizedAliases.length) {
-    throw new Error(`canonical field ${spec.id} repeats an alias`);
-  }
-  if (normalizedAliases.some((alias) => alias.length === 0)) {
-    throw new Error(`canonical field ${spec.id} declares a blank alias`);
-  }
+  validateAliases(spec.id, spec.aliases);
   validateExamples(spec);
   const field: CanonicalField<S> = {
     id: spec.id,
@@ -116,6 +109,17 @@ export function defineCanonicalField<S extends z.ZodType>(spec: {
   Object.freeze(field);
   FACTORY_DEFINED_FIELDS.add(field);
   return field;
+}
+
+function validateAliases(id: CanonicalFieldId, aliases: readonly string[]): void {
+  if (aliases.length === 0) throw new Error(`canonical field ${id} needs at least one alias`);
+  const normalizedAliases = aliases.map((alias) => normalizeHeader(alias));
+  if (new Set(normalizedAliases).size !== normalizedAliases.length) {
+    throw new Error(`canonical field ${id} repeats an alias`);
+  }
+  if (normalizedAliases.some((alias) => alias.length === 0)) {
+    throw new Error(`canonical field ${id} declares a blank alias`);
+  }
 }
 
 function validateExamples(spec: CanonicalField): void {
