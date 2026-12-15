@@ -215,13 +215,16 @@ if (isDirectExecution(import.meta.url)) {
       .filter(([file]) => statSync(file, { throwIfNoEntry: false })?.isFile())
       .sort(([a], [b]) => a.localeCompare(b))), null, 2) + "\n");
   } else if (command === "select") {
-    const [project, runner, listing, slice] = z.tuple([ciProjectSchema, ciRunnerSchema, z.string().min(1), z.string()]).parse(args);
+    const [project, runner, listing, slice, ...checked] = z.tuple([ciProjectSchema, ciRunnerSchema, z.string().min(1), z.string()])
+      .rest(z.string().startsWith("tests/architecture/").endsWith(".test.ts")).parse(args);
     if (!/^\d+\/\d+$/u.test(slice)) throw new Error(`Invalid CI slice: ${slice}`);
     const [job, jobs] = slice.split("/").map(Number);
     const listed = readVitestListing(listing, process.cwd());
     const durations = ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8")));
-    const checked = project === "architecture" && runner === "ubuntu" ? process.env.SOURCE_GUARDS?.split(" ") : undefined;
-    const remaining = checked ? listed.filter(file => !checked.includes(file)) : listed;
+    for (const file of checked) {
+      if (!listed.includes(file)) throw new Error(`Checked guard missing from architecture listing: ${file}`);
+    }
+    const remaining = listed.filter(file => !checked.includes(file));
     const files = selectCiFiles(remaining, project, runner, { job, jobs, durations });
     process.stdout.write(files.map(file => file + "\0").join(""));
   } else {
