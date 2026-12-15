@@ -71,8 +71,10 @@ export function fsyncPath(path: string, mode?: WitnessSync): void {
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   let primary: { error: unknown } | undefined;
   let descriptorIdentity: ReturnType<typeof fstatSync> | undefined;
-  try { descriptorIdentity = fstatSync(descriptor); syncPrivateDescriptor(descriptor, mode); }
-  catch (error) { primary = { error }; }
+  try {
+    descriptorIdentity = fstatSync(descriptor);
+    syncPrivateDescriptor(descriptor, mode);
+  } catch (error) { primary = { error }; }
   try { closeSync(descriptor); }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
     { descriptor: { descriptor, ...(descriptorIdentity === undefined ? {} : { identity: descriptorIdentity }) } }); }

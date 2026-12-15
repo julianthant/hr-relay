@@ -243,7 +243,7 @@ function commitDigest({ database, delta, upgrade }: Commit, prior: StoreWitness 
 }
 
 function witnessVolumes(input: Commit, paths: Files) {
-  if (process.platform !== "darwin") return undefined;
+  if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
   const { database, path } = input;
   if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) {
     throw new StoreWitnessRefused("wal-sync");
@@ -252,7 +252,8 @@ function witnessVolumes(input: Commit, paths: Files) {
   const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path);
   const wal = path + "-wal";
   if (volume(wal) !== db) throw new StoreWitnessRefused("wal-volume");
-  return { wal: db !== control || machine !== control ? wal : undefined, separateMachine: machine !== control };
+  const machineSync: "full" | "barrier" = machine === control ? "barrier" : "full";
+  return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
 }
 
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
@@ -270,9 +271,9 @@ export function commitWithStoreWitness(input: Commit, commit: () => void) {
     held.assertHeld();
     publish(paths, "pin", { current: prior, pending: next, ...(upgrade ? { upgrade } : {}) }, "full");
     commit();
-    if (volumes?.wal) fsyncPath(volumes.wal, "full");
+    if (volumes.wal) fsyncPath(volumes.wal, "full");
     held.assertHeld();
-    settle(paths, next, prior, volumes && (volumes.separateMachine ? "full" : "barrier"));
+    settle(paths, next, prior, volumes.machineSync);
     if (fences?.cache) committed.set(database, { ...fences.cache, publication: next.publication });
     else committed.delete(database);
   }, "witness");
