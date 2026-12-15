@@ -157,9 +157,9 @@ it("requires the exact refusal text for a wrong-password scene", () => {
   assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/problem/wrong-password").ready, 'text="Wrong email or password"');
 });
 
-it("resets focus after dialog dismissal restores its trigger", async () => {
+it.each([30, 500])("resets focus after dialog dismissal restores its trigger after %i ms", async delay => {
   await page.setContent('<button>Cancel sign-up</button><div role="dialog" hidden><button>Cancel sign-up</button></div><input>');
-  await page.evaluate(() => {
+  await page.evaluate(delayMs => {
     const [trigger, confirm] = document.querySelectorAll("button");
     const dialog = document.querySelector("div");
     if (!dialog) throw new Error("missing dialog");
@@ -170,9 +170,9 @@ it("resets focus after dialog dismissal restores its trigger", async () => {
       window.setTimeout(() => {
         trigger.focus();
         document.title = "restored";
-      }, 30);
+      }, delayMs);
     };
-  });
+  }, delay);
   const story = storyOf(SIGN_IN_STORIES, "sign-in/action/cancelling");
   assert.ok(story.play);
   await story.play(page);
