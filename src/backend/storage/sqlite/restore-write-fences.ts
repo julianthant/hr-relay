@@ -1,3 +1,4 @@
+import { digestSections, hashFenceRows, type FenceDigest } from "./restore-fence-digest.js";
 import { createHash } from "node:crypto";
 import { createRestoreFenceIndex } from "./readonly-authority-snapshot.js";
 import { exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
@@ -162,7 +163,7 @@ function validateReadableFenceRows(database: FenceSource, tables: readonly Fence
 
 type FenceIndex = ReturnType<typeof createRestoreFenceIndex>;
 
-function indexFenceRows(source: FenceSource, index: FenceIndex, tables: readonly FenceTable[]): readonly WitnessTable[] {
+function indexFenceRows(source: FenceSource, index: Pick<FenceIndex, "append" | "seal">, tables: readonly FenceTable[]): readonly WitnessTable[] {
   const keyOf = source.prepare("SELECT name FROM pragma_table_info(?) WHERE pk > 0");
   const indexed = tables.map((name, tableId) => {
     const key = PrimaryKey.parse(keyOf.all(name))[0].name;
@@ -183,14 +184,9 @@ function digestFenceProof(tables: readonly WitnessTable[], unresolved: readonly 
   const hash = createHash("sha256").update('{"tables":[');
   for (const [index, table] of tables.entries()) {
     if (index !== 0) hash.update(",");
-    hash.update(`{"name":${JSON.stringify(table.name)},"rows":[`);
-    let first = true;
-    for (const row of rows(index)) {
-      if (!first) hash.update(",");
-      first = false;
-      hash.update(JSON.stringify(row.canonical));
-    }
-    hash.update("]}");
+    hash.update(`{"name":${JSON.stringify(table.name)},"rows":`);
+    hashFenceRows(hash, rows(index));
+    hash.update("}");
   }
   return hash.update(`],"unresolved":${canonicalJsonStringify(unresolved)}}`).digest("hex");
 }
@@ -257,4 +253,11 @@ export function captureRestoreWriteFenceProof(readAuthority: ReadAuthority): Res
     catch (cleanup) { throw new AggregateError([error, cleanup], "restore-fence-proof-capture-failed", { cause: cleanup }); }
     throw error;
   }
+}
+
+export function advanceRestoreFenceDigest(source: FenceSource, changed: ReadonlySet<string>, prior?: FenceDigest): FenceDigest {
+  const summary = readFenceSummary(streamRows(source));
+  return digestSections(summary, changed, prior, (name, index) => {
+    indexFenceRows(source, index, [name]);
+  });
 }
