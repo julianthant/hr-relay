@@ -14,7 +14,7 @@ export const G2_LIMITS = { readyMs: READY_LIMIT_MS, addedRssMiB: ADDED_RSS_LIMIT
 const FIRST_READ_CATALOG = [
   { id: "../../../runs/queries/bootstrap.js", group: "navigation", name: "authority-meta" },
   { id: "./activity.js", group: "navigation", name: "activity" },
-  { id: "./queue.js", group: "navigation", name: "dashboard-queue-day" },
+  { id: "./queue.js", group: "navigation", name: "assistant-session" },
   { id: "./run-detail.js", group: "navigation", name: "run-detail" },
   { id: "./settings.js", group: "navigation", name: "settings-store-part" },
   { id: "../../../runs/queries/calendar.js", group: "search", name: "calendar" },
@@ -161,7 +161,7 @@ async function loadMeasuredProbes(): Promise<readonly Probe[]> {
     switch (row.name) {
       case "authority-meta": return bindRow(row, stub(row.id, row.name, row.group, "interactive"));
       case "activity": return bindRow(row, activity.activityLaneRead);
-      case "dashboard-queue-day": return bindRow(row, queue.queueDayRead);
+      case "assistant-session": return bindRow(row, queue.assistantSessionRead);
       case "run-detail": return bindRow(row, detail.runDetailLane);
       case "settings-store-part": return bindRow(row, stub(row.id, row.name, row.group, "interactive"));
       case "calendar": return bindRow(row, calendar.calendarLaneRead);
@@ -172,7 +172,7 @@ async function loadMeasuredProbes(): Promise<readonly Probe[]> {
 }
 
 function factsFor(name: LaneName): ((ctx: Ctx) => unknown) | undefined {
-  if (name === "dashboard-queue-day") return () => ({ workers: [], startupPending: [] });
+  if (name === "assistant-session") return () => ({ workers: [], startupPending: [] });
   if (name === "run-detail") return () => ({ operatorName: "", workers: [] });
   return undefined;
 }
@@ -181,7 +181,7 @@ function argsFor(name: LaneName, ctx: Ctx): unknown {
   switch (name) {
     case "authority-meta": return {};
     case "activity": return { signingKey: ctx.signingKey, request: { kind: "report", from: ctx.day, to: ctx.day } };
-    case "dashboard-queue-day": return { day: ctx.day };
+    case "assistant-session": return { kind: "session", runId: ctx.runId, label: "Run", meta: "Queue" };
     case "run-detail": return { kind: "panel", runId: ctx.runId, captures: { state: "absent", reason: "bench" } };
     case "settings-store-part": return { hostFacts: { primaryDisplay: null } };
     case "calendar": return { month: ctx.day.slice(0, 7), day: ctx.day };

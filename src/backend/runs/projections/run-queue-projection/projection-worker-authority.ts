@@ -83,7 +83,7 @@ export class QueueWorkerAuthority {
   readonly #stored: StoredCache = {};
   readonly #baselineAtRebuild: boolean;
 
-  constructor(deps: QueueProjectionReadDeps, baseline: WorkerBaseline = "eager") {
+  constructor(deps: QueueProjectionReadDeps, baseline: WorkerBaseline = deps.reader.dayRuns === undefined ? "eager" : "on-use") {
     this.#deps = deps;
     this.#baselineAtRebuild = baseline === "rebuild";
     if (baseline === "eager") this.#fingerprint = this.#capture();

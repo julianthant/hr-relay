@@ -47,8 +47,9 @@ async function queueDependencies() {
   const { createCredentialStore } = await import("../../src/backend/storage/configuration/credential-store.js");
   const { benchAdmission, benchAuthority, benchLane } = await import("./bench-store.js");
   const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
-  const { createOperatorProjection, queueDayRead } = await import("../../src/backend/app/composition/dashboard/queue.js");
-  const { admitReadLane, prepareReadLaneStart, readLaneLogSources } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
+  const { createOperatorProjection, createQueueView } = await import("../../src/backend/app/composition/dashboard/queue.js");
+  const { admitReadLane, prepareReadLaneStart } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
+  const { startColdModel, readColdModelPage } = await import("../../src/backend/storage/sqlite/read-model/model-entities.js");
   const { composeQueueSummaries } = await import("../../src/backend/app/composition/dashboard/queue-summaries.js");
   const { composeNotificationReads } = await import("../../src/backend/app/composition/dashboard/notification-wiring.js");
   const { RunRecordService } = await import("../../src/backend/runs/lifecycle/run-record-service.js");
@@ -60,10 +61,9 @@ async function queueDependencies() {
   const { Hono } = await import("hono");
   const { getRequestListener } = await import("@hono/node-server");
   const { systemIdFactory } = await import("../../src/rules/identity/identifiers.js");
-  return { acquireRuntimeLifetimeLock, benchAdmission, createCredentialStore, benchAuthority,
-    createDashboardReadHost, createOperatorProjection, queueDayRead, admitReadLane, benchLane, prepareReadLaneStart, readLaneLogSources, composeQueueSummaries,
-    composeNotificationReads, RunRecordService, createTransactionHistory, READABLE_WORKFLOW_MODULES, DESCRIPTORS, descriptorSetHash, createDashboardStreamHub,
-    registerQueueRoutes, registerShellRoutes, Hono, getRequestListener, systemIdFactory };
+  return { acquireRuntimeLifetimeLock, benchAdmission, createCredentialStore, benchAuthority, createDashboardReadHost, createOperatorProjection, createQueueView, admitReadLane, benchLane,
+    prepareReadLaneStart, startColdModel, readColdModelPage, composeQueueSummaries, composeNotificationReads, RunRecordService, createTransactionHistory, READABLE_WORKFLOW_MODULES,
+    DESCRIPTORS, descriptorSetHash, createDashboardStreamHub, registerQueueRoutes, registerShellRoutes, Hono, getRequestListener, systemIdFactory };
 }
 
 type QueueDependencies = Awaited<ReturnType<typeof queueDependencies>>;
@@ -107,22 +107,29 @@ function projectionOptions(deps: QueueDependencies, { database, admission }: Que
     descriptors, reader: servedReader, listNotifications: composeNotificationReads(database, history).list, workerMembers: () => [] };
 }
 
+function loadEntities({ startColdModel, readColdModelPage }: QueueDependencies, native: QueueStore["database"], history: QueueStore["database"]) {
+  const entities = startColdModel(native);
+  for (let offset: number | undefined = 0; offset !== undefined;) {
+    const page = readColdModelPage(native, history, offset);
+    for (const entity of page.rows) entities.runs.set(entity.run.envelope.runId, entity);
+    for (const { runId, ...row } of page.archive) entities.archived.set(runId, row);
+    offset = page.next;
+  }
+  return entities;
+}
+
 function laneReadPath(deps: QueueDependencies, { admission, database }: QueueStore, readDay: string): z.infer<typeof BuildPhasesSchema> {
-  const { admitReadLane, prepareReadLaneStart, benchLane, readLaneLogSources, queueDayRead } = deps;
-  const lane = admitReadLane(prepareReadLaneStart(admission, database, "navigation"));
+  const { admitReadLane, prepareReadLaneStart, benchLane, createQueueView } = deps;
+  const lane = admitReadLane(prepareReadLaneStart(admission, database, "model"));
   try {
     const opened = benchLane(lane, 5000);
     try {
-      const retain = () => { throw new Error("queue-day-bench-retain-unserved"); };
-      const context = { start: lane.start, native: opened.native, history: opened.history, nowMs: systemClock.nowMs(),
-        processFacts: { workers: [], startupPending: [] }, snapshotAt: () => {}, retain, logs: readLaneLogSources(lane.start, 5000, retain) };
       const inSnapshot = <T>(read: () => T): T => opened.history.withAuthorityReadSnapshot(() => lane.withProvedSource(read));
       const folding = performance.now();
-      inSnapshot(() => queueDayRead.warm?.(context));
+      const entities = inSnapshot(() => loadEntities(deps, opened.native, opened.history));
       const foldMs = performance.now() - folding;
-      try { inSnapshot(() => queueDayRead.prebuild?.(context)); } catch (error) { void error; }
-      const building = performance.now();
-      const body = inSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day: readDay })));
+      const render = createQueueView(opened.history, lane.start.stateRoot), building = performance.now();
+      const body = inSnapshot(() => render({ entities, key: `queue-day:${readDay}`, seq: opened.native.changes.capturedChangeKey().changeLogSeq }).value);
       const buildMs = performance.now() - building;
       const serializing = performance.now();
       JSON.stringify(body);
@@ -151,10 +158,12 @@ async function compareReads(deps: QueueDependencies, store: QueueStore, requeste
   const laneReadPathHere = laneReadPath(deps, store, day);
   await delay(SETTLE_MS);
   const booting = performance.now();
-  const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"],
+  const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation", "model"],
     entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
   try {
     await lanes.ready;
+    if (lanes.model === undefined) throw new Error("queue-day-bench-model-required");
+    await lanes.model.whenAt(0, AbortSignal.timeout(120_000));
     const laneReadyMs = performance.now() - booting;
     const main = createOperatorProjection({ ...options, readLanes: lanes });
     main.ingestAuthority();
