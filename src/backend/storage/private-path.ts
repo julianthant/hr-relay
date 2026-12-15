@@ -45,7 +45,7 @@ function loadFcntl() {
 
 let nativeFcntl: ReturnType<typeof loadFcntl> | undefined;
 export const darwinWitness = {
-  volume(path: string): bigint {
+  volume(this: void, path: string): bigint {
     const stat = lstatSync(path, { bigint: true });
     if (!stat.isFile() && !stat.isDirectory()) throw new Error("witness-volume-unverified");
     return stat.dev;
