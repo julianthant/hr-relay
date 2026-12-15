@@ -163,7 +163,10 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     process.stdout.write(`${JSON.stringify(await inBenchWorkspace(clonedWorkspace, () => measure(ShapeSchema.parse(values.shape), clonedWorkspace, measureMode)))}\n`);
   } else {
     await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
-      if (measureMode === "counts") { process.stdout.write(`${JSON.stringify({ seedMix: reportedSeedMix(values), ...await measure("A", workspace, "counts") })}\n`); return; }
+      if (measureMode === "counts") {
+        process.stdout.write(`${JSON.stringify({ seedMix: reportedSeedMix(values), ...await measure("A", workspace, "counts") })}\n`);
+        return;
+      }
       const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
       const fixtureArgs = values.seeded === true ? ["--seeded", "--seeded-workspace", workspace] : [];
       const results: Record<Shape, Run[]> = { A: [], B: [] };
@@ -187,7 +190,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
         shapes, firstReads: firstRead.firstReads, limits: firstRead.limits, runs: results };
       const path = join(values["g2-output-dir"], `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
       writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
-      process.stdout.write(`${JSON.stringify({ verdict: report.verdict, seedMix: report.seedMix, limiters: report.limiters, firstReadFailures: report.firstReadFailures, firstReads: report.firstReads, shapes: report.shapes }, null, 2)}\nwrote ${path}\n`);
+      process.stdout.write(`${JSON.stringify({ verdict: report.verdict, seedMix: report.seedMix, limiters: report.limiters,
+        firstReadFailures: report.firstReadFailures, firstReads: report.firstReads, shapes: report.shapes }, null, 2)}\nwrote ${path}\n`);
     } });
   }
 }

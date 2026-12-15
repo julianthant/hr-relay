@@ -1,6 +1,7 @@
 import { inBenchWorkspace } from "./bench-workspace.js";
 import { buildBenchStore, spawnSeededBench } from "./profile-launch.js";
 import assert from "node:assert/strict";
+import type { z } from "zod";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
@@ -62,7 +63,7 @@ function seedableRow(row: Row, timelineEntries: number, restState: Row["state"] 
   return (row.state === "paused" || row.state === restState) && artifactReferencesIn(row.run).length === 0;
 }
 
-export function seededRunRows(size: SeededStoreSize, input: Parameters<typeof planCopySeed>[0], restState?: Row["state"], plan: typeof planCopySeed = planCopySeed) {
+export function seededRunRows(size: Omit<SeededStoreSize, "mix">, input: Parameters<typeof planCopySeed>[0], restState?: Row["state"], plan: typeof planCopySeed = planCopySeed) {
   const paused: Row[] = [], rest: Row[] = [];
   const wanted = (pool: Row[], count: number) => pool.length >= count;
   const restWanted = size.runs - size.pausedRuns;
@@ -188,7 +189,9 @@ export function seededStoreBuilderArgs(directory: string, size: SeededStoreSize,
   return ["--import", "tsx", builder, directory, JSON.stringify(size), ...flags];
 }
 
-export async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
+export async function withSeededStore<T>(input: z.input<typeof SeededStoreSizeSchema>,
+  run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
+  const size = SeededStoreSizeSchema.parse(input);
   return withBenchClone({ source: "seed", run: async (directory, retain) => {
     buildBenchStore(seededStoreBuilderArgs(directory, size, build), build.checkout);
     return run(directory, retain);
