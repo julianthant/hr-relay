@@ -38,7 +38,7 @@ function paths() {
   return { folder, file };
 }
 
-async function exercise(request: NativePathPickerRequest, action: "select" | "cancel" | "abort", path?: string) {
+async function exercise(request: NativePathPickerRequest, action: "select" | "cancel" | "abort", path?: string, script = driverScript) {
   const controller = new AbortController();
   let driver: ChildProcessWithoutNullStreams | undefined;
   let driverClosed: Promise<void> | undefined;
@@ -69,7 +69,7 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
     const pid = child.pid;
     assert.ok(pid);
     driver = spawn(child.spawnfile, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-EncodedCommand",
-      Buffer.from(driverScript, "utf16le").toString("base64")], { windowsHide: true, stdio: "pipe" });
+      Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true, stdio: "pipe" });
     const driving = driver;
     driving.stdout.setEncoding("utf8");
     driving.stderr.setEncoding("utf8");
@@ -192,6 +192,15 @@ describe.runIf(process.platform === "win32")("Windows native picker dialogs", ()
   it("selects a Unicode and quoted file by setting the actual filename control", async () => {
     const p = paths();
     assert.deepEqual(await exercise({ field: "paths.i9CheckTrackerPath", initialPath: p.file }, "select", p.file),
+      { state: "selected", field: "paths.i9CheckTrackerPath", path: p.file });
+  });
+
+  it("selects the owned file when the desktop UI Automation search returns no dialog", async () => {
+    const p = paths();
+    const script = driverScript.replace("$condition = New-Object System.Windows.Automation.AndCondition($pidCondition, $classCondition)",
+      "$condition = [System.Windows.Automation.Condition]::FalseCondition");
+    assert.notEqual(script, driverScript);
+    assert.deepEqual(await exercise({ field: "paths.i9CheckTrackerPath", initialPath: p.file }, "select", p.file, script),
       { state: "selected", field: "paths.i9CheckTrackerPath", path: p.file });
   });
 

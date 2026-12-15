@@ -64,6 +64,7 @@ try {
   [Console]::WriteLine('DRIVER_READY')
   [Console]::Out.Flush()
   $watch = [Diagnostics.Stopwatch]::StartNew()
+  $phase = 'acquire'
   while (-not $ready) {
     Check-Deadline
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_DIALOG_READY' }
@@ -72,6 +73,7 @@ try {
     if ($windows.Count -gt 1) { throw 'NATIVE_PICKER_AMBIGUOUS_DIALOG' }
     if ($windows.Count -eq 1) {
       $window = $windows.Item(0)
+      $phase = 'controls'
       if ($needsOk) { $ok = Find-Control $window '1' ([System.Windows.Automation.ControlType]::Button) }
       if ($needsCancel) { $cancel = Find-Control $window '2' ([System.Windows.Automation.ControlType]::Button) }
       if ($needsFile) {
@@ -96,11 +98,13 @@ try {
   if ($request.action -eq 'select') {
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_ACTION' }
     if ($needsFile) {
+      $phase = 'filename'
       $fileValue.SetValue([string]$request.path)
       if ($fileValue.Current.Value -cne $request.path) { throw 'NATIVE_PICKER_FILENAME_VALUE_MISMATCH' }
     }
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_ACTION' }
     if ($needsFile) {
+      $phase = 'accept'
       $commandResult = [NativePickerDialogControl]::SelectFile($dialogHandle, $targetPid)
       [Console]::Error.WriteLine((@{ nativeCommand = @{ message = 273; controlId = 1; notification = 0; result = $commandResult } } | ConvertTo-Json -Compress))
     } else { $okInvoke.Invoke() }
@@ -108,6 +112,7 @@ try {
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_ACTION' }
     $cancelInvoke.Invoke()
   } elseif ($request.action -ne 'abort') { throw 'NATIVE_PICKER_UNKNOWN_ACTION' }
+  $phase = 'exit'
   while (-not $target.HasExited) {
     Check-Deadline
     Start-Sleep -Milliseconds 25
@@ -116,6 +121,7 @@ try {
 } catch {
   $failure = $_.Exception.Message
   if ($authorized) {
+    [Console]::Error.WriteLine("phase=$phase exited=$($target.HasExited) acquired=$($null -ne $window)")
     try {
       if ($target.HasExited -or $null -eq $window) {
         [Console]::Error.WriteLine('NATIVE_PICKER_OWNED_DIALOG_UNAVAILABLE')
