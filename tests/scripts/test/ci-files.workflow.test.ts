@@ -54,13 +54,16 @@ describe("development task push", () => {
     expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
     const ubuntu = job(development, "ubuntu", false);
     expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
+    const runner = readFileSync("scripts/test/ci-run.sh", "utf8");
+    expect(runner).toContain('read -ra checked <<< "${SOURCE_GUARDS:-}"');
+    expect(runner).toContain('"$slice" "${checked[@]}" > "$paths"');
     const dir = mkdtempSync(join(tmpdir(), "architecture-selection-"));
     try {
       const listing = join(dir, "files.json");
       const other = "tests/architecture/tooling/guard-manifest.test.ts";
       writeFileSync(listing, JSON.stringify([...paths, other].map(file => ({ file: resolve(file) }))));
-      const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/test/ci-files.ts", "select", "architecture", "ubuntu", listing, "1/1"], {
-        encoding: "utf8", env: { ...process.env, SOURCE_GUARDS: paths.join(" ") },
+      const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/test/ci-files.ts", "select", "architecture", "ubuntu", listing, "1/1", ...paths], {
+        encoding: "utf8",
       });
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toBe(other + "\0");
