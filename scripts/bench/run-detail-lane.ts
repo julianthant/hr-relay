@@ -11,8 +11,26 @@ import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.j
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
-function runPanel(data: string, runId: string) {
+const READ_DEADLINE_MS = 20_000;
+
+class RequestDeadline {
+  readonly signal: AbortSignal;
+  readonly #started = systemClock.monotonicMs();
+  constructor(readonly request: string, readonly timeoutMs: number) { this.signal = AbortSignal.timeout(timeoutMs); }
+  named(cause: unknown, detail = ""): unknown {
+    if (!this.signal.aborted) return cause;
+    const elapsed = Math.round(systemClock.monotonicMs() - this.#started);
+    return new Error(`run-detail-bench-request-timeout: ${this.request} after ${String(elapsed)} ms of ${String(this.timeoutMs)} ms${detail}`, { cause });
+  }
+}
+
+function envelopeLabel(event: ReturnType<typeof DashboardStreamEnvelopeSchema.parse>) {
+  return event.type === "reset-required" ? `${event.type}:${event.reason}` : event.type;
+}
+
+function runPanel(data: string, runId: string, seen: string[]) {
   const event = DashboardStreamEnvelopeSchema.parse(JSON.parse(data.slice(6)));
+  seen.push(envelopeLabel(event));
   if (!("rows" in event)) return undefined;
   for (const row of event.rows) {
     if (row.model !== "run-panel" || row.key !== runId) continue;
@@ -22,10 +40,19 @@ function runPanel(data: string, runId: string) {
   return undefined;
 }
 
-async function takeRunPanel(origin: string, runId: string, day: string) {
-  const topics = encodeURIComponent(`dashboard-day:${day},run:${runId}`);
-  const response = await fetch(`${origin}/events/v1?topics=${topics}`, { signal: AbortSignal.timeout(20_000) });
-  if (!response.ok || response.body === null) throw new Error(`run-detail-bench-stream-status: ${response.status}`);
+async function takeRunPanel(origin: string, target: { runId: string; day: string }, deadlineMs: number) {
+  const path = `/events/v1?topics=${encodeURIComponent(`dashboard-day:${target.day},run:${target.runId}`)}`;
+  const deadline = new RequestDeadline(`GET ${path}`, deadlineMs);
+  const seen: string[] = [];
+  try {
+    return await readRunPanel(await fetch(origin + path, { signal: deadline.signal }), target.runId, seen);
+  } catch (cause) {
+    throw deadline.named(cause, `; envelopes: ${seen.join(", ") || "none"}`);
+  }
+}
+
+async function readRunPanel(response: Response, runId: string, seen: string[]) {
+  if (!response.ok || response.body === null) throw new Error(`run-detail-bench-stream-status: ${String(response.status)}`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
@@ -48,25 +75,34 @@ async function takeRunPanel(origin: string, runId: string, day: string) {
       pending = pending.slice(boundary + 2);
       boundary = pending.indexOf("\n\n");
       if (data === undefined) continue;
-      const panel = runPanel(data, runId);
+      const panel = runPanel(data, runId, seen);
       if (panel !== undefined) return panel;
     }
     return undefined;
   }
 }
 
-export async function measureRunDetailReads(origin: string, runId: string, day: string) {
-  const prefix = `${origin}/api/v1/runs/${runId}`;
+async function readRoute(origin: string, path: string, deadlineMs: number) {
+  const deadline = new RequestDeadline(`GET ${path}`, deadlineMs);
+  try {
+    const response = await fetch(origin + path, { signal: deadline.signal });
+    if (!response.ok) throw new Error(`run-detail-bench-route-status: ${path} ${String(response.status)}`);
+    return (await response.arrayBuffer()).byteLength;
+  } catch (cause) {
+    throw deadline.named(cause);
+  }
+}
+
+export async function measureRunDetailReads(origin: string, runId: string, day: string, deadlineMs = READ_DEADLINE_MS) {
+  const prefix = `/api/v1/runs/${runId}`;
   const routes = [];
   for (const suffix of ["", "/logs", "/attempt-history"] as const) {
     const started = systemClock.monotonicMs();
-    const response = await fetch(prefix + suffix, { signal: AbortSignal.timeout(20_000) });
-    if (!response.ok) throw new Error(`run-detail-bench-route-status: ${suffix || "/"} ${response.status}`);
-    const bytes = (await response.arrayBuffer()).byteLength;
+    const bytes = await readRoute(origin, prefix + suffix, deadlineMs);
     routes.push({ route: suffix || "/", ms: systemClock.monotonicMs() - started, bytes });
   }
   const started = systemClock.monotonicMs();
-  const panel = await takeRunPanel(origin, runId, day);
+  const panel = await takeRunPanel(origin, { runId, day }, deadlineMs);
   return { routes, panelMs: systemClock.monotonicMs() - started, panel };
 }
 
