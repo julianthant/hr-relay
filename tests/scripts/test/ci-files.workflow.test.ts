@@ -63,6 +63,32 @@ describe("development task push", () => {
     expect(job(development, "changes")).toContain("fetch-depth: 0");
   });
 
+  it("classifies the pushed second parent even when the checkout has a synthetic merge", () => {
+    const script = job(development, "changes").match(/(parents=.+?) +plan=\$\(/su)?.[1];
+    assert.ok(script);
+    const result = spawnSync("bash", ["-eu", "-c", `
+      repo=$(mktemp -d)
+      trap 'rm -rf "$repo"' EXIT
+      cd "$repo"
+      git init -q
+      git config user.name Fixture
+      git config user.email fixture@example.test
+      tree=$(git mktree </dev/null)
+      root=$(git commit-tree "$tree" -m root)
+      dev=$(git commit-tree "$tree" -p "$root" -m development)
+      git update-ref refs/remotes/origin/development "$dev"
+      coder=$(git commit-tree "$tree" -p "$root" -m coder)
+      merge=$(git commit-tree "$tree" -p "$coder" -p "$dev" -m merge)
+      git update-ref HEAD "$merge"
+      for GITHUB_SHA in "$coder" "$merge" "$(git commit-tree "$tree" -p "$dev" -p "$coder" -m reverse)" "$(git commit-tree "$tree" -p "$coder" -p "$root" -m older)"; do
+        ${script}
+        echo "$cap"
+      done
+    `], { encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim().split("\n")).toEqual(["2", "6", "2", "6"]);
+  });
+
   it("runs affected shards by their file lists and other shards through ci-run", () => {
     const ubuntu = job(development, "ubuntu");
     const steps = ubuntu.split(/\n {6}- /u);
