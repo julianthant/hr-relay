@@ -1,8 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
-import { submitWitnessWrite } from "../../src/backend/storage/sqlite/witness-write-client.js";
-import { runWitnessWriteWorker } from "../../src/backend/storage/sqlite/witness-write-worker.js";
 import { benchPath } from "./bench-workspace.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
@@ -38,16 +36,18 @@ export function initializeKeylessWorkload(database: AuthorityDatabase) {
   });
 }
 
-export function writeKeylessWorkload(admission: RuntimeAdmission, workload: ReturnType<typeof initializeKeylessWorkload>) {
+export async function writeKeylessWorkload(admission: RuntimeAdmission, workload: ReturnType<typeof initializeKeylessWorkload>) {
   const { noticeIds: [notificationId], slots: [slot] } = workload;
   if (notificationId === undefined || slot === undefined) throw new Error("read-lanes-model-workload-empty");
   benchPath(admission.stateRoot);
+  const { submitWitnessWrite } = await import("../../src/backend/storage/sqlite/witness-write-client.js");
   return submitWitnessWrite(admission, { notificationId, workerId: slot.workerId, workflow: slot.workflow }, new URL(import.meta.url));
 }
 
 const KeylessWrite = z.strictObject({ notificationId: NotificationIdSchema, workerId: WorkerIdSchema, workflow: WorkflowIdSchema });
 
 if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const { runWitnessWriteWorker } = await import("../../src/backend/storage/sqlite/witness-write-worker.js");
   runWitnessWriteWorker((authority, input) => {
     const { notificationId, ...slot } = KeylessWrite.parse(input);
     const now = systemClock.now().toISOString();
