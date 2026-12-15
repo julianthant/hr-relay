@@ -130,7 +130,7 @@ it("retains an UNKNOWN child write as parked without retry, parent settlement or
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   assert.equal(f.database.getMeta().authorityGeneration, generation);
   f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "child-write-reopen-test" }, f.clock);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "child-write-reopen-test" }, { clock: f.clock });
   try {
     assert.equal(reopened.getMeta().authorityGeneration, generation);
     assert.deepEqual(reopened.authority.writeIntents.get(intent.writeIntentId), intent);
@@ -181,7 +181,7 @@ it("preserves a completed parallel branch while its differently typed sibling pa
   assert.equal(f.database.authority.dependencies.readiness(f.run.envelope.runId, "join").state, "waiting");
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "parallel-unknown-reopen-proof" }, f.clock);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "parallel-unknown-reopen-proof" }, { clock: f.clock });
   try {
     assert.deepEqual(reopened.authority.writeIntents.get(intent.writeIntentId), intent);
     assert.deepEqual(reopened.authority.runResults.get(completed.run.envelope.runId), receipt);
@@ -384,7 +384,7 @@ it("joins ordinary read and prepared write branches into a preview without deriv
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   const stoppedGeneration = f.database.getMeta().authorityGeneration;
   f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "mixed-preview-reopen-test" }, f.clock);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "mixed-preview-reopen-test" }, { clock: f.clock });
   try {
     assert.equal(reopened.getMeta().authorityGeneration, stoppedGeneration);
     assert.deepEqual(reopened.authority.runResults.get(f.run.envelope.runId), parentResult);

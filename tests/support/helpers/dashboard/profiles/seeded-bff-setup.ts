@@ -75,7 +75,7 @@ async function openAuthority() {
   const root = profile.workspace, stateRoot = profile.stateRoot;
   const clock = manualClock(SEEDED_AT);
   let database: AuthorityDatabase;
-  try { database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "mock-seeded-bff" }, clock); }
+  try { database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "mock-seeded-bff" }, { clock }); }
   catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
   held.database = database;
   const { logs, timeline, logFiles, logReader, unbindLogs } = bindLogs(database, profile);

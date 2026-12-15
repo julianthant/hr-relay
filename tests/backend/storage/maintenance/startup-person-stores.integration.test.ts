@@ -65,8 +65,7 @@ async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBo
   const damaged = runRecordOf({ seed: 891, enqueuedAt: NOW, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 892, enqueuedAt: NOW });
   {
-    using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-      boundProfileCredentials(fixture.admission));
+    using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, { clock, credentials: boundProfileCredentials(fixture.admission) });
     writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     await backup(fixture, writer);
     writer.authority.runs.enqueue(damaged);
@@ -109,8 +108,7 @@ it.each(["missing", "unopenable"] as const)("holds a %s person database when cur
   const fixture = await createBoundProfileFixture(), { profileId } = fixture.admission.profileBinding;
   try {
     {
-      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-        boundProfileCredentials(fixture.admission));
+      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, { clock, credentials: boundProfileCredentials(fixture.admission) });
       await backup(fixture, writer);
     }
     rmSync(join(fixture.machine.stateRoot, "machine", `stopped-store-${profileId}.json`));
@@ -153,7 +151,7 @@ it.each(["missing", "unopenable", "older-backup", "interrupted-restore"] as cons
   try {
     let deleted: string;
     {
-      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, clock);
+      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, { clock });
       if (kind === "older-backup") await backup(fixture, writer);
       deleted = parkAndDelete(fixture, writer);
       if (kind !== "older-backup") await backup(fixture, writer);
@@ -199,8 +197,7 @@ it.each(["missing", "stale", "tampered"] as const)("refuses writable admission w
     const path = join(fixture.machine.stateRoot, "machine", `stopped-store-${profileId}.json`);
     const prior = readFileSync(path);
     {
-      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-        boundProfileCredentials(fixture.admission));
+      using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, { clock, credentials: boundProfileCredentials(fixture.admission) });
       writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     }
     if (kind === "missing") rmSync(path);
@@ -223,7 +220,7 @@ it.each(["intact", "lost"] as const)("reconciles an interrupted commit only with
   try {
     const witness = join(fixture.machine.stateRoot, "machine", `stopped-store-${profileId}.json`);
     {
-      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, clock);
+      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, { clock });
       await backup(fixture, writer);
       const rename = fs.renameSync;
       const fault = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
@@ -273,7 +270,7 @@ it.each(["absent", "malformed", "foreign"] as const)("holds writable admission a
   const marker = join(fixture.workspace, ".tracker", "control", `stopped-store-${profileId}.enrolled`);
   try {
     {
-      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, clock);
+      using writer = FixtureAuthorityDatabase.open({ ...OPEN, path: fixture.path }, { clock });
       await backup(fixture, writer);
     }
     const bytes = kind === "foreign" ? randomUUID() : profileId + "\n";
@@ -305,7 +302,7 @@ it.each(["missing", "invalid"] as const)("refuses a readable restore before jour
     try {
       const credentials = boundProfileCredentials(admission);
       {
-        using writer = AuthorityDatabase.open(admission, { ...OPEN, path }, clock, undefined, undefined, undefined, credentials);
+        using writer = AuthorityDatabase.open(admission, { ...OPEN, path }, { clock, credentials });
         await backup(fixture, writer);
         writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       }

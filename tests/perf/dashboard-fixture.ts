@@ -56,7 +56,7 @@ export async function seedDashboardPerfFixture(): Promise<PerfFixture> {
   const clock = manualClock(new Date(`${PERF_FIXTURE_PROFILE.day}T09:00:00.000-07:00`));
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 1000, migrationOwner: "dashboard-perf-fixture" },
-    clock,
+    { clock },
   );
   const logs = bindFixtureLogFiles(database, profile);
   const timeline = { ...database.authority.timelineEvents, ...logs.reader };

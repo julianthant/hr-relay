@@ -90,7 +90,6 @@ describe("slow storage operations in the debug report", () => {
       credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null }, clock });
     const logs = captureLogs(context.database);
     try {
-      // The run-state fact owner check refuses a lost claim with this exact refusal.
       const ownerLost = new WorkerControlRefusal("worker-execution-lost");
       assert.throws(() => context.database.withAuthorityTransaction(() => {
         clock.advanceMonotonic(51);
@@ -156,8 +155,7 @@ describe("slow storage operations in the debug report", () => {
         sessionFactory: { probeProfile: async () => undefined, open: () => { throw new Error("no browser may open"); } },
         write: () => undefined,
         openDatabase(options, clock, slowOperation) {
-          const database = AuthorityDatabase.open(profile.admission, options, clock, undefined, undefined, undefined,
-            boundProfileCredentials(profile.admission), slowOperation);
+          const database = AuthorityDatabase.open(profile.admission, options, { clock, credentials: boundProfileCredentials(profile.admission), slowOperation });
           bindFixtureLogQueue(database);
           return database;
         },

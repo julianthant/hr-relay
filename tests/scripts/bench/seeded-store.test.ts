@@ -1,7 +1,9 @@
 import { existsSync, rmSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
-import { CHECKPOINT_SIGNIN_FLAG, seededRunRows, seededStoreBuilderArgs, timelineCanPad, withSeededStore } from "../../../scripts/bench/seeded-store.js";
+import { assertSeededNativeCounts, CHECKPOINT_SIGNIN_FLAG, seededRunRows, seededStoreBuilderArgs, timelineCanPad, withSeededStore } from "../../../scripts/bench/seeded-store.js";
+import { nativeTemplates } from "../../../scripts/bench/seeded-store-native.js";
+import { SeededStoreSizeSchema } from "../../../scripts/bench/seeded-store-options.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 
@@ -52,8 +54,32 @@ it("stops with a named error when a copy adds nothing to a pool it still needs",
     .toThrow("seeded-store-size-unreachable");
 });
 
+it.each([
+  [{}, { paused: 2, waiting: 1, succeeded: 637, cancelled: 155, failed: 118 }],
+  [{ runs: 18_260 }, { paused: 2, waiting: 1, succeeded: 12_780, cancelled: 3_104, failed: 2_373 }],
+  [{ runs: 18_260, pausedRuns: 25 }, { paused: 25, waiting: 1, succeeded: 12_764, cancelled: 3_100, failed: 2_370 }],
+  [{ runs: 2 }, { paused: 2 }],
+  [{ mix: "unfinished" }, { paused: 2, waiting: 911 }],
+  [{ mix: "unfinished", runs: 18_260, pausedRuns: 25 }, { paused: 25, waiting: 18_235 }],
+])("fills the native store for %j with the states of its mix", (options, expected) => {
+  const states = nativeTemplates(scaleInput.now, "bench-mix", SeededStoreSizeSchema.parse(options)).map(row => row.state);
+  expect(Object.fromEntries([...new Set(states)].map(state => [state, states.filter(other => other === state).length]))).toEqual(expected);
+});
+
+it.each([
+  ["development", { finished: 9, active: 3 }, undefined],
+  ["development", { finished: 0, active: 12 }, "seeded-store-native-counts-mismatch"],
+  ["unfinished", { finished: 0, active: 12 }, undefined],
+  ["unfinished", { finished: 9, active: 3 }, "seeded-store-native-counts-mismatch"],
+] as const)("checks a %s store holding %j before timing", (mix, counts, reason) => {
+  const database = { authority: { runs: { countByTerminal: () => counts, listByPauseState: () => [{}, {}] } } };
+  const check = () => { assertSeededNativeCounts(database, SeededStoreSizeSchema.parse({ runs: 12, mix })); };
+  if (reason === undefined) expect(check).not.toThrow();
+  else expect(check).toThrow(reason);
+});
+
 it("asks the builder for the checkpoint sign-in only when the checkpoint requests it", () => {
-  const size = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 };
+  const size = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5, mix: "development" } as const;
   const shared = seededStoreBuilderArgs("/tmp/relay-bench-seeded-abc", size);
   expect(shared.slice(-2)).toEqual(["/tmp/relay-bench-seeded-abc", JSON.stringify(size)]);
   expect(shared).not.toContain(CHECKPOINT_SIGNIN_FLAG);

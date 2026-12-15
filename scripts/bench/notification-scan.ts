@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { getEnvironmentData, isMainThread, setEnvironmentData } from "node:worker_threads";
 import { z } from "zod";
 import { assertSeededNativeCounts, runReadBench } from "./seeded-store.js";
-import { type SeededStoreSize, SEEDED_OPTIONS, seededProfile, seededSizeFromOptions } from "./seeded-store-options.js";
+import { reportedSeedMix, type SeededStoreSize, SEEDED_OPTIONS, seededProfile, seededSizeFromOptions } from "./seeded-store-options.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
@@ -180,7 +180,7 @@ if (cli !== undefined && profile !== undefined && entry !== undefined) {
   await runReadBench({ profile, entry, values: cli.values, run: async workspace => {
     const host = { cpus: availableParallelism(), loadavg: loadavg() };
     const report = await measureProfileClone(workspace, runs, cli.values.seeded === true ? seededSizeFromOptions(cli.values) : undefined);
-    process.stdout.write(`${JSON.stringify({ profile, node: process.version, host, ...report }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ profile, seedMix: reportedSeedMix(cli.values), node: process.version, host, ...report }, null, 2)}\n`);
     return report.passed;
   } });
 }

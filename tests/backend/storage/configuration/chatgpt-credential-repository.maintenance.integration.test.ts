@@ -51,7 +51,7 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
         expiresAt: IsoInstantSchema.parse("2026-10-12T12:00:00.000Z"), earliestRefreshAt: null, scopes: [], usePlan: false, usage: "available" } };
     await repository.withLock(async tx => { tx.replace(original, null); });
     const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "account-maintenance" },
-      clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      { clock, credentials: boundProfileCredentials(profile.admission) });
     try {
       const backup = await new AuthorityBackupService(profile.admission, database.backup, { directory: backupDirectory }, clock).request({
         trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });

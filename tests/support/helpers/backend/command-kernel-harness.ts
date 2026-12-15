@@ -168,7 +168,7 @@ function harnessFactory(profileFixture: () => Promise<BoundProfileStorageFixture
     const stateRoot = profile.stateRoot;
     const database = AuthorityDatabase.open(
       { path, busyTimeoutMs: 250, migrationOwner: "kernel-test" },
-      clock,
+      { clock },
     );
     if (created !== undefined) {
       profiles.push(created);

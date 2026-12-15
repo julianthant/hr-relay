@@ -59,7 +59,7 @@ export function rebaseCloneSettings(options: Readonly<{ person: RuntimeAdmission
   if (!Object.values(pair).every(root => within(workspace, root))) throw new Error(`${owner}-clone-root-refused`);
   const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
   const authority = AuthorityDatabase.open(person, { path: join(person.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: `${owner}-clone` },
-    systemClock, undefined, undefined, undefined, credentials);
+    { clock: systemClock, credentials });
   try {
     const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock, pair);
     const saved = readBootSettings(authority.authority);

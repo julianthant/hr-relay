@@ -296,7 +296,7 @@ describe("canonical notification producers", () => {
       expect(before.observations.map(row => row.event.kind)).toEqual(["verified-done", "subject-mismatch"]);
       for (const row of before.observations) await f.inbox.publish(row.event, row.source);
       const rows = f.inbox.list("local-operator");
-      const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-reopen" }, f.clock);
+      const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-reopen" }, { clock: f.clock });
       try {
         expect(readNotificationSources(reopened)).toEqual(before);
       } finally { reopened.close(); }

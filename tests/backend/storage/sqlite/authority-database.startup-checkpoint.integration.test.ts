@@ -104,7 +104,7 @@ async function store() {
   cleanups.push(() => profile.close());
   const open = () => AuthorityDatabase.open(profile.admission, {
     path: profile.path, busyTimeoutMs: 250, migrationOwner: "startup-checkpoint",
-  }, undefined, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  }, { credentials: boundProfileCredentials(profile.admission) });
   const run = runRecordOf({ seed: 1, workflow: "person-lookup" });
   const writer = open();
   try {

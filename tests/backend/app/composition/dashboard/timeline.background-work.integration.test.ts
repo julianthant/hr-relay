@@ -412,7 +412,7 @@ it("recovers after a background worker exits and stops cleanly after the replace
 it("publishes a peer commit on the next tick while an earlier publication is still in flight", async () => {
   const { fixture, seedRun } = createNotificationCompositionTestWorld();
   const f = await fixture();
-  const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-peer" }, f.clock);
+  const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-peer" }, { clock: f.clock });
   const gate = (seed: number) => runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm",
     parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } });
   const first = seedRun(f, gate(1));

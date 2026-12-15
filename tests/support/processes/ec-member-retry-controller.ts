@@ -122,8 +122,7 @@ if (role === "owner") {
   const machine = acquireEntrypointAdmission(info.workspace, "exclusive", lifetime), admission = machine.profiles.admitProfile(info.profileId);
   const clock = manualClock(new Date(info.now));
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-  const database = AuthorityDatabase.open(admission, { path: info.path, busyTimeoutMs: 250, migrationOwner: "ec-retry-successor" }, clock,
-    undefined, undefined, undefined, credentials);
+  const database = AuthorityDatabase.open(admission, { path: info.path, busyTimeoutMs: 250, migrationOwner: "ec-retry-successor" }, { clock, credentials });
   const modules = [workflowModuleOf("emergency-contact"), childWorkflowModuleOf("emergency-contact", "emergency-contact-member")];
   const resolve = (id: string) => modules.find(module => module.descriptor.id === id)?.descriptor;
   const unused = (): never => { throw new Error("crash replay cannot execute effects"); };

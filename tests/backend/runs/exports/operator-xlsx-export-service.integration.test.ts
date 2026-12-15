@@ -41,7 +41,7 @@ async function exportHarness(label: string) {
     path,
     busyTimeoutMs: 1_000,
     migrationOwner: `operator-xlsx-${label}-test`,
-  }, clock);
+  }, { clock });
   return {
     root,
     path,

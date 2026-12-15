@@ -160,17 +160,17 @@ describe("separate event and admitted proof workflows", () => {
     expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(manual) } } }, {})).toBe(false);
   });
 
-  it("collects coverage on the staging-to-main release shards and merges it without a second test pass", () => {
+  it("collects and merges coverage in Production alone among the entry workflows", () => {
     const directory = new URL("../../../.github/workflows/", import.meta.url);
     for (const file of readdirSync(directory, { withFileTypes: true })) {
       if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
       const workflow = expandActions(readFileSync(new URL(file.name, directory), "utf8"));
       expect(workflow).not.toContain("test:coverage");
       if (file.name === "staging.yml") expect(workflow).not.toMatch(/(?<!\$\{COVERAGE_FLAGS:\+)--coverage/u);
-      else if (file.name !== "checks.yml") expect(workflow).not.toContain("--coverage");
+      else if (!["checks.yml", "production.yml"].includes(file.name)) expect(workflow).not.toContain("--coverage");
       if (file.name === "staging.yml") expect(staging).not.toMatch(/--coverage|COVERAGE_FLAGS:|coverage-ubuntu/u);
     }
-    const coverage = job(checks, "coverage");
+    const coverage = job(production, "coverage");
     const condition = coverage.match(/^ {4}if: (.+)$/mu)?.[1];
     assert.ok(condition);
     const cut = planFor("release", { head: "staging" });
@@ -178,7 +178,7 @@ describe("separate event and admitted proof workflows", () => {
       const needs = { changes: { outputs: { plan: JSON.stringify(plan) } } };
       expect(expression(condition, needs, {}, plan.workflow)).toBe(plan === cut);
       for (const shard of ["ubuntu", "macos"]) {
-        const body = job(checks, shard);
+        const body = job(production, shard);
         const flags = body.match(/^ {6}COVERAGE_FLAGS: (.+)$/mu)?.[1];
         assert.ok(flags);
         expect(expression(flags, needs, {}, plan.workflow)).toBe(plan === cut
@@ -191,29 +191,29 @@ describe("separate event and admitted proof workflows", () => {
     expect(coverage).toContain("pattern: coverage-*");
     expect(coverage).toContain('scripts/ci/full-coverage.ts "$RUNNER_TEMP/full-coverage" "$PLAN"');
     expect(coverage).not.toContain("npm run test:");
-    expect(checks).not.toContain("coverage-result");
-    expect(jobNames(checks)).not.toContain("release-batch");
+    expect(production).not.toContain("coverage-result");
+    expect(jobNames(production)).not.toContain("release-batch");
   });
 
-  it.each(["portable", "release"] as const)("requires perf and smoke through the shipped %s gate and publication shell", workflow => {
-    const checks = workflow === "portable" ? staging : workflowSources.checks;
+  it.each(["portable", "release"] as const)("requires perf and smoke in the %s workflow that owns timing publication", workflow => {
+    const source = workflow === "release" ? production : staging;
     const positive = workflow === "portable" ? portableResults : releaseResults;
     const plan = planFor(workflow);
     for (const name of ["perf", "smoke"]) {
       for (const result of ["failure", "cancelled", "skipped"]) {
         const outcomes = { ...positive, [name]: { result } };
-        expect(summary(checks, "unit", plan, { outcomes })).toBe("failure");
-        expect(publication(checks, plan, outcomes)).toBe("upload=false\n");
+        expect(summary(source, "unit", plan, { outcomes })).toBe("failure");
+        expect(publication(source, plan, outcomes)).toBe("upload=false\n");
       }
       const missing: Record<string, { result: string }> = { ...positive };
       delete missing[name];
-      expect(summary(checks, "unit", plan, { outcomes: missing })).toBe("failure");
+      expect(summary(source, "unit", plan, { outcomes: missing })).toBe("failure");
     }
     const draft = planFor(workflow, { draft: true });
     const skipped = { ...positive, perf: { result: "skipped" }, smoke: { result: "skipped" } };
-    expect(summary(checks, "unit", draft, { outcomes: skipped })).toBe("success");
+    expect(summary(source, "unit", draft, { outcomes: skipped })).toBe("success");
     for (const name of ["perf", "smoke"]) {
-      expect(summary(checks, "unit", draft, { outcomes: { ...skipped, [name]: { result: "success" } } })).toBe("failure");
+      expect(summary(source, "unit", draft, { outcomes: { ...skipped, [name]: { result: "success" } } })).toBe("failure");
     }
   });
 
@@ -247,10 +247,10 @@ describe("separate event and admitted proof workflows", () => {
     }
   });
 
-  it("retains explicit budgets and complete inner/outer fences without nested admission", () => {
-    for (const workflow of [checks, staging]) {
-      if (workflow === checks) expect(workflow).not.toContain("group: ci-runners");
-      else expect(workflow.split("\njobs:\n")[1]).not.toContain("group: ci-runners");
+  it("checks the proof graph and timing publication in both shared and inline jobs", () => {
+    for (const workflow of [checks, staging, production]) {
+      if (workflow !== staging) expect(job(workflow, "unit")).toContain("needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]");
+      expect(workflow === staging ? workflow.split("\njobs:\n")[1] : workflow).not.toContain("group: ci-runners");
       expect(job(workflow, "changes")).toContain("scripts/test/ci-plan.ts', 'plan'");
       expect(job(workflow, "unit")).toContain("!cancelled()");
       expect(job(workflow, "unit")).not.toContain("train");
@@ -262,14 +262,13 @@ describe("separate event and admitted proof workflows", () => {
       expect(job(workflow, "unit").match(/actions\/checkout@v7/gu)).toHaveLength(1);
       expect(job(workflow, "unit").match(/run: npm ci/gu)).toHaveLength(1);
     }
-    expect(job(checks, "unit")).toContain("needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]");
     expect(job(checks, "unit")).not.toMatch(/^ {4}needs:.*\btimings\b/mu);
     expect(job(staging, "staging")).toContain("needs: [names, unit]");
-    expect(job(production, "production")).toContain("needs: [checks, codeql, dependencies]");
+    expect(job(production, "production")).toContain("needs: [unit, dependencies]");
   });
 
   it("retains native/bootstrap budgets, post-failure groups and exact file membership", () => {
-    const body = job(checks, "macos");
+    const body = job(production, "macos");
     expect(body).toContain("timeout-minutes: 30");
     expect(body).toContain("fail-fast: false");
     expect(body).toContain("scripts/test/chromium-preflight.ts");
@@ -297,7 +296,7 @@ describe("separate event and admitted proof workflows", () => {
   });
 
   it.each(["portable", "release"] as const)("executes the actual final unit shell and rejects incomplete %s pipelines", workflow => {
-    const source = workflow === "portable" ? staging : checks;
+    const source = workflow === "release" ? production : staging;
     const plan = planFor(workflow);
     const positive = workflow === "portable" ? portableResults : releaseResults;
     expect(summary(source, "unit", plan, { outcomes: positive })).toBe("success");
@@ -309,7 +308,7 @@ describe("separate event and admitted proof workflows", () => {
   });
 
   it.each(["portable", "release"] as const)("uploads ci-timings only after every %s proof passes", workflow => {
-    const source = workflow === "portable" ? staging : checks;
+    const source = workflow === "release" ? production : staging;
     const plan = planFor(workflow);
     const positive = workflow === "portable" ? portableResults : releaseResults;
     expect(publication(source, plan, positive)).toBe("upload=true\n");
@@ -323,18 +322,18 @@ describe("separate event and admitted proof workflows", () => {
     expect(publication(source, omitted, quiet)).toBe("upload=false\n");
   });
 
-  it("requires the selected native group and preserves legitimate work omissions", () => {
+  it("requires selected native work through the inline release proof and production gate", () => {
     const plan = planFor("release");
-    expect(summary(checks, "integration", plan, { outcomes: releaseResults })).toBe("success");
+    expect(summary(production, "integration", plan, { outcomes: releaseResults })).toBe("success");
     for (const platform of ["macos"]) {
       for (const result of ["failure", "cancelled", "skipped"]) {
-        expect(summary(checks, "integration", plan, { outcomes: { ...releaseResults, [platform]: { result } } })).toBe("failure");
+        expect(summary(production, "integration", plan, { outcomes: { ...releaseResults, [platform]: { result } } })).toBe("failure");
       }
     }
     const omitted = planFor("release", { filters: { ...filters, shared: "false" } });
     const outcomes = { ...releaseResults, ubuntu: { result: "skipped" }, macos: { result: "skipped" } };
-    expect(summary(checks, "unit", omitted, { outcomes })).toBe("success");
-    expect(summary(production, "production", omitted, { outcomes: { checks: { result: "success" }, codeql: { result: "success" }, dependencies: { result: "success" } } })).toBe("success");
+    expect(summary(production, "unit", omitted, { outcomes })).toBe("success");
+    expect(summary(production, "production", omitted, { outcomes: { unit: { result: "success" }, dependencies: { result: "success" } } })).toBe("success");
   });
 });
 

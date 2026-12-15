@@ -17,7 +17,7 @@ export function openConfirmedRetentionDatabase({ path, ts, commit, intent, attem
 }) {
   boundProfileAdmission(path);
   const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500,
-    migrationOwner: "confirmed-retention-test" }, manualClock(new Date(ts)));
+    migrationOwner: "confirmed-retention-test" }, { clock: manualClock(new Date(ts)) });
   seedAtomicWriteOwner(database, commit, path);
   fenceWriteFixture(database, { intent, attempt });
   database.writes.commitWriteAttempt(commit, atomicWriteCheckpoint(commit));

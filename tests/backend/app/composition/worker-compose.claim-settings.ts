@@ -43,7 +43,7 @@ export function persistJournaledWorkerSettings(
   const persisted = persistUnjournaledWorkerSettings(world, repoRoot, clock, patch);
   const database = AuthorityDatabase.open(
     { path: join(stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    clock,
+    { clock },
   );
   try {
     journalWorkerSettings(database, persisted, stateRoot, world.NOW);

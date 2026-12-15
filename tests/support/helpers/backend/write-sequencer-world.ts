@@ -67,12 +67,7 @@ async function openSequencer(options: SequencerOptions, held: HeldOwner, dispose
   const profile = await createBoundProfileFixture(); held.profile = profile;
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-sequencer-test" },
-    clock,
-    options.commitHooks,
-    undefined,
-    undefined,
-    undefined,
-    options.slowOperation,
+    { clock, writeCommitHooks: options.commitHooks, slowOperation: options.slowOperation },
   );
   held.database = database;
   let closeAttempted = false;

@@ -113,7 +113,7 @@ describe("start-specific supersede review is atomic", () => {
     const plan = h.proposal(); assert.equal(plan.planned[0].supersedeTargets, undefined);
     const command = h.command(plan); const accepted = h.kernel.execute(command); assert.equal(accepted.state, "applied");
     h.database.close();
-    const reopened = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "launch-replay-proof" }, h.clock);
+    const reopened = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "launch-replay-proof" }, { clock: h.clock });
     held.reopened = reopened;
       const descriptor = launchDescriptor("supersede-active");
       const lifecycle = new RunRecordService({ database: reopened, clock: h.clock, ids: h.lifecycleIds, publishQueued: () => { throw new Error("replay published new work"); } });

@@ -13,7 +13,6 @@ lines.on("line", line => { void fence(line); });
 const keepAlive = setInterval(() => undefined, 1000);
 parentStop.signal.addEventListener("abort", () => {
   process.exitCode = 1; lines.close(); clearInterval(keepAlive);
-  // A worker never closes its lifetime listener; exiting releases it.
   process.exit();
 }, { once: true });
 
@@ -33,7 +32,7 @@ async function fence(line: string): Promise<void> {
     registerBoundProfile(admission, machine);
     const clock = manualClock(new Date(input.intent?.fencedAt ?? "2026-10-01T12:00:00.000Z"));
     const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "unit-test" },
-      clock, undefined, undefined, undefined, boundProfileCredentials(admission));
+      { clock, credentials: boundProfileCredentials(admission) });
     const result = database.withAuthorityTransaction(() => database.authority.writeIntents.fenceAttempt(input));
     database.close();
     admission.release();

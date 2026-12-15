@@ -204,7 +204,7 @@ it("keeps JSON, CSV and XLSX write evidence through restart and terminal run del
     assert.equal(before.volume?.buckets.reduce((total, bucket) => total + bucket.runs, 0), before.totalRuns);
     assert.equal(before.ledger.systems[0]?.entries, 1);
     database.close();
-    database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "summary-export-reopen" }, f.clock);
+    database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "summary-export-reopen" }, { clock: f.clock });
     const reopenedReader = new RunRecordService({ database, clock: f.clock, ids: { uuid: () => id(8852) }, publishQueued: () => {} });
     const retained = database.authority.runs.get(run.envelope.runId);
     assert.ok(retained);
@@ -235,7 +235,7 @@ it("keeps JSON, CSV and XLSX write evidence through restart and terminal run del
     }
     assert.deepEqual(read().ledger, before.ledger);
     database.close();
-    database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "summary-delete-reopen" }, f.clock);
+    database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "summary-delete-reopen" }, { clock: f.clock });
     assert.equal(read().totalRuns, 0);
     assert.deepEqual(read().ledger, before.ledger);
   } finally { database.close(); await f.dispose(); }
@@ -535,7 +535,7 @@ describe("native summary snapshots and transaction hooks", () => {
 it("reads a consistent admitted snapshot across an independent writer and refuses corrupt run mirrors after restart",async ()=>{
   const f=await foundationFixture({ profileFixture: profileFixtures.create });let peer:AuthorityDatabase|undefined;
   try{
-    peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"summary-peer"},f.clock);
+    peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"summary-peer"},{ clock: f.clock });
     const before=f.db.dashboard.readRunSummaries();
     f.db.withAuthorityReadSnapshot(()=>{
       assert.deepEqual(f.db.dashboard.readRunSummaries(),before);
@@ -550,7 +550,7 @@ it("reads a consistent admitted snapshot across an independent writer and refuse
       using raw = new DatabaseSync(f.path);
       using _restore = { [Symbol.dispose]() { raw.prepare("UPDATE runs SET version=? WHERE id=?").run(original.version, original.envelope.runId); } };
       raw.prepare("UPDATE runs SET version=version+1 WHERE id=?").run(f.run.envelope.runId);
-      assert.throws(()=>AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"summary-restart"},f.clock),/run row version does not match its whole-record JSON/u);
+      assert.throws(()=>AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"summary-restart"},{ clock: f.clock }),/run row version does not match its whole-record JSON/u);
     }
   }finally{peer?.close();await f.dispose();}
 });

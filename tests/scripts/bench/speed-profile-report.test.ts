@@ -40,8 +40,8 @@ it("uses nearest rank p95, preserves missing evidence and prints load, commit an
   expect(speedRow("quit", []).verdict).toBe("FAIL");
   expect(speedRow("upgrade-admission", []).verdict).toBe("FAIL");
   expect(speedRow("upgrade-admission", [], undefined, true).verdict).toBe("unmeasured (no pending upgrade)");
-  const text = speedReport({ commit: "abcdef", load: { cpus: 4, oneMinute: { start: 1, peak: 2 }, fiveMinute: { start: 3, peak: 4 } }, rows: [row] });
-  expect(text).toContain("abcdef");
+  const text = speedReport({ commit: "abcdef", mode: speedOptions(["--seeded", "--seed-mix", "unfinished"]).mode, load: { cpus: 4, oneMinute: { start: 1, peak: 2 }, fiveMinute: { start: 3, peak: 4 } }, rows: [row] });
+  expect(text).toContain("Dashboard speed at abcdef, seeded store, 913 runs, 2 paused, unfinished mix");
   expect(text).toContain("1.00 at start and 2.00 at peak");
   expect(text).toContain("click | p95 ≤ 100 ms | 100.00 | 100.00 | 20 | PASS");
 });
