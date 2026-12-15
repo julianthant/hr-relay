@@ -36,7 +36,10 @@ async function cleanUpOwnedEdge(request: { readonly profile: string; readonly ta
   let stdout = "", stderr = "";
   child.stdout.on("data", chunk => { stdout += String(chunk); });
   child.stderr.on("data", chunk => { stderr += String(chunk); });
-  const closed = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
+  const closed = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
   child.stdin.end(JSON.stringify(request));
   return { status: await closed, stdout, stderr };
 }
