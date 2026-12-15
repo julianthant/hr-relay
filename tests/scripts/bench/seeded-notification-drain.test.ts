@@ -96,119 +96,104 @@ it("keeps the original deadline when a different publication arrives after the d
   await expect(drainSeededRuns(database, ["z"], open, 50)).rejects.toThrow(/run-detail-bench-backlog-undrained: 1 of 1 .*stream/u);
 });
 
-it("recovers the last publication from replay when a fresh connection missed it", async () => {
-  using database = seededDatabase();
-  const requests: (HeadersInit | undefined)[] = [];
-  const open = (_signal: AbortSignal, headers?: HeadersInit) => {
-    requests.push(headers);
-    const events = [hello("pc:6")];
-    if (headers !== undefined) events.push(publicationEnvelope());
-    return Promise.resolve(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")));
-  };
-  await drainSeededRuns(database, ["z", "a"], open, 2_000);
-  expect(requests).toEqual([undefined, { "Last-Event-ID": "pc:1", "Dashboard-Projection-Generation": "7" }]);
-});
-
-function frames(...events: Record<string, unknown>[]) {
-  return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
-}
-
-it("keeps replay through a same-generation reset and a retryable refusal", async () => {
-  using database = seededDatabase();
-  const requests: string[] = [];
-  const open = (_signal: AbortSignal, headers?: HeadersInit) => {
-    requests.push(new Headers(headers).get("Last-Event-ID") ?? "fresh");
-    if (requests.length === 1) return Promise.resolve(frames(hello("pc:6")));
-    if (requests.length === 2) return Promise.resolve(frames(hello("pc:7"),
-      { type: "reset-required", reason: "cursor-expired", cursor: "pc:400" }));
-    if (requests.length === 3) return Promise.resolve(Response.json({
-      state: "error", code: "DASHBOARD_SNAPSHOT_OVERTAKEN", message: "Try again", retryable: true,
-    }, { status: 503 }));
-    if (requests.at(-1) !== "pc:145") throw new Error("missing retained replay");
-    return Promise.resolve(frames(hello("pc:402"), publicationEnvelope({ cursor: "pc:401" })));
-  };
-  await drainSeededRuns(database, ["a"], open, 3_000);
-  expect(requests).toEqual(["fresh", "pc:1", "pc:145", "pc:145"]);
-});
-
-it("replays inside retention when pc:1 is evicted and advances after a fresh snapshot fallback", async () => {
-  using database = seededDatabase();
-  const requests: string[] = [];
-  const open = (_signal: AbortSignal, headers?: HeadersInit) => {
-    requests.push(new Headers(headers).get("Last-Event-ID") ?? "fresh");
-    if (requests.length === 1) return Promise.resolve(frames(hello("pc:500")));
-    if (requests.length === 2) return Promise.resolve(frames(hello("pc:800"), snapshotEnvelope("pc:801", [])));
-    if (requests.at(-1) !== "pc:546") throw new Error("stale replay cursor");
-    return Promise.resolve(frames(hello("pc:802"), publicationEnvelope({ cursor: "pc:799" })));
-  };
-  await drainSeededRuns(database, ["a"], open, 3_000);
-  expect(requests).toEqual(["fresh", "pc:245", "pc:546"]);
-});
-
-function gapPublication(cursor: number) {
+function gapPublication(cursor: number, sourceId: string) {
   const notification = { kind: "backfill-gap", channel: "ping", count: 1, publicationId: "d".repeat(64), actorId: "local-operator",
     notificationId: GAP_ID, severity: "error", title: "Notification history is incomplete",
     state: "pinned", occurredAt: PUBLISHED_ROW.occurredAt };
   return publicationEnvelope({ cursor: `pc:${String(cursor)}`, listed: notification,
-    publication: { sourceId: "c".repeat(64), actorId: notification.actorId, durable: "created", notification } });
+    publication: { sourceId, actorId: notification.actorId, durable: "created", notification } });
 }
 
-function retainedStream(boundary: number, options: { live?: boolean; includeInbox?: boolean; gapNotice?: boolean } = {}) {
+type Scenario = "small" | "boundary" | "evicted" | "reset" | "stalled" | "replay-gap" | "refused" | "pending";
+
+function retainedStream(database: DatabaseSync, scenario: Scenario) {
   const requests: number[] = [];
-  const log = options.live ? [] : [
-    { cursor: boundary, kind: "snapshot" },
-    { cursor: 11, kind: "publication" },
-  ];
-  let head = 16;
-  function open(_signal: AbortSignal, headers?: HeadersInit) {
-    const cursor = Number(new Headers(headers).get("Last-Event-ID")?.slice(3) ?? 0);
-    requests.push(cursor);
-    const events = [hello(`pc:${String(head)}`)];
-    const replay = log.filter(entry => entry.cursor > cursor);
-    if (cursor === 0 || replay.some(entry => entry.kind === "snapshot")) {
-      if (cursor > 0 && options.gapNotice) log.push({ cursor: head + 1, kind: "gap" });
-      head += 3;
-      const rows = options.includeInbox ? [{ model: "notification-list", key: "local-operator", value: { state: "available", value: [PUBLISHED_ROW] } }] : [];
-      events.push({ ...snapshotEnvelope(`pc:${String(head)}`, []), rows });
-    } else {
-      events.push({ type: "health", state: "live" });
-      if (options.live) events.push(snapshotEnvelope(`pc:${String(++head)}`, []));
-      if (replay.some(entry => entry.kind === "publication") || options.live) {
-        events.push(publicationEnvelope({ cursor: options.live ? `pc:${String(++head)}` : "pc:11" }));
-      }
-      for (const entry of replay) if (entry.kind === "gap") events.push(gapPublication(entry.cursor));
-      events.push({ type: "change", topic: "dashboard-day", after: `pc:${String(cursor)}`, cursor: `pc:${String(++head)}`, position: 0, rows: [] });
+  const reported = new Set<number>();
+  const log = new Map<number, Record<string, unknown>>();
+  const initial = scenario === "evicted" ? 300 : 6;
+  let head = initial;
+  if (scenario !== "stalled" && scenario !== "pending") log.set(5, publicationEnvelope());
+  if (scenario === "replay-gap") {
+    log.clear();
+    log.set(2, snapshotEnvelope("pc:2", []));
+  }
+  if (["boundary", "reset", "stalled"].includes(scenario)) log.set(6, snapshotEnvelope("pc:6", []));
+  let send: ((event: Record<string, unknown>) => void) | undefined;
+
+  function publishGap(cursor: number) {
+    if (reported.has(cursor)) return;
+    reported.add(cursor);
+    const sourceId = String(reported.size).padStart(64, "0");
+    const event = { kind: "backfill-gap", requestedCursor: `pc:${String(cursor)}`, projectionGeneration: 7 };
+    database.prepare("INSERT INTO notifications VALUES (NULL, ?, ?, 1)").run(JSON.stringify([{ sourceId, event }]), GAP_ID);
+    if (scenario === "stalled") return;
+    if (reported.size === 1 && (scenario === "reset" || scenario === "replay-gap")) {
+      send?.({ type: "reset-required", reason: "cursor-expired", cursor: `pc:${String(head)}` });
+      send = undefined;
     }
-    return Promise.resolve(frames(...events));
+    const frame = gapPublication(++head, sourceId);
+    log.set(head, frame);
+    send?.(frame);
+  }
+
+  function listener(signal: AbortSignal) {
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        send = event => { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); };
+        signal.addEventListener("abort", () => { controller.error(signal.reason); }, { once: true });
+        send(hello(`pc:${String(head)}`));
+        send(snapshotEnvelope(`pc:${String(++head)}`, []));
+        send({ type: "health", state: "live" });
+      },
+      cancel() { send = undefined; },
+    }));
+  }
+
+  function open(signal: AbortSignal, headers?: HeadersInit) {
+    const request = new Headers(headers);
+    const cursor = Number(request.get("Last-Event-ID")?.slice(3) ?? 0);
+    requests.push(cursor);
+    if (requests.length === 1 && scenario === "refused") return Promise.resolve(Response.json({
+      state: "error", code: "DASHBOARD_SNAPSHOT_OVERTAKEN", message: "Try again", retryable: true,
+    }, { status: 503 }));
+    if (!cursor) return Promise.resolve(listener(signal));
+    expect(request.get("Dashboard-Projection-Generation")).toBe("7");
+    expect(send).toBeDefined();
+    const replay = [...log].filter(([position]) => position > cursor).map(([, frame]) => frame);
+    const frames = [hello(`pc:${String(head)}`)];
+    if (cursor < head - 256 || replay.some(frame => frame.type === "snapshot")) {
+      publishGap(cursor);
+      frames.push(snapshotEnvelope(`pc:${String(++head)}`, []));
+    } else {
+      frames.push({ type: "health", state: "live" }, ...replay,
+        { type: "change", topic: "dashboard-day", after: `pc:${String(cursor)}`, cursor: `pc:${String(++head)}`, position: 0, rows: [] });
+      if (scenario === "pending") log.set(++head, publicationEnvelope({ cursor: `pc:${String(head)}` }));
+    }
+    return Promise.resolve(new Response(frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join("")));
   }
   return { open, requests };
 }
 
-it("searches back to the snapshot boundary immediately before the final publication", async () => {
+it.each([
+  ["small", [0, 1], 0],
+  ["pending", [0, 1, 1], 0],
+  ["refused", [0, 0, 1], 0],
+  ["boundary", [0, 1], 1],
+  ["evicted", [0, 1], 1],
+  ["reset", [0, 1, 0, 2], 2],
+  ["replay-gap", [0, 1, 0, 2], 1],
+] as const)("proves serial delivery with a fresh listener and retained replay (%s)", async (scenario, requests, gapNotices) => {
   using database = seededDatabase();
-  const stream = retainedStream(10);
-  await drainSeededRuns(database, ["a"], stream.open, 4_000);
-  expect(stream.requests.slice(0, stream.requests.indexOf(10)).some(cursor => cursor > 10)).toBe(true);
-  expect(stream.requests).toContain(10);
-  expect(stream.requests.length).toBeLessThanOrEqual(10);
+  const stream = retainedStream(database, scenario);
+  const result = await drainSeededRuns(database, ["a"], stream.open, 2_000);
+  expect(stream.requests).toEqual(requests);
+  expect(result).toMatchObject({ expected: 1, published: 1, gapNotices });
 });
 
-it("recognises a delivered inbox row when a later boundary prevents replay of its publication", async () => {
+it("fails at the deadline when the serial publisher never delivers the stored notices", async () => {
   using database = seededDatabase();
-  const stream = retainedStream(12, { includeInbox: true, gapNotice: true });
-  await drainSeededRuns(database, ["a"], stream.open, 4_000);
-  expect(stream.requests).toContain(12);
-});
-
-it("does not take an inbox row alone as proof that the serial publisher caught up", async () => {
-  using database = seededDatabase();
-  const stream = retainedStream(12, { includeInbox: true });
-  await expect(drainSeededRuns(database, ["a"], stream.open, 4_000)).rejects.toThrow("run-detail-bench-stream-closed");
-});
-
-it("keeps reading a resumed live stream through a snapshot and its queued publication", async () => {
-  using database = seededDatabase();
-  const stream = retainedStream(0, { live: true });
-  await drainSeededRuns(database, ["a"], stream.open, 2_000);
-  expect(stream.requests).toEqual([0, 1]);
+  const stream = retainedStream(database, "stalled");
+  await expect(drainSeededRuns(database, ["a"], stream.open, 1_000))
+    .rejects.toThrow(/run-detail-bench-backlog-undrained: 1 of 1 .*stream/u);
+  expect(stream.requests.slice(0, 3)).toEqual([0, 1, 2]);
 });
