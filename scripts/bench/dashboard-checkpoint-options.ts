@@ -8,14 +8,14 @@ export const CHECKPOINT_OPTIONS = {
 
 type CheckpointValues = Readonly<{ runs?: string | undefined; warm?: string | undefined; base?: string | undefined; head?: string | undefined;
   seeded?: boolean | undefined; "seed-runs"?: string | undefined; "seed-paused"?: string | undefined; "seed-timeline"?: string | undefined;
-  "seed-notifications"?: string | undefined; "seeded-workspace"?: string | undefined }>;
+  "seed-notifications"?: string | undefined; "seed-mix"?: string | undefined; "seeded-workspace"?: string | undefined }>;
 
 export type CheckpointMode =
   | Readonly<{ kind: "copy"; profile: "development" | "staging" }>
   | Readonly<{ kind: "seeded"; size: SeededStoreSize }>
   | Readonly<{ kind: "compare"; size: SeededStoreSize; base: string; head: string }>;
 
-const SEED_ONLY_OPTIONS = ["seed-runs", "seed-paused", "seed-timeline", "seed-notifications", "seeded-workspace"] as const;
+const SEED_ONLY_OPTIONS = ["seed-runs", "seed-paused", "seed-timeline", "seed-notifications", "seed-mix", "seeded-workspace"] as const;
 const ShaSchema = z.string().regex(/^[0-9a-f]{40}$/u, "checkpoint-compare-sha-invalid");
 
 export function checkpointMode(positionals: readonly string[], values: CheckpointValues): CheckpointMode {
@@ -42,5 +42,5 @@ export function checkpointCounts(values: CheckpointValues): Readonly<{ runs: num
 
 export function checkpointDataMode(mode: CheckpointMode): string {
   if (mode.kind === "copy") return `${mode.profile} clone`;
-  return `seeded store, ${String(mode.size.runs)} runs, ${String(mode.size.pausedRuns)} paused`;
+  return `seeded store, ${String(mode.size.runs)} runs, ${String(mode.size.pausedRuns)} paused, ${mode.size.mix} mix`;
 }

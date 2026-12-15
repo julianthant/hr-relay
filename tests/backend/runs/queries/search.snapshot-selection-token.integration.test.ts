@@ -33,7 +33,7 @@ describe("cross-date search snapshot token", () => {
       path: profile.path,
       busyTimeoutMs: 1_000,
       migrationOwner: "search-selection-token-test",
-    }, CLOCK);
+    }, { clock: CLOCK });
     try {
       insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 81, enqueuedAt: "2026-08-28T15:00:00.000Z" });
       const service = searchService(database, 0x41);

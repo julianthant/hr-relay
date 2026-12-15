@@ -78,7 +78,7 @@ async function openWorker() {
   const protectedSettings = role === "editor" ? createProtectedSettingsRuntimeReader(credentials) : undefined;
   const database = role === "ordinary-command" ? AuthorityDatabase.open(admitted, {
     path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "settings-command-worker", checkpointOwner: "dashboard-navigation",
-  }, systemClock, undefined, undefined, undefined, credentials) : undefined;
+  }, { clock: systemClock, credentials }) : undefined;
   if (database !== undefined) release.unshift(() => database.close());
   return { close, selected, admitted, credentials, protectedSettings, database };
 }

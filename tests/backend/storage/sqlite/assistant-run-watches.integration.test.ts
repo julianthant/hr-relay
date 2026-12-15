@@ -29,8 +29,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
   const clock = manualClock(new Date("2026-11-28T18:00:00.000Z"));
   const now = () => clock.now().toISOString(), enqueuedAt = now();
   const options = { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-run-watch-upgrade-fixture" };
-  const open = (admission: typeof profile.admission) => AuthorityDatabase.open(admission, options, clock,
-    undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: profile.stateRoot }));
+  const open = (admission: typeof profile.admission) => AuthorityDatabase.open(admission, options, { clock, credentials: createCredentialStore({ admission, stateRoot: profile.stateRoot }) });
   const run = runRecordOf({ seed: 1, workflow: "person-lookup", runNumber: 1, enqueuedAt });
   const runId = run.envelope.runId, conversationId = randomUUID(), actionId = randomUUID(), commandId = randomUUID();
   try {
@@ -113,7 +112,7 @@ it("recovers an undelivered watch after close and commits one chat line and mark
   const clock = manualClock(new Date("2026-11-28T18:00:00.000Z")), at = clock.now().toISOString();
   const conversationId = randomUUID(), messageId = randomUUID(), runId = randomUUID();
   const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-run-watch-fixture" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    { clock, credentials: boundProfileCredentials(profile.admission) });
   const watcher = (database: AuthorityDatabase, failDelivery = false) => createAssistantRunWatcher({
     store: { ...database.authority.assistantRunWatches, delivered(event) {
       if (failDelivery) throw new Error("synthetic watch commit fault");

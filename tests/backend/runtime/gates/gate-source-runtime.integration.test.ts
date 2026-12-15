@@ -58,7 +58,7 @@ async function repoRootWithState() {
 function reopen(stateRoot: string, clock: TestClock): AuthorityDatabase {
   const database = AuthorityDatabase.open(
     { path: join(stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    clock,
+    { clock },
   );
   openDatabases.push(database);
   bindFixtureLogQueue(database);

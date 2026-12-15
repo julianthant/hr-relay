@@ -18,7 +18,7 @@ async function restoredFrom(order: "session-newer" | "shutdown-newer"): Promise<
   const bound = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-16T09:00:00.000Z")), credentials = boundProfileCredentials(bound.admission);
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "restore-newest" },
-    clock, undefined, undefined, undefined, credentials);
+    { clock, credentials });
   cleanups.push(async () => { database.close(); await bound.close(); });
   const directory = join(bound.stateRoot, "backups", "authority");
   let occurrence = 0;

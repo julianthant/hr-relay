@@ -33,7 +33,7 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
     try {
       const source = await completed(h);
       h.database.close();
-      const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, h.clock);
+      const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, { clock: h.clock });
       held.database = database;
       const raw = new DatabaseSync(h.authorityPath);
       held.raw = raw;

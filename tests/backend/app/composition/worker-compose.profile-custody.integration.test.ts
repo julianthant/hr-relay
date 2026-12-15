@@ -58,7 +58,7 @@ for (const failure of ["none", "artifact", "artifact-and-close"] as const) it(`o
       stopSignal: new AbortController().signal, write: () => undefined,
       openDatabase: (options, openClock) => {
         assert.ok(issued); assert.ok(store);
-        database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, store);
+        database = AuthorityDatabase.open(issued, options, { clock: openClock, credentials: store });
         bindFixtureLogQueue(database);
         return database;
       },

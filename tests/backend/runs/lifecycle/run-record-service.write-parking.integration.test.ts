@@ -62,7 +62,7 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   const profile = await profiles.create(); heldProfiles.push(profile);
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    manualClock(new Date(NOW)),
+    { clock: manualClock(new Date(NOW)) },
   );
   for (const poolIndex of [1, 2]) testWorkerPorts(database, manualClock(new Date(NOW)), { path: profile.path, descriptor: personLookupDescriptor, poolIndex });
   databases.push(database);

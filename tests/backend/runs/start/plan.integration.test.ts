@@ -60,7 +60,7 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   const profile = await profileFixtures.create();
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    CLOCK,
+    { clock: CLOCK },
   );
   profiles.push(profile);
   databases.push(database);

@@ -38,7 +38,7 @@ export const INTAKE_CSV = "Employee ID#,Effective Date,Dept\n10456712,07/01/2026
 function intakeState(profile: BoundProfileStorageFixture) {
   const root = profile.stateRoot, path = profile.path, artifactRoot = profile.admission.artifactRoot;
   const clock = manualClock(new Date(NOW));
-  let database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "intake-disposable-proof" }, clock);
+  let database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "intake-disposable-proof" }, { clock });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   database.authority.runtimeConfig.activate({ settingsRevision: 1, settingsFingerprint: CONFIG_SNAPSHOT.fingerprint,
     configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId, configFingerprint: CONFIG_SNAPSHOT.fingerprint, activatedAt: NOW });
@@ -61,7 +61,8 @@ function intakeState(profile: BoundProfileStorageFixture) {
     get descriptor() { return descriptor; },
     get artifactReads() { return artifactReads; },
     setDescriptor: (next: AnyWorkflowDescriptor) => { descriptor = next; },
-    reopen() { database.close(); database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "intake-disposable-restart" }, clock); },
+    reopen() { database.close();
+      database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "intake-disposable-restart" }, { clock }); },
   };
 }
 

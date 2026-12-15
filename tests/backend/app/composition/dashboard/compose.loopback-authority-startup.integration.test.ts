@@ -75,7 +75,7 @@ function openFixtureDatabase(input: unknown, clock?: Clock) {
   const options = AuthorityDatabaseOptionsSchema.parse(input);
   const owner = [...readyProfiles.values()].find(entry => join(entry.fixture.stateRoot, "state.db") === options.path)?.selected;
   assert.ok(owner);
-  return CanonicalAuthorityDatabase.open(owner.admission, options, clock, undefined, undefined, undefined, owner.credentials);
+  return CanonicalAuthorityDatabase.open(owner.admission, options, { clock, credentials: owner.credentials });
 }
 async function composeDashboardRuntime(input: DashboardComposeInput) {
   if (input.profile !== undefined) return composeFixtureDashboardRuntime(input);
@@ -342,8 +342,6 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     } finally {
       raw.close();
     }
-    // A readable planted settings file makes the early-read negative control
-    // reach the same authority refusal rather than failing on ENOENT first.
     mkdirSync(join(stateRoot, "settings"), { recursive: true, mode: 0o700 });
     writeFileSync(join(stateRoot, "settings", "settings.json"), "{}", { mode: 0o600 });
 

@@ -113,8 +113,7 @@ for (const state of repairStates) it(`restores only SQLite-damaged startup autho
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const profileId = f.admission.profileBinding.profileId, registryPath = join(f.machine.stateRoot, "machine", "profiles.json");
   const registry = f.machine.readProfileRegistry(), protectedPath = join(f.stateRoot, "credentials", "protected.json"), protectedBytes = readFileSync(protectedPath);
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-repair-fixture" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-repair-fixture" }, { clock, credentials: boundProfileCredentials(f.admission) });
   const directory = join(f.stateRoot, "backups", "authority");
   const projectionMissing = state === "projection-missing" || state === "projection-missing-attachment";
   const attachmentId = randomUUID();

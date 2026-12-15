@@ -80,7 +80,7 @@ stage = "compose";
     ...(writeMode ? { sessionFactory: writeFixtureSessions(driver).factory } : {}),
     executionRegistry: { resolve: id => executionRegistry.publicRegistry[id], resolveChild: executionRegistry.childModuleOf, stores },
     openDatabase: (options, clock) => {
-      database = AuthorityDatabase.open(admission, options, clock, undefined, {
+      database = AuthorityDatabase.open(admission, options, { clock, terminalizationHooks: {
         afterSuccessStorageStep: step => {
           if (mode !== "checkpoint" || observed || step !== "result") return;
           assert.ok(database);
@@ -98,7 +98,7 @@ stage = "compose";
           process.send({ kind: "checkpoint", workerId: run.lifecycle.workerId, runId: run.envelope.runId, pid: process.pid });
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
         },
-      }, undefined, credentials);
+      }, credentials });
       return database;
     }, write: () => undefined,
   });

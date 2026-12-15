@@ -455,15 +455,13 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const runId = singleAppliedRunId(CommandResultSchema.parse(await json(commandResponse)));
     const created = h.database.authority.runs.get(runId); assert.ok(created);
     const traceId = created.envelope.traceId;
-
-    // Independent worker connection; no in-process projection callback.
     const base = {
       workflow: "fixture-graph", pid: 777, runId, attempt: 1, traceId,
       spanPath: `${traceId}/probe#1`, parentSpanPath: traceId,
     };
     const path = join(h.stateRoot, "state.db"), admission = boundProfileAdmission(path);
     const workerDatabase = AuthorityDatabase.open({ path,
-      busyTimeoutMs: 1000, migrationOwner: "bff-worker-test" }, h.clock);
+      busyTimeoutMs: 1000, migrationOwner: "bff-worker-test" }, { clock: h.clock });
     try {
       using _logs = bindFixtureLogFiles(workerDatabase, { path, stateRoot: h.stateRoot, admission });
       const workerSpans = createTimelineEmitter({ repository: workerDatabase.authority.timelineEvents, clock: h.clock, pid: 777 });

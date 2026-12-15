@@ -41,7 +41,7 @@ async function openWorld(cleanups: (() => void | Promise<void>)[], CLOCK: Clock,
     path: profile.path,
     busyTimeoutMs: 250,
     migrationOwner: "backup-test",
-    }, CLOCK, undefined, undefined, undefined, credentials);
+    }, { clock: CLOCK, credentials });
   } catch (error) {
     if (error instanceof AuthoritySourceClosureUnprovedError) openingFailure = error;
     throw error;

@@ -123,7 +123,7 @@ function workflowFixture(attempts = 0) {
   return repo;
 }
 function runProof(root: string) {
-  const workflow = job(workflowSources.checks, "red-on-base");
+  const workflow = job(workflowSources.development, "red-on-base");
   const step = workflow.match(/^ {8}run: (node --import tsx scripts\/test\/red-on-base\.ts --prove "\$GITHUB_STEP_SUMMARY")$/mu)?.[1];
   if (!step) throw new Error("Missing red-on-base proof step");
   const summary = join(root, ".summary");
@@ -143,15 +143,16 @@ function proveFile(source: string, file = newFile, repo = workflowFixture()) {
 }
 describe("red-on-base workflow proof", () => {
   it("runs the red-on-base proof only on fast task pushes on Ubuntu", () => {
-    const proof = job(workflowSources.checks, "red-on-base");
+    const proof = job(workflowSources.development, "red-on-base");
     const condition = proof.match(/^ {4}if: (.+)$/mu)?.[1];
     assert.ok(condition);
     expect(proof).toContain("runs-on: ubuntu-latest");
     const taskPush = { ref_name: "task/ci/demo", event_name: "push" };
     expect(expression(condition, {}, taskPush, "fast")).toBe(true);
-    for (const kind of ["portable", "release"]) {
-      expect(expression(condition, {}, taskPush, kind)).toBe(false);
+    for (const workflow of [workflowSources.staging, workflowSources.production]) {
+      expect(workflow).not.toContain("red-on-base");
     }
+    expect(expression(condition, {}, { ...taskPush, ref_name: "fix/demo" }, "fast")).toBe(false);
     expect(expression(condition, {}, { ...taskPush, event_name: "pull_request" }, "fast")).toBe(false);
     expect(expression(condition, {}, { ...taskPush, ref_name: "development" }, "fast")).toBe(false);
   });

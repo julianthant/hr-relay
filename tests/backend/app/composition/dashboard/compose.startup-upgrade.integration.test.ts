@@ -461,8 +461,8 @@ for (const move of [false, true]) for (const mode of ["interrupted", "unknown"] 
       assertRetainedRows();
       await initializeRegisteredPersonStores(currentWorkspace, lifetime, hostFacts, f.clock);
       machine = acquireSharedRuntimeAdmission(currentWorkspace, lifetime); admission = machine.profiles.admitProfile(profileId);
-      database = AuthorityDatabase.open(admission, { path: currentPath, migrationOwner: "startup-upgrade-recovery", busyTimeoutMs: 250 }, f.clock,
-        undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+      database = AuthorityDatabase.open(admission, { path: currentPath, migrationOwner: "startup-upgrade-recovery", busyTimeoutMs: 250 },
+        { clock: f.clock, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
       assert.equal(database.authority.runs.get(f.run.envelope.runId), undefined);
     } finally { database?.close(); admission?.release(); machine?.release(); await lifetime?.close(); await world.cleanup(); if (target !== undefined) rmSync(target, { recursive: true, force: true }); }
   },
@@ -509,8 +509,8 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     try {
       const active = session.signIn({ ...login, at: new Date().toISOString() }); assert.ok(active.state === "active");
       sourceAdmission = f.machine.profiles.admitProfile(profileId);
-      source = AuthorityDatabase.open(sourceAdmission, { path: f.path, migrationOwner: "startup-logout-source", busyTimeoutMs: 250 }, systemClock,
-        undefined, undefined, undefined, createCredentialStore({ admission: sourceAdmission, stateRoot: sourceAdmission.stateRoot }));
+      source = AuthorityDatabase.open(sourceAdmission, { path: f.path, migrationOwner: "startup-logout-source", busyTimeoutMs: 250 },
+        { clock: systemClock, credentials: createCredentialStore({ admission: sourceAdmission, stateRoot: sourceAdmission.stateRoot }) });
       const pending = session.logOut(active.token, { at: new Date().toISOString() }); assert.ok(pending.state === "cancelling" && pending.operationId);
       source.close();
       prepareUnenrolledPredecessor(f.machine, profileId);

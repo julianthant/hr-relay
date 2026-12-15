@@ -113,7 +113,6 @@ afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose
     assert.deepEqual(h.database.authority.writeIntents.listByRun(ordinary.envelope.runId), []);
     const unresolved = h.database.authority.writeIntents.listByRun(one.envelope.runId)[0];
     assert.equal(unresolved.status, "parked"); assert.ok(unresolved.occurrence);
-    // Feed the real fenced record to a fresh adapter with no originating lifecycle row.
     const orphan = await harness();
     const heldOrphan: { fixture: typeof orphan; database?: AuthorityDatabase; primary?: { error: unknown } } = { fixture: orphan };
     retainedWriteSafetyOwners.add(heldOrphan);
@@ -122,13 +121,12 @@ afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose
     disposers.splice(orphanDisposeIndex, 1);
     try {
     orphan.database.close();
-    const orphanDatabase = AuthorityDatabase.open({ path: orphan.authorityPath, busyTimeoutMs: 250, migrationOwner: "write-orphan-corruption" }, orphan.clock);
+    const orphanDatabase = AuthorityDatabase.open({ path: orphan.authorityPath, busyTimeoutMs: 250, migrationOwner: "write-orphan-corruption" }, { clock: orphan.clock });
     heldOrphan.database = orphanDatabase;
     const attempt = h.database.authority.writeAttempts.listByIntent(unresolved.writeIntentId)[0];
     const { parkedCode, message, authorityReason, ...identity } = unresolved;
     void parkedCode; void message; void authorityReason;
     const fenced = WriteIntentRecordSchema.parse({ ...identity, status: "attempting" });
-    // The baseline is copied as immutable settled evidence; neither originating run exists here.
     const baseline = h.database.authority.writeIntents.listByRun(source.envelope.runId)[0];
     assert.equal(baseline.status, "committed");
     const { runId, runAttempt, currentAttemptId, bindingProof, bindingProofDigest, fencedAt, confirmedAt, completionProof, ...baseIdentity } = baseline;
@@ -170,7 +168,7 @@ async function databasePath(): Promise<string> {
 
 async function openDatabase(path: string | undefined = undefined, busyTimeoutMs = 250): Promise<AuthorityDatabase> {
   path ??= await databasePath();
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, CLOCK);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, { clock: CLOCK });
   openDatabases.push(database);
   databasePaths.set(database, path);
   return database;
@@ -318,8 +316,6 @@ afterEach(cleanup);
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
     h.world.probeThrowsAfterRecord = new Error("PRIMARY_PROBE_TASK_FAILURE");
-
-    // A failed-span delivery failure is diagnostic only; the failed step fact is already persisted.
     let diagnosticFailures = 0;
     await assert.rejects(
       h.execute({ ...contextFor(run, claim), onDiagnosticDeliveryFailure: () => { diagnosticFailures += 1; } }),
@@ -331,6 +327,7 @@ afterEach(cleanup);
     );
     assert.equal(diagnosticFailures, 1);
     assert.ok(h.world.events.includes("emitter-throw:failed-task-span"));
+    assert.equal(h.world.events.filter(event => event === "emitter-throw:failed-task-span").length, 1);
     assert.deepEqual(h.database.authority.runStateFacts.list(run.envelope.runId).flatMap(({ fact }) =>
       fact.kind === "step-finished" && fact.execution.includes("/probe#") ? [fact.outcome] : []), ["failed"]);
 
@@ -460,7 +457,6 @@ afterEach(cleanup);
     try {
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-    // Call outside the binding window to probe the real session-manager refusal.
     await assert.rejects(
       h.sequencer.executeTransaction(contextFor(run, claim)),
       (error: unknown) => {

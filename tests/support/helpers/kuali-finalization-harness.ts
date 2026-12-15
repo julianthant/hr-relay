@@ -194,7 +194,7 @@ export async function finalizationHarness(
         busyTimeoutMs: 250,
         migrationOwner: "kuali-finalization-test",
       },
-      clock,
+      { clock },
     );
     held.database = database;
     testWorkerPorts(database, clock, { path: profile.path, descriptor: separationsKualiFinalizationDescriptor, poolIndex: 1 });

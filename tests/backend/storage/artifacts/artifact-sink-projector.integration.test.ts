@@ -78,7 +78,7 @@ for (const target of ["lock", "parent"] as const) it.skipIf(process.platform !==
 describe("G ordered publication and durable intent", () => {
   it("preserves two independent enqueues and a later enqueue while one destination writer is active", async () => {
     const f = await fixture();
-    const second = AuthorityDatabase.open({ path: f.path.replace("retention.xlsx", "state.db"), busyTimeoutMs: 250, migrationOwner: "g-second" }, f.clock);
+    const second = AuthorityDatabase.open({ path: f.path.replace("retention.xlsx", "state.db"), busyTimeoutMs: 250, migrationOwner: "g-second" }, { clock: f.clock });
     try {
       f.db.authority.artifactOutbox.insert(update(1));
       second.authority.artifactOutbox.insert(update(2));
@@ -120,7 +120,7 @@ describe("G ordered publication and durable intent", () => {
       const intended = f.file().prepared; assert.ok(intended);
       assert.ok((await f.read(intended.artifact)).length > 0);
       const destination = readFileSync(f.path);
-      const restarted = AuthorityDatabase.open({ path: join(f.root, "state.db"), busyTimeoutMs: 250, migrationOwner: "g-restart" }, f.clock);
+      const restarted = AuthorityDatabase.open({ path: join(f.root, "state.db"), busyTimeoutMs: 250, migrationOwner: "g-restart" }, { clock: f.clock });
       try {
         await assert.rejects(f.make(restarted).projectOutbox([id(2)]), /prepared-conflict/u);
         restarted.authority.artifactOutbox.insert(update(3));

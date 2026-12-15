@@ -9,7 +9,7 @@ export function createPersonLookupStartFixtures(
     databases: AuthorityDatabase[];
     profiles: { close(): Promise<void> }[];
   },
-  clock: NonNullable<Parameters<typeof AuthorityDatabase.open>[1]>,
+  clock: NonNullable<NonNullable<Parameters<typeof AuthorityDatabase.open>[1]>["clock"]>,
   planTtlMs: number,
   profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture,
 ) {
@@ -17,7 +17,7 @@ export function createPersonLookupStartFixtures(
     const profile = await profileFixture();
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      clock,
+      { clock },
     );
     profiles.push(profile);
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

@@ -11,6 +11,7 @@ import { openSeededStore, type CheckpointStore } from "./dashboard-checkpoint-st
 import { withSeededStore } from "./seeded-store.js";
 import type { SeededStoreSize } from "./seeded-store-options.js";
 
+const SEED_MIX_ENTRY = "scripts/bench/seeded-store-native.ts";
 const ServeEntrySchema = z.strictObject({ entry: z.string().min(1), execArgv: z.array(z.string()) });
 
 type Checkout = Readonly<{ path: string; retain: () => void }>;
@@ -22,6 +23,10 @@ export type PairResult = Readonly<{ base: readonly CheckpointLaunch[]; head: rea
 function assertSeededHarness(sha: string): void {
   try { benchGit(["cat-file", "-e", `${sha}:${CHECKPOINT_BUILD_ENTRY}`]); }
   catch (cause) { throw new Error(`checkpoint-compare-sha-unsupported: ${sha}`, { cause }); }
+  try { benchGit(["cat-file", "-e", `${sha}:${SEED_MIX_ENTRY}`]); }
+  catch (cause) {
+    throw new Error(`checkpoint-compare-seed-mix-unsupported: ${sha} predates --seed-mix, so it cannot build the same seeded store`, { cause });
+  }
 }
 
 export function buildServe(checkout: string, shape: "bundle" | "tsx"): ServeEntry {

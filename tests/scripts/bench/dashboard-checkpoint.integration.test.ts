@@ -90,7 +90,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
       expect(measure?.p95).toBeGreaterThanOrEqual(0);
       expect(stdout).toContain(`| OCR review ${read} read | ms |`);
     }
-    expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
+    expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused, development mix", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
     expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile", "queue.cpuprofile"]));
     expect(report.launches.map(launch => launch.kind)).toEqual(["first-use", "timed", "relaunch", "profiled"]);
     const heaps = report.launches.flatMap(({ probe }) => [probe.heapReady, probe.heapPeak, probe.heapGrowth]);
