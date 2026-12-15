@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 import { expect, it } from "vitest";
-import { expression, job } from "../../support/helpers/scripts/workflow-steps.js";
+import { expression, job, planFor, summary } from "../../support/helpers/scripts/workflow-steps.js";
 
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
 const gate = job(workflow, "development").split("      - name: Require every fast proof\n")[1];
@@ -14,31 +14,31 @@ const pair = workflow.match(/^ {2}mac-update-pair:\n([\s\S]+?)^ {2}development:\
 assert.ok(pair, "Missing macOS update pair job");
 
 it("selects the macOS package proof only for packaging paths on task pushes", () => {
-  const paths = workflow.match(/^ {2}package-paths:\n([\s\S]+?)^ {2}mac-package:\n/mu)?.[1];
+  const paths = workflow.match(/^ {2}changes:\n([\s\S]+?)^ {2}mac-package:\n/mu)?.[1];
   assert.ok(paths, "Missing package path job");
   expect(paths).toContain("if: startsWith(github.ref_name, 'task/')");
   expect(paths).toContain("base: ${{ steps.merge.outputs.development }}");
   expect(paths).toContain("ref: ${{ steps.merge.outputs.merged }}");
-  expect(paths).toContain("changed: ${{ steps.filter.outputs.packaging }}");
+  expect(paths).toContain("changed: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.packaging }}");
   const filter = paths.match(/^ {12}packaging:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
   assert.ok(filter, "Missing packaging filter");
   expect([...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern)).toEqual([
     "electron/**", "scripts/build/**", "package.json", "package-lock.json", "tests/electron/**",
   ]);
   for (const job of [mac, pair]) {
-    expect(job).toContain("needs: package-paths");
-    expect(job).toContain("if: needs.package-paths.outputs.changed == 'true'");
+    expect(job).toContain("needs: [changes, checks]");
+    expect(job).toContain("if: needs.changes.outputs.changed == 'true'");
   }
 });
 
 it("runs Windows proofs only for Windows inputs on task pushes", () => {
-  const paths = job(workflow, "package-paths");
-  expect(paths).toContain("windows: ${{ steps.filter.outputs.windows }}");
+  const paths = job(workflow, "changes");
+  expect(paths).toContain("windows: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows }}");
   const filter = paths.match(/^ {12}windows:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
   assert.ok(filter);
   const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
   const windows = job(workflow, "windows");
-  expect(windows).toContain("needs: package-paths");
+  expect(windows).toContain("needs: [changes, checks]");
   expect(windows).toContain("runs-on: windows-latest");
   expect(windows).not.toContain("${{ runner.temp }}");
   expect(windows).toContain(`temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")`);
@@ -47,7 +47,7 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
   const condition = windows.match(/^ {4}if: (.+)$/mu)?.[1];
   assert.ok(condition);
   const starts = (file: string) => expression(condition, {
-    "package-paths": { outputs: { windows: String(patterns.some(pattern => matchesGlob(file, pattern))) } },
+    "changes": { outputs: { windows: String(patterns.some(pattern => matchesGlob(file, pattern))) } },
   }, {});
   for (const file of ["relay.cmd", "scripts/dev/relay.ts", "src/backend/storage/windows-private-path.ts",
     "src/backend/transports/http/native-path-picker.ts", "tests/scripts/dev/relay.windows-native.integration.test.ts",
@@ -63,7 +63,7 @@ it.each([
 ] as const)("checks Windows filter %s and proof %s", (changed, result, status) => {
   const step = job(workflow, "development").split("      - name: Require the Windows proof\n")[1];
   assert.ok(step);
-  expect(step).toContain("WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}");
+  expect(step).toContain("WINDOWS_CHANGED: ${{ needs.changes.outputs.windows }}");
   expect(step).toContain("WINDOWS_RESULT: ${{ needs.windows.result }}");
   const script = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
   assert.ok(script);
@@ -93,16 +93,12 @@ it("builds and verifies each package on a native macOS runner", () => {
 });
 
 it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base gate result %s", proof => {
-  const script = gate.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
-  assert.ok(script, "Missing Development proof command");
-  const execution = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
-    env: { ...process.env, CHECKS_RESULT: "success", PACKAGE_PATHS_RESULT: "success", PACKAGE_CHANGED: "false",
-      MAC_PACKAGE_RESULT: "skipped", MAC_UPDATE_PAIR_RESULT: "skipped",
-      RESULTS: JSON.stringify(proof === "missing" ? {} : { "red-on-base": { result: proof } }) },
-    encoding: "utf8",
-  });
-  expect(execution.error).toBeUndefined();
-  expect(execution.status, execution.stderr).toBe(1);
+  const success = { result: "success" };
+  const skipped = { result: "skipped" };
+  const outcomes = { changes: { ...success, outputs: { changed: "false" } }, checks: success, docs: success,
+    ubuntu: success, smoke: skipped, "mac-package": skipped, "mac-update-pair": skipped,
+    ...(proof === "missing" ? {} : { "red-on-base": { result: proof } }) };
+  expect(summary(workflow, "development", planFor("fast"), { outcomes })).toBe("failure");
 });
 
 it.each([
@@ -121,8 +117,8 @@ it.each([
 ])("checks packaging path result $paths, filter $changed, macOS result $mac and pair result $pair", ({
   paths, changed, mac, pair, accepted,
 }) => {
-  expect(gate).toContain("PACKAGE_PATHS_RESULT: ${{ needs.package-paths.result }}");
-  expect(gate).toContain("PACKAGE_CHANGED: ${{ needs.package-paths.outputs.changed }}");
+  expect(gate).toContain("PACKAGE_PATHS_RESULT: ${{ needs.changes.result }}");
+  expect(gate).toContain("PACKAGE_CHANGED: ${{ needs.changes.outputs.changed }}");
   expect(gate).toContain("MAC_PACKAGE_RESULT: ${{ needs.mac-package.result }}");
   expect(gate).toContain("MAC_UPDATE_PAIR_RESULT: ${{ needs.mac-update-pair.result }}");
   const script = gate.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];

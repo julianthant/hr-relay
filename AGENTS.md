@@ -112,9 +112,9 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 
 | Thing | Name |
 | --- | --- |
-| Ticket branch | `task/<feature>/<lane>`: from `origin/development`, one PR straight into `development`; unfinished work merges unwired (no nav entry or route until the feature's last task) |
-| Standalone feature or fix | `feat/<area>-<deliverable>` or `fix/<area>-<symptom>`: from `origin/development`, one issue, one PR into `development` |
-| Typed change | `chore/`, `ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/` or `revert/` with `<area>-<change>`: from `origin/development`, one PR into `development`; `chore/` is maintenance no other prefix covers and `PR metadata` enforces each prefix's [scope](docs/reference/guards-and-tests.md#branch-prefix-scope). A `spike/<area>-<question>` branch is a throwaway proof that never opens a PR |
+| Ticket branch | `task/<feature>/<lane>`: push runs Development CI, one PR from `origin/development` straight into `development`; unfinished work merges unwired (no nav entry or route until the feature's last task) |
+| Standalone feature or fix | `feat/<area>-<deliverable>` or `fix/<area>-<symptom>`: from `origin/development`, push runs Development CI, one issue, one PR into `development` |
+| Typed change | `chore/`, `ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/` or `revert/` with `<area>-<change>`: from `origin/development`, push runs Development CI as for `dependabot/**`, one PR into `development`; `chore/` is maintenance no other prefix covers and `PR metadata` enforces each prefix's [scope](docs/reference/guards-and-tests.md#branch-prefix-scope). A `spike/<area>-<question>` branch is a throwaway proof that never opens a PR |
 | Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
 | Design | `design/<area>`: mock with real components for operator approval, never merged |
 | Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
@@ -122,7 +122,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Spec | `.work/specs/<feature>.md` |
 | Evidence | `.work/evidence/<feature>/<lane>/`, masked captures only, deleted when the ticket merges or closes |
 
-- Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
+- Use only the branch prefixes above. Reserve [`landing/<kebab>`](docs/engineering/branches-and-checks.md#branch-protection) for Fleet batches into `development`. Only Fleet may create them once routing is enabled. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
 - Push your own `task/**` branches without asking. Verify their history contains only the published base and authorized topic commits.
 - Fleet merges `origin/development`, carries a PUSH forward under the range-diff rule, opens the Task PR with `Closes #<n>` from `roadmap/tickets/<n>/pr-body.md` and removes the worktree and branch after merge. A coder resolves conflicts in a landing round.
 - After Fleet merges `development`, Fleet runs `git range-diff` on the reviewed and new ranges against their development bases and checks the merge resolution.

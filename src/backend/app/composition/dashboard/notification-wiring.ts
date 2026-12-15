@@ -15,7 +15,7 @@ import { ocrHostRun } from "../../../runs/queries/ocr-record-members.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
-import { READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { readableWorkflowDescriptor } from "../../registries/workflow-descriptors.js";
 import type { createDashboardApp } from "../../../transports/http/routes/api.js";
 import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
@@ -68,7 +68,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       command: commandById,
       checkpoints: { listByAttempt: (workflowId, itemId, nodeId, attempt) => database.authority.runCheckpoints.listByAttempt(workflowId, itemId, nodeId, attempt) },
   });
-  return () => {
+  return (interrupt?: () => void) => {
     const sources = new Map<string, ReturnType<typeof database.authority.notificationPublications.latest>>();
     const runs = new Map<string, ReturnType<typeof lifecycle.read>>();
     const commands = new Map<string, ReturnType<typeof commandById>>();
@@ -87,7 +87,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       if (!commands.has(id)) commands.set(id, commandById(id));
       return commands.get(id);
     };
-    const revision = runEvidence() ?? (() => undefined);
+    const revision = runEvidence(interrupt) ?? (() => undefined);
     return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
       runs: { get: id => database.authority.runs.get(id) },
@@ -197,7 +197,7 @@ function createNotificationListProjector(input: NotificationProjectionInput, lis
   return { project, position, retained, within };
 }
 
-export const notificationDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
+export const notificationDescriptors = { resolve: readableWorkflowDescriptor };
 
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;

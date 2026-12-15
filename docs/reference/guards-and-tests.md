@@ -20,7 +20,7 @@ compilation stays browser-safe, and shared code edits never invalidate Retry, Re
 
 The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
-`composeRegisteredWorkflow` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
+`compileRegisteredWorkflow` in `workflow-descriptors.ts` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
 registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
 
 The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable source under `src/backend`,
@@ -192,13 +192,14 @@ arguments include `--no-experimental-webstorage`, avoiding process-global Node l
 The worker default belongs to the root configuration so CLI limits apply to every named project.
 Project/file/suite and full behavior or refusal titles remain visible. Short units do not emit
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
-`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes. The [full-suite runner](#full-suite-runner) covers pushes to `development`.
-`pr.yml` (`Pull request`) calls it for fix, chore and Dependabot heads into development. The
-fast plan selects lint, static, privacy, three unit shards, two architecture shards and the
-affected integration shards (at most eight). Browser-facing Task pushes also select smoke.
-The `development` result verifies the plan and fails for failed or cancelled dependencies.
-`PR metadata` checks names and the workflow allowlist on all development PRs and the closing
-line on Task PRs. Task PRs use the `development` result from the push at the head SHA.
+`development.yml` (`Development`) runs the fast plan on every [working branch push](../engineering/branches-and-checks.md#workflows-and-checks).
+The [full-suite runner](#full-suite-runner) covers pushes to `development`.
+The fast plan combines lint, static and privacy in `checks`. It selects three unit shards, two
+architecture shards and the affected integration shards (at most eight). Browser-facing pushes
+also select smoke. The `development` gate requires checks, docs, every selected proof and
+a skipped result for each omitted job. All development PRs use the result from the head push.
+`pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
+all development PRs and the closing line on Task PRs.
 The preview seeding integration test runs in the ordinary integration job. It seeds each registered
 scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
 stored data must update its affected scenarios in the same PR.
@@ -307,8 +308,15 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
+On working branches, `checks` runs lint and typecheck first. When the plan selects architecture,
+the same job runs the formatting and exception-growth checks, touched-file comments and
+deleted-comment obligations, child-process imports and private-module imports. It runs the
+original Vitest files with their planted cases. The architecture shards exclude those four files.
+All test shards and platform proofs wait for `checks` to pass. The docs job can run alongside it.
+Staging and Production keep the four files in their architecture shards.
+
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
-Windows inputs with the development commit pinned by `package-paths`. Changes to the launcher,
+Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
 storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
 `NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
 registration or a registered proof is missing from Vitest. The gate requires success for matching
@@ -321,11 +329,10 @@ Vitest test and hook limits, test wait helpers and the browser deadlines tests p
 Local runs use 1. Product defaults are unchanged. Remaining steps run after a failed serial proof
 unless the workflow is cancelled, preserving failure visibility, and any shard failure fails its suite.
 
-PR filtering uses these rules. Static and privacy run on the fast, portable and release plans. Lint runs except on draft Development
-pull requests. Ready Staging and Production pull requests also run perf and smoke in separate
+Lint, static checks and privacy run on all three plans. Ready Staging and Production pull requests also run perf and smoke in separate
 Ubuntu jobs, including Markdown-only changes. Both jobs install Chromium,
 build the dashboard and use tmpfs for test temp, like an Ubuntu integration shard. Drafts and
-manual releases select neither job. Draft PRs select only affected unit files;
+manual releases select neither job. Draft Staging and Production PRs select only affected unit files;
 `ready_for_review` triggers all applicable suites. Only operator-started manual full-release
 dispatches bypass the draft limit.
 
@@ -341,7 +348,7 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture. It also follows `new URL("<relative>", import.meta.url)` literals and segmented `join`/`resolve(process.cwd(), "scripts", ...)` paths from any file to a script under `scripts/`, and `new URL("<relative>", import.meta.url)` literals a module in `src/` or `scripts/` uses to start a worker or child entry, so a test that starts a script is selected when any module that script imports or starts changes. The planner follows literal `"scripts/..."` entries passed to `fork`, `spawn`, `spawnSync`, `execFile` or `execFileSync`, including the script after Node or tsx options in an inline argument array. It ignores script names used as fixture data or as arguments after the entry. A path literal that names no tracked fixture or script fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture. It also follows `new URL("<relative>", import.meta.url)` literals and segmented `join`/`resolve(process.cwd(), "scripts", ...)` paths from any file to a script under `scripts/`, and `new URL("<relative>", import.meta.url)` literals a module in `src/` or `scripts/` uses to start a worker or child entry, so a test that starts a script is selected when any module that script imports or starts changes. The planner follows literal `"scripts/..."` entries passed to `fork`, `spawn`, `spawnSync`, `execFile` or `execFileSync`, including the script after Node or tsx options in an inline argument array. It ignores script names used as fixture data or as arguments after the entry. A path literal that names no tracked fixture or script fails the planner with that path. Staging and Production drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Staging, hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI.
@@ -356,7 +363,7 @@ explicit `.skip` and `.todo` declarations as case deltas for the caller to handl
 and syntax errors fail planning. The command emits the plan without running any tests.
 
 On `task/**` pushes, the fast plan's `red-on-base` job uses the development commit pinned by
-`package-paths` as its base. It overlays only the listed test files from the merged tree onto that
+the plan job as its base. It overlays only the listed test files from the merged tree onto that
 commit and runs the listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
 classifies every changed test path, including a path with no case change, with
 `project.matchesTestGlob`. A path that no base project matches fails the job with
@@ -405,12 +412,10 @@ CodeQL cancels superseded runs for the same pull request.
 Staging queues complete runs in `ci-runners` and Production queues complete runs in `release-runners`.
 Both queues use `queue: max` and `cancel-in-progress: false`, including updates to the same PR.
 
-`checks.yml`, `staging.yml` and `production.yml` define fast, portable and release jobs respectively.
+`development.yml`, `staging.yml` and `production.yml` define fast, portable and release jobs respectively.
 All three pass the selected suites and shard numbers to
-[local composite actions](../../.github/actions/). Development runs its `development` gate in the caller using
-the shared plan and job results.
-Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
-into the caller gate. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
+[local composite actions](../../.github/actions/). The `development` gate verifies the fast plan directly
+from its job results. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
 suites require Ubuntu success; selected full-release unit/integration also require native
 success. Expected omissions must be exactly skipped; malformed selectors, matrix counts and
 missing outputs fail. Each portable or release plan uses one checkout/install to check proofs,
@@ -743,8 +748,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
-`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `landing/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, [`landing/<kebab>`](../engineering/branches-and-checks.md#branch-protection), `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -754,7 +759,7 @@ job. On development PRs, the independent `PR metadata` job runs it and requires 
 
 `allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in the
 `PR metadata` job and in the static jobs for portable and release pull requests.
-The approved paths under `.github/workflows/` are `checks.yml`, `codeql.yml`,
+The approved paths under `.github/workflows/` are `codeql.yml`,
 `dependency-audit.yml`, `development.yml`, `perf.yml`, `pr.yml`, `production.yml`,
 `release.yml`, `spike.yml` and `staging.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
@@ -850,10 +855,11 @@ private is refused, so those lists only shrink.
 ### Branch prefix scope
 
 `branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
-development pull request through `scripts/ci/branch-scope.ts`. A branch prefix promised a kind of change that nothing checked.
+development pull request through `scripts/ci/branch-scope.ts`. The scope check validates the development head before applying path and label rules.
 
 | Prefix | Rule |
 | --- | --- |
+| `landing/` | A Fleet batch may combine paths from several members. Each member keeps its own prefix rules. |
 | `ci/` | The pull request carries the `needs-human` label. |
 | `docs/` | Every changed file is Markdown or sits under `docs/`. |
 | `test/` | No file under `src/` changes. |
