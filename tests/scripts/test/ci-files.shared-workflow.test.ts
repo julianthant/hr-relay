@@ -44,7 +44,7 @@ describe("development task push", () => {
   it("runs the shared smoke command for browser inputs on task pushes", () => {
     const filter = job(development, "changes").match(/^ {12}smoke:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
     assert.ok(filter);
-    expect(job(development, "changes")).toContain("predicate-quantifier: every");
+    for (const checks of [development, staging, production]) expect(job(checks, "changes")).toContain("predicate-quantifier: every");
     const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
     const matches = (file: string) => patterns.every(pattern => pattern.startsWith("!")
       ? !matchesGlob(file, pattern.slice(1)) : matchesGlob(file, pattern));
@@ -230,11 +230,12 @@ describe("separate event and admitted proof workflows", () => {
     const loader = 'node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"';
     expect(readTestSettings(fileURLToPath(new URL("../../..", import.meta.url)))).toEqual({ RELAY_TEST_RAM_MB: "2048", RELAY_TEST_TIME_SCALE: "2.5" });
     for (const [name, workflow] of Object.entries(workflowSources)) expect(workflow, name).not.toMatch(/RELAY_TEST_(?:RAM_MB|TIME_SCALE):/u);
-    expect(development.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);
+    for (const checks of [development, staging, production]) expect(checks.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);
     expect(job(staging, "static")).toContain(loader);
     const loads = [
       ...["checks", "red-on-base", "ubuntu", "smoke"].map(name => [name, job(development, name), "test-settings"] as const),
       ...["static", "ubuntu", "perf", "smoke"].map(name => [name, job(staging, name), "test-settings"] as const),
+      ...["static", "ubuntu", "macos", "perf", "smoke"].map(name => [name, job(production, name), "test-settings"] as const),
       ["windows", job(development, "windows"), loader] as const,
     ];
     for (const [name, body, step] of loads) {

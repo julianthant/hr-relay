@@ -184,6 +184,15 @@ describe("separate event and admitted proof workflows", () => {
     for (const platform of ["ubuntu", "macos"]) {
       expect(job(production, platform)).toContain("matrix: ${{ fromJSON(needs.changes.outputs.plan)." + platform + " }}");
     }
+    for (const checks of [staging, production]) {
+      expect(checks).not.toMatch(/uses: \.\/\.github\/workflows\//u);
+      expect(checks).not.toMatch(/windows/iu);
+      expect(job(checks, "lint")).toContain("run: npm run lint");
+      expect(job(checks, "lint")).toContain("working-directory: fast-duo");
+      expect(job(checks, "lint")).toContain("if: ${{ fromJSON(needs.changes.outputs.plan).lint }}");
+      expect(job(checks, "static")).toContain("run: npm run typecheck");
+      expect(job(checks, "static")).not.toContain("npm run lint");
+    }
     expect(jobNames(staging)).toEqual(["names", ...Object.keys(portableResults), "unit", "staging"]);
     expect(jobNames(production)).toEqual(["changes", "lint", "static", "privacy", "ubuntu", "macos", "coverage", "unit-proofs", "integration", "architecture", "perf", "smoke", "unit", "dependencies", "production"]);
   });
@@ -195,6 +204,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(codeql).toContain("push:\n    branches: [main]");
     expect(codeql).not.toContain("workflow_dispatch:");
     expect(load("release")).toContain("push:\n    tags: ['v*']");
+    expect(development).toContain("push:\n    branches: ['task/**',");
     for (const source of [pr, staging, production]) expect(source).not.toMatch(/^ {2}push:/mu);
     expect(job(codeql, "codeql")).not.toMatch(/^ {4}if:/mu);
     expect(job(codeql, "codeql")).toContain("security-events: write");
