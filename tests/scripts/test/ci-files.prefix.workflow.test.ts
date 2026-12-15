@@ -8,7 +8,7 @@ describe("branch prefix push workflows", () => {
     { file: "spike", prefix: "spike", jobs: ["checks"], command: "run: npm run typecheck" },
   ])("starts $file only on $prefix pushes and lists only its own jobs", ({ file, prefix, jobs, command }) => {
     const source = load(file);
-    const trigger = source.split("\npermissions:\n")[0];
+    const trigger = source.split("\njobs:\n")[0];
     expect(trigger).toContain(`\non:\n  push:\n    branches: ['${prefix}/**']\n`);
     expect(trigger).not.toMatch(/pull_request|workflow_dispatch|workflow_call|schedule:|tags:/u);
     expect(trigger).toContain("group: ci-${{ github.workflow }}-${{ github.ref }}");
