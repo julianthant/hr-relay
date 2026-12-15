@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { default as assert } from "node:assert/strict";
-import { join } from "node:path";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
 import { afterAll, it, vi } from "vitest";
 import { blockedClaimCause, claimWithPreflight, preflightSessionFactory } from "../../../../src/backend/app/preflight/worker-admission.js";
 import { OcrPublicationRefusedError } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
@@ -11,6 +13,10 @@ import { FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identit
 import { PreflightAdmissionRefusal, PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { PreflightRunnerTimeoutError } from "../../../../src/models/preflight/preflight.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
+import { readDuoKeyReadiness } from "../../../../src/backend/storage/configuration/duo-signing.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { assertBlockedRefusal, createRuntimeAdmissionFixture } from "../../../support/helpers/backend/runtime-admission-fixture.js";
 
 const { harness, dispose, close } = createRuntimeAdmissionFixture();
@@ -260,6 +266,75 @@ it("refuses the claim as blocked when the protected store stays unreadable and r
     assert.doesNotMatch(JSON.stringify(events), /\/private|protected store unreadable|\.ts/u);
   } finally { await dispose(); }
 });
+
+function writerLockPath(admission: RuntimeAdmission): string {
+  const context = admission.readInstallationContext(); assert.ok(context);
+  return join(context.locator.stateRoot, "machine", "credential-keys", `.${admission.profileBinding.profileId}.writer.lock`);
+}
+
+function readAcrossPeerDuoCheck<T>(admission: RuntimeAdmission, read: () => T): T {
+  const lock = writerLockPath(admission), list = fs.readdirSync, peer = createDuoCredentialStore(admission);
+  let started = false, heldListing: ReturnType<typeof list> | undefined;
+  vi.spyOn(fs, "readdirSync").mockImplementation((...args: Parameters<typeof list>) => {
+    if (String(args[0]) !== dirname(lock)) return list(...args);
+    if (started) {
+      const entries = list(...args);
+      if (fs.existsSync(lock)) heldListing = entries;
+      return entries;
+    }
+    started = true;
+    assert.equal(readDuoKeyReadiness(peer), "ready");
+    assert.ok(heldListing, "the peer's Duo readiness check takes the credential writer lock");
+    assert.equal(fs.existsSync(lock), false);
+    return heldListing;
+  });
+  syncBuiltinESMExports();
+  try { return read(); }
+  finally { vi.restoreAllMocks(); syncBuiltinESMExports(); }
+}
+
+it("claims the run when a peer's Duo readiness check releases the credential lock during the protected read", async () => {
+  const refusals: unknown[] = [], events: unknown[] = [];
+  let contended = false, preparations = 0;
+  try {
+    const h = await harness();
+    const { original, request } = await queuedClaim(h);
+    const store = boundProfileCredentials(h.admission);
+    h.readProtectedWith(() => {
+      if (contended) return store.read();
+      contended = true;
+      try { return readAcrossPeerDuoCheck(h.admission, () => store.read()); }
+      catch (error) { refusals.push(error instanceof Error && "code" in error ? error.code : error); throw error; }
+    });
+    const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.freshPreflight(), signal: signal(),
+      onPreparationRefused: blockedClaimCause({ emit: event => { events.push(event); } }, undefined),
+      claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async () => { preparations++; } });
+    assert.deepEqual(refusals, ["CREDENTIAL_BUSY"]);
+    assert.equal(result.state, "applied", JSON.stringify(result));
+    assert.deepEqual(events, []);
+    assert.equal(preparations, 1);
+    assert.equal(h.database.authority.runs.get(original.envelope.runId)?.lifecycle.state, "claimed");
+  } finally { await dispose(); }
+});
+
+it("refuses the claim as blocked when the credential lock never settles", async () => {
+  const events: { code?: unknown }[] = [];
+  try {
+    const h = await harness();
+    const { original, request } = await queuedClaim(h);
+    const store = boundProfileCredentials(h.admission), lock = writerLockPath(h.admission);
+    h.readProtectedWith(() => store.read());
+    fs.writeFileSync(lock, "", { mode: 0o600 });
+    const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.freshPreflight(), signal: signal(),
+      onPreparationRefused: blockedClaimCause({ emit: event => { events.push(event); } }, undefined),
+      claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: unexpectedPreparation }).finally(() => { fs.rmSync(lock); });
+    assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId: original.envelope.runId, reason: "unavailable" });
+    assert.deepEqual(events.map(event => event.code), ["CREDENTIAL_BUSY"]);
+    assert.deepEqual(h.database.authority.runs.get(original.envelope.runId), original);
+  } finally { await dispose(); }
+});
+
+async function unexpectedPreparation(): Promise<never> { throw new Error("a refused claim prepares no run"); }
 
 function correlationOf(entry: unknown): unknown {
   assert.ok(typeof entry === "object" && entry !== null && "event" in entry);
