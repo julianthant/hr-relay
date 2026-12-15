@@ -158,7 +158,7 @@ it("requires the exact refusal text for a wrong-password scene", () => {
 });
 
 it("resets focus after dialog dismissal restores its trigger", async () => {
-  await page.setContent('<button>Cancel sign-up</button><div role="dialog" hidden><button>Cancel sign-up</button></div>');
+  await page.setContent('<button>Cancel sign-up</button><div role="dialog" hidden><button>Cancel sign-up</button></div><input>');
   await page.evaluate(() => {
     const [trigger, confirm] = document.querySelectorAll("button");
     const dialog = document.querySelector("div");
@@ -166,6 +166,7 @@ it("resets focus after dialog dismissal restores its trigger", async () => {
     trigger.onclick = () => { dialog.hidden = false; };
     confirm.onclick = () => {
       dialog.hidden = true;
+      document.querySelector("input")?.focus();
       window.setTimeout(() => {
         trigger.focus();
         document.title = "restored";
