@@ -121,10 +121,16 @@ export class StreamSnapshots {
       return;
     }
     if (request.origin === "handoff" && this.#lastPublication > read.dispatchCursor) {
-      if (request.attempts < SNAPSHOT_ATTEMPTS) { this.#retrySnapshot(request); return; }
+      if (request.attempts < SNAPSHOT_ATTEMPTS) {
+        this.#retrySnapshot(request);
+        return;
+      }
       void this.#deps.handoffInbox(request.controller.signal).then(proof => {
         if (request.subscribers.size === 0) return;
-        if (proof === undefined || !read.current()) { this.#retrySnapshot(request); return; }
+        if (proof === undefined || !read.current()) {
+          this.#retrySnapshot(request);
+          return;
+        }
         this.#frame(request, read, proof);
       }).catch((error: unknown) => this.#snapshotFailed(request, error));
       return;
