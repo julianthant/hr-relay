@@ -25,13 +25,25 @@ const edgeCleanupScript = `
 $ErrorActionPreference='Stop'
 $request=[Console]::In.ReadToEnd() | ConvertFrom-Json
 $argument='--user-data-dir='+$request.profile
+Add-Type -Namespace Relay -Name CommandLine -MemberDefinition '[DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr CommandLineToArgvW(string line, out int count);'
+function Get-Arguments($line) {
+  $count=0
+  $pointer=[Relay.CommandLine]::CommandLineToArgvW($line,[ref]$count)
+  if($pointer -eq [IntPtr]::Zero){throw 'owned-edge-cleanup-failed: unreadable Edge command line'}
+  for($index=0; $index -lt $count; $index++){
+    [Runtime.InteropServices.Marshal]::PtrToStringUni([Runtime.InteropServices.Marshal]::ReadIntPtr($pointer,$index*[IntPtr]::Size))
+  }
+}
+function Test-Profile($process) {
+  $process.Name -eq 'msedge.exe' -and $null -ne $process.CommandLine -and @(Get-Arguments $process.CommandLine) -ccontains $argument
+}
 function Get-Identity($process) {
   if($null -eq $process.CreationDate){throw 'owned-edge-cleanup-failed: unknown creation date for '+$process.ProcessId}
   [string]$process.ProcessId+'@'+$process.CreationDate.Ticks
 }
 $before=@(Get-CimInstance Win32_Process)
-$owned=@($before | Where-Object {$_.Name -eq 'msedge.exe' -and $null -ne $_.CommandLine -and $_.CommandLine.Contains($argument)})
-$browsers=@($owned | Where-Object {$_.CommandLine.Contains('--app=')})
+$owned=@($before | Where-Object {Test-Profile $_})
+$browsers=@($owned | Where-Object {@(Get-Arguments $_.CommandLine | Where-Object {$_.StartsWith('--app=')}).Count -gt 0})
 for($index=0; $index -lt $owned.Count; $index++){
   $parent=$owned[$index]
   $known=@($owned | ForEach-Object {$_.ProcessId})
@@ -53,7 +65,7 @@ while($true){
   $unknown=@($now | Where-Object {$_.Name -eq 'msedge.exe' -and $null -eq $_.CommandLine} | ForEach-Object {$_.ProcessId})
   $survivors=@($now | Where-Object {
     ($ids -contains $_.ProcessId -and $identities -contains (Get-Identity $_)) -or
-    ($_.Name -eq 'msedge.exe' -and $null -ne $_.CommandLine -and $_.CommandLine.Contains($argument))
+    (Test-Profile $_)
   } | ForEach-Object {$_.ProcessId})
   if($survivors.Count+$unknown.Count -eq 0){exit 0}
   if($clock.ElapsedMilliseconds -ge $request.limitMs){break}
