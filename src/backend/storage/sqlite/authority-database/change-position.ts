@@ -1,4 +1,3 @@
-import { laneTrace } from "../lane-close-trace.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, type AuthorityTableName } from "../../../../models/config/authority.js";
@@ -27,7 +26,7 @@ export type ChangePositionConnection = Readonly<{
   readChanges: (after: number, limit: number) => ReturnType<typeof readAuthorityChanges>;
   readMetaRow(): z.infer<typeof MetaRowSchema>;
   readSnapshot<T>(read: () => T): T;
-  validateChanges(): void;
+  validateChanges(interrupt?: () => void): void;
   capturedKey(): CapturedChangeKey;
   pollCapturedKey(): CapturedChangeKey;
   temporaryProjectionChanges(): number;
@@ -193,7 +192,7 @@ function expireRunRevisions(input: Readonly<{
 function trackAuthorityRuns(
   connection: Pick<ChangePositionConnection, "mode" | "readSnapshot" | "validateChanges" | "capturedKey" | "readChanges">,
   tables: readonly AuthorityTableName[],
-): () => ((id: string) => number) | undefined {
+): (interrupt?: () => void) => ((id: string) => number) | undefined {
   const selected = new Set<string>(tables);
   const revisions = new Map<string, number>();
   let previous: CapturedChangeKey | undefined;
@@ -208,12 +207,10 @@ function trackAuthorityRuns(
     revisions.set(id, ++revision);
     return revision;
   };
-  return () => {
+  return (interrupt?: () => void) => {
     if (connection.mode() === "authority" || connection.mode() === "projection") return undefined;
     return connection.readSnapshot(() => {
-      laneTrace("run evidence snapshot open");
-      connection.validateChanges();
-      laneTrace("run evidence validated");
+      connection.validateChanges(interrupt);
       const current = connection.capturedKey();
       if (previous !== undefined) expireRunRevisions({ connection, previous, current, revisions, selected });
       previous = current;
@@ -236,7 +233,7 @@ export function bindChangePositionConnection(session: SessionReader<"assertOpen"
     readChanges: (after, limit) => readAuthorityChanges(session().database, after, limit),
     readMetaRow: () => readMetaRow(session().database),
     readSnapshot: read => withReadSnapshot(session().readSnapshotConnection, read),
-    validateChanges: () => validateExternalQuerySources(session().readSnapshotConnection),
+    validateChanges: interrupt => validateExternalQuerySources(session().readSnapshotConnection, "search-rebuild", "all", interrupt),
     capturedKey: () => session().capturedChangeKey(),
     pollCapturedKey: () => session().pollCapturedChangeKey(),
     temporaryProjectionChanges: () => session().readSnapshotState.temporaryProjectionChanges,
@@ -254,6 +251,6 @@ export function bindChanges(session: SessionReader<"changePositionConnection">) 
     capturedChangeKey: (): Readonly<{ changeLogSeq: number; schemaCookie: number }> => capturedChangeKey(session().changePositionConnection),
     pollCapturedChangeKey: (): ReturnType<typeof capturedChangeKey> => pollCapturedChangeKey(session().changePositionConnection),
     trackAuthorityTables: (tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined => trackAuthorityTables(session().changePositionConnection, tables, mode),
-    trackAuthorityRuns: (tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined => trackAuthorityRuns(session().changePositionConnection, tables),
+    trackAuthorityRuns: (tables: readonly AuthorityTableName[]): (interrupt?: () => void) => ((id: string) => number) | undefined => trackAuthorityRuns(session().changePositionConnection, tables),
   } as const;
 }

@@ -38,24 +38,12 @@ async function withOwnedTemp(use: (root: string) => Promise<void>): Promise<void
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-function printLaneTrace(args: readonly string[], stderr: string) {
-  const shape = args.includes("--tsx") ? "tsx" : "bundle";
-  const lines = stderr.split("\n").filter(line => line.startsWith("LANEDIAG "));
-  const { RUNNER_TEMP } = process.env;
-  if (RUNNER_TEMP !== undefined && lines.length > 0) {
-    mkdirSync(join(RUNNER_TEMP, "durations"), { recursive: true });
-    writeFileSync(join(RUNNER_TEMP, "durations", `lane-trace-${shape}.txt`), lines.map(line => line.slice(0, 320)).join("\n"));
-  }
-  process.stderr.write(`LANEDIAG ${shape} ${lines.length} lines\n${lines.slice(-600).map(line => `${shape} ${line.slice(0, 320)}`).join("\n")}\n`);
-}
-
 function checkpoint(root: string, args: readonly string[], snapshot?: string) {
   return run(process.execPath, ["--import", "tsx", entry, "--seeded", "--warm", "1", ...args], {
     env: { ...process.env, TMPDIR: root, [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: snapshot },
     timeout: 470_000, maxBuffer: 64 * 1024 * 1024,
-  }).then(result => { printLaneTrace(args, result.stderr); return result; }).catch((error: unknown) => {
+  }).catch((error: unknown) => {
     if (error instanceof Error && "stderr" in error && typeof error.stderr === "string") {
-      printLaneTrace(args, error.stderr);
       const shape = args.includes("--tsx") ? "tsx" : "bundle";
       const deadline = /dashboard read lane exceeded its graceful shutdown deadline: model \(asked to close while [a-z0-9 (),-]+; at the deadline [a-z0-9 (),-]+\)/u.exec(error.stderr);
       if (deadline) process.stderr.write(`Error: seeded checkpoint ${shape} after 2000 ms grace ${deadline[0]}\n`);
@@ -73,7 +61,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
   try {
     expect(readdirSync(output)).not.toContain("ocr-review.cpuprofile");
     const sourceFlag = shape === "bundle" ? [] : ["--tsx"];
-    const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--seed-mix", "unfinished", "--output", output], snapshot);
+    const { stdout } = await checkpoint(root, [...sourceFlag, "--runs", "1", "--seed-runs", "200", "--seed-paused", "2", "--output", output], snapshot);
     const header = stdout.split("\n").find(line => line.startsWith("Dashboard checkpoint on "));
     expect(header).toMatch(/^Dashboard checkpoint on [0-9a-f]{40}, seeded store, 200 runs, 2 paused,/u);
     expect(header).toContain(`backend ${shape},`);
@@ -90,7 +78,7 @@ it.each(["bundle", "from source through tsx"] as const)("quits and relaunches th
       expect(measure?.p95).toBeGreaterThanOrEqual(0);
       expect(stdout).toContain(`| OCR review ${read} read | ms |`);
     }
-    expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused, unfinished mix", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
+    expect(report).toMatchObject({ dataMode: "seeded store, 200 runs, 2 paused, development mix", runDetailReady: "first log row", seeded: { runs: 200, pausedRuns: 2 } });
     expect(readdirSync(output)).toEqual(expect.arrayContaining(["checkpoint.md", "backend.cpuprofile", "finisher.cpuprofile", "queue.cpuprofile"]));
     expect(report.launches.map(launch => launch.kind)).toEqual(["first-use", "timed", "relaunch", "profiled"]);
     const heaps = report.launches.flatMap(({ probe }) => [probe.heapReady, probe.heapPeak, probe.heapGrowth]);

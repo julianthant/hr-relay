@@ -1,4 +1,3 @@
-import { laneTrace, recordModelThread } from "../lane-close-trace.js";
 import type { MessagePort } from "node:worker_threads";
 import { z } from "zod";
 import { LaneDataSchema, laneGate, RequestSchema, type LaneReply } from "../dashboard-read-protocol.js";
@@ -27,7 +26,6 @@ export function provedModelStep(input: { readonly withProvedSource: <Result>(rea
 export function runModelLane(port: MessagePort, input: unknown, notifications?: NotificationView): void {
   const { start, gate, activity } = LaneDataSchema.parse(input);
   if (gate.length !== laneGate.GATE_LENGTH || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-model-gate-invalid");
-  recordModelThread();
   const lane = admitReadLane(start);
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
@@ -59,7 +57,6 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
   port.on("message", (message: unknown) => {
     const request = parseModelLaneMessage(message);
     if (request.kind === "close") {
-      laneTrace("close received");
       closed = true;
       clearImmediate(work);
       native.close();
