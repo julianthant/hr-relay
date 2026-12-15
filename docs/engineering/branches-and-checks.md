@@ -71,7 +71,9 @@ trust a key generated in that run and carry the loopback feed marker, and build 
 with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
-The fast plan combines lint, static checks (typecheck and build) and privacy in one `checks` job.
+The fast plan runs lint, typecheck, [source guards](../reference/guards-and-tests.md#ci-scheduling),
+Fast Duo tests, the backend build and privacy in one `checks` job. Only after it passes can
+the test shards, smoke lanes, red-on-base, Windows and macOS package proofs start.
 It selects three unit shards, two architecture shards and up to eight five-minute integration
 shards from `scripts/test/affected-tests.ts`. Working branches run all four smoke lanes when changes match the dashboard,
 selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
