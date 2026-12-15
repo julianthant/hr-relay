@@ -24,7 +24,7 @@ function systemPath(name: string): string {
 const edgeCleanupScript = `
 $ErrorActionPreference='Stop'
 $request=[Console]::In.ReadToEnd() | ConvertFrom-Json
-Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$request.profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {
+Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $null -ne $_.CommandLine -and $_.CommandLine.Contains('--user-data-dir='+$request.profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {
   & $request.taskkill /PID $_.ProcessId /T /F
   if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}
 }
