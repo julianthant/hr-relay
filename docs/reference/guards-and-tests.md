@@ -236,8 +236,8 @@ Other native files count half because two workers share them.
 | smoke | Ubuntu | 1 | `npm run test:smoke` on the built dashboard on ready Staging/Production pull requests |
 | native | macOS on ready staging release, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
-Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The whole-pipeline FIFO
-admission and draft policy are described in [branches and checks](../engineering/branches-and-checks.md).
+Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The FIFO
+queue and draft rules appear in [branches and checks](../engineering/branches-and-checks.md).
 Each shard downloads the same `ci-balancing` input and uploads Vitest JSON reports as `durations-*`.
 Report basenames include the runner OS and selection group, so merged artifacts preserve both platforms.
 For a file reported by both platforms, the shared timing map retains the slower observation regardless
@@ -427,9 +427,9 @@ integration and architecture with the union of the exact CI selections.
 further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
+`tests/scripts/test/ci-files.workflow.test.ts` checks the separate CodeQL and Production triggers, supersession, transitive
 admission, caller gates, local action calls and sparse checkout paths.
-`tests/scripts/test/ci-files.shared-workflow.test.ts` reads the steps inside those actions and checks shared
+`tests/scripts/test/ci-files.shared-workflow.test.ts` reads the local actions and checks shared and inline
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
 A ready staging-to-main release merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
@@ -748,10 +748,10 @@ job. On development PRs, the independent `PR metadata` job runs it and requires 
 `Closes #<issue>` line for Task heads. Title and body edits at the same head rerun the check.
 `--all` lists off-pattern local branches and linked worktrees without deleting them.
 
-`allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in
+`allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) covers the
 `PR metadata` job and in the static jobs for portable and release pull requests.
 The approved paths under `.github/workflows/` are `checks.yml`, `codeql.yml`, `development.yml`, `pr.yml`,
-`staging.yml`, `production.yml` and `release.yml`. Adding another workflow requires `needs-human` on
+`production.yml`, `release.yml` and `staging.yml`. Any other workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
