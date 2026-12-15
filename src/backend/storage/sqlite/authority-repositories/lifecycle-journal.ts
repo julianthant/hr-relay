@@ -13,6 +13,7 @@ import type { AuthorityConnection, AuthorityNativeOperations, LifecycleLookupRow
 
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
   | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
+  runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">;
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "settleNativeCommand">;
 }>;
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
@@ -35,9 +36,8 @@ function getCommand(connection: JournalConnection, commandId: string) {
 
 function findAuditByCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedAudit(commandId, () => {
-    const rows = connection.prepare(`
-            SELECT * FROM command_audits WHERE command_id = ? ORDER BY id
-          `).all(commandId);
+    const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx";
+    const rows = connection.prepare(`SELECT * FROM command_audits${index} WHERE command_id = ? ORDER BY id`).all(commandId);
     if (rows.length > 1) {
       throw new Error(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
     }
