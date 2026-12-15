@@ -133,7 +133,7 @@ it.each([
 it("drains the seeded notification backlog before the Run Detail trials", async () => {
   const { stdout, stderr } = await bench("run-detail-lane.ts", ["--runs", "1", ...SIZE_ARGS]);
   expect(stdout).toContain('"expected": 10,\n    "published": 10');
-  expect(stderr).toMatch(/Notification backlog: 10 published in \d+ ms before the first trial/u);
+  expect(stderr).toMatch(/Notification backlog: 10 published in \d+ ms, stream delivery in another \d+ ms before the first trial/u);
 }, 180_000);
 
 it("writes the seeded G2 report outside the checkout and removes the store", async () => {

@@ -442,11 +442,17 @@ Footprint prints the three-trial report. Queue Day writes a private JSON report 
 directory. Search, Run Detail, Settings and the notification scan print their JSON report to
 standard output.
 
-With `--seeded`, the Run Detail lane waits before its first trial until every seeded run parked at a gate has a
-published notification. It reports that wait as `notificationBacklog`, separate from the timings, and fails with
-`run-detail-bench-backlog-undrained` and the count reached after 60 s plus 100 ms for each expected notification.
-The lane does not cover opening Run Detail during a notification backlog; #3290 tracks that case. `streamResets`
-counts how often a trial reopened its stream after a reset or a retryable snapshot refusal, and `panelMs` includes
-that time. The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
-and `trialsWithRetries` counts the rest. The lane does not complete at 18,260 seeded runs yet; #3296 tracks that failure.
+With `--seeded`, the Run Detail lane opens a dashboard-day stream before timing the first trial.
+It waits for a notification for each seeded run parked at a gate, then checks that the stream delivered
+the last of those notifications in insertion order. The check matches the stored publication's
+`sourceId` to a `notification-publication` event. The stream delivers publications in order.
+`notificationBacklog.waitedMs` measures the wait for the database count and `streamWaitMs` measures
+the extra wait for delivery. Both share one limit of 60 s plus 100 ms per expected notification.
+If the limit expires, `run-detail-bench-backlog-undrained` reports the count reached.
+
+The lane excludes opening Run Detail during a notification backlog (#3290). `streamResets` counts how often
+a trial reopened its stream after a reset or a retryable snapshot refusal. `panelMs` includes that time.
+The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
+and `trialsWithRetries` counts the rest. The lane prints validated results before shutdown.
+A shutdown error still fails the command (#3310).
 If a trial and the shutdown both fail, the error reports both, trial first.
