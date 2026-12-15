@@ -25,7 +25,7 @@ describe("allowed workflows check", () => {
       const check = (labels: string[]) => spawnSync(process.execPath, [script, base, JSON.stringify(labels)], { cwd, encoding: "utf8" });
 
       for (const file of [
-        "checks.yml", "codeql.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml",
+        "codeql.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml",
         "dependency-audit.yml", "perf.yml", "spike.yml",
       ]) writeWorkflow(file);
       commit();
@@ -43,7 +43,7 @@ describe("allowed workflows check", () => {
   });
 
   it.each([
-    { file: "checks.yml", name: "static", condition: "if: github.event_name == 'pull_request' && inputs.kind != 'fast'" },
+    { file: "staging.yml", name: "static", condition: undefined },
     { file: "production.yml", name: "static", condition: "if: github.event_name == 'pull_request'" },
     { file: "pr.yml", name: "metadata", condition: undefined },
   ])("runs from the $file $name job on pull requests", ({ file, name, condition }) => {
