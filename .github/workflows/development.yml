@@ -304,17 +304,9 @@ jobs:
       - uses: ./.github/actions/browser-environment
         env:
           SUITE: ${{ matrix.suite }}
-      - name: Run the remaining architecture guards
-        if: matrix.suite == 'architecture'
+      - uses: ./.github/actions/test-shard
         env:
           SOURCE_GUARDS: *source-guards
-          SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        run: |
-          read -ra guards <<< "$SOURCE_GUARDS"
-          scripts/test/ci-run.sh architecture ubuntu "$SLICE" --maxWorkers=3 "${guards[@]/#/--exclude=}"
-      - uses: ./.github/actions/test-shard
-        if: matrix.suite != 'architecture'
-        env:
           SUITE: ${{ matrix.suite }}
           SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
           FILES: ${{ toJSON(matrix.files) }}

@@ -220,7 +220,9 @@ if (isDirectExecution(import.meta.url)) {
     const [job, jobs] = slice.split("/").map(Number);
     const listed = readVitestListing(listing, process.cwd());
     const durations = ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8")));
-    const files = selectCiFiles(listed, project, runner, { job, jobs, durations });
+    const checked = project === "architecture" && runner === "ubuntu" ? process.env.SOURCE_GUARDS?.split(" ") : undefined;
+    const remaining = checked ? listed.filter(file => !checked.includes(file)) : listed;
+    const files = selectCiFiles(remaining, project, runner, { job, jobs, durations });
     process.stdout.write(files.map(file => file + "\0").join(""));
   } else {
     throw new Error(`Unknown CI file command: ${command}`);
