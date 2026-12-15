@@ -1,8 +1,7 @@
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { advanceProfileRegistryDocument } from "../../../../src/models/profiles/profile.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
-import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
-import { SignUpOperationSchema, LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { finishProfileOnboarding, readyProfileOnboarding, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import fs from "node:fs";
@@ -13,17 +12,14 @@ import { syncBuiltinESMExports } from "node:module";
 import { createCredentialStore, observeCredentialPresence } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { ProtectedSettingsApplyInputSchema, PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/protected-settings.js";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync, symlinkSync, linkSync, renameSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { copyFileSync, readFileSync, rmSync, writeFileSync, existsSync, symlinkSync, linkSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createProfileVerifiers } from "../../../../src/backend/storage/configuration/verifier-store.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
-import { createSyntheticProfileSession as createProfileSession } from "../../../support/helpers/admission-fixture.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -31,8 +27,14 @@ import { runCredentialSourceRetentionCase, runLogoutSettlementCase } from "../..
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-
 import { withOperationProof, revalidateOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { assertRegistrationRefusals, interruptProfilePublication } from "./profile-registration-publication.js";
+import { changeDuringFirstOpen, countMutexOpens, finishPeerDuringProfileRead, PEER_CONTROL_SCRIPT, refuseSynchronousRegistryReads } from "./profile-registry-observation.js";
+import { openProfileStorageFixture, replaceProfileBinding, restoreProfileBinding } from "./profile-storage-fixture.js";
+import { assertStoppedLogoutSnapshot } from "./stopped-logout-snapshot.js";
+
+const PROFILE_FIELDS = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "fixture-password", createdAt: "2026-09-06T12:00:00.000Z" };
+const fixture = () => openProfileStorageFixture(PROFILE_FIELDS);
 
 it("checks mounted dashboard registry evidence without synchronous filesystem reads on reuse", async () => {
   const f = await createBoundProfileFixture();
@@ -45,22 +47,12 @@ it("checks mounted dashboard registry evidence without synchronous filesystem re
   const path = join(machine, "profiles.json"), original = readFileSync(path);
   try {
     await f.machine.machine.withDashboardRegistryProof(check);
-    const isRegistryEvidence = (path: fs.PathLike) => typeof path === "string" && (path === machine || path.startsWith(machine + sep));
-    const stat = fs.lstatSync, read = fs.readdirSync;
-    const statSpy = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
-      if (isRegistryEvidence(args[0])) throw new Error("synchronous profile witness");
-      return Reflect.apply(stat, fs, args);
-    });
-    const readSpy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
-      if (isRegistryEvidence(args[0])) throw new Error("synchronous profile inventory");
-      return Reflect.apply(read, fs, args);
-    });
-    syncBuiltinESMExports();
+    const restoreReads = refuseSynchronousRegistryReads(machine);
     const reads = Array.from({ length: 32 }, () => f.machine.machine.withDashboardRegistryProof(check));
     try { await Promise.all(reads); }
     finally {
       await Promise.allSettled(reads);
-      statSpy.mockRestore(); readSpy.mockRestore(); syncBuiltinESMExports();
+      restoreReads();
     }
 
     writeFileSync(path, "{}");
@@ -113,26 +105,6 @@ for (const boundary of ["before-admission", "before-commit"] as const)
       owner.assertLive();
     } finally { database?.close(); owner?.release(); await f.cleanup(); }
   });
-
-
-async function fixture() {
-  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "profile-admission-")));
-  const lifetime = await runtimeLifetimeLock();
-  const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-  fs.mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
-  let busy = false;
-  let logoutDatabase: AuthorityDatabase | undefined;
-  const session = createProfileSession({ admission: machine, machineRoot: machine.stateRoot,
-    activity: { hasUnquiescedWork: () => busy },
-    prepareLogout: (_profileId, owner) => {
-      logoutDatabase = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" }, systemClock,
-        undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
-      return { source: logoutDatabase.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error instanceof Error ? error : new AggregateError([error], "logout-intent-publication-failed", { cause: error }); } };
-    } });
-  const registry = createProfileRegistry(machine);
-  const fields = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "fixture-password", createdAt: "2026-09-06T12:00:00.000Z" };
-  return { workspace, lifetime, machine, session, registry, fields, busy() { busy = true; }, closeLogoutSource() { logoutDatabase?.close(); logoutDatabase = undefined; }, async cleanup() { await session.close(); logoutDatabase?.close(); machine.release(); rmSync(workspace, { recursive: true, force: true }); } };
-}
 
 it("boots a genuine machine without a dummy database, then creates a bound canonical profile through registered intent", async () => {
   const f = await fixture();
@@ -269,18 +241,7 @@ it("binds real pending logout snapshots to the exact native operation and refuse
         assert.throws(() => child.assertLive(), /profile-registry-continuity-mismatch/u);
       } finally { writeFileSync(path, before); }
       f.closeLogoutSource();
-      const restore = f.machine.machine.acquireOfflineMaintenance();
-      try {
-        assert.throws(() => f.machine.logout.forStoppedLogoutSettlement(child, LogoutOperationSchema.parse({ ...operation, operationId: randomUUID() }), restore));
-        const stopped = f.machine.logout.forStoppedLogoutSettlement(child, operation, restore);
-        try {
-          assert.throws(() => stopped.checks.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
-          const copy = stopped.logout.capturePendingLogoutSnapshot();
-          try { copy.admission.checks.assertReadOnlyAuthorityDatabase(copy.snapshot.path); assert.notEqual(copy.snapshot.path, join(child.stateRoot, "state.db")); }
-          finally { copy.dispose(); }
-          restore.release(); assert.throws(() => stopped.logout.capturePendingLogoutSnapshot(), /offline-maintenance-unissued/u);
-        } finally { stopped.release(); }
-      } finally { restore.release(); }
+      assertStoppedLogoutSnapshot(f.machine, child, operation);
       assert.deepEqual(readFileSync(path), before);
     } finally { child.release(); }
   } finally { await f.cleanup(); }
@@ -303,37 +264,15 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
     assert.equal(createProfileVerifiers(f.machine.stateRoot).identify(f.fields.email), "unknown");
     setup = f.machine.profiles.admitProfile(draft.profileId);
     const path = join(setup.stateRoot, "state.db");
-    const raw = new DatabaseSync(path);
-    try {
-      raw.exec("DROP TRIGGER database_states_binding_immutable");
-      raw.prepare("UPDATE database_states SET profile_id=? WHERE id=1").run(randomUUID());
-    } finally { raw.close(); }
+    replaceProfileBinding(path);
     await assert.rejects(f.session.completeOnboarding(draft.token, draft.operationId), /profile-database-binding-mismatch/u);
     assert.equal(f.registry.read().profiles.length, 0);
     assert.equal(existsSync(join(f.workspace, ".tracker", "control", "profile-publication.json")), false);
-    const restore = new DatabaseSync(path);
-    try { restore.prepare("UPDATE database_states SET profile_id=? WHERE id=1").run(draft.profileId);
-      restore.exec("CREATE TRIGGER database_states_binding_immutable BEFORE UPDATE OF installation_id,profile_id ON database_states BEGIN SELECT RAISE(ABORT,'profile-database-binding-immutable'); END;"); }
-    finally { restore.close(); }
+    restoreProfileBinding(path, draft.profileId);
 
     assert.equal(createProfileVerifiers(f.machine.stateRoot).identify(f.fields.email), "unknown");
     const operationPath = join(f.machine.stateRoot, "machine", "operations", `${draft.operationId}.json`);
-    const intentPath = join(f.workspace, ".tracker", "control", "profile-publication.json");
-    const publicationBoundary = new Error("fixture actual registration publication boundary");
-    const nativeRename = fs.renameSync;
-    let publicationBoundaryObserved = false;
-    const stopped = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
-      nativeRename(source, target);
-      if (String(target) === intentPath && SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8"))).phase === "publishing") {
-        publicationBoundaryObserved = true;
-        throw publicationBoundary;
-      }
-    });
-    syncBuiltinESMExports();
-    try { await assert.rejects(f.session.completeOnboarding(draft.token, draft.operationId), error => error === publicationBoundary); }
-    finally { stopped.mockRestore(); syncBuiltinESMExports(); }
-    assert.equal(publicationBoundaryObserved, true);
-    const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
+    const operation = await interruptProfilePublication(f, draft, operationPath);
     const request = ProtectedSettingsApplyInputSchema.parse({ commandId: operation.commandId, writeId: operation.writeId,
       commandFingerprint: operation.commandFingerprint, expectedRevision: operation.expectedRevision,
       protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, updatedAt: operation.createdAt,
@@ -342,29 +281,9 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
     const publicationStore = createCredentialStore({ admission: publication, stateRoot: publication.stateRoot });
     assert.throws(() => publicationStore.verifyReplay(request), /profile-setup-operation-not-current/u);
     const publish = () => f.machine.profiles.publishProfileRegistration(publication, operation);
-    assert.throws(() => Reflect.apply(f.machine.profiles.publishProfileRegistration, f.machine.profiles, [{ ...publication }, operation]), /missing or released admission/u);
-    assert.throws(() => f.machine.profiles.publishProfileRegistration(publication, SignUpOperationSchema.parse({ ...operation, writeId: randomUUID() })));
-    const protectedPath = join(publication.stateRoot, "credentials", "protected.json");
-    const source = readFileSync(protectedPath), operationBefore = readFileSync(operationPath), registryBefore = f.registry.read();
-    await assert.rejects(f.machine.profiles.captureStartupRegistrationProofs());
-    const maintenance = f.machine.machine.acquireOfflineMaintenance();
-    let proofs: Awaited<ReturnType<RuntimeAdmission["profiles"]["captureStartupRegistrationProofs"]>>;
-    try { proofs = await f.machine.profiles.captureStartupRegistrationProofs(); }
-    finally { maintenance.release(); }
-    const proof = proofs.find(proof => proof.operationId === operation.operationId); assert.ok(proof);
-    assert.throws(() => f.machine.profiles.publishProfileRegistration(publication, operation, { ...proof }), /profile-startup-registration-proof-changed/u);
-    const heldProtected = join(f.workspace, "held-protected-source");
-    renameSync(protectedPath, heldProtected); copyFileSync(heldProtected, protectedPath);
-    try { assert.throws(() => f.machine.profiles.publishProfileRegistration(publication, operation, proof), /profile-startup-registration-proof-changed/u); }
-    finally { rmSync(protectedPath); renameSync(heldProtected, protectedPath); }
-    assert.deepEqual(readFileSync(protectedPath), source);
-    assert.deepEqual(readFileSync(operationPath), operationBefore);
-    assert.deepEqual(f.registry.read(), registryBefore);
-    const priorDatabase = readFileSync(path), changedBinding = new DatabaseSync(path);
-    try {
-      changedBinding.exec("DROP TRIGGER database_states_binding_immutable");
-      changedBinding.prepare("UPDATE database_states SET profile_id=? WHERE id=1").run(randomUUID());
-    } finally { changedBinding.close(); }
+    await assertRegistrationRefusals(f, publication, operation, operationPath);
+    const priorDatabase = readFileSync(path);
+    replaceProfileBinding(path);
     try { assert.throws(() => publish(), /profile-database-binding-mismatch/u); }
     finally {
       writeFileSync(path, priorDatabase);
@@ -386,7 +305,8 @@ it("refuses a concurrent healthy observation change and performs healthy registr
     const realOpen = fs.openSync;
     const profilePath = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profilePath, new Date(), new Date());
     const mutexPath = join(f.workspace, ".tracker", "control", ".installation-mutation.lock");
-    let reads = 0, changed = false, writes = 0;
+    const counter = { writes: 0 };
+    let reads = 0, changed = false;
     vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
       if (path === profilePath && typeof flags === "number") {
         reads++;
@@ -402,24 +322,16 @@ it("refuses a concurrent healthy observation change and performs healthy registr
     assert.equal(changed, true);
     vi.restoreAllMocks(); syncBuiltinESMExports();
     const before = f.registry.read();
-    vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-      if (path === mutexPath && typeof flags === "number" && (flags & fs.constants.O_EXCL) !== 0) writes++;
-      return realOpen(path, flags, mode);
-    });
-    syncBuiltinESMExports();
+    countMutexOpens(mutexPath, counter);
     const original = readFileSync(profilePath);
-    const priorWrites = writes;
+    const priorWrites = counter.writes;
     assert.deepEqual(f.machine.readProfileRegistry(), before);
-    assert.equal(writes, priorWrites);
+    assert.equal(counter.writes, priorWrites);
     assert.deepEqual(readFileSync(profilePath), original);
     vi.restoreAllMocks(); syncBuiltinESMExports();
-    vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-      if (path === mutexPath && typeof flags === "number" && (flags & fs.constants.O_EXCL) !== 0) writes++;
-      return realOpen(path, flags, mode);
-    });
-    syncBuiltinESMExports();
+    countMutexOpens(mutexPath, counter);
     f.machine.machine.publishProfileRegistry(before, advanceProfileRegistryDocument(before, { sessionGeneration: before.sessionGeneration + 1 }));
-    assert.ok(writes > priorWrites);
+    assert.ok(counter.writes > priorWrites);
   } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); await f.cleanup(); }
 });
 
@@ -428,28 +340,8 @@ it.each(["held", "released"] as const)("observes healthy profile evidence across
   const f = await createBoundProfileFixture({ sharedMachine: true });
   const ready = join(f.workspace, "peer-ready"), finish = join(f.workspace, "peer-finish"), done = join(f.workspace, "peer-done");
   const profilesPath = join(f.machine.stateRoot, "machine", "profiles.json"), mutex = join(f.workspace, ".tracker", "control", ".installation-mutation.lock");
-  const child = spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", `
-    import fs from "node:fs";
-    import { join } from "node:path";
-    import { WorkerRuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
-    import { acquireSharedRuntimeAdmission } from "./src/backend/storage/admission/admission.ts";
-    import { withPrivateFileLock } from "./src/backend/storage/configuration/credential-safe-file.ts";
-    const [root, phase, ready, finish, done, port] = process.argv.slice(1);
-    const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(port), () => process.exit(1));
-    const machine = acquireSharedRuntimeAdmission(root, lifetime);
-    const pause = () => {
-      fs.writeFileSync(ready, "ready");
-      const deadline = performance.now() + 10000;
-      while (!fs.existsSync(finish)) {
-        if (performance.now() > deadline) throw new Error("peer-control-barrier-expired");
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-      }
-    };
-    withPrivateFileLock(join(root, ".tracker", "control"), ".installation-mutation.lock", () => { if (phase === "held") pause(); });
-    if (phase === "released") pause();
-    machine.release(); fs.writeFileSync(done, "done");
-    process.exit(0);
-  `, f.workspace, phase, ready, finish, done, String(f.lifetime.port)], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
+  const child = spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", PEER_CONTROL_SCRIPT,
+    f.workspace, phase, ready, finish, done, String(f.lifetime.port)], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const closed = once(child, "close"); let output = "";
   assert.ok(child.stderr);
   child.stderr.on("data", value => { output += String(value); });
@@ -462,23 +354,11 @@ it.each(["held", "released"] as const)("observes healthy profile evidence across
       await new Promise(resolve => setTimeout(resolve, 5));
     }
     const registry = f.machine.readProfileRegistry();
-    const realOpen = fs.openSync, realWrite = fs.writeFileSync; fs.utimesSync(profilesPath, new Date(), new Date());
-    let crossed = false, mutexWrites = 0;
-    vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-      if (path === mutex && typeof flags === "number" && (flags & fs.constants.O_EXCL) !== 0) mutexWrites++;
-      if (!crossed && path === profilesPath) {
-        crossed = true; realWrite(finish, "finish");
-        const bound = performance.now() + 10_000;
-        while (!existsSync(done)) {
-          if (performance.now() > bound) throw new Error("peer-control-completion-unproved");
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-        }
-      }
-      return realOpen(path, flags, mode);
-    });
-    syncBuiltinESMExports();
+    fs.utimesSync(profilesPath, new Date(), new Date());
+    const observed = finishPeerDuringProfileRead({ profilesPath, mutex, finish, done });
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
-    assert.equal(crossed, true); assert.equal(mutexWrites, 0);
+    assert.equal(observed.crossed, true);
+    assert.equal(observed.mutexWrites, 0);
     assert.deepEqual(await closed, [0, null], output);
   } catch (error) { primary = { error }; }
   vi.restoreAllMocks(); syncBuiltinESMExports();
@@ -499,19 +379,12 @@ it("refuses actual pending profile operation publication crossing a healthy obse
     const profilesPath = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profilesPath, new Date(), new Date());
     const verifiers = createProfileVerifiers(f.machine.stateRoot);
     const emailKey = verifiers.emailKeyFor("second@fixture-mail.example.org");
-    const realOpen = fs.openSync;
-    let reads = 0, changed = false;
-    vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-      if (path === profilesPath && ++reads === 1) {
-        changed = true;
-        f.machine.machine.beginProfileSignUp({ firstName: "Second", lastName: "Fixture", createdAt: IsoInstantSchema.parse(f.fields.createdAt),
-          emailKey, commandFingerprint: "b".repeat(64) });
-      }
-      return realOpen(path, flags, mode);
+    const observed = changeDuringFirstOpen(profilesPath, () => {
+      f.machine.machine.beginProfileSignUp({ firstName: "Second", lastName: "Fixture", createdAt: IsoInstantSchema.parse(f.fields.createdAt),
+        emailKey, commandFingerprint: "b".repeat(64) });
     });
-    syncBuiltinESMExports();
     assert.throws(() => f.machine.readProfileRegistry(), /profile-registry-observation-changed/u);
-    assert.equal(changed, true);
+    assert.equal(observed.changed, true);
   } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); await f.cleanup(); }
 });
 
@@ -542,16 +415,11 @@ it("refuses profile publication crossing the captured operations listing", async
 for (const name of ["installation.json", "locator.json"]) it(`refuses changed ${name} during registry locator verification`, async () => {
   const f = await createBoundProfileFixture();
   const path = join(f.workspace, ".tracker", "control", name); fs.utimesSync(join(f.machine.stateRoot, "machine", "profiles.json"), new Date(), new Date());
-  const before = fs.readFileSync(path), open = fs.openSync;
-  let changed = false;
+  const before = fs.readFileSync(path);
   try {
-    vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
-      if (target === path && !changed) { changed = true; fs.appendFileSync(path, "\n"); }
-      return open(target, flags, mode);
-    });
-    syncBuiltinESMExports();
+    const observed = changeDuringFirstOpen(path, () => fs.appendFileSync(path, "\n"));
     assert.throws(() => f.machine.readProfileRegistry(), /profile-registry-observation-changed/u);
-    assert.equal(changed, true);
+    assert.equal(observed.changed, true);
   } finally {
     vi.restoreAllMocks(); syncBuiltinESMExports();
     fs.writeFileSync(path, before);
@@ -563,23 +431,19 @@ it("refuses an ancestor symlink swapped during a healthy registry read", async (
   const f = await createBoundProfileFixture();
   const profiles = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profiles, new Date(), new Date());
   const tracker = join(f.workspace, ".tracker"), retained = `${tracker}.held`;
-  const open = fs.openSync;
-  let changed = false;
+  const observed = changeDuringFirstOpen(profiles, () => {
+    fs.renameSync(tracker, retained);
+    fs.symlinkSync(retained, tracker, "dir");
+  });
   try {
-    vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-      if (path === profiles && !changed) {
-        changed = true;
-        fs.renameSync(tracker, retained);
-        fs.symlinkSync(retained, tracker, "dir");
-      }
-      return open(path, flags, mode);
-    });
-    syncBuiltinESMExports();
     assert.throws(() => f.machine.readProfileRegistry(), /runtime-control: symlink in root path|directory-integrity: credential path ancestry contains a symbolic link/u);
-    assert.equal(changed, true);
+    assert.equal(observed.changed, true);
   } finally {
     vi.restoreAllMocks(); syncBuiltinESMExports();
-    if (changed) { fs.unlinkSync(tracker); fs.renameSync(retained, tracker); }
+    if (observed.changed) {
+      fs.unlinkSync(tracker);
+      fs.renameSync(retained, tracker);
+    }
     await f.close();
   }
 });
