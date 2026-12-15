@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { backlogLimitMs, publishedRunCount, waitForNotificationBacklog } from "../../../scripts/bench/seeded-notification-drain.js";
+import { publicationEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
+import { drainSeededRuns, backlogLimitMs, publishedRunCount, waitForNotificationBacklog } from "../../../scripts/bench/seeded-notification-drain.js";
 
 it("waits until every seeded run has a published notification and reports the wait", async () => {
   const reads = [0, 2, 2, 3];
@@ -40,4 +41,38 @@ it("counts each seeded run once and ignores notifications for other runs", () =>
 
 it.each([[0, 60_000], [893, 149_300], [18_240, 1_884_000]])("bounds a backlog of %i at %i ms", (expected, limitMs) => {
   expect(backlogLimitMs(expected)).toBe(limitMs);
+});
+
+function seededDatabase() {
+  const database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE notifications (run_id TEXT, publications_json TEXT)");
+  const insert = database.prepare("INSERT INTO notifications VALUES (?, ?)");
+  for (const [run, letter] of [["z", "b"], ["a", "a"], ["other", "c"]] as const) {
+    insert.run(run, JSON.stringify([{ sourceId: letter.repeat(64) }]));
+  }
+  return database;
+}
+
+it("retries a reset and waits for the last seeded publication in insertion order after the database matches", async () => {
+  using database = seededDatabase();
+  let calls = 0;
+  const open = () => {
+    calls += 1;
+    const event = calls === 1 ? { type: "reset-required", reason: "cursor-expired", cursor: "pc:7" } : publicationEnvelope();
+    return Promise.resolve(new Response(`data: ${JSON.stringify(event)}\n\n`));
+  };
+  const result = await drainSeededRuns(database, ["a", "z"], open, 2_000);
+  expect(calls).toBe(2);
+  expect(result).toMatchObject({ expected: 2, published: 2, streamWaitMs: expect.any(Number) });
+});
+
+it("keeps the original deadline when a different publication arrives after the database matches", async () => {
+  using database = seededDatabase();
+  const open = (signal: AbortSignal) => Promise.resolve(new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(publicationEnvelope())}\n\n`));
+      signal.addEventListener("abort", () => { controller.error(signal.reason); }, { once: true });
+    },
+  })));
+  await expect(drainSeededRuns(database, ["z"], open, 50)).rejects.toThrow(/run-detail-bench-backlog-undrained: 1 of 1 .*stream/u);
 });
