@@ -5,13 +5,13 @@ import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/s
 import { ProtectedSettingsApplyInputSchema } from "../../../../src/models/config/protected-settings.js";
 import { ProtectedSettingsCommandRequestSchema, deriveSettingsCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import assert from "node:assert/strict";
-import { act, createElement, type ComponentProps } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, vi } from "vitest";
 import { createDashboardClient, createRowStore, type DashboardClient, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
 import { StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
+import { SettingsPage, type SettingsPageProps } from "../../../../src/dashboard/surfaces/settings/settings.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -68,7 +68,17 @@ async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "
   return { client, authority, release: () => { release(); } };
 }
 
-async function mountSettingsPage(client: DashboardClient, section: string, options: Partial<ComponentProps<typeof SettingsPage>> = {}) {
+type MountOptions = Partial<SettingsPageProps["navigation"] & SettingsPageProps["profile"]>;
+
+function settingsPage(section: string, options: MountOptions = {}) {
+  const { profileName = "Synthetic Operator", accountPage, ...navigation } = options;
+  return createElement(SettingsPage, {
+    navigation: { onClose: () => undefined, onSection: () => undefined, ...navigation, section },
+    profile: { actorId: "local-operator", profileName, descriptorFingerprint: "d".repeat(64), ...(accountPage === undefined ? {} : { accountPage }) },
+  });
+}
+
+async function mountSettingsPage(client: DashboardClient, section: string, options: MountOptions = {}) {
   const nowIso = "2026-08-28T18:00:00.000Z";
   const element = document.createElement("div");
   host = element;
@@ -77,8 +87,7 @@ async function mountSettingsPage(client: DashboardClient, section: string, optio
     root = createRoot(element);
     root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso, ...(streamRows === undefined ? {} : { rows: streamRows }),
-        children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined,
-          section, actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSection: () => undefined, ...options }),
+        children: settingsPage(section, options),
       }),
     }) }));
   });
@@ -105,7 +114,7 @@ function mountReopenable(client: DashboardClient, page?: () => ReturnType<typeof
     root ??= createRoot(element);
     root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso: "2026-08-28T18:00:00.000Z",
-        children: open ? page?.() ?? createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined, section: "general", actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSection: () => undefined }) : null }) }) }));
+        children: open ? page?.() ?? settingsPage("general") : null }) }) }));
   }); await act(async () => undefined); };
 }
 

@@ -99,13 +99,11 @@ describe("independent protected Settings surface", () => {
       };
       await settingsAction(() => h.controller().protectedEditor.update("sharepointOnboardingRosterUrl", "https://example.test/draft-secret-sentinel"));
       await settingsAction(() => h.controller().protectedEditor.submit());
-      // The transport recovers; the model reads the stored write back and settles it with no message.
       h.ports.read = h.authority.read; h.ports.execute = h.authority.execute;
       await vi.waitFor(async () => { await settingsAction(() => undefined); assert.equal(h.controller().protectedEditor.locked, false); }, { timeout: 5000, interval: 50 });
       assert.equal(h.controller().protectedEditor.save.state, "idle");
       assert.equal(h.controller().protectedEditor.dirtyCount, 0);
       assert.equal(h.commands.length, 1, "an unknown outcome is read back, never resent");
-      // Another value served over this save is no proof that it landed, so it ends as one failure.
       if (failure === "intervening-writer") assert.deepEqual(h.problems.map(problem => problem.title), ["Credentials weren't saved"]);
       else assert.deepEqual(h.problems, [], "the stored write is found by the read-back");
       assert.deepEqual(h.notices, [], "a save found by reading back shows no message");
@@ -201,7 +199,8 @@ describe("closing Settings", () => {
     try {
       await act(async () => root.render(createElement(DashboardClientProvider, {
         client: {} as DashboardClient,
-        children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: closed, section: "budgets", actorId: "local-operator", descriptorFingerprint: "a".repeat(64), onSection: () => undefined }),
+        children: createElement(SettingsPage, { navigation: { section: "budgets", onClose: closed, onSection: () => undefined },
+          profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "a".repeat(64) } }),
       })));
       const exit = host.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]');
       assert.ok(exit);
