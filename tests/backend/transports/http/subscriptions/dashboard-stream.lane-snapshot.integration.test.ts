@@ -342,6 +342,33 @@ describe("a stream snapshot read on the navigation lane", () => {
     assertConverges(main, envelopes);
   });
 
+  it("refuses three overtaken reads without overflowing on status moves and recovers on reconnect", async () => {
+    const { main, hub, reads, publish, status } = await laneHarness({ status: true });
+    const refused = assert.rejects(hub.connect({ day: DAY }), (error: unknown) => {
+      const result = failureStatus(error);
+      return result.status === 503 && result.body.retryable && result.body.code === "DASHBOARD_SNAPSHOT_OVERTAKEN";
+    });
+    for (const identity of ["a", "b", "c"]) {
+      const read = lastRead(reads);
+      await publish(identity);
+      for (let move = 0; move < 100; move++) status.move();
+      assert.equal(read.signal?.aborted, false, "status updates did not overflow the waiting subscription");
+      read.answer(read.capture());
+      await tick();
+    }
+    await refused;
+    assert.equal(reads.length, 3);
+    assert.equal(hub.subscriberCount(), 0);
+    const reconnect = hub.connect({ day: DAY });
+    await answerAll(reads, 3);
+    const connection = await reconnect;
+    await status.settle(status.reads.at(-1), READY_STATUS);
+    const envelopes = [...connection.initial, ...await drain(connection)];
+    assertConverges(main, envelopes);
+    assert.deepEqual(envelopes.map(envelope => envelope.type), ["hello", "snapshot", "health", "change"]);
+    connection.close();
+  });
+
   it("refuses a fresh handoff by name when a publication overtakes each of its reads, twice in a row, and frames the day once publications pause", async () => {
     const { main, hub, reads, publish } = await laneHarness();
     const identities = ["1", "2", "3", "4", "5", "6"];
