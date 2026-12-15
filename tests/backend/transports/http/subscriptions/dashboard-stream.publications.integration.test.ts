@@ -14,12 +14,18 @@ const worlds: DashboardWorld[] = [], hubs: DashboardStreamHub[] = [];
 afterEach(async () => { for (const hub of hubs.splice(0)) hub.close(); for (const world of worlds.splice(0)) await world.dispose(); });
 const STORAGE_TARGET = { kind: "storage" } as const;
 const event = { kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: "a".repeat(64) };
-async function setup(options: Readonly<{ retention?: number; maxPending?: number }> = {}) {
+async function setup(options: Readonly<{ retention?: number; maxPending?: number; status?: true }> = {}) {
   const world = await makeWorld(); worlds.push(world);
   const inbox = createNotificationInbox({ authority: world.database, clock: world.clock, ids: sequentialIdFactory("f"), runReader: world.runReader, actorId: "local-operator" });
   const projected: NotificationPublication[] = [];
   let listener: ((publication: NotificationPublication) => void) | undefined;
+  let pending = 0;
+  let changed: () => void = () => assert.fail("missing status listener");
   const hub = createDashboardStreamHub({ projection: world.projection, maxPending: options.maxPending ?? 2, retention: options.retention ?? 1,
+    notificationStatus: options.status && {
+      read: () => ({ state: "ready", pending }),
+      onChange: listener => { changed = listener; return () => { changed = () => assert.fail("closed status listener"); }; },
+    },
     backfillGaps: { detected: async input => { await inbox.publish(event); return { published: false, gap: BackfillGapObservationSchema.parse(input) }; } },
     notificationPublications: { subscribe: callback => { listener = callback; const close = inbox.onPublication(callback); return () => { listener = undefined; close(); }; }, project: publication => {
       projected.push(publication);
@@ -34,7 +40,8 @@ async function setup(options: Readonly<{ retention?: number; maxPending?: number
     }, target: () => STORAGE_TARGET },
   });
   hubs.push(hub);
-  return { world, inbox, hub, projected, broadcast: (publication: NotificationPublication) => listener?.(publication) };
+  return { world, inbox, hub, projected, move: (count: number) => { pending = count; changed(); },
+    broadcast: (publication: NotificationPublication) => listener?.(publication) };
 }
 it("delivers committed publications at their own cursor with their target; a baseline or a resume at the head replays none", async () => {
   const { world, inbox, hub } = await setup();
@@ -182,4 +189,63 @@ it("turns a resume below an evicted publication into a snapshot", async () => {
   const resumed = await hub.connect({ day: DAY, lastEventId: held, lastProjectionGeneration: world.projection.generation() });
   assert.deepEqual(resumed.initial.map(shapeOf), ["hello", "snapshot", "health live"]);
   resumed.close();
+});
+
+it("opens with a snapshot while hundreds of publications move the observer status", async () => {
+  const { world, inbox, hub, projected, broadcast, move } = await setup({ status: true, maxPending: 64, retention: 256 });
+  await inbox.publish(event);
+  const publication = projected[0];
+  assert(publication);
+  const held = Promise.withResolvers<void>();
+  const request = world.projection.requestDashboardDay.bind(world.projection);
+  const spy = vi.spyOn(world.projection, "requestDashboardDay").mockImplementationOnce(async (...args) => {
+    const day = request(...args);
+    await held.promise;
+    return day;
+  });
+  try {
+    const opening = hub.connect({ day: DAY });
+    for (let count = 300; count > 0; count--) {
+      broadcast({ ...publication, sourceId: count.toString(16).padStart(64, "0") });
+      move(count - 1);
+    }
+    held.resolve();
+    const connection = await opening;
+    assert.deepEqual(connection.initial.map(shapeOf), ["hello", "snapshot", "health live"]);
+    const snapshot = connection.initial[1];
+    assert(snapshot?.type === "snapshot");
+    assert.deepEqual(snapshot.rows.find(row => row.model === "notification-status")?.value,
+      { state: "available", value: { state: "ready", pending: 0 } });
+    assert.equal(connection.pending, 0);
+    connection.close();
+  } finally {
+    held.resolve();
+    spy.mockRestore();
+  }
+});
+
+it("keeps every live publication in order and only the latest queued status", async () => {
+  const { world, inbox, hub, move, projected } = await setup({ status: true, maxPending: 3 });
+  const connection = await hub.connect({ day: DAY });
+  const snapshot = connection.initial[1];
+  assert(snapshot?.type === "snapshot");
+  move(2);
+  for (const [index, identity] of ["b", "c"].entries()) {
+    await inbox.publish(event, { identity: identity.repeat(64), occurredAt: world.clock.now().toISOString() });
+    move(1 - index);
+  }
+  assert.equal(connection.pending, 3);
+  assert.equal(projected.length, 2);
+  for (const expected of projected) {
+    const next = await connection.next();
+    assert(next?.type === "notification-publication");
+    assert.equal(next.publication.sourceId, expected.sourceId);
+  }
+  const latest = await connection.next();
+  assert(latest?.type === "change");
+  assert.equal(latest.after, snapshot.cursor);
+  assert.equal(latest.cursor, world.projection.cursor());
+  assert.deepEqual(latest.rows[0]?.value, { state: "available", value: { state: "ready", pending: 0 } });
+  assert.equal(connection.pending, 0);
+  connection.close();
 });
