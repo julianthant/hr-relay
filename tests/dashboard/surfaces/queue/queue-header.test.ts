@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, it, vi } from "vitest";
+import { QueueHeader, type QueueHeaderDays, type QueueHeaderOptions } from "../../../../src/dashboard/surfaces/queue/queue-header.js";
+
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+let root: Root | undefined;
+afterEach(async () => { await act(async () => root?.unmount()); document.body.replaceChildren(); root = undefined; });
+
+const TODAY = "2026-10-30";
+
+function setup({ days: dayInput = {}, options: optionInput = {} }: { days?: Partial<QueueHeaderDays>; options?: Partial<QueueHeaderOptions> } = {}) {
+  const days: QueueHeaderDays = { day: TODAY, today: TODAY, onDay: vi.fn(), ...dayInput };
+  const options: QueueHeaderOptions = { sort: "attention", order: "newest", onSort: vi.fn(), active: ["all"], counts: [], onFilter: vi.fn(), ...optionInput };
+  const onStartRun = vi.fn();
+  const ask = createElement("button", { type: "button", "aria-label": "Ask the assistant" }, "Ask");
+  return { days, options, onStartRun, element: createElement(QueueHeader, { title: "Person Lookup", ask, startId: "test-start-run", onStartRun, days, options }) };
+}
+
+async function render(element: ReturnType<typeof setup>["element"]) {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(element));
+}
+
+const optionsTrigger = () => {
+  const found = [...document.querySelectorAll("button")].find(button => button.getAttribute("aria-label")?.startsWith("Options"));
+  assert(found);
+  return found;
+};
+
+async function openOptions() {
+  const trigger = optionsTrigger();
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
+  const menu = document.querySelector('[role="menu"][aria-label="Queue options"]');
+  assert(menu);
+}
+
+const menuItem = (role: string, text: string) => {
+  const found = [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(item => item.textContent?.includes(text));
+  assert(found, `${role} ${text}`);
+  return found;
+};
+
+it("keeps the assistant launcher and the keyboard-reachable Start run inside the queue header", async () => {
+  const { element, onStartRun } = setup();
+  await render(element);
+  const header = document.querySelector('header[aria-label="Queue header"]');
+  assert(header);
+  assert.equal(header.querySelector("h2")?.textContent, "Person Lookup");
+  assert(header.querySelector('button[aria-label="Ask the assistant"]'));
+  const start = header.querySelector<HTMLButtonElement>("#test-start-run");
+  assert(start);
+  assert.equal(start.getAttribute("aria-label"), "Start run");
+  assert.equal(start.tagName, "BUTTON");
+  await act(async () => start.click());
+  assert.equal(onStartRun.mock.calls.length, 1);
+});
+
+it.each([
+  ["defaults", {}, {}, "Options"],
+  ["an earlier day", { day: "2026-10-29" }, {}, "Options, 1 changed"],
+  ["an earlier day, oldest order and a status filter", { day: "2026-10-29" }, { sort: "oldest", order: "oldest", active: ["failed"] }, "Options, 3 changed"],
+] as const)("counts changed options from the grouped day and option props: %s", async (_name, days, options, label) => {
+  await render(setup({ days, options }).element);
+  assert.equal(optionsTrigger().getAttribute("aria-label"), label);
+});
+
+it("routes Reset to defaults through the grouped day, sort and filter callbacks", async () => {
+  const { element, days, options } = setup({ days: { day: "2026-10-29" }, options: { sort: "oldest", order: "oldest", active: ["failed"] } });
+  await render(element);
+  await openOptions();
+  const reset = menuItem("menuitem", "Reset to defaults");
+  await act(async () => reset.click());
+  assert.deepEqual(vi.mocked(days.onDay).mock.calls, [[TODAY]]);
+  assert.deepEqual(vi.mocked(options.onFilter).mock.calls, [[["all"]]]);
+  assert.deepEqual(vi.mocked(options.onSort).mock.calls, [["attention", "newest"]]);
+});
+
+it("turns Attention first off into the grouped order", async () => {
+  const { element, options } = setup({ options: { sort: "attention", order: "oldest" } });
+  await render(element);
+  await openOptions();
+  const toggle = menuItem("menuitemcheckbox", "Attention first");
+  await act(async () => toggle.click());
+  assert.deepEqual(vi.mocked(options.onSort).mock.calls, [["oldest", "oldest"]]);
+});
+
+it("does not reset the day when the header already shows today", async () => {
+  const { element, days } = setup();
+  await render(element);
+  await openOptions();
+  await act(async () => menuItem("menuitem", "Reset to defaults").click());
+  assert.equal(vi.mocked(days.onDay).mock.calls.length, 0);
+});
