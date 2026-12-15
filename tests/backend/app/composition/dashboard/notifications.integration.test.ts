@@ -42,7 +42,7 @@ it.each([
     f.clock.advanceWall(ageAtResume);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const resumed = compose();
-    const write = vi.spyOn(f.db, "writeNotificationHealth");
+    const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
     const timer = startNotificationPolling(f.db, f.clock, resumed);
     try {
       await vi.advanceTimersByTimeAsync(0);

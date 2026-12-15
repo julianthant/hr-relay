@@ -18,10 +18,11 @@ const unknown = () => new Error("witness-write-outcome-unknown");
 function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: object) {
   let sent = false;
   let generation: number | undefined;
-  let failure: unknown;
+  let failure: Error | undefined;
   const fail = (error: unknown) => {
-    failure = error;
-    if (child.connected) child.disconnect();
+    failure = error instanceof Error ? error : new Error("witness-write-channel-failed", { cause: error });
+    if (!sent) child.kill("SIGKILL");
+    else if (child.connected) child.disconnect();
   };
   const startup = setTimeout(() => {
     failure = new Error("witness-write-startup-timeout");

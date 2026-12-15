@@ -1,11 +1,9 @@
 import { join } from "node:path";
 import { z } from "zod";
-import { systemClock } from "../../../rules/time/clock.js";
 import { useCopySigninFixtureWorkspace } from "../../app/config/runtime-isolation.js";
 import { isBackendEntrypoint } from "../../app/host/backend-entry.js";
 import { RuntimeAdmission } from "../admission/admission.js";
 import { receiveRuntimeLifetimeLock } from "../admission/lifetime-lock.js";
-import { createCredentialStore } from "../configuration/credential-store.js";
 import { AuthorityDatabase } from "./authority-database.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { NotificationHealthSchema } from "./notification-publications.js";
@@ -21,10 +19,9 @@ function reply(message: object) {
 
 async function writeOnce(admission: RuntimeAdmission, write: Write) {
   const path = join(admission.stateRoot, "state.db");
-  const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
   using database = AuthorityDatabase.open(admission, {
     path, busyTimeoutMs: 5000, migrationOwner: "witness-write-worker", checkpointOwner: "dashboard-navigation",
-  }, systemClock, undefined, undefined, undefined, credentials);
+  });
   const request = new Promise<unknown>(resolve => process.once("message", resolve));
   await reply({ kind: "ready", binding: admission.profileBinding });
   const payload = await request;

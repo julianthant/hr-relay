@@ -15,7 +15,7 @@ it.each(["first", "last"])("settles both writes when the dashboard commits %s", 
     const start = database.changes.capturedChangeKey().changeLogSeq;
     const generation = database.changeKey().authorityGeneration;
     const dashboard = () => database.withAuthorityTransaction(repos => repos.notificationHealth.put({ ...record, concern: "backup" }));
-    const pending = database.writeNotificationHealth([record]);
+    const pending = database.dashboard.writeNotificationHealth([record]);
     if (order === "first") dashboard();
     const { generation: settled, key } = await pending;
     assert.equal(key.authorityGeneration, settled);
@@ -41,7 +41,7 @@ it("rejects an invalid health batch without publishing its first record or advan
     const prior = requireStoreWitness(store, f.path);
     const at = systemClock.now().toISOString();
     const record = { concern: "disk-space" as const, active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] };
-    await assert.rejects(database.writeNotificationHealth([record, { ...record, occurrence: -1 }]), /witness-write-outcome-unknown/u);
+    await assert.rejects(database.dashboard.writeNotificationHealth([record, { ...record, occurrence: -1 }]), /witness-write-outcome-unknown/u);
     assert.equal(database.authority.notificationHealth.get("disk-space"), undefined);
     assert.deepEqual(requireStoreWitness(store, f.path), prior);
   } finally { await f.close(); }
@@ -52,7 +52,7 @@ it("closes a worker refused by exclusive custody before submitting any health re
   try {
     const at = systemClock.now().toISOString();
     const key = f.database.changeKey();
-    await assert.rejects(f.database.writeNotificationHealth([
+    await assert.rejects(f.database.dashboard.writeNotificationHealth([
       { concern: "disk-space", active: false, occurrence: 0, observedAt: at, createdAt: at, samples: [] },
     ]), /runtime-lifetime-exclusive-lease-held/u);
     assert.deepEqual(f.database.changeKey(), key);

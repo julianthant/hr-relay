@@ -61,7 +61,7 @@ function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordSe
 }
 async function ownWrite(database: AuthorityDatabase, records: z.input<typeof NotificationHealthSchema>[]): Promise<HeartbeatSample | undefined> {
   const before = database.changeKey();
-  const { generation, key: after } = await database.writeNotificationHealth(records);
+  const { generation, key: after } = await database.dashboard.writeNotificationHealth(records);
   const entry = heartbeatSamples.get(database);
   if (generation !== before.authorityGeneration + 1 || after.authorityGeneration !== generation) return;
   if (after.totalChanges !== before.totalChanges || after.dataVersion !== before.dataVersion + 1) return;
