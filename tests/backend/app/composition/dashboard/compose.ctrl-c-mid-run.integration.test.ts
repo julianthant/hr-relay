@@ -59,8 +59,7 @@ async function startDashboard(expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: Dashb
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   if (maxWorkers !== undefined) {
     const credentials = boundProfileCredentials(f.admission);
-    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "signal-test" }, systemClock,
-      undefined, undefined, undefined, credentials);
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "signal-test" }, { clock: systemClock, credentials });
     try {
       const pair = { stateRoot: f.stateRoot, artifactRoot: f.admission.artifactRoot };
       seedInitialSettingsRuntimeConfig(database, systemClock, pair);

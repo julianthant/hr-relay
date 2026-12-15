@@ -30,7 +30,7 @@ afterEach(() => { boundary.beforeOpen = undefined; });
 
 function open(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   return AuthorityDatabase.open(fixture.admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "existing-open-test" },
-    undefined, undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
+    { credentials: boundProfileCredentials(fixture.admission) });
 }
 
 it("opens a store and reads its command and audit for a historical worker count above the ceiling", async () => {

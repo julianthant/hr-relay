@@ -32,8 +32,8 @@ function newSession(state: Omit<WorldState, "session">): ProfileSession {
   return createProfileSession({ admission: fixture.machine, machineRoot: fixture.machine.stateRoot,
     activity: { hasUnquiescedWork: () => false },
     prepareLogout(id, owner) {
-      const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" }, clock, undefined, undefined, undefined,
-        createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
+      const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" },
+        { clock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
       sources.set(id, database);
       return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
     },
@@ -75,7 +75,7 @@ function signInThrough(state: WorldState) {
 
 async function backUp(state: WorldState) {
   const { fixture, admission, clock } = state;
-  const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity" }, clock);
+  const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity" }, { clock });
   try {
     const report = await new AuthorityBackupService(admission, database.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });

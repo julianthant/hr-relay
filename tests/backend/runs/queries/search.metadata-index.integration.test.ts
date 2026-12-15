@@ -31,13 +31,17 @@ async function fixture() {
   const profile = await profileFixtures.create();
   const root = profile.stateRoot, path = profile.path;
   const clock = manualClock(new Date("2026-09-21T12:00:00Z"));
-  let db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "search-test" }, clock);
+  let db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "search-test" }, { clock });
   db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const service = () => createCrossDateSearchService({ clock, sourceIdentity: db.backup.getSourceDatabaseIdentity(), cursorSigningKey: new Uint8Array(32).fill(9),
     descriptors: { resolve: () => undefined }, authority: { readSnapshot: read => db.withAuthorityReadSnapshot(() => read({
       authorityGeneration: db.getMeta().authorityGeneration, searchRuns: input => db.authority.runs.search(input),
     })) } });
-  return { root, path, clock, get db(){return db;}, service, reopen(){releaseSeededWriteOwners(db, clock.now().toISOString());db.close();db=AuthorityDatabase.open({path,busyTimeoutMs:500,migrationOwner:"search-reopen"},clock);}, async dispose() { releaseSeededWriteOwners(db, clock.now().toISOString()); db.close(); await profile.close(); } };
+  return { root, path, clock, get db(){return db;}, service, reopen(){
+    releaseSeededWriteOwners(db, clock.now().toISOString());
+    db.close();
+    db=AuthorityDatabase.open({path,busyTimeoutMs:500,migrationOwner:"search-reopen"},{ clock });
+  }, async dispose() { releaseSeededWriteOwners(db, clock.now().toISOString()); db.close(); await profile.close(); } };
 }
 
 it("searches registered and historical workflow metadata without exposing raw inputs or inventing actors", async () => {
@@ -70,7 +74,7 @@ it("refuses tampered metadata even for nonmatching queries; resumes bounded rebu
     const first = f.db.dashboard.rebuildRunSearchIndex({ restart: true, limit: 2 });
     assert.equal(first.state, "building"); assert.equal(first.rowCount, 2);
     assert.throws(() => f.service().search({ q: "person" }), /run-search-index-rebuild-required/);
-    const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "search-resume" }, f.clock);
+    const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "search-resume" }, { clock: f.clock });
     try { assert.equal(peer.dashboard.rebuildRunSearchIndex({ limit: 2 }).state, "published"); } finally { peer.close(); }
     assert.equal(f.service().search({ q: "person" }).totalMatches, 4);
     assert.throws(() => f.db.withAuthorityTransaction(() => { f.db.dashboard.rebuildRunSearchIndex({ restart: true, limit: 1 }); throw new Error("interrupt"); }), /interrupt/);
@@ -180,7 +184,7 @@ hdh: true };
       const frozen = raw.prepare("SELECT declaration_json,actor_source_json FROM run_search WHERE run_id=?").get(e.runId);
       assert.equal(f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:1}).state,"published");
       assert.deepEqual(raw.prepare("SELECT declaration_json,actor_source_json FROM run_search WHERE run_id=?").get(e.runId),frozen);
-      const peer = AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"frozen-search-reopen"},f.clock);
+      const peer = AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"frozen-search-reopen"},{ clock: f.clock });
       try { assert.deepEqual(peer.authority.runs.search({q:"resolved",scope:"all",facets:{},limit:5}).rows[0]?.metadata,names.rows[0]?.metadata); }
       finally { peer.close(); }
     } finally { raw.close(); }
@@ -357,7 +361,7 @@ for (const fault of ["corrupt-completed-row", "hole"] as const) it(`refuses ${fa
     } finally { raw.close(); }
     const expected = fault === "hole" ? /run-search-build-prefix-invalid/u : /run-search-index-corrupt/u;
     assert.throws(() => f.db.dashboard.rebuildRunSearchIndex({limit:2}),expected);
-    assert.throws(() => AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"corrupt-build-reopen"},f.clock),expected);
+    assert.throws(() => AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"corrupt-build-reopen"},{ clock: f.clock }),expected);
     for (let repaired = f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:2}); repaired.state !== "published"; repaired = f.db.dashboard.rebuildRunSearchIndex({limit:2})) assert.equal(repaired.state,"building");
     assert.equal(f.service().search({q:""}).totalMatches,4);
   } finally { await f.dispose(); }

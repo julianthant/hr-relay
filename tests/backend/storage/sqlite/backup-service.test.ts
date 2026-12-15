@@ -40,7 +40,7 @@ async function fixture() {
   const { workspace, path } = bound, root = bound.stateRoot;
   let admission = bound.admission;
   let credentials = boundProfileCredentials(admission);
-  const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-backup" }, undefined, undefined, undefined, undefined, credentials);
+  const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-backup" }, { credentials });
   cleanups.push(async () => { database.close(); admission.release(); await bound.close(); });
   const directory = join(root, "backups", "authority"), clock = capturedInstantClock(NOW);
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, admission);
@@ -78,7 +78,7 @@ describe("native authority backup", () => {
     await expect(restore.restore({ manifestPath }, operation)).resolves.toMatchObject({ state: "restored" });
     expect(() => AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "stale-restore-owner" })).toThrow();
     f.renewAfterRestore();
-    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-protected-restore" }, undefined, undefined, undefined, undefined, f.credentials);
+    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-protected-restore" }, { credentials: f.credentials });
     try {
       expect(reopened.authority.commandAudits.findSettingsHistory(command.commandId)).toEqual(audit);
       expect(execute(reopened)).toEqual({ ...accepted, state: "already-applied" });

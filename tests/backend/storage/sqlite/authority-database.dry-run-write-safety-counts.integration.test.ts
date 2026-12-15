@@ -29,7 +29,7 @@ describe("dry-run write-safety evidence query", () => {
     const clock = manualClock(new Date(NOW));
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "dry-run-count-test" },
-      clock,
+      { clock },
     );
     held.database = database;
 

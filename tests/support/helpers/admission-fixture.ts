@@ -65,20 +65,20 @@ function admissionForStateRoot(root: string): RuntimeAdmission {
   for (const workspace of admissions.keys()) if (join(workspace, rebuildRuntimeIsolation.stateRoot) === resolve(root)) return fixtureAdmission(workspace);
   return RuntimeAdmission.issue.syntheticRoots(resolve(root), join(resolve(root), "artifacts"));
 }
+type OpenOptions = NonNullable<Parameters<typeof ProductionAuthorityDatabase.open>[2]>;
 export type AuthorityDatabase = ProductionAuthorityDatabase;
 export const AuthorityDatabase = new Proxy(ProductionAuthorityDatabase, {
   get(target, property, receiver) {
-    if (property === "open") return (input: unknown, ...rest: Parameters<typeof ProductionAuthorityDatabase.open> extends [unknown, unknown, ...infer R] ? R : never) => {
-      const root = dirname(AuthorityDatabaseOptionsSchema.parse(input).path);
-      const admission = admissionForStateRoot(root);
-      const [clock, writeHooks, terminalHooks, lifecycleHooks, credentials] = rest;
-      return target.open(admission, input, clock, writeHooks, terminalHooks, lifecycleHooks,
-        credentials ?? boundProfileCredentials(admission));
+    if (property === "open") return (input: unknown, options: OpenOptions = {}) => {
+      const admission = admissionForStateRoot(dirname(AuthorityDatabaseOptionsSchema.parse(input).path));
+      const { clock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials } = options;
+      return target.open(admission, input, { clock, writeCommitHooks, terminalizationHooks, lifecycleHooks,
+        credentials: credentials ?? boundProfileCredentials(admission) });
     };
     return Reflect.get(target, property, receiver) as unknown;
   },
 }) as unknown as Omit<typeof ProductionAuthorityDatabase, "open"> & {
-  open(...args: Parameters<typeof ProductionAuthorityDatabase.open> extends [unknown, ...infer Rest] ? Rest : never): ProductionAuthorityDatabase;
+  open(input: unknown, options?: OpenOptions): ProductionAuthorityDatabase;
 };
 export function createCredentialStore(input: Omit<Parameters<typeof productionCredentialStore>[0], "admission">) {
   const admission = findProfileFixtureAdmission(input.stateRoot);
@@ -244,11 +244,11 @@ export function createProfileFixtureSet() {
 export async function openBoundDatabaseFixture<Profile extends BoundProfileStorageFixture = Awaited<ReturnType<typeof createBoundProfileFixture>>>(
   migrationOwner: string, clock: Clock = systemClock, { busyTimeoutMs = 250, writeHooks, terminalHooks, lifecycleHooks, profileFixture }: {
   busyTimeoutMs?: number;
-  writeHooks?: Parameters<typeof AuthorityDatabase.open>[2], terminalHooks?: Parameters<typeof AuthorityDatabase.open>[3],
-  lifecycleHooks?: Parameters<typeof AuthorityDatabase.open>[4], profileFixture?: () => Promise<Profile> } = {}) {
+  writeHooks?: OpenOptions["writeCommitHooks"], terminalHooks?: OpenOptions["terminalizationHooks"],
+  lifecycleHooks?: OpenOptions["lifecycleHooks"], profileFixture?: () => Promise<Profile> } = {}) {
   const profile = await (profileFixture ?? createBoundProfileFixture)();
   try {
-    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs, migrationOwner }, clock, writeHooks, terminalHooks, lifecycleHooks);
+    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs, migrationOwner }, { clock, writeCommitHooks: writeHooks, terminalizationHooks: terminalHooks, lifecycleHooks });
     return { profile, database, path: profile.path, stateRoot: profile.stateRoot,
       async close() { database.close(); await profile.close(); } };
   } catch (error) {

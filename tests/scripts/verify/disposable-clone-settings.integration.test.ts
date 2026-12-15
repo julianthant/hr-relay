@@ -40,7 +40,7 @@ vi.mock("../../../src/backend/runs/commands/settings-service.js", async importOr
 function openSettings(person: RuntimeAdmission) {
   const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
   const authority = AuthorityDatabase.open(person, { path: join(person.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "clone-settings-test" },
-    systemClock, undefined, undefined, undefined, credentials);
+    { clock: systemClock, credentials });
   const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock,
     { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot });
   return { authority, credentials, resolve };

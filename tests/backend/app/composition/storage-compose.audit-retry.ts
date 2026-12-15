@@ -26,7 +26,7 @@ export async function assertAuditRetry({ databases, fixture, protectedCommand, f
   const directory = join_m0(f.root, "backups", "authority");
   const name = readdirSync(directory).find((entry) => entry.endsWith(".manifest.json")); assert.ok(name);
   const backupFiles = Object.fromEntries(readdirSync(directory).map((entry) => [entry, readFileSync(join_m0(directory, entry))]));
-  const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "uncertain-audit" }, f.clock, undefined, undefined, undefined, f.store);
+  const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "uncertain-audit" }, { clock: f.clock, credentials: f.store });
   databases.push(reopened);
   assert.throws(() => f.execute(request, failAudit(reopened)), /credential-audit-uncertain/u);
   const credentialPath = join_m0(f.root, "credentials", "protected.json");
@@ -39,7 +39,7 @@ export async function assertAuditRetry({ databases, fixture, protectedCommand, f
   const renewed = f.renewAfterRestore();
   assert.throws(() => f.admission!.assertLive(), /profile-restore-context-expired|released admission/u);
   assert.deepEqual(readFileSync(credentialPath), credentialBytes);
-  const restored = AuthorityDatabase.open(renewed.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "uncertain-restore-retry" }, f.clock, undefined, undefined, undefined, renewed.store);
+  const restored = AuthorityDatabase.open(renewed.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "uncertain-restore-retry" }, { clock: f.clock, credentials: renewed.store });
   databases.push(restored);
   assert.equal(restored.authority.commands.get(request.commandId), undefined);
   const generation = restored.getMeta().authorityGeneration;

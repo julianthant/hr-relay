@@ -74,7 +74,7 @@ function openHarness({ descriptor, childDescriptors, profile, held, initializeRu
 }) {
   const { createPreflight, protectedSecrets, commandNotices } = options;
   const clock = manualClock(new Date(NOW));
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, clock);
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, { clock });
   held.database = database;
   initializeRuntime(database, clock);
   const activeConfig = database.authority.runtimeConfig.get();

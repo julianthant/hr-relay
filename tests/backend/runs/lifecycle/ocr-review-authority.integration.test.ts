@@ -239,8 +239,8 @@ it("reads an original-schema produced review and approval after reopening, and r
       assert.throws(() => readOcrReviewAuthority(tampered, f.canonical.lifecycle, f.run.envelope.runId), /OCR_REVIEW_REFUSED/u);
     }
     await f.harness.manager.closeAll("worker-stop"); f.database.close();
-    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "retained-ocr-read" }, f.clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "retained-ocr-read" },
+      { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
     f.harness.authority.replaceClosedDatabase(reopened);
     const reader = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID }, resolveDescriptor: f.resolve,
       publishQueued: () => { throw new Error("retained-review-read-is-readonly"); } });
@@ -430,8 +430,8 @@ it("refuses stale approval and late drafts while retaining the immutable snapsho
   assert.doesNotThrow(() => assertOcrRecoverySnapshotCurrent(repositories, f.canonical.lifecycle, current, f.resolve));
   await f.harness.manager.closeAll("worker-stop");
   f.database.close();
-  const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-review-restart" }, f.clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-review-restart" },
+    { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
   f.harness.authority.replaceClosedDatabase(reopened);
   const reader = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("unexpected enqueue"); } });
   const read = readOcrReviewAuthority(reopened.authority, reader, f.run.envelope.runId); assert.ok(read);

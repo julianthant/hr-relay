@@ -24,7 +24,7 @@ it("refuses a missing genuine permanent successful start audit on nonmatching re
     assert.ok(run);
     const unrelated = h.start(h.proposal(undefined, undefined, false, { eid: "10101010" }));
     h.database.close();
-    const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, h.clock);
+    const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, { clock: h.clock });
     held.database = database;
     const raw = new DatabaseSync(h.authorityPath);
     held.raw = raw;
@@ -83,7 +83,7 @@ it("refuses a missing genuine permanent successful start audit on nonmatching re
     for (const openMode of ["current-runtime", "storage-doctor-read-only-no-migrate"] as const) {
       assert.throws(() => {
         const unexpected = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250,
-          migrationOwner: "permanent-start-proof", ...(openMode === "current-runtime" ? {} : { openMode }) }, h.clock);
+          migrationOwner: "permanent-start-proof", ...(openMode === "current-runtime" ? {} : { openMode }) }, { clock: h.clock });
         unexpected.close();
       }, /run-search-retained-actor-source-missing/u);
     }

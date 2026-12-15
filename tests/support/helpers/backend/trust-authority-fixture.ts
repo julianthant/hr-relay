@@ -20,8 +20,7 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
   const world = await makeWorld({ profileFixture });
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(profile.admission, { path: profile.path,
-    busyTimeoutMs: 250, migrationOwner: "trust-linkage-test" }, world.clock, undefined, undefined, undefined,
-    boundProfileCredentials(profile.admission));
+    busyTimeoutMs: 250, migrationOwner: "trust-linkage-test" }, { clock: world.clock, credentials: boundProfileCredentials(profile.admission) });
   bindFixtureLogQueue(database);
   assert.notEqual(world.database.backup.getSourceDatabaseIdentity(), database.backup.getSourceDatabaseIdentity());
   testWorkerPorts(database, world.clock, { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });

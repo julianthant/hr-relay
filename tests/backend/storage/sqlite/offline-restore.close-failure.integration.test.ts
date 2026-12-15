@@ -38,7 +38,7 @@ it("keeps the restore descriptor and stopped custody when source verification an
     await profile.close();
   });
   const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "restore-close-failure" },
-    clock, undefined, undefined, undefined, credentials);
+    { clock, credentials });
   const backup = await (async () => {
     try {
       return await new AuthorityBackupService(admission, database.backup, { directory }, clock)

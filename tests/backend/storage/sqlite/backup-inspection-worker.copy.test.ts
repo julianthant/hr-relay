@@ -12,7 +12,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 async function liveStore() {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "off-thread-copy" },
-    undefined, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { credentials: boundProfileCredentials(bound.admission) });
   cleanups.push(async () => { database.close(); await bound.close(); });
   const directory = join(bound.stateRoot, "backups", "authority");
   return { bound, database, directory, destination: join(directory, `.authority-${"0".repeat(8)}-0000-0000-0000-${"0".repeat(12)}.sqlite.tmp`) };
