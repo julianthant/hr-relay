@@ -4,6 +4,9 @@ import type { CredentialStore } from "../../../models/config/credential-store.js
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
+import { WorkerRuntimeLifetimeLock } from "../admission/lifetime-lock.js";
+import { submitWitnessWrite } from "./witness-write-client.js";
+import type { NotificationHealthSchema } from "./notification-publications.js";
 import type { LogMutation } from "../events/log-mutations.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabaseOptionsSchema, type AuthorityMetaSchema } from "./authority-connection.js";
@@ -161,6 +164,7 @@ export class AuthorityDatabase implements Disposable {
     admission.assertProfileRuntime();
     const options = AuthorityDatabaseOptionsSchema.parse(input);
     const database = new AuthorityDatabase(admission, options, { clock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials, slowOperation });
+    if (options.migrationOwner === "witness-write-worker" && admission.lifetime instanceof WorkerRuntimeLifetimeLock) return database;
     return admitWritableOpen(AuthorityDatabase.#internals, database, options, admission);
   }
 
@@ -193,6 +197,14 @@ export class AuthorityDatabase implements Disposable {
 
   withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result {
     return withTransaction(this.#session.transactionConnection, "authority", () => work(this.authority));
+  }
+
+  async writeNotificationHealth(records: readonly z.input<typeof NotificationHealthSchema>[]) {
+    const { admission, openMode } = this.#session;
+    this.#session.assertOpen();
+    if (openMode !== "read-write" || this.hasOpenTransaction() || records.length === 0) throw new Error("health-write-scope-invalid");
+    const generation = await submitWitnessWrite(admission, records);
+    return { generation, key: this.changeKey() };
   }
 
   afterAuthorityCommit(publish: () => void): void { afterAuthorityCommit(this.#session.transactionState, publish); }

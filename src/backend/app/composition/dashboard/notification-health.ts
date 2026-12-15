@@ -59,12 +59,12 @@ function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordSe
   const attempt = walkRuns(database, reader, signal);
   return attempt instanceof Promise || attempt.rows === undefined ? rewalkRuns(database, reader, signal, attempt) : heartbeatWalk(attempt);
 }
-function ownWrite(database: AuthorityDatabase, write: () => void): HeartbeatSample | undefined {
+async function ownWrite(database: AuthorityDatabase, records: z.input<typeof NotificationHealthSchema>[]): Promise<HeartbeatSample | undefined> {
   const before = database.changeKey();
-  write();
+  const { generation, key: after } = await database.writeNotificationHealth(records);
   const entry = heartbeatSamples.get(database);
-  const after = database.changeKey();
-  if (after.dataVersion !== before.dataVersion) return;
+  if (generation !== before.authorityGeneration + 1 || after.authorityGeneration !== generation) return;
+  if (after.totalChanges !== before.totalChanges || after.dataVersion !== before.dataVersion + 1) return;
   if (entry !== undefined && sameKey(entry.key, before)) {
     const advanced = { ...entry, key: after, writerVersion: undefined };
     heartbeatSamples.set(database, advanced);
@@ -169,9 +169,7 @@ export function createNotificationHealthObserver(input: { database: AuthorityDat
       }
       records.push({ concern, active, occurrence, observedAt: at, samples: concern === "wal-growth" ? samples : [], createdAt });
     }
-    const advanced = ownWrite(database, () => database.withAuthorityTransaction(repos => {
-      for (const record of records) repos.notificationHealth.put(record);
-    }));
+    const advanced = await ownWrite(database, records);
     publishedBackups = new Set(reading.failedBackups);
     if (advanced !== undefined && input.sampleLogWriterState !== undefined) {
       advanced.writerVersion = await sampleAt(database, advanced.key, input.sampleLogWriterState);

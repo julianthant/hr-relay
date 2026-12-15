@@ -910,6 +910,12 @@ person with `STORAGE_STOPPED_STORE_WITNESS_REFUSED`. A missing file with SQLite 
 backup that cannot preserve the evidence, or corruption after the catalog and profile metadata
 are readable holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and leaves the source in place.
 
+The dashboard publishes notifications before submitting the health records as one transaction
+to a storage worker. The worker inherits the runtime listener, admits the selected profile and
+writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
+The observer waits for witness settlement and worker closure before advancing its sample.
+A lost reply leaves the outcome unknown. The observer does not retry the transaction.
+
 A live writer reuses SHA-256 prefixes and up to 8 MiB of encoded restore rows per connection.
 Reuse requires the authenticated prior publication and digest, the same SQLite data and schema
 versions, and a contiguous change log from the committed cursor. Changed tables are sorted again.

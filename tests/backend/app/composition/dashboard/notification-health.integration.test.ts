@@ -1,3 +1,4 @@
+import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,7 @@ import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harne
 import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { releaseSeededWriteOwners } from "../../../../support/helpers/timeline-write-fixture.js";
 
-const { fixture, seedRun } = createNotificationCompositionTestWorld();
+const { fixture, seedRun } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
 
 function storedHealthConcerns(path: string): string[] {
   const database = new DatabaseSync(path, { readOnly: true });
@@ -266,10 +267,10 @@ describe("canonical notification producers", () => {
       const observe = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock }) });
       await observe();
       expect(lists).toHaveBeenCalledTimes(1);
-      const transaction = f.db.withAuthorityTransaction.bind(f.db);
+      const transaction = f.db.writeNotificationHealth.bind(f.db);
       let peerCommitted = false;
-      const spy = vi.spyOn(f.db, "withAuthorityTransaction").mockImplementation((work: Parameters<typeof transaction>[0]) => {
-        const result = transaction(work);
+      const spy = vi.spyOn(f.db, "writeNotificationHealth").mockImplementation(async records => {
+        const result = await transaction(records);
         if (!peerCommitted) { peerCommitted = true; other.exec("CREATE TABLE peer_probe(x); DROP TABLE peer_probe"); }
         return result;
       });
@@ -425,7 +426,7 @@ describe("canonical notification producers", () => {
     try {
       const reading: NotificationHealthReading = { freeBytes: 2 * 1024 ** 3, walBytes: 256 * 1024 ** 2, failedBackups: [], leaseExpired: false };
       const observe = () => createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => reading })();
-      const transaction = vi.spyOn(f.db, "withAuthorityTransaction");
+      const transaction = vi.spyOn(f.db, "writeNotificationHealth");
       try {
         await observe();
         expect(transaction).toHaveBeenCalledTimes(1);

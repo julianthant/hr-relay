@@ -1,3 +1,4 @@
+import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { execFileSync } from "node:child_process";
 import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { describe, expect, it, vi } from "vitest";
@@ -10,7 +11,7 @@ import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storag
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { NOTIFICATION_SCAN_BENCH_ENTRY, notificationScanClick } from "../../../../../scripts/bench/notification-scan.js";
 
-const { fixture, seedRun } = createNotificationCompositionTestWorld();
+const { fixture, seedRun } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
 
 describe("canonical notification producers", () => {
   it("publishes gate and write occurrences once across observation restarts", async () => {
@@ -41,6 +42,7 @@ it.each([
     f.clock.advanceWall(ageAtResume);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const resumed = compose();
+    const write = vi.spyOn(f.db, "writeNotificationHealth");
     const timer = startNotificationPolling(f.db, f.clock, resumed);
     try {
       await vi.advanceTimersByTimeAsync(0);
@@ -48,6 +50,8 @@ it.each([
       f.clock.advanceWall(wallAdvance);
       f.clock.advanceMonotonic(1000);
       await vi.advanceTimersByTimeAsync(1000);
+      expect(write).toHaveBeenCalledTimes(1);
+      await write.mock.results[0].value;
       expect(sampledAt()).toBe(f.clock.now().toISOString());
     } finally {
       clearInterval(timer);
