@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
 import { ActivityReport } from '../../../../src/dashboard/surfaces/activity/activity.js';
 import { ActivityView } from '../../../../src/dashboard/surfaces/activity/activity-view.js';
-import { activityRangeValue } from '../../../../src/dashboard/surfaces/activity/activity-model.js';
+import { activityRangeValue, type ActivityDateRange } from '../../../../src/dashboard/surfaces/activity/activity-model.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 import { ACTIVITY_SAMPLE_RANGE, ACTIVITY_SAMPLE_TODAY, activitySample, useActivitySampleReport } from '../../../support/fixtures/dashboard/activity-sample.js';
 import { analyticsPeriodLabel } from '../../../../src/dashboard/surfaces/activity/analytics-model.js';
@@ -16,9 +16,10 @@ Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} di
 let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); document.body.replaceChildren(); root = undefined; });
 const data = activitySample(ACTIVITY_SAMPLE_RANGE, 'normal');
+const samplePeriod = (range: ActivityDateRange) => ({ range, today: ACTIVITY_SAMPLE_TODAY, onRange() {} });
 async function render(report: ActivityViewState = data, onExport?: (format: 'csv' | 'xlsx') => void | Promise<void>) {
   if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
-  await act(async () => root?.render(createElement(ActivityView, { data: report, range: ACTIVITY_SAMPLE_RANGE, today: ACTIVITY_SAMPLE_TODAY, onRange() {}, onExport })));
+  await act(async () => root?.render(createElement(ActivityView, { data: report, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onExport })));
 }
 const button = () => { const found = [...document.querySelectorAll('button')].find(button => button.textContent === 'Export'); assert(found); return found; };
 it('exports CSV exactly once while pending and retains refusal feedback', async () => {
@@ -118,7 +119,7 @@ it('draws the Runs chart and the Workflows table', async () => {
 
 it('offers one Retry beneath a plain sentence when the report cannot be shown', async () => {
   const onRetry = vi.fn();
-  await act(async () => { if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); } root.render(createElement(ActivityView, { data: { state: 'unavailable', reason: 'x' }, range: ACTIVITY_SAMPLE_RANGE, today: ACTIVITY_SAMPLE_TODAY, onRange() {}, onRetry })); });
+  await act(async () => { if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); } root.render(createElement(ActivityView, { data: { state: 'unavailable', reason: 'x' }, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onRetry })); });
   const retries = [...document.querySelectorAll('button')].filter(item => item.textContent === 'Retry');
   assert.equal(retries.length, 1);
   assert.match(document.body.textContent, /Couldn't load Analytics\./);
@@ -178,8 +179,8 @@ it('while another range loads, keeps the last report under its own period with E
   if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   const next = { from: '2026-01-01', to: '2026-01-07' };
   const opened: unknown[] = [];
-  const props = { data, today: ACTIVITY_SAMPLE_TODAY, onRange() {}, onExport() {}, selection: null, onSelection(browse: unknown) { opened.push(browse); } };
-  await act(async () => root?.render(createElement(ActivityView, { ...props, range: ACTIVITY_SAMPLE_RANGE })));
+  const props = { data, onExport() {}, browsing: { selection: null, onSelection(browse: unknown) { opened.push(browse); } } };
+  await act(async () => root?.render(createElement(ActivityView, { ...props, period: samplePeriod(ACTIVITY_SAMPLE_RANGE) })));
   const expand = document.querySelector<HTMLButtonElement>('table[aria-label="Workflows"] button[aria-expanded="false"]'); assert(expand);
   await act(async () => expand.click());
   const [link] = openRuns(); assert(link);
@@ -188,7 +189,7 @@ it('while another range loads, keeps the last report under its own period with E
   assert.equal(opened.length, 1);
   assert.equal(document.querySelector('[data-analytics-reading] > *') === null, true);
   assert.equal(button().disabled, false);
-  await act(async () => root?.render(createElement(ActivityView, { ...props, range: next, blocked: true, reading: true })));
+  await act(async () => root?.render(createElement(ActivityView, { ...props, period: samplePeriod(next), blocked: true, reading: true })));
   assert(document.querySelector('table[aria-label="Workflows"] button[aria-expanded="true"]'));
   assert.deepEqual(openRuns().map(run => run === link), [true]);
   assert.equal(link.disabled, true);
@@ -206,7 +207,7 @@ it('while another range loads, keeps the last report under its own period with E
   assert.match(document.body.textContent, new RegExp(analyticsPeriodLabel(ACTIVITY_SAMPLE_RANGE)));
   assert.doesNotMatch(document.body.textContent, new RegExp(analyticsPeriodLabel(next)));
   assert.equal(document.querySelector('[aria-label="Loading analytics report"]') === null, true);
-  await act(async () => root?.render(createElement(ActivityView, { ...props, range: ACTIVITY_SAMPLE_RANGE })));
+  await act(async () => root?.render(createElement(ActivityView, { ...props, period: samplePeriod(ACTIVITY_SAMPLE_RANGE) })));
   assert.deepEqual(openRuns().map(run => run === link), [true]);
   assert.equal(link.getAttribute('aria-disabled'), null);
   await act(async () => link.click());
@@ -216,13 +217,12 @@ it('while another range loads, keeps the last report under its own period with E
 it('a held empty report names its own period until the chosen period arrives', async () => {
   if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   const next = { from: '2026-09-01', to: '2026-09-07' };
-  const props = { today: ACTIVITY_SAMPLE_TODAY, onRange() {} };
   const empty = activitySample(ACTIVITY_SAMPLE_RANGE, 'empty');
-  await act(async () => root?.render(createElement(ActivityView, { ...props, data: empty, range: ACTIVITY_SAMPLE_RANGE })));
+  await act(async () => root?.render(createElement(ActivityView, { data: empty, period: samplePeriod(ACTIVITY_SAMPLE_RANGE) })));
   assert.match(document.body.textContent, /No runs in this periodPick another period/);
-  await act(async () => root?.render(createElement(ActivityView, { ...props, data: empty, range: next, blocked: true })));
+  await act(async () => root?.render(createElement(ActivityView, { data: empty, period: samplePeriod(next), blocked: true })));
   assert.match(document.body.textContent, new RegExp(`No runs in this period.*${analyticsPeriodLabel(ACTIVITY_SAMPLE_RANGE)}`));
-  await act(async () => root?.render(createElement(ActivityView, { ...props, data: activitySample(next, 'empty'), range: next })));
+  await act(async () => root?.render(createElement(ActivityView, { data: activitySample(next, 'empty'), period: samplePeriod(next) })));
   assert.match(document.body.textContent, /No runs in this period/);
   assert.doesNotMatch(document.body.textContent, new RegExp(analyticsPeriodLabel(ACTIVITY_SAMPLE_RANGE)));
 });
