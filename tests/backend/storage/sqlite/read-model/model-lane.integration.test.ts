@@ -15,6 +15,17 @@ import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harne
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
+import { traceLaneActivity, withLaneTrace } from "../../../../support/helpers/backend/lane-activity-trace.js";
+
+const boards = vi.hoisted((): Uint8Array[] => []);
+vi.mock(import("../../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js"), async importOriginal => {
+  const close = await importOriginal();
+  return { ...close, createLaneActivity: () => {
+    const board = close.createLaneActivity();
+    boards.push(board);
+    return board;
+  } };
+});
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -33,8 +44,9 @@ it("rejects stalled navigation when the model is live and the startup deadline e
   await expect(startup).rejects.toBe(deadline.signal.reason);
 });
 
-async function start() {
+async function start(trace?: ReturnType<typeof traceLaneActivity>) {
   const f = await openBoundDatabaseFixture("read-model");
+  trace?.mark("fixture open");
   cleanups.push(() => f.close());
   f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "read-model-peer", busyTimeoutMs: 250 });
@@ -45,12 +57,19 @@ async function start() {
   if (model === undefined) throw new Error("fixture missing model lane");
   const ready = AbortSignal.timeout(5_000);
   await waitForStartup(lanes.ready, model.whenAt(0, ready), ready);
+  trace?.mark(`live, lane boot ${lanes.status().bootMs.join("/")} ms`);
   expect(model.position().state).toBe("live");
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
 
 it("applies peer commits and resolves the writer's barrier after the commit callback", async () => {
-  const { database, peer, model } = await start();
+  boards.length = 0;
+  const trace = traceLaneActivity(boards, ["navigation", "model"]);
+  await withLaneTrace(trace, () => applyPeerCommits(trace));
+});
+
+async function applyPeerCommits(trace: ReturnType<typeof traceLaneActivity>) {
+  const { database, peer, model } = await start(trace);
   const run = runRecordOf({ seed: 21 });
   const key = `run-detail:${run.envelope.runId}` as const;
   const signal = AbortSignal.timeout(5_000);
@@ -58,6 +77,7 @@ it("applies peer commits and resolves the writer's barrier after the commit call
   peer.authority.runs.enqueue(run);
   const peerSeq = peer.changes.capturedChangeKey().changeLogSeq;
   await vi.waitFor(() => expect(model.body(key)?.seq).toBe(peerSeq));
+  trace.mark("peer commit published");
   expect(JSON.parse(model.body(key)?.body ?? "null")).toMatchObject({ run: { envelope: { runId: run.envelope.runId } } });
 
   const own = runRecordOf({ seed: 22 });
@@ -74,10 +94,11 @@ it("applies peer commits and resolves the writer's barrier after the commit call
     });
   });
   await waiting;
+  trace.mark("own commit reached");
   expect(order).toEqual(["commit", "model"]);
   expect(model.position().seq).toBeGreaterThanOrEqual(ownSeq);
   expect(JSON.parse(await model.open(`run-detail:${own.envelope.runId}`, signal))).toMatchObject({ run: { envelope: { runId: own.envelope.runId } } });
-});
+}
 
 it("advances the model generation when a committed schema cookie moves", async () => {
   const { path, model, pulse } = await start();
