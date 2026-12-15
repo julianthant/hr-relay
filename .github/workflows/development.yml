@@ -4,7 +4,7 @@ run-name: ${{ github.ref_name }}
 
 on:
   push:
-    branches: ['task/**']
+    branches: ['task/**', 'feat/**', 'fix/**', 'chore/**', 'ci/**', 'docs/**', 'refactor/**', 'perf/**', 'test/**', 'deps/**', 'revert/**', 'dependabot/**']
 
 permissions:
   contents: read
@@ -16,53 +16,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    needs: package-paths
-    uses: ./.github/workflows/checks.yml
-    with:
-      kind: fast
-      development: ${{ needs.package-paths.outputs.development }}
-
-  docs:
-    needs: package-paths
-    name: docs
-    if: startsWith(github.ref_name, 'task/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - &task-merge
-        name: Check out the task merged with development
-        shell: bash
-        env:
-          DEVELOPMENT: ${{ needs.package-paths.outputs.development }}
-        run: bash scripts/ci/task-merge.sh
-      - uses: ./.github/actions/setup-node
-      - name: Lint README.md and docs, and check their links
-        run: npm run docs:check
-
-  package-paths:
-    if: startsWith(github.ref_name, 'task/')
+  changes:
+    name: plan
     runs-on: ubuntu-slim
     outputs:
       development: ${{ steps.merge.outputs.development }}
-      changed: ${{ steps.filter.outputs.packaging }}
-      windows: ${{ steps.filter.outputs.windows }}
+      plan: ${{ steps.select.outputs.plan }}
+      smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}
+      changed: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.packaging }}
+      windows: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Pin development and merge it into the task
+      - name: Pin development and merge it into the branch
         id: merge
         env:
           DEVELOPMENT: origin/development
         run: bash scripts/ci/task-merge.sh
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
-        id: filter
+        id: packages
+        if: startsWith(github.ref_name, 'task/')
         with:
           base: ${{ steps.merge.outputs.development }}
           ref: ${{ steps.merge.outputs.merged }}
@@ -98,11 +73,290 @@ jobs:
               - '.node-version'
               - 'package.json'
               - 'package-lock.json'
+      - uses: ./.github/actions/setup-node
+      - id: smoke-matrix
+        run: |
+          matrix=$(python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - name: Find the latest successful file timings
+        id: timings
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const policy = (command, payload) => JSON.parse(execFileSync('node', [
+              '--import', 'tsx', 'scripts/test/ci-plan.ts', command, JSON.stringify(payload),
+            ], { encoding: 'utf8' }));
+            const lookup = async (name, request) => {
+              try {
+                return await request();
+              } catch {
+                core.warning(`Could not look up ${name}; using committed file timings.`);
+                return null;
+              }
+            };
+            const registered = await lookup('registered workflows', () =>
+              github.paginate(github.rest.actions.listRepoWorkflows, { ...context.repo, per_page: 100 }));
+            if (registered === null) return;
+            const workflows = policy('workflows', registered.map(({ id, path }) => ({ id, path })));
+            const histories = await lookup('workflow history', () =>
+              Promise.all(workflows.map(workflow_id => github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id, status: 'success', per_page: 100,
+              }))));
+            if (histories === null) return;
+            const runs = histories.flatMap(({ data: { workflow_runs } }) =>
+              workflow_runs.map(({ id, created_at, conclusion }) => ({ id, created_at, conclusion })));
+            for (const run_id of policy('history', { currentRunId: context.runId, runs })) {
+              const artifacts = await lookup('run artifacts', () => github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+                ...context.repo, run_id, per_page: 100,
+              }));
+              if (artifacts === null) return;
+              if (policy('artifact', artifacts.map(({ name, expired }) => ({ name, expired })))) {
+                core.setOutput('run', String(run_id));
+                core.info(`Balancing from successful CI run ${run_id}`);
+                return;
+              }
+            }
+            core.info('No retained successful reports; using committed file timings.');
+      - uses: actions/download-artifact@v8
+        if: steps.timings.outputs.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.timings.outputs.run }}
+          name: ci-timings
+          path: scripts/test/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-balancing
+          path: scripts/test/ci-durations.json
+          retention-days: 14
+      - name: Select affected integration tests
+        id: affected
+        run: |
+          base=$(git merge-base origin/development HEAD)
+          plan=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD)
+          printf '%s' "$plan" | node -e '
+            const { readFileSync, appendFileSync } = require("node:fs");
+            const { pastCap, excluded, ...scheduled } = JSON.parse(readFileSync(0, "utf8"));
+            const { core, shards, shardCount } = scheduled;
+            console.log(`core=${core} shards=${shards.length}/${shardCount}`);
+            shards.forEach((s, i) => console.log(`shard ${i + 1}: ${s.join(" ")}`));
+            const hasOmissions = pastCap.length > 0 || excluded.length > 0;
+            const lines = [hasOmissions ? "## Affected tests not run" : "## Every affected test ran"];
+            if (hasOmissions) {
+              for (const [label, files] of [["Past the cap", pastCap], ["Excluded (native or serial)", excluded]]) {
+                lines.push("", `### ${label}`, "", ...(files.length
+                  ? files.map(file => `    ${JSON.stringify(file).slice(1, -1)}`) : ["None."]));
+              }
+            }
+            const summary = lines.join("\n") + "\n";
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+            console.log(summary);
+            appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(scheduled)}\n`);
+          '
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
+        id: filter
+        with:
+          base: ${{ steps.merge.outputs.development }}
+          ref: ${{ steps.merge.outputs.merged }}
+          predicate-quantifier: every
+          filters: |
+            shared:
+              - '**'
+              - '!**/*.md'
+              - '!tests/**/*.test.ts'
+            unit:
+              - 'tests/**/*.test.ts'
+              - '!tests/**/*.integration.test.ts'
+              - '!tests/architecture/**'
+              - '!tests/perf/**'
+            integration:
+              - 'tests/**/*.integration.test.ts'
+              - '!tests/perf/**'
+            architecture:
+              - '**'
+              - added|copied|deleted|modified|renamed|unmerged: ['!**/*.md', '**/{AGENTS,CLAUDE}.md']
+            smoke:
+              - '{.github/workflows/development.yml,playwright.smoke.config.ts,vite.dashboard.config.ts,config/dashboard-workflow-sources.json,package.json,package-lock.json,tsconfig.json,.node-version,scripts/build/**,src/dashboard/**,src/backend/transports/http/{routes/{activity*,api*,commands*,data,explorer*,failure-status,notifications,ocr,operator-mutation-ingress,queue*,run-detail*,settings*,shell*,trust*,workbooks}.ts,subscriptions/**},tests/smoke/**,tests/support/helpers/dashboard/{smoke,served-fixtures,profiles}/**,tests/support/fixtures/{dashboard/**,dashboard-stream-seams.ts,explorer-seams.ts,intake-kernel-seams.ts,operator-command-fixtures.ts,phase1c-contract-fixtures.ts,phase1f-run-fixtures.ts,preflight-seams.ts,run-lifecycle-fixtures.ts},tests/support/helpers/{credential-keychain-process-preload.mjs,credential-keychain-fake.ts,seeded-dashboard-world.ts,admission-fixture.ts,backend/fake-worker-port.ts,backend/unused-worker-pool.ts,canonical-run-reader.ts,dashboard/static-assets.ts,registered-workflows.ts,run-integration-world.ts,synthetic-database-admission.ts,synthetic-storage-admission.ts,timeline-write-fixture.ts,write-fence-fixture.ts}}'
+              - '!**/*.md'
+              - '!**/*.test.ts'
+      - uses: actions/github-script@v9
+        id: select
+        env:
+          FILTERS: ${{ toJSON(steps.filter.outputs) }}
+          AFFECTED: ${{ steps.affected.outputs.plan }}
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const input = {
+              workflow: "fast", event: context.eventName, base: "development",
+              head: context.ref.replace(/^refs\/heads\//u, ''), draft: false,
+              filters: JSON.parse(process.env.FILTERS), affected: JSON.parse(process.env.AFFECTED),
+            };
+            core.setOutput('plan', execFileSync('node', [
+              '--import', 'tsx', 'scripts/test/ci-plan.ts', 'plan', JSON.stringify(input),
+            ], { encoding: 'utf8' }).trim());
+
+  docs:
+    needs: changes
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &task-merge
+        name: Check out the branch merged with development
+        shell: bash
+        env:
+          DEVELOPMENT: ${{ needs.changes.outputs.development }}
+        run: bash scripts/ci/task-merge.sh
+      - uses: ./.github/actions/setup-node
+      - name: Lint README.md and docs, and check their links
+        run: npm run docs:check
+
+  checks:
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *task-merge
+      - uses: ./.github/actions/setup-node
+      - name: Lint root with Oxlint
+        run: npm run lint
+      - run: npm ci
+        working-directory: fast-duo
+      - name: Lint Fast Duo with Oxlint
+        run: npm run lint
+        working-directory: fast-duo
+      - &test-settings
+        name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
+      - name: Print typecheck compiler version
+        run: npm run typecheck -- --version
+      - run: npm run typecheck
+      - run: npm test
+        working-directory: fast-duo
+      - run: npm run build:backend
+      - run: npm run privacy:check
+
+  red-on-base:
+    needs: changes
+    name: red-on-base
+    if: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *task-merge
+      - uses: ./.github/actions/setup-node
+      - *test-settings
+      - name: Prove the changed cases fail on the base
+        run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
+
+  ubuntu:
+    needs: changes
+    name: ubuntu ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }}
+    if: ${{ fromJSON(needs.changes.outputs.plan).ubuntu.include[0] != null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SIZE_CEILINGS_BASE: development
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *task-merge
+      - name: Select the source-size baseline
+        if: matrix.suite == 'architecture'
+        run: git config --local relay.sizeCeilingsBase "$SIZE_CEILINGS_BASE"
+      - uses: ./.github/actions/setup-node
+      - *test-settings
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-balancing
+          path: scripts/test/
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: ${{ matrix.suite }}
+      - uses: ./.github/actions/test-shard
+        env:
+          SUITE: ${{ matrix.suite }}
+          SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
+          FILES: ${{ toJSON(matrix.files) }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: durations-ubuntu-${{ matrix.suite }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/durations/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  smoke:
+    name: smoke (${{ matrix.lane }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.smoke-matrix) }}
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).smoke }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *task-merge
+      - uses: ./.github/actions/setup-node
+      - *test-settings
+      - run: npm run build:observer-policy
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: integration
+      - name: List all smoke and gallery cases
+        run: npm run --silent test:smoke -- --list --reporter=json > "$RUNNER_TEMP/smoke-list.json"
+      - name: Select this lane from the complete listing
+        env:
+          LANE: ${{ matrix.lane }}
+          SLOTS: ${{ strategy.job-total }}
+        run: python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py "$LANE" "$SLOTS" "$RUNNER_TEMP"
+      - run: npm run test:smoke -- --test-list "$RUNNER_TEMP/smoke-tests.txt"
+      - name: Verify every assigned case ran exactly once
+        run: |
+          jq -er --slurpfile expectedIds "$RUNNER_TEMP/smoke-expected.json" \
+            -f tests/support/helpers/dashboard/smoke/verify-shard.jq tests/smoke/.output/results.json
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: smoke-profile-${{ matrix.lane }}
+          retention-days: 7
+          path: tests/smoke/.output/results.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-states-${{ matrix.lane }}
+          retention-days: 7
+          path: tests/smoke/.output/states/
+          if-no-files-found: ignore
 
   mac-package:
     name: macOS package proof (${{ matrix.arch }})
-    needs: package-paths
-    if: needs.package-paths.outputs.changed == 'true'
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -141,8 +395,8 @@ jobs:
 
   mac-update-pair:
     name: macOS update pair (arm64)
-    needs: package-paths
-    if: needs.package-paths.outputs.changed == 'true'
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
@@ -165,8 +419,8 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: package-paths
-    if: needs.package-paths.outputs.windows == 'true'
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -188,15 +442,11 @@ jobs:
           scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism
 
   development:
-    name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
-    needs: [checks, docs, package-paths, mac-package, mac-update-pair, windows]
-    if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
+    name: development
+    needs: [changes, checks, docs, red-on-base, ubuntu, smoke, mac-package, mac-update-pair, windows]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-slim
     steps:
-      - name: Require the docs check
-        env:
-          DOCS_RESULT: ${{ needs.docs.result }}
-        run: test "$DOCS_RESULT" = success
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -205,7 +455,7 @@ jobs:
       - uses: ./.github/actions/setup-node
       - name: Require the Windows proof
         env:
-          WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}
+          WINDOWS_CHANGED: ${{ needs.changes.outputs.windows }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
         run: |
           case "$WINDOWS_CHANGED:$WINDOWS_RESULT" in
@@ -214,18 +464,14 @@ jobs:
           esac
       - name: Require every fast proof
         env:
-          CHECKS_RESULT: ${{ needs.checks.result }}
-          PLAN: ${{ needs.checks.outputs.plan }}
-          RESULTS: ${{ needs.checks.outputs.results }}
-          PACKAGE_PATHS_RESULT: ${{ needs.package-paths.result }}
-          PACKAGE_CHANGED: ${{ needs.package-paths.outputs.changed }}
+          PLAN: ${{ needs.changes.outputs.plan }}
+          RESULTS: ${{ toJSON(needs) }}
+          PACKAGE_PATHS_RESULT: ${{ needs.changes.result }}
+          PACKAGE_CHANGED: ${{ needs.changes.outputs.changed }}
           MAC_PACKAGE_RESULT: ${{ needs.mac-package.result }}
           MAC_UPDATE_PAIR_RESULT: ${{ needs.mac-update-pair.result }}
         run: |
-          test "$CHECKS_RESULT" = success
           node --import tsx scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"
-          jq -e '."red-on-base".result == "success"' <<< "$RESULTS" > /dev/null \
-            || { echo "::error::The red-on-base proof did not succeed"; exit 1; }
           test "$PACKAGE_PATHS_RESULT" = success
           case "$PACKAGE_CHANGED:$MAC_PACKAGE_RESULT:$MAC_UPDATE_PAIR_RESULT" in
             true:success:success | false:skipped:skipped) ;;

@@ -7,42 +7,31 @@ import { gitInCheckout, initGitCheckout } from "../../support/helpers/checkout-g
 import { startOwnedChild } from "../../support/helpers/owned-child.js";
 import { expression, job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 
-const changes = job(workflowSources.checks, "changes");
-function mergeStep() {
-  const step = changes.match(/- &task-merge\n((?: {8}[^\n]*\n)+)/u)?.[1];
-  assert.ok(step);
-  return step;
-}
-
+const changes = job(workflowSources.development, "changes");
 it("installs the merged task dependencies from the npm cache before planning", () => {
   assert.deepEqual(changes.match(/run: npm ci.*/gu), ["run: npm ci --prefer-offline --no-audit --fund=false"]);
   assert.ok(changes.indexOf("run: npm ci") < changes.indexOf("scripts/test/ci-plan.ts"));
 });
 
 it("merges the same development revision before each fast task proof", () => {
-  assert.ok(changes.includes("DEVELOPMENT: ${{ inputs.development }}"));
+  assert.ok(changes.includes("DEVELOPMENT: origin/development"));
   assert.ok(changes.includes("run: bash scripts/ci/task-merge.sh"));
   const filter = changes.match(/id: filter\n([\s\S]*?)predicate-quantifier:/u)?.[1];
   assert.ok(filter);
   assert.ok(filter.includes("base: ${{ steps.merge.outputs.development }}"));
   assert.ok(filter.includes("ref: ${{ steps.merge.outputs.merged }}"));
-  const step = mergeStep();
-  const condition = step.match(/\n {8}if: (.+)/u)?.[1];
-  assert.ok(condition);
   const push = { event_name: "push", ref_name: "task/ci/demo" };
-  assert.equal(expression(condition, {}, push, "fast"), true);
-  assert.equal(expression(condition, {}, { ...push, event_name: "pull_request" }, "fast"), false);
-  assert.equal(expression(condition, {}, push, "release"), false);
-  for (const name of ["changes", "lint", "static", "privacy", "red-on-base", "ubuntu", "smoke"]) {
-    const checkout = job(workflowSources.checks, name);
+  assert.doesNotMatch(changes, /id: merge\n +if:/u);
+  for (const name of ["changes", "checks", "red-on-base", "ubuntu", "smoke"]) {
+    const checkout = job(workflowSources.development, name);
     const depth = checkout.match(/fetch-depth: (.+)/u)?.[1];
     assert.ok(depth);
     assert.equal(String(expression(depth, {}, push, "fast")), "0", name);
     const objectFilter = checkout.match(/\n {10}filter: (.+)/u)?.[1];
     if (objectFilter) assert.equal(expression(objectFilter, {}, push, "fast"), "", name);
   }
-  for (const name of ["lint", "static", "privacy", "red-on-base", "ubuntu", "smoke"]) {
-    const body = job(workflowSources.checks, name);
+  for (const name of ["checks", "red-on-base", "ubuntu", "smoke"]) {
+    const body = job(workflowSources.development, name);
     assert.ok(body.includes("needs: changes"), name);
     assert.match(body, /actions\/checkout@v7[\s\S]*?- \*task-merge\n +- (?:uses: actions\/setup-node|name: Select the source-size baseline)/u);
   }
@@ -50,20 +39,20 @@ it("merges the same development revision before each fast task proof", () => {
 
 it("uses complete checkouts for the package selector, companion proofs and verifier", () => {
   const { development } = workflowSources;
-  const paths = job(development, "package-paths");
+  const paths = job(development, "changes");
   assert.ok(paths.includes("development: ${{ steps.merge.outputs.development }}"));
   assert.ok(paths.includes("DEVELOPMENT: origin/development"));
   assert.ok(paths.includes("run: bash scripts/ci/task-merge.sh"));
   const docs = job(development, "docs");
-  assert.ok(docs.includes("DEVELOPMENT: ${{ needs.package-paths.outputs.development }}"));
+  assert.ok(docs.includes("DEVELOPMENT: ${{ needs.changes.outputs.development }}"));
   assert.ok(docs.includes("run: bash scripts/ci/task-merge.sh"));
   assert.ok(docs.includes("shell: bash"));
-  for (const name of ["docs", "package-paths", "mac-package", "mac-update-pair", "windows", "development"]) {
+  for (const name of ["docs", "changes", "mac-package", "mac-update-pair", "windows", "development"]) {
     const body = job(development, name);
     assert.match(body, /actions\/checkout@v7\n +with:\n +fetch-depth: 0\n +persist-credentials: false/u);
     assert.doesNotMatch(body, /\n +(?:filter|sparse-checkout):/u);
-    if (name !== "package-paths") {
-      assert.ok(body.includes("package-paths"));
+    if (name !== "changes") {
+      assert.ok(body.includes("changes"));
       assert.match(body, /- (?:&task-merge[\s\S]+?run: bash scripts\/ci\/task-merge.sh|\*task-merge)\n +- uses: actions\/setup-node/u);
     }
   }
