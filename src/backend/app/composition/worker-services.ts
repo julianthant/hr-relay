@@ -217,6 +217,6 @@ export function prepareRun({ execution, ownedResources }: WorkerRuntime, session
         if (instance === undefined) throw new Error("preclaim-browser-instance-unavailable");
         await sessions.prepareProfile(need, instance, signal);
       }
-    }, run.envelope.browserMode);
+    }, { browserMode: run.envelope.browserMode });
   };
 }

@@ -103,7 +103,7 @@ it("publishes retained run output at its moved physical destination without rewr
     f.database.authority.artifactOutbox.insert(row);
     await f.closeController();
     lifetime = await RuntimeLifetimeLock.acquire(0);
-    await prepareApplicationDataWorkspace(workspace, target, lifetime, { primaryDisplay: null }, f.clock);
+    await prepareApplicationDataWorkspace(workspace, target, lifetime, { hostFacts: { primaryDisplay: null }, clock: f.clock });
     machine = acquireEntrypointAdmission(target, "shared", lifetime); admission = machine.profiles.admitProfile(profileId);
     database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "moved-output-proof" }, f.clock,
       undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));

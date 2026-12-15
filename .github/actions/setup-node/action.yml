@@ -1,0 +1,11 @@
+name: setup-node
+description: Install the repository Node version and dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: .node-version
+        cache: npm
+    - shell: bash
+      run: npm ci

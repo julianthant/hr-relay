@@ -130,8 +130,8 @@ export function timelineEvidenceRepositories(database: DatabaseSync, read: Store
       const row=database.prepare("SELECT * FROM command_audits WHERE id=?").get(id);
       return row === undefined ? undefined : NativeCommandAuditSchema.parse(nativeOrdinaryRecordFromRow("command_audits",row));
     }},
-    runCheckpoints: {get(...[workflow, itemId, nodeId, attempt, claimGeneration, runId]: Parameters<AuthorityRepositories["runCheckpoints"]["get"]>) {
-      const key=checkpointLookupKey(workflow,itemId,nodeId,attempt,claimGeneration);
+    runCheckpoints: {get({ workflowId: workflow, itemId, nodeId, attempt, claimGeneration, runId }: Parameters<AuthorityRepositories["runCheckpoints"]["get"]>[0]) {
+      const key=checkpointLookupKey({ workflowId: workflow, itemId, nodeId, attempt, claimGeneration });
       const row=database.prepare("SELECT * FROM run_checkpoints WHERE id=? AND run_id=?").get(key, RunIdSchema.parse(runId));
       return row === undefined ? undefined : nativeOrdinaryRecordFromRow("run_checkpoints",row);
     }},
@@ -219,9 +219,9 @@ export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppe
     }
     if (record.payload.kind === "checkpoint-replayed" || record.payload.kind === "checkpoint-recorded") {
       const reference = record.payload.checkpoint;
-      const checkpoint = timelineEvidenceRepositories(database, read).runCheckpoints.get(reference.workflowId, reference.itemId,
-        reference.nodeId, reference.attempt, reference.claimGeneration, reference.runId);
-      if ((record.payload.kind === "checkpoint-recorded" && record.eventId !== deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(reference.workflowId, reference.itemId, reference.nodeId, reference.attempt, reference.claimGeneration)))
+      const checkpoint = timelineEvidenceRepositories(database, read).runCheckpoints.get({ workflowId: reference.workflowId, itemId: reference.itemId,
+        nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration, runId: reference.runId });
+      if ((record.payload.kind === "checkpoint-recorded" && record.eventId !== deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(reference)))
         || (appending ? record.payload.attempt !== run.envelope.attempt : record.payload.attempt > run.envelope.attempt)
         || (appending && record.payload.kind === "checkpoint-replayed" && Number(record.payload.claimGeneration) !== Number(run.claimGeneration))
         || reference.itemId !== run.envelope.itemId

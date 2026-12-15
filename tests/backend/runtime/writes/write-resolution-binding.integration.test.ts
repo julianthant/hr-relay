@@ -110,7 +110,7 @@ it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination
   const { run, intent } = parkedSaveFixture(WRITE_FIXTURE_NOW, { omitSweep: sweep === "omitted", config });
   assert.equal(authority.runs.enqueue({ ...run, lifecycle: { state: "queued" }, version: 1, claimGeneration: 0 }).state, "inserted");
   seedTerminationDependencies(authority, run, sweep);
-  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), run, intent, "recheck");
+  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), { run, intent, arm: "recheck" });
   if (sweep === "mismatching") {
     assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "schema-failure");
   } else {

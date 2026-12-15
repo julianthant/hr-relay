@@ -62,7 +62,7 @@ async function fixture(snapshot = false) {
     },
     releaseRunConfigFingerprint: () => { events.push("released"); },
     closeAll: async () => { events.push("closed"); },
-    withDriver: async (_need, _instance, _signal, operation) => withBrowserActionSession(UUID_6, async () => {
+    withDriver: async (_need, _instance, _signal, { operation }) => withBrowserActionSession(UUID_6, async () => {
       return await operation({ system: "ucpath" }, async () => {
         events.push("captured");
         if (failCapture) throw new TaskError(WriteFixtureProbe.id, "BROWSER_SCREENSHOT_CAPTURE_FAILED", "Synthetic required capture failure");

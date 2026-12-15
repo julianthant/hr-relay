@@ -61,7 +61,7 @@ it.each(["direct restore", "interrupted replay"] as const)("upgrades a schema-60
   const { workspace, stateRoot, path, admission } = profile;
   const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
   const profileId = admission.profileBinding.profileId;
-  const upgrade = (machine: Profile["machine"]) => upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { primaryDisplay: null }, clock);
+  const upgrade = (machine: Profile["machine"]) => upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { hostFacts: { primaryDisplay: null }, clock });
   try {
     prepareUnenrolledPredecessor(profile.machine, profileId);
     plantPredecessor(profile, clock.now().toISOString());
@@ -122,7 +122,7 @@ it.each(["unchanged", "changed", "lost"] as const)("retries a pre-COMMIT upgrade
       exec.call(this, sql);
     });
     try {
-      await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { primaryDisplay: null }, clock),
+      await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, machine, profileId, { hostFacts: { primaryDisplay: null }, clock }),
         /fixture-upgrade-before-commit/u);
     } finally { fault.mockRestore(); }
     const pending = readFileSync(pin);

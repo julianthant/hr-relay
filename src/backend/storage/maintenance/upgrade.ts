@@ -61,8 +61,8 @@ function closeBackupSource(source: BackupSource, primary: { error: unknown } | u
 }
 
 export async function backupStoppedAuthority(closure: StoppedBackupClosure, admission: RuntimeAdmission,
-  ...[stateRoot, clock, processLockRoot, restore, trigger]: [stateRoot: string, clock: Clock, processLockRoot: string,
-    restore: OfflineMaintenanceOperation, trigger: "schema-migration" | "graceful-drain"]) {
+  { stateRoot, clock, processLockRoot, restore, trigger }: { stateRoot: string; clock: Clock; processLockRoot: string;
+    restore: OfflineMaintenanceOperation; trigger: "schema-migration" | "graceful-drain" }) {
   const stopped = requireRuntimeAdmission(admission).stopped.forStoppedMaintenance(restore);
   const input={stateRoot,processLockRoot,plan:false};
   const verifyHeld=()=>{ admission.machine.assertOfflineMaintenance(restore); assertOfflineMaintenanceForProcessRoot(restore,processLockRoot); assertStoppedBackupClosure(closure,admission,restore); };
@@ -73,7 +73,7 @@ export async function backupStoppedAuthority(closure: StoppedBackupClosure, admi
     verifyHeld();
     requireStopped(stopped,input,clock,true);
     assertMaintenanceCustodyAvailable("backup");
-    const schemaVersion=AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,join(stateRoot,"state.db"),processLockRoot,clock).schemaVersion;
+    const schemaVersion=AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: stopped, path: join(stateRoot,"state.db"), processLockRoot, clock }).schemaVersion;
     const source=openAuthorityBackupSourceReadOnly(stopped,join(stateRoot,"state.db"),250,schemaVersion);
     let report: Awaited<ReturnType<AuthorityBackupService["request"]>> | undefined;
     let primary: { error: unknown } | undefined;
@@ -107,23 +107,24 @@ async function applyUpgrade({ browserClosure, admission, input, clock, restore, 
   requireStopped(admission,input,clock);
   if(inspection!==undefined){
     if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) assertMaintenanceCustodyAvailable("schema-upgrade");
-    const again=AuthorityDatabase.stopped.inspectStoppedUpgrade(admission,path,input.processLockRoot,clock);
+    const again=AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission, path, processLockRoot: input.processLockRoot, clock });
     if(again.authorityGeneration!==inspection.authorityGeneration||again.authorityContentFingerprint!==inspection.authorityContentFingerprint)throw new Error("source-changed: re-plan upgrade");
     if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-      const closure = await prepareStoppedBackupClosure(browserClosure, admission, restore, clock, input.processLockRoot);
-      const backupReport=await backupStoppedAuthority(closure, admission,input.stateRoot,clock,input.processLockRoot,restore,"schema-migration");
+      const closure = await prepareStoppedBackupClosure(browserClosure, admission, restore, { clock, processLockRoot: input.processLockRoot });
+      const backupReport=await backupStoppedAuthority(closure, admission,{ stateRoot: input.stateRoot,clock,processLockRoot: input.processLockRoot,restore,trigger: "schema-migration" });
       const manifest=backupReport.manifests.at(-1);
       if(manifest===undefined)throw new Error("upgrade-verified-backup-required");
       const backup=verifyStoppedBackupManifestAtPath(admission,join(input.stateRoot,"backups","authority",`${manifest.backupFileName}.manifest.json`));
-      AuthorityDatabase.stopped.upgradeStopped(admission,path,input.processLockRoot,clock,inspection.authorityContentFingerprint,backup,verifyStoppedBackupManifestAtPath);
+      AuthorityDatabase.stopped.upgradeStopped({ admission, path, processLockRoot: input.processLockRoot, clock,
+        expectedFingerprint: inspection.authorityContentFingerprint, backup, verifyBackup: verifyStoppedBackupManifestAtPath });
       requireStopped(admission,input,clock);
       const upgraded=inspectAuthorityBackupReadOnly(admission,path);
-      return report("upgraded",failedCompaction(AuthorityDatabase.stopped.compactStopped(admission,path,input.processLockRoot,clock,upgraded)));
+      return report("upgraded",failedCompaction(AuthorityDatabase.stopped.compactStopped({ admission, path, processLockRoot: input.processLockRoot, clock, expected: upgraded })));
     }
     const pending = pendingDiagnosticArtifacts(admission);
     if (pending.length === 0) return report("already-upgraded");
     assertMaintenanceCustodyAvailable("schema-upgrade");
-    const reclaimedStages = AuthorityDatabase.stopped.reclaimStoppedDiagnostics(admission, path, input.processLockRoot, clock, restore);
+    const reclaimedStages = AuthorityDatabase.stopped.reclaimStoppedDiagnostics({ admission, path, processLockRoot: input.processLockRoot, clock, operation: restore });
     requireStopped(admission,input,clock);
     const final = inspectAuthorityBackupReadOnly(admission,path);
     if (final.authorityGeneration !== inspection.authorityGeneration || final.authorityContentFingerprint !== inspection.authorityContentFingerprint) throw new Error("source-changed: diagnostic maintenance authority changed");
@@ -138,7 +139,7 @@ async function applyUpgrade({ browserClosure, admission, input, clock, restore, 
 }
 
 export async function upgradeStorage(browserClosure: ProfileBrowserClosure, admission: RuntimeAdmission, input: StorageUpgradeInput,
-  ...[clock, restore]: [clock: Clock, restore: OfflineMaintenanceOperation]): Promise<StorageUpgradeReport> {
+  { clock, restore }: { clock: Clock; restore: OfflineMaintenanceOperation }): Promise<StorageUpgradeReport> {
   const sourceAdmission = admission;
   admission.machine.assertOfflineMaintenance(restore); restore.consume();
   const path=join(input.stateRoot,"state.db");
@@ -149,7 +150,7 @@ export async function upgradeStorage(browserClosure: ProfileBrowserClosure, admi
     requireRuntimeAdmission(admission).checks.assertStateRoot(input.stateRoot);
     admission.checks.assertReadOnlyAuthorityDatabase(path);requireDatabaseSourcePath(path);
     requireStopped(admission,input,clock);
-    const inspection=existsSync(path)?AuthorityDatabase.stopped.inspectStoppedUpgrade(admission,path,input.processLockRoot,clock):undefined;
+    const inspection=existsSync(path)?AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission, path, processLockRoot: input.processLockRoot, clock }):undefined;
     result = await applyUpgrade({ browserClosure, admission, input, clock, restore, path, inspection });
   } catch (error) { primary = { error }; }
   if (primary !== undefined && hasUnprovedSourceClosure(primary.error)) throw retainAuthoritySourceClosure([primary.error], {
@@ -177,14 +178,14 @@ type ProfileUpgrade = {
 };
 
 export async function upgradeReadyProfileStorage(browserClosure: ProfileBrowserClosure, machine: RuntimeAdmission, claim: string,
-  ...[input, clock]: [input: ProfileInput, clock: Clock]): Promise<StorageUpgradeReport> {
+  { input, clock }: { input: ProfileInput; clock: Clock }): Promise<StorageUpgradeReport> {
   return AuthorityDatabase.stopped.withUpgradeInspections(() => upgradeRegisteredProfile({ browserClosure, machine, claim, input, clock, purpose: "manual" }));
 }
 
 type UpgradeStage = "admission" | "backup-closure" | "backup" | "migration" | "readback";
 
 export async function upgradeProfileAtStartup(browserClosure: ProfileBrowserClosure, machine: RuntimeAdmission, claim: string,
-  ...[hostFacts, clock, onStage]: [hostFacts: HostConfigFacts, clock: Clock, onStage?: (stage: UpgradeStage) => void]): Promise<StorageUpgradeReport> {
+  { hostFacts, clock, onStage }: { hostFacts: HostConfigFacts; clock: Clock; onStage?: (stage: UpgradeStage) => void }): Promise<StorageUpgradeReport> {
   return AuthorityDatabase.stopped.withUpgradeInspections(() => upgradeRegisteredProfile({ browserClosure, machine, claim, input: { plan: false, hostFacts }, clock, purpose: "startup", onStage }));
 }
 
@@ -203,8 +204,8 @@ async function upgradeRegisteredProfile(options: ProfileUpgrade): Promise<Storag
   try {
     onStage?.("admission");
     const admissionClosure = input.plan ? browserClosure : reconcileBackupsAfterBrowserClosure(browserClosure, machine, restore);
-    admission = await (purpose === "startup" ? machine.upgrade.forStartupProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts)
-      : machine.upgrade.forStoppedProfileUpgrade(admissionClosure, claim, restore, clock, input.hostFacts));
+    admission = await (purpose === "startup" ? machine.upgrade.forStartupProfileUpgrade({ browserClosure: admissionClosure, profileId: claim, restore, clock, hostFacts: input.hostFacts })
+      : machine.upgrade.forStoppedProfileUpgrade({ browserClosure: admissionClosure, profileId: claim, restore, clock, hostFacts: input.hostFacts }));
     result = await runReadyProfileUpgrade(options, admission, processLockRoot, restore);
   } catch (error) { primary = { error }; }
   releaseProfileUpgrade(admission, restore, primary);
@@ -239,13 +240,13 @@ function assertReadback(current: Inspection, initial: Inspection, owner: Runtime
 async function runReadyProfileUpgrade({ browserClosure, machine, input, clock, onStage }: ProfileUpgrade,
   owner: RuntimeAdmission, processLockRoot: string, restore: OfflineMaintenanceOperation): Promise<StorageUpgradeReport> {
   const path = join(owner.stateRoot, "state.db");
-  const inspect = () => AuthorityDatabase.stopped.inspectStoppedUpgrade(owner, path, processLockRoot, clock);
+  const inspect = () => AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: owner, path, processLockRoot, clock });
   const inspectInventory = () => readStoppedProfileUpgradeInventory({ machine, admission: owner, hostFacts: input.hostFacts, clock, browserClosure });
   const initial = inspect();
   let closure: StoppedBackupClosure | undefined;
   if (!input.plan && isUpgradeableAuthoritySchemaVersion(initial.schemaVersion)) {
     onStage?.("backup-closure");
-    closure = await prepareStoppedBackupClosure(browserClosure, owner, restore, clock, processLockRoot);
+    closure = await prepareStoppedBackupClosure(browserClosure, owner, restore, { clock, processLockRoot });
   }
   let inventory = inspectInventory();
   const revalidate = (backup?: VerifiedBackup) => {
@@ -268,19 +269,20 @@ async function runReadyProfileUpgrade({ browserClosure, machine, input, clock, o
   if (!isUpgradeableAuthoritySchemaVersion(initial.schemaVersion)) throw new Error("profile-stopped-upgrade-version-refused");
   if (closure === undefined) throw new StorageBackupClosureUnprovedError();
   onStage?.("backup");
-  const backed = await backupStoppedAuthority(closure, owner, owner.stateRoot, clock, processLockRoot, restore, "schema-migration");
+  const backed = await backupStoppedAuthority(closure, owner, { stateRoot: owner.stateRoot, clock, processLockRoot, restore, trigger: "schema-migration" });
   const { manifestPath, produced } = verifiedProfileBackup(owner, backed);
   inventory = revalidate(produced);
   const verified = await verifyBackupManifestAtPath(owner, manifestPath);
   revalidate(verified);
   onStage?.("migration");
-  AuthorityDatabase.stopped.upgradeStopped(owner, path, processLockRoot, clock, initial.authorityContentFingerprint, verified, verifyStoppedBackupManifestAtPath);
+  AuthorityDatabase.stopped.upgradeStopped({ admission: owner, path, processLockRoot, clock,
+    expectedFingerprint: initial.authorityContentFingerprint, backup: verified, verifyBackup: verifyStoppedBackupManifestAtPath });
   onStage?.("readback");
   const current = inspect();
   assertReadback(current, initial, owner);
   assertReadyUpgradeInventory(inventory, inspectInventory(), path,
     { publication: { kind: "upgraded", sourceFingerprint: initial.authorityContentFingerprint, sourceSchemaVersion: initial.schemaVersion }, backup: verified });
-  const compaction = AuthorityDatabase.stopped.compactStopped(owner, path, processLockRoot, clock, current);
+  const compaction = AuthorityDatabase.stopped.compactStopped({ admission: owner, path, processLockRoot, clock, expected: current });
   await owner.upgrade.completeStartupUpgradeLogout();
   return report("upgraded", failedCompaction(compaction));
 }

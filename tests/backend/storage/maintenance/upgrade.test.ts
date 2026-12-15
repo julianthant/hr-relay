@@ -24,9 +24,11 @@ describe("native authority backup", () => {
     const fixture=await createBoundProfileFixture({pending:"storage"}),root=fixture.stateRoot,path=fixture.path;
     cleanups.push(async ()=>await fixture.close());const admission=fixture.admission,processLockRoot=join(fixture.workspace,rebuildRuntimeIsolation.processLockRoot),clock=capturedInstantClock(NOW);
     mkdirSync(processLockRoot,{recursive:true,mode:0o700});
-    await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:true}, clock, operation))).resolves.toMatchObject({state:"planned",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});
+    await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,
+      plan:true}, { clock, restore: operation }))).resolves.toMatchObject({state:"planned",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});
     expect(()=>readFileSync(path)).toThrow();
-    await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:false}, clock, operation))).resolves.toMatchObject({state:"initialized"});
+    await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission,
+      {stateRoot:root,processLockRoot,plan:false}, { clock, restore: operation }))).resolves.toMatchObject({state:"initialized"});
     expect(inspectAuthorityBackupReadOnly(admission,path).tables).toEqual(AUTHORITY_TABLE_REGISTRY
       .map(({name,classification})=>({name,classification})).sort((left,right)=>left.name.localeCompare(right.name)));
   });
@@ -54,7 +56,8 @@ for (const entry of ['service', 'command'] as const) it(`releases proved upgrade
   try {
     if (entry === 'service') {
       assert.ok(restore);
-      await assert.rejects(upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.stateRoot, processLockRoot: root, plan: false }, systemClock, restore), error => error === injected);
+      await assert.rejects(upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.stateRoot,
+        processLockRoot: root, plan: false }, { clock: systemClock, restore }), error => error === injected);
       restore.assertHeld(); restore.release();
       assert.throws(() => restore.assertHeld(), /offline-maintenance-unissued/u);
     } else {

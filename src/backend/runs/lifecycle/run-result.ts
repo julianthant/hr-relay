@@ -34,10 +34,10 @@ export function buildRunPreviewResult(
   { preview, evidence, clock, schemaReader }: ResultOptions & { preview: unknown; evidence: unknown },
 ): Readonly<{ record: RunResultRecord; authorization: object }> {
   return workflowTerminalResultExecution(descriptor).buildPreview(
-    RunRecordSchema.parse(currentRun),
+    { currentRun: RunRecordSchema.parse(currentRun),
     preview,
     evidence,
     clock,
-    schemaReader,
+    schemaReader },
   );
 }

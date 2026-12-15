@@ -11,14 +11,14 @@ import { hasUnprovedSourceClosure,retainAuthoritySourceClosure } from "../source
 type StoppedMachineControl = ReturnType<RuntimeAdmission["machine"]["beginStoppedMachineControlUpgrade"]>;
 
 export async function upgradeStoppedMachineControl(machine: RuntimeAdmission, input: Readonly<{ plan: boolean; hostFacts: HostConfigFacts }>,
-  ...[clock, composeInventory, createProbe]: [
+  { clock, composeInventory, createProbe }: {
     clock: Clock,
     composeInventory: (input: Readonly<{ claim: ReturnType<StoppedMachineControl["profileInventory"]>; hostFacts: HostConfigFacts; clock: Clock }>) => {
       readonly proof: Parameters<StoppedMachineControl["recordProfileInventory"]>[1];
       dispose(): void
     },
     createProbe: BrowserProfileProbeFactory
-  ]) {
+  }) {
   requireRuntimeAdmission(machine).checks.assertExclusive();
   const context = machine.readInstallationContext();
   if (context === undefined) throw new Error("profile-control-upgrade-machine-membership-unknown");

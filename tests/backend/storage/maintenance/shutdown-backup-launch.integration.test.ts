@@ -101,8 +101,9 @@ it.each(changes)("refuses to publish a shutdown backup after a change to the $cu
   fixture.admission.release();
   fixture.machine.release();
   const backup = shutdownBackupAfterProbe(async options => {
+    const { owner } = options;
     await profileBrowserClosure.probeClosed(options);
-    change(fixture, options.owner);
+    change(fixture, owner);
   });
   try {
     await assert.rejects(backup(fixture.workspace, fixture.lifetime), error => {

@@ -93,6 +93,12 @@ Set `env` to supply the full child environment. Standard streams use pipes. With
 `"stop"` over the connected channel before group signals, within the same stop budget.
 Set `reportForcedStop: true` when the harness requires a graceful exit. A forced TERM or
 KILL then counts as a child exit failure even during startup.
+With `skipTerm: true`, the child gets the whole IPC stop window before KILL. Without
+IPC this option sends KILL immediately. Use `expectedExit` for an exit code or signal
+that the test itself asserts. Use `ownedChildFailures` to unpack only aggregates created
+by the helper. For workers that the production spawner starts in the parent group,
+register `ownWorkerChild` at spawn and await its direct-child stop after pool shutdown
+and before closing the database or releasing the profile.
 Elapsed time determines readiness and release timeouts, including late rejections.
 A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
 `errors[0]` hold the original failure, followed by the other failures in `errors`.
@@ -131,7 +137,7 @@ answers remain independent of the producer under test. Tests never rewrite track
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
-Only the operator runs `npm run speed:profile` under Fleet custody of `timing-window-mac2`.
+Only the operator runs `npm run speed:profile` on the main Mac under Fleet custody of `timing-window`.
 The [speed profile](../../scripts/bench/README.md#operator-speed-profile) reports each target
 on a private clone or seeded store. The `operator-speed-profile` architecture guard keeps the
 command out of workflows, tests, hooks, Fleet configuration and other npm scripts. Task CI
@@ -258,7 +264,7 @@ npm run test:pc -- --sha <full-sha>
 npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `scripts/test/test-settings.json`, refuses to run when either key is missing, and keeps test temp in `/dev/shm`. The CI test jobs load the same file into their environment through `scripts/test/test-settings.ts`, so the runner and CI cannot disagree. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
 The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
 
@@ -274,7 +280,10 @@ missing results and files with no collected cases. A skipped or unstarted case c
 skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
 and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
 named by file and title, and so is a listed case that is not collected or that runs on another host.
-Add each new platform-gated case to the list with the one platform it runs on. The skip summary and
+Add each new platform-gated case to the list with the one platform it runs on. A unit test
+over [the skip-list loader](../../scripts/test/platform-skips.ts) fails task CI when an entry names
+a missing file or a title that no declared test in that file produces, so a rename or removal
+updates the list in the same PR. The skip summary and
 every error print even when a file fails. Errors only in red files keep the red receipt; any other
 error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
 Failed files retain the first diagnostic, including nested suite and hook failures.
@@ -299,16 +308,16 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
-On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares Windows
-inputs with `development`. Changes to the launcher, storage, native picker, Windows fixtures or runner
-inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
+Windows inputs with the development commit pinned by `package-paths`. Changes to the launcher,
+storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
 `NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
 registration or a registered proof is missing from Vitest. The gate requires success for matching
 changes and a skipped job otherwise.
 
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
-hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5`; `tests/support/time-scale.ts` multiplies the
+hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5` from `scripts/test/test-settings.json`; `tests/support/time-scale.ts` multiplies the
 Vitest test and hook limits, test wait helpers and the browser deadlines tests pass to product code by it.
 Local runs use 1. Product defaults are unchanged. Remaining steps run after a failed serial proof
 unless the workflow is cancelled, preserving failure visibility, and any shard failure fails its suite.
@@ -333,7 +342,7 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture. It also follows `new URL("<relative>", import.meta.url)` literals and segmented `join`/`resolve(process.cwd(), "scripts", ...)` paths from any file to a script under `scripts/`, and `new URL("<relative>", import.meta.url)` literals a module in `src/` or `scripts/` uses to start a worker or child entry, so a test that starts a script is selected when any module that script imports or starts changes. The planner follows literal `"scripts/..."` entries passed to `fork`, `spawn`, `spawnSync`, `execFile` or `execFileSync`, including the script after Node or tsx options in an inline argument array. It ignores script names used as fixture data or as arguments after the entry. A path literal that names no tracked fixture or script fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Staging, hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI.
@@ -347,9 +356,9 @@ serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on
 explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
 and syntax errors fail planning. The command emits the plan without running any tests.
 
-On `task/**` pushes, the fast plan's `red-on-base` job takes the merge base with
-`origin/development`, overlays only the listed test files from the pushed tree and runs the
-listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
+On `task/**` pushes, the fast plan's `red-on-base` job uses the development commit pinned by
+`package-paths` as its base. It overlays only the listed test files from the merged tree onto that
+commit and runs the listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
 classifies every changed test path, including a path with no case change, with
 `project.matchesTestGlob`. A path that no base project matches fails the job with
 `not collected by any Vitest project`. It builds exactly one specification per listed file with the
@@ -370,8 +379,17 @@ case, missing result and uncollected file. Trailer errors name the commit and po
 test file or, when no file is available, the proof script. A successful proof emits no error
 annotations. An empty plan succeeds.
 
-Record one Git trailer for each exception. Match the file and case title exactly as the planner
-prints them and give a nonempty reason. Use `all` for a ticket that changes no behavior.
+Before every push, run the planner on the committed branch.
+
+```sh
+node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD
+```
+
+Each line shows the file, case title and either `trailer: <reason>` or `needs red on base`.
+The command checks trailers without running tests. Add a Git trailer for each listed case you
+did not write to fail first, including moves, splits, renames and harness-only changes.
+Match the file and case title exactly and give a nonempty reason. Use `all` only when the
+whole ticket changes no behavior. Run the command again after committing trailers.
 
 ```text
 Red-On-Base-Exception: {"file":"tests/path.test.ts","case":"case title","reason":"Explains why the case can already pass"}
@@ -388,7 +406,8 @@ same key. Development has no shared admission lane. Staging admits one complete 
 through the `ci-runners` FIFO; Production uses `release-runners`. Both use `queue: max` and
 `cancel-in-progress: false`; no callee reacquires admission.
 
-`checks.yml` defines test jobs once. Development runs its `development` gate in the caller using
+`checks.yml` defines the test jobs and passes the selected suites and shard numbers to
+[local composite actions](../../.github/actions/). Development runs its `development` gate in the caller using
 the shared plan and job results.
 Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
 into the caller gate. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
@@ -409,7 +428,8 @@ further Vitest sharding. It verifies that Windows selects both native and serial
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
-admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
+admission, caller gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.shared-workflow.test.ts` reads the steps inside those actions and checks shared
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
 A ready staging-to-main release merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
@@ -704,6 +724,8 @@ disposition. Both use catalog text and set the retry flag to false. The mapper p
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
+Before the dashboard starts, the smoke fixture sets the page’s build stamp to `smoke` and the short
+Git commit. Branch names can contain words the smoke checks reject in operator text.
 
 Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
 scenario in a child process and serve the built dashboard from the real backend over that store

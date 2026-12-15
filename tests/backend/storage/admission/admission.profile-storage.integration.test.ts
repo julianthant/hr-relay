@@ -717,8 +717,8 @@ it("refuses foreign stopped diagnostic references before deleting any retained s
   try {
     copyFileSync(foreign.path,f.path);
     const bytes=readFileSync(f.path);
-    assert.throws(()=>AuthorityDatabase.stopped.reclaimStoppedDiagnostics(stopped,f.path,
-      join(f.workspace,rebuildRuntimeIsolation.processLockRoot),systemClock,operation), /profile-maintenance-binding-mismatch/u);
+    assert.throws(()=>AuthorityDatabase.stopped.reclaimStoppedDiagnostics({ admission: stopped,path: f.path,
+      processLockRoot: join(f.workspace,rebuildRuntimeIsolation.processLockRoot),clock: systemClock,operation }), /profile-maintenance-binding-mismatch/u);
     assert.deepEqual(fs.readdirSync(root).sort(),before);
     assert.deepEqual(readFileSync(f.path),bytes);
   } finally { stopped.release();operation.release();stage.dispose();await foreign.close();await f.close(); }

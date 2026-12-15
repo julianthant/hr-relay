@@ -15,7 +15,6 @@ import { requireDatabaseSourcePath } from "../recovery-admission.js";
 import { withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
 import { cancelQueuedRun } from "./flat-queued-run-settlement.js";
 
-/** The queued runs a flat native6 database would cancel offline, with their capture digest. */
 export async function readFlatQueuedRunCancellation(path: string) {
   return withReadonlyAuthoritySnapshot(path, database => flatQueuedRunCancellationInventory(database, join(dirname(path), "artifacts"), assertCredentialCopyResourcesClosed));
 }
@@ -66,13 +65,11 @@ async function heldCancellationSource({ browserClosure, lease, restore, expected
   assertHeld(); requireDatabaseSourcePath(path);
   const initial = await readFlatQueuedRunCancellation(path);
   if (initial.digest !== expectedDigest) throw new Error("queued-run-cancellation-capture-changed");
-  await probeFlatBrowserInventoryClosed(lease, restore, stateRoot, clock, browserClosure);
+  await probeFlatBrowserInventoryClosed({ owner: lease, operation: restore, root: stateRoot, clock, browserClosure });
   assertHeld();
   return { path, assertHeld };
 }
 
-// This finite native6 command cannot grant ordinary profile runtime authority.
-/** Cancels a flat native6 database's captured queued runs offline under an exclusive installation lease. */
 export async function cancelQueuedRunsNative6(input: CancellationInput) {
   const { lease, restore, expectedDigest, clock } = input;
   const { path, assertHeld } = await heldCancellationSource(input);

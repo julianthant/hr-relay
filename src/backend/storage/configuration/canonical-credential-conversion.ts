@@ -39,8 +39,8 @@ function stoppedConversionKey(source: ReturnType<RuntimeAdmission["stopped"]["re
 }
 
 export function inspectStoppedCanonicalConversionCopy(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
-  plan: CanonicalCredentialConversionPlan, ...frame: [kind: CanonicalCredentialKind, bytes: Buffer]) {
-  const [kind, bytes] = frame;
+  plan: CanonicalCredentialConversionPlan, frame: Readonly<{ kind: CanonicalCredentialKind; bytes: Buffer }>) {
+  const { kind, bytes } = frame;
   const source = admission.stopped.readStoppedControlCredentialInventorySource(claim);
   try {
     source.assertCanonicalConversion(plan.operation.operationId, plan.digest);
@@ -132,8 +132,8 @@ function readConversionKey(source: LegacySource, old: NonNullable<ReturnType<typ
 }
 
 export function prepareStoppedCanonicalCredentials(admission: RuntimeAdmission, claim: StoppedControlProfileInventory,
-  operationId: string, ...data: [records: Readonly<Record<CanonicalCredentialKind, CanonicalCredentialRecord>>, retired: readonly string[]]): CanonicalCredentialConversionPlan {
-  const [records, retired] = data;
+  operationId: string, data: Readonly<{ records: Readonly<Record<CanonicalCredentialKind, CanonicalCredentialRecord>>; retired: readonly string[] }>): CanonicalCredentialConversionPlan {
+  const { records, retired } = data;
   const source = requireRuntimeAdmission(admission).stopped.readStoppedControlCredentialInventorySource(claim);
   if (source.credentialFormat !== "legacy") throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_UNSUPPORTED");
   const assertCurrent = () => { admission.stopped.readStoppedControlCredentialInventorySource(claim); source.revalidateSource(); };
@@ -214,7 +214,7 @@ export function publishStoppedCanonicalCredentials(admission: RuntimeAdmission, 
     source.assertCanonicalPublication(operation.operationId, input.digest);
     for (const path of [paths.operations, dirname(paths.records.duo)]) {
       admission.stopped.readStoppedControlCredentialInventorySource(claim).assertCanonicalPublication(operation.operationId, input.digest);
-      ensureChildDirectory(paths.machine, path, "canonical credentials", 0o700, 0o700);
+      ensureChildDirectory(paths.machine, path, "canonical credentials", { creationMode: 0o700, requiredMode: 0o700 });
     }
     withPrivateFileLock(paths.directory, `.${source.binding.profileId}.writer.lock`, () => publishConversion(paths, operation, bytes, assertCurrent));
   } catch (error) {

@@ -2,7 +2,7 @@
   "scripts/ci/branch-scope.ts": 1,
   "scripts/ci/names-check-obligations.ts": 2,
   "scripts/ci/names-check.ts": 3,
-  "scripts/test/pc.ts": 2,
+  "scripts/test/pc.ts": 1,
   "scripts/test/red-on-base-proof.ts": 2,
   "scripts/test/vitest-api.ts": 2,
   "tests/architecture/app/build-id-roots.test.ts": 1,

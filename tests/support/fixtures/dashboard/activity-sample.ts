@@ -125,7 +125,7 @@ export function activitySample(range: ActivityDateRange, scenario: ActivitySampl
   } };
 }
 
-export const useActivitySampleReport: ActivityReportHook = (...[, range, , , enabled]) => {
+export const useActivitySampleReport: ActivityReportHook = (_client, range, _browse, { enabled }) => {
   const [scenario] = useViewState("activityPreview", "normal");
   const data = useMemo(() => activitySample(enabled ? range : ACTIVITY_SAMPLE_RANGE, scenario), [enabled, range, scenario]);
   const exportCsv = useCallback(async () => { throw new Error("CSV export is unavailable in this preview."); }, []);

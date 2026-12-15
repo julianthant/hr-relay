@@ -1,0 +1,51 @@
+name: browser-environment
+description: Prepare Chromium, dashboard assets and test temporary storage
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      if: runner.os == 'Linux' && env.SUITE == 'integration'
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
+    - name: Install Chromium
+      if: runner.os == 'Linux' && env.SUITE == 'integration'
+      shell: bash
+      run: npx playwright install chromium
+    - shell: bash
+      run: npm run web:build
+      if: runner.os == 'Linux' && env.SUITE == 'integration'
+    - name: Set test temp directory
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if [[ "$SUITE" == unit ]]; then
+          dir=$(mktemp -d "$RUNNER_TEMP/relay-tmp.XXXXXX")
+        else
+          dir=$(mktemp -d /dev/shm/relay-tmp.XXXXXX)
+        fi
+        printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"
+    - uses: actions/cache@v6
+      id: browsers
+      if: runner.os == 'macOS' && env.INTEGRATION == 'true'
+      with:
+        path: ~/Library/Caches/ms-playwright
+        key: ${{ runner.os }}-${{ runner.arch }}-macos-15-playwright-chromium-${{ hashFiles('package-lock.json') }}
+    - name: Install browsers on cache miss
+      if: steps.browsers.outcome == 'success' && steps.browsers.outputs.cache-hit != 'true'
+      shell: bash
+      run: npx playwright install chromium
+    - shell: bash
+      run: npm run web:build
+      if: runner.os == 'macOS' && env.SUITE == 'native' && env.INTEGRATION == 'true'
+    - name: Mount test temp on a RAM disk
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        dir=$(scripts/test/ram-tmp.sh "$RELAY_TEST_RAM_MB")
+        vol=$(dirname "$dir")
+        case "$(mount | grep -F " on ${vol} " || true)" in
+          *noowners*) echo "RAM disk is still mounted noowners" >&2; exit 1 ;;
+        esac
+        sudo mdutil -i off "$vol"
+        printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"

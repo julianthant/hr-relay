@@ -24,7 +24,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { withAuthorityDatabaseReadOnly } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT,NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -48,6 +48,51 @@ function growAuthority(path: string, mebibytes: number): void {
   assert.ok(fs.statSync(path).size >= mebibytes * 1024 * 1024);
 }
 
+type DiagnosticProfile = Awaited<ReturnType<typeof diagnosticProfiles.create>>;
+type DiagnosticMachine = DiagnosticProfile["machine"];
+type LogoutOperation = ReturnType<typeof LogoutOperationSchema.parse>;
+type StoppedSettlement = ReturnType<DiagnosticMachine["logout"]["forStoppedLogoutSettlement"]>;
+
+function withStoppedSettlement(machine: DiagnosticMachine, operation: LogoutOperation, work: (stopped: StoppedSettlement) => void): void {
+  const owner = machine.profiles.admitProfileSettlement(operation.operationId);
+  try {
+    const restore = machine.machine.beginOfflineMaintenance();
+    try {
+      const stopped = machine.logout.forStoppedLogoutSettlement(owner, operation, restore);
+      try { work(stopped); } finally { stopped.release(); }
+    } finally { restore.release(); }
+  } finally { owner.release(); }
+}
+
+function assertLinkedCopyRefused(stopped: StoppedSettlement): void {
+  const open = fs.openSync;
+  let linkedDuringOpen = false;
+  const openWithLink = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    if (typeof path === "string" && basename(path) === "authority.sqlite"
+      && basename(dirname(path)).startsWith(`relay-readonly-authority-pid${process.pid}-`)) {
+      fs.linkSync(path, `${path}.second-link`);
+      linkedDuringOpen = true;
+    }
+    return open(path, flags, mode);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => stopped.logout.capturePendingLogoutSnapshot().dispose(), /inspected copy changed during open/u);
+    assert.ok(linkedDuringOpen);
+  } finally { openWithLink.mockRestore(); syncBuiltinESMExports(); }
+}
+
+function assertSnapshotDigestChecked(stopped: StoppedSettlement, profileId: string): void {
+  const { admission, snapshot, dispose } = stopped.logout.capturePendingLogoutSnapshot();
+  try {
+    const row = withAuthorityDatabaseReadOnly(admission, snapshot.path,
+      database => database.prepare("SELECT profile_id FROM database_states WHERE id=1").get());
+    assert.equal(row?.profile_id, profileId);
+    fs.truncateSync(snapshot.path, 4096);
+    assert.throws(() => admission.checks.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
+  } finally { dispose(); }
+}
+
 it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
   const f = await diagnosticProfiles.create();
   growAuthority(f.path, 513);
@@ -67,39 +112,11 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
     const operationPath = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
     const operation = LogoutOperationSchema.parse(JSON.parse(fs.readFileSync(operationPath, "utf8")));
     session.close();
-    const owner = f.machine.profiles.admitProfileSettlement(operation.operationId);
-    try {
-      const restore = f.machine.machine.beginOfflineMaintenance();
-      try {
-        const stopped = f.machine.logout.forStoppedLogoutSettlement(owner, operation, restore);
-        try {
-          const open = fs.openSync;
-          let linkedDuringOpen = false;
-          const openWithLink = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-            if (typeof path === "string" && basename(path) === "authority.sqlite"
-              && basename(dirname(path)).startsWith(`relay-readonly-authority-pid${process.pid}-`)) {
-              fs.linkSync(path, `${path}.second-link`);
-              linkedDuringOpen = true;
-            }
-            return open(path, flags, mode);
-          });
-          syncBuiltinESMExports();
-          try {
-            assert.throws(() => stopped.logout.capturePendingLogoutSnapshot().dispose(), /inspected copy changed during open/u);
-            assert.ok(linkedDuringOpen);
-          } finally { openWithLink.mockRestore(); syncBuiltinESMExports(); }
-
-          const { admission, snapshot, dispose } = stopped.logout.capturePendingLogoutSnapshot();
-          try {
-            const row = withAuthorityDatabaseReadOnly(admission, snapshot.path,
-              database => database.prepare("SELECT profile_id FROM database_states WHERE id=1").get());
-            assert.equal(row?.profile_id, active.profileId);
-            fs.truncateSync(snapshot.path, 4096);
-            assert.throws(() => admission.checks.assertReadOnlyAuthorityDatabase(snapshot.path), /inspected copy digest changed/u);
-          } finally { dispose(); }
-        } finally { stopped.release(); }
-      } finally { restore.release(); }
-    } finally { owner.release(); }
+    const profileId = active.profileId;
+    withStoppedSettlement(f.machine, operation, stopped => {
+      assertLinkedCopyRefused(stopped);
+      assertSnapshotDigestChecked(stopped, profileId);
+    });
   } finally { session.close(); await f.close(); }
 });
 
@@ -263,6 +280,138 @@ const CASES = [
   ["person-marker", "10999999"],
 ] as const;
 
+type Boundary = "doctor" | "browser-wire" | "cli-json";
+type DoctorPaths = { repoRoot: string; stateRoot: string; authorityPath: string };
+
+function doctorOptionsFor(paths: DoctorPaths) {
+  return {
+    stateRootTrustAnchor: paths.repoRoot, stateRoot: paths.stateRoot, authorityPath: paths.authorityPath,
+    backupDirectory: join(paths.stateRoot, "backups", "authority"), busyTimeoutMs: 500,
+  };
+}
+
+async function assertNestedRootRefused(boundary: Boundary, repoRoot: string, marker: string): Promise<void> {
+  const actualParent = join(repoRoot, "owned");
+  mkdirSync(actualParent, { mode: 0o700 });
+  fs.symlinkSync(actualParent, join(repoRoot, marker), "dir");
+  const stateRoot = join(repoRoot, marker, "state");
+  const authorityPath = join(repoRoot, "owned", "state", "state.db");
+  mkdirSync(dirname(authorityPath), { recursive: true, mode: 0o700 });
+  const doctorOptions = doctorOptionsFor({ repoRoot, stateRoot, authorityPath });
+  const expected = boundary === "doctor"
+    ? "runtime-admission: fixture overlaps installation witness"
+    : "runtime-admission: unsafe synthetic fixture ancestor";
+  await assert.rejects(async () => boundary === "doctor"
+    ? doctorAuthorityStorage_m2(doctorOptions, clock)
+    : buildStorageDoctor({ admission: syntheticStateRoot(doctorOptions.stateRoot), doctorOptions, clock,
+      serviceState: () => ({ state: "never-run", reason: "test has no backup service" }) }),
+  (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.message, expected);
+    assert.equal(error.message.includes(marker), false);
+    return true;
+  });
+}
+
+function seedRedactionRun(authorityPath: string, event: string) {
+  const database = AuthorityDatabase_m2.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "redaction-test" }, clock);
+  database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  database.authority.runs.enqueue(QUEUED_RUN);
+  const e = QUEUED_RUN.envelope;
+  const common = { ts: e.enqueuedAt, workflow: e.workflow, runId: e.runId, attempt: e.attempt, traceId: e.traceId };
+  const writer = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
+  const queued = {
+    ...common, t: "run.queued", kind: "run", spanPath: e.traceId,
+    itemId: e.itemId, shape: e.shape, priority: e.priority, dryRun: e.dryRun,
+    actorId: "local-operator", title: "Redacted test run",
+    descriptorVersion: e.descriptorVersion, contractFingerprint: e.contractFingerprint,
+    resolvedInstance: e.resolvedInstance, configFingerprint: e.configFingerprint,
+    configSnapshotId: e.configSnapshotId,
+  };
+  writer.emit(queued);
+  if (event === "task") writer.emit({
+    ...common, t: "span.ended", kind: "run", spanPath: e.traceId, outcome: "cancelled",
+  });
+  database.close();
+  return { queued, common };
+}
+
+function corruptSpanField(authorityPath: string, target: { event: string; field: string; marker: string }): void {
+  using raw = new DatabaseSync(authorityPath);
+  const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name='run_evidence_immutable'").get();
+  assert.equal(typeof trigger?.sql, "string");
+  try {
+    raw.exec("DROP TRIGGER run_evidence_immutable");
+    assert.equal(raw.prepare("UPDATE run_evidence SET payload_json=json_set(payload_json, ?, ?) WHERE json_extract(payload_json,'$.payload.event.t')=?")
+      .run(`$.payload.event.${target.field}`, target.marker, target.event === "root" ? "run.queued" : "span.ended").changes, 1);
+  } finally { raw.exec(String(trigger?.sql)); }
+}
+
+type SeededRun = ReturnType<typeof seedRedactionRun>;
+
+function assertRecordKeyRefused(queued: SeededRun["queued"], invalid: object, marker: string): void {
+  assert.equal(SpanEventWireSchema.safeParse({ ...queued, pid: 4242 }).success, true,
+    "the control event must satisfy every required field");
+  const parsed = SpanEventWireSchema.safeParse(invalid);
+  assert.equal(parsed.success, false);
+  if (parsed.success) throw new Error("the invalid record key must be refused");
+  const [issue] = parsed.error.issues;
+  assert.ok(issue?.code === "unrecognized_keys");
+  assert.deepEqual(parsed.error.issues.map(({ code, path }) => ({ code, path })), [
+    { code: "unrecognized_keys", path: ["resolvedInstance"] },
+  ], "the otherwise-valid queued arm must fail only at the nested record");
+  assert.deepEqual(issue.keys, [marker], "the issue must identify exactly the rejected record key");
+}
+
+function writeInvalidTimelineRecord(authorityPath: string, input: SeededRun & { event: string; marker: string }): void {
+  const { event, marker, queued, common } = input;
+  const invalid = event === "schema-key"
+    ? { ...queued, pid: 4242, resolvedInstance: { [marker]: "test" } }
+    : { ...common, pid: 4242, t: "span.ended", kind: "task", spanPath: marker,
+      parentSpanPath: QUEUED_RUN.envelope.traceId, outcome: "done", notRunReason: "condition-false" };
+  if (event === "schema-key") assertRecordKeyRefused(queued, invalid, marker);
+  const raw = new DatabaseSync(authorityPath);
+  try {
+    const trigger = raw.prepare("SELECT sql FROM sqlite_master WHERE name='run_evidence_immutable'").get();
+    assert.equal(typeof trigger?.sql, "string");
+    raw.exec("DROP TRIGGER run_evidence_immutable; PRAGMA ignore_check_constraints=ON");
+    raw.prepare("UPDATE run_evidence SET payload_json=json_set(payload_json, '$.payload.event', json(?))").run(JSON.stringify(invalid));
+    raw.exec(String(trigger?.sql));
+  } finally { raw.close(); }
+}
+
+function failTimelineRead(marker: string, code: string | undefined): void {
+  vi.spyOn(AuthorityDatabase_m2.stopped, "inspectTimelineReadOnly").mockImplementation(() => {
+    throw Object.assign(new Error(`${marker} /private/synthetic-home/person-documents 10999999`), { code });
+  });
+  syncBuiltinESMExports();
+}
+
+async function doctorOutput(boundary: Boundary, paths: DoctorPaths): Promise<string> {
+  if (boundary === "cli-json") {
+    const result = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], clock, paths.repoRoot);
+    assert.equal(result.exitCode, 1);
+    return result.output;
+  }
+  const doctorOptions = doctorOptionsFor(paths);
+  const report = boundary === "doctor"
+    ? await doctorAuthorityStorage_m2(doctorOptions, clock)
+    : await buildStorageDoctor({ admission: syntheticStateRoot(doctorOptions.stateRoot), doctorOptions, clock, serviceState: () => ({ state: "never-run", reason: "test has no backup service" }) });
+  return JSON.stringify(report);
+}
+
+function assertDiagnosisCode(output: string, event: string, rawRead: boolean): void {
+  if (rawRead) {
+    assert.equal(output.includes("/private/synthetic-home"), false);
+    assert.equal(output.includes("10999999"), false);
+    assert.equal(output.includes("SYNTHETIC_ERRNO_NEVER_REAL"), false);
+    assert.match(output, /span-stream-invalid/u);
+  } else if (event === "schema-key" || event === "schema-field") {
+    assert.match(output, /span-stream-invalid/u);
+    assert.match(output, /timeline-record-invalid/u);
+  } else assert.match(output, /span_stream/u);
+}
+
 describe.each(["doctor", "browser-wire", "cli-json"] as const)("storage diagnostic redaction at %s", (boundary) => {
 afterEach(_afterEachFixture0);
 
@@ -287,123 +436,19 @@ afterEach(_afterEachFixture0);
     const repoRoot = profile.workspace;
     if (event === "nested-root") roots.push(repoRoot);
     if (event === "nested-root") {
-      const actualParent = join(repoRoot, "owned");
-      mkdirSync(actualParent, { mode: 0o700 });
-      fs.symlinkSync(actualParent, join(repoRoot, marker), "dir");
-      const stateRoot = join(repoRoot, marker, "state");
-      const authorityPath = join(repoRoot, "owned", "state", "state.db");
-      mkdirSync(dirname(authorityPath), { recursive: true, mode: 0o700 });
-      const doctorOptions = {
-        stateRootTrustAnchor: repoRoot, stateRoot, authorityPath,
-        backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 500,
-      };
-      const expected = boundary === "doctor"
-        ? "runtime-admission: fixture overlaps installation witness"
-        : "runtime-admission: unsafe synthetic fixture ancestor";
-      await assert.rejects(async () => boundary === "doctor"
-        ? doctorAuthorityStorage_m2(doctorOptions, clock)
-        : buildStorageDoctor({ admission: syntheticStateRoot(doctorOptions.stateRoot), doctorOptions, clock,
-          serviceState: () => ({ state: "never-run", reason: "test has no backup service" }) }),
-      (error: unknown) => {
-        assert.ok(error instanceof Error);
-        assert.equal(error.message, expected);
-        assert.equal(error.message.includes(marker), false);
-        return true;
-      });
+      await assertNestedRootRefused(boundary, repoRoot, marker);
       await profile.close();
       return;
     }
-    const stateRoot = profile.stateRoot;
-    const authorityPath = profile.path;
-    const database = AuthorityDatabase_m2.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "redaction-test" }, clock);
-    database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    database.authority.runs.enqueue(QUEUED_RUN);
-    const e = QUEUED_RUN.envelope;
-    const common = { ts: e.enqueuedAt, workflow: e.workflow, runId: e.runId, attempt: e.attempt, traceId: e.traceId };
-    const writer = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-    const queued = {
-      ...common, t: "run.queued", kind: "run", spanPath: e.traceId,
-      itemId: e.itemId, shape: e.shape, priority: e.priority, dryRun: e.dryRun,
-      actorId: "local-operator", title: "Redacted test run",
-      descriptorVersion: e.descriptorVersion, contractFingerprint: e.contractFingerprint,
-      resolvedInstance: e.resolvedInstance, configFingerprint: e.configFingerprint,
-      configSnapshotId: e.configSnapshotId,
-
-    };
-    writer.emit(queued);
-    if (event === "task") writer.emit({
-      ...common, t: "span.ended", kind: "run", spanPath: e.traceId, outcome: "cancelled",
-    });
-    database.close();
-    if (event === "root" || event === "task") {
-      using raw = new DatabaseSync(authorityPath);
-      const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name='run_evidence_immutable'").get();
-      assert.equal(typeof trigger?.sql, "string");
-      try {
-        raw.exec("DROP TRIGGER run_evidence_immutable");
-        assert.equal(raw.prepare("UPDATE run_evidence SET payload_json=json_set(payload_json, ?, ?) WHERE json_extract(payload_json,'$.payload.event.t')=?")
-          .run(`$.payload.event.${field}`, marker, event === "root" ? "run.queued" : "span.ended").changes, 1);
-      } finally { raw.exec(String(trigger?.sql)); }
-    }
-    if (event === "schema-key" || event === "schema-field") {
-        const invalid = event === "schema-key"
-          ? { ...queued, pid: 4242, resolvedInstance: { [marker]: "test" } }
-          : { ...common, pid: 4242, t: "span.ended", kind: "task", spanPath: marker,
-            parentSpanPath: e.traceId, outcome: "done", notRunReason: "condition-false" };
-        if (event === "schema-key") {
-          assert.equal(SpanEventWireSchema.safeParse({ ...queued, pid: 4242 }).success, true,
-            "the control event must satisfy every required field");
-          const parsed = SpanEventWireSchema.safeParse(invalid);
-          assert.equal(parsed.success, false);
-          if (parsed.success) throw new Error("the invalid record key must be refused");
-          const [issue] = parsed.error.issues;
-          assert.ok(issue?.code === "unrecognized_keys");
-          assert.deepEqual(parsed.error.issues.map(({ code, path }) => ({ code, path })), [
-            { code: "unrecognized_keys", path: ["resolvedInstance"] },
-          ], "the otherwise-valid queued arm must fail only at the nested record");
-          assert.deepEqual(issue.keys, [marker], "the issue must identify exactly the rejected record key");
-        }
-        const raw = new DatabaseSync(authorityPath);
-        try {
-          const trigger = raw.prepare("SELECT sql FROM sqlite_master WHERE name='run_evidence_immutable'").get();
-          assert.equal(typeof trigger?.sql, "string");
-          raw.exec("DROP TRIGGER run_evidence_immutable; PRAGMA ignore_check_constraints=ON");
-          raw.prepare("UPDATE run_evidence SET payload_json=json_set(payload_json, '$.payload.event', json(?))").run(JSON.stringify(invalid));
-          raw.exec(String(trigger?.sql));
-        } finally { raw.close(); }
-    }
-    if ("code" in testCase) {
-      vi.spyOn(AuthorityDatabase_m2.stopped, "inspectTimelineReadOnly").mockImplementation(() => {
-        throw Object.assign(new Error(`${marker} /private/synthetic-home/person-documents 10999999`), { code: testCase.code });
-      });
-      syncBuiltinESMExports();
-    }
-    const doctorOptions = {
-      stateRootTrustAnchor: repoRoot, stateRoot, authorityPath,
-      backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 500,
-    };
-    let output: string;
-    if (boundary === "cli-json") {
-      const result = await composeStorageCommand(rebuildRuntimeIsolation, ["doctor", "--json"], clock, repoRoot);
-      assert.equal(result.exitCode, 1);
-      output = result.output;
-    } else {
-      const report = boundary === "doctor"
-        ? await doctorAuthorityStorage_m2(doctorOptions, clock)
-        : await buildStorageDoctor({ admission: syntheticStateRoot(doctorOptions.stateRoot), doctorOptions, clock, serviceState: () => ({ state: "never-run", reason: "test has no backup service" }) });
-      output = JSON.stringify(report);
-    }
+    const { stateRoot, path: authorityPath } = profile;
+    const { queued, common } = seedRedactionRun(authorityPath, event);
+    if (event === "root" || event === "task") corruptSpanField(authorityPath, { event, field, marker });
+    if (event === "schema-key" || event === "schema-field") writeInvalidTimelineRecord(authorityPath, { event, marker, queued, common });
+    if ("code" in testCase) failTimelineRead(marker, testCase.code);
+    const output = await doctorOutput(boundary, { repoRoot, stateRoot, authorityPath });
     assert.equal(output.includes(marker), false, `${boundary} must not echo synthetic sensitive path content`);
     assert.equal(output.includes(field), true, "diagnosis must still name the offending field");
-    if ("code" in testCase) {
-      assert.equal(output.includes("/private/synthetic-home"), false);
-      assert.equal(output.includes("10999999"), false);
-      assert.equal(output.includes("SYNTHETIC_ERRNO_NEVER_REAL"), false);
-      assert.match(output, /span-stream-invalid/u);
-    } else if (event === "schema-key" || event === "schema-field") {
-      assert.match(output, /span-stream-invalid/u);
-      if (event === "schema-key" || event === "schema-field") assert.match(output, /timeline-record-invalid/u);
-    } else assert.match(output, /span_stream/u);
+    assertDiagnosisCode(output, event, "code" in testCase);
     await profile.close();
   });
 });

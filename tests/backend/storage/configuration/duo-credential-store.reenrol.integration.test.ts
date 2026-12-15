@@ -8,6 +8,7 @@ import { CanonicalCredentialHeadSchema, createCanonicalCredentials } from "../..
 import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { DuoCredentialRecordSchema, DuoReenrolCommitIntentSchema, type DuoReenrolCommitIntent } from "../../../../src/models/config/duo-credential-store.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture, rewriteAuthenticatedCredentialFixture, signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -86,6 +87,18 @@ function assertCommitted(w: Active, intent: DuoReenrolCommitIntent, kept: Readon
   assert.deepEqual(reenrolStages(w), []);
 }
 
+async function withRestartedProfile(workspace: string, profileId: string, check: (admission: RuntimeAdmission) => Promise<void>) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try {
+    const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+    try {
+      signInBoundProfileFixture(machine);
+      const admission = machine.profiles.admitProfile(profileId);
+      try { await check(admission); } finally { admission.release(); }
+    } finally { machine.release(); }
+  } finally { await lifetime.close(); }
+}
+
 it("renames one key across a restart and recovers removal of only the selected key", async () => {
   const fixture = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-01T12:00:01.000Z"));
@@ -118,22 +131,14 @@ it("renames one key across a restart and recovers removal of only the selected k
     crashBeforeRename(join(machineRoot, "machine", "duo-credentials", `${profileId}.json`), () => store.changeKey(remove));
     assert.throws(() => store.readSettings(), { code: "DUO_CREDENTIAL_UNAVAILABLE" });
     await fixture.closeController();
-    const lifetime = await RuntimeLifetimeLock.acquire(0);
-    try {
-      const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", lifetime);
-      try {
-        signInBoundProfileFixture(machine);
-        const admission = machine.profiles.admitProfile(profileId);
-        try {
-          const reopened = createDuoCredentialStore(admission, clock);
-          const removed = { revision: renamed.revision + 1, keys: [renamed.keys[0]] };
-          assert.deepEqual(reopened.readSettings(), removed);
-          assert.equal(reopened.changeKey(remove), "changed");
-          assert.deepEqual(rowsFor(admission), [{ ...rows[0], name: "Duo Backup Key" }]);
-          await assert.rejects(reopened.sign(signRequest(added)));
-        } finally { admission.release(); }
-      } finally { machine.release(); }
-    } finally { await lifetime.close(); }
+    await withRestartedProfile(fixture.workspace, profileId, async admission => {
+      const reopened = createDuoCredentialStore(admission, clock);
+      const removed = { revision: renamed.revision + 1, keys: [renamed.keys[0]] };
+      assert.deepEqual(reopened.readSettings(), removed);
+      assert.equal(reopened.changeKey(remove), "changed");
+      assert.deepEqual(rowsFor(admission), [{ ...rows[0], name: "Duo Backup Key" }]);
+      await assert.rejects(reopened.sign(signRequest(added)));
+    });
   } finally { await fixture.close(); }
 });
 
@@ -327,8 +332,13 @@ it("removes a draft write's stage at boot so sign-in and the active set survive 
   const w = await activeProfile();
   const binding = w.f.admission.profileBinding, identity = w.store.identity();
   w.clock.advanceWall(1000);
-  crashBeforeRename(join(w.duoDirectory, `${w.profileId}.json`), () => w.store.stage(w.fresh[0].credentialId, w.fresh[0].scope));
+  const target = join(w.duoDirectory, `${w.profileId}.json`);
+  const before = readFileSync(target);
+  const stage = crashBeforeRename(target, () => w.store.stage(w.fresh[0].credentialId, w.fresh[0].scope));
   assert.equal(reenrolStages(w).length, 1);
+  assert.deepEqual(reenrolStages(w), [stage]);
+  assert.deepEqual(readFileSync(target), before);
+  assert.notDeepEqual(readFileSync(join(w.duoDirectory, stage)), before);
   await w.f.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(w.f.workspace, "exclusive", lifetime);

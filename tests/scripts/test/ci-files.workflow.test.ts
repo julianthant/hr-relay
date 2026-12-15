@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { metadataHistory } from "../ci/names-check-metadata.js";
@@ -11,14 +11,15 @@ const { development, pr, staging, production, checks } = workflowSources;
 const taskBranch = "task/ci/demo";
 
 describe("development task push", () => {
-  it("goes straight to shared checks and reports one required result on the pushed head", () => {
+  it("passes the pinned development revision to shared checks and reports one required result on the pushed head", () => {
     expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
     expect(jobNames(development)).toEqual(["checks", "docs", "package-paths", "mac-package", "mac-update-pair", "windows", "development"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
     expect(call).toContain("kind: fast");
-    expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(null);
+    expect(call.match(/^ {4}(?:if|needs):.*$/gmu)).toEqual(["    needs: package-paths"]);
+    expect(call).toContain("development: ${{ needs.package-paths.outputs.development }}");
     const gate = job(development, "development");
     expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
     expect(gate).toContain("needs: [checks, docs, package-paths, mac-package, mac-update-pair, windows]");
@@ -53,9 +54,11 @@ describe("development task push", () => {
     const steps = ubuntu.split(/\n {6}- /u);
     const tests = steps.find(step => step.startsWith("name: Tests"));
     const affected = steps.find(step => step.startsWith("name: Affected integration tests"));
-    expect(tests).toContain("if: matrix.files == null");
-    expect(affected).toContain("if: matrix.files != null");
-    expect(affected).toContain("FILES: ${{ toJSON(matrix.files) }}");
+    expect(tests).toContain("if: runner.os == 'Linux' && env.FILES == 'null'");
+    expect(affected).toContain("if: runner.os == 'Linux' && env.FILES != 'null'");
+    const shard = steps.find(step => step.startsWith("uses: ./.github/actions/test-shard"));
+    expect(shard).toContain("FILES: ${{ toJSON(matrix.files) }}");
+    expect(affected).toContain("for (const file of JSON.parse(process.env.FILES)) console.log(file)");
     expect(affected).toContain('npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3');
   });
 
@@ -340,5 +343,38 @@ describe("cancelled admitted source work", () => {
     expect(condition(inner, false)).toBe(true);
     expect(condition(inner, true)).toBe(false);
     expect(condition(outer, true)).toBe(true);
+  });
+});
+
+describe("local CI actions", () => {
+  it.each([
+    ["checks", "setup-node", "changes lint static privacy red-on-base ubuntu macos coverage unit-proofs perf smoke unit"],
+    ["development", "setup-node", "docs mac-package mac-update-pair windows development"],
+    ["pr", "setup-node", "docs non-task-result"],
+    ["release", "setup-node", "package"],
+    ["checks", "browser-environment", "ubuntu macos perf smoke"],
+    ["checks", "test-shard", "ubuntu macos"],
+  ])("uses %s jobs for %s", (workflow, action, jobs) => {
+    const source = load(workflow);
+    const callers = jobNames(source).filter(name => {
+      const body = job(source, name, false);
+      if (!body.includes(`uses: ./.github/actions/${action}`)) return false;
+      if (body.includes("sparse-checkout:")) expect(body).toMatch(/sparse-checkout: \|\n(?: {12}[^\n]+\n)* {12}\.github\/actions\n/u);
+      return true;
+    });
+    expect(callers).toEqual(jobs.split(" "));
+  });
+
+  it("keeps scheduling and permissions in the workflows", () => {
+    const root = new URL("../../../.github/actions/", import.meta.url);
+    for (const name of ["setup-node", "browser-environment", "test-shard"]) {
+      const action = readFileSync(new URL(`${name}/action.yml`, root), "utf8");
+      expect(action).toContain("using: composite");
+      expect(action).not.toMatch(/^ *(?:jobs|strategy|matrix|permissions|concurrency|queue):|secrets\.|needs\.|matrix\./mu);
+    }
+    const release = load("release");
+    expect(release).toContain("tags: ['v*']");
+    expect(jobNames(release)).toEqual(["package", "sign-dry-run", "publish"]);
+    for (const name of ["sign-dry-run", "publish"]) expect(job(release, name)).toContain("needs: package");
   });
 });

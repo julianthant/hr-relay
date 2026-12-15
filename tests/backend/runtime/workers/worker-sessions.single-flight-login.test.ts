@@ -131,12 +131,12 @@ describe("single-flight login", () => {
     const signal = new AbortController().signal;
     const order: string[] = [];
     await Promise.all([
-      manager.withDriver(need, "prod", signal, async () => {
+      manager.withDriver(need, "prod", signal, { operation: async () => {
         order.push("first");
-      }),
-      manager.withDriver(need, "prod", signal, async () => {
+      } }),
+      manager.withDriver(need, "prod", signal, { operation: async () => {
         order.push("second");
-      }),
+      } }),
     ]);
     assert.deepEqual(order, ["first", "second"], "leases must serialize, not interleave");
     assert.equal(harness.opens("ucpath"), 1, "one session open for both leases");
@@ -161,11 +161,11 @@ describe("single-flight login", () => {
       ceremonies.push(["queued", token.generation]);
       return "logged-in";
     })), browser);
-    const recovered = recovering.withDriver(UCPATH_NEED, "prod", signal, async () => "recovered");
+    const recovered = recovering.withDriver(UCPATH_NEED, "prod", signal, { operation: async () => "recovered" });
     await settledWithin(recovered, 5);
-    const servedOverflow = overflow.withDriver(UCPATH_NEED, "prod", signal, async () => "served");
+    const servedOverflow = overflow.withDriver(UCPATH_NEED, "prod", signal, { operation: async () => "served" });
     await settledWithin(servedOverflow, 5);
-    const servedWaiting = waiting.withDriver(UCPATH_NEED, "prod", signal, async () => "served");
+    const servedWaiting = waiting.withDriver(UCPATH_NEED, "prod", signal, { operation: async () => "served" });
     await settledWithin(servedWaiting, 5);
     const others = Promise.all([servedOverflow, servedWaiting]);
     try {
@@ -209,7 +209,7 @@ describe("single-flight login", () => {
       await refusing.promise;
       throw new DuoTerminalRefusalError("ucpath", "fixture refusal", "https://duosecurity.com/");
     }), closeFailure), browser);
-    const recovered = recovering.withDriver(UCPATH_NEED, "prod", signal, async () => "recovered");
+    const recovered = recovering.withDriver(UCPATH_NEED, "prod", signal, { operation: async () => "recovered" });
     await settledWithin(recovered, 5);
     const envelopeDeadline = clock.monotonicMs() + FIXTURE_SESSION_ACQUIRE_MS;
     const waiter = browser.duoCeremony.openGate({ workerId: WorkerIdSchema.parse("person-lookup-worker-3"), system: "ucpath", signal,

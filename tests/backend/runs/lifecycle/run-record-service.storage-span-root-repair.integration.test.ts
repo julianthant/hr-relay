@@ -20,7 +20,7 @@ import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtur
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { timelineEventFromRow } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { StartPlanRecordSchema,derivePlannedInputFingerprint } from "../../../../src/models/run/start-plan.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
@@ -106,14 +106,16 @@ describe("offline missing run.queued recovery", () => {
     const options = { path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "repair-opening-test" };
     try {
       assert.throws(() => AuthorityDatabase.open(stopped, options, f.clock), /profile-bound-authority-required/u);
-      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, options, { ...operation }, f.clock));
-      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, { ...options, path: join(f.stateRoot, "other.db") }, operation, f.clock), /profile-span-root-repair-path-refused/u);
-      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, { ...options, openMode: "storage-doctor-read-only-no-migrate" }, operation, f.clock), /profile-span-root-repair-path-refused/u);
-      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, options, operation, f.clock);
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: options, operation: { ...operation }, clock: f.clock }));
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: { ...options,
+        path: join(f.stateRoot, "other.db") }, operation, clock: f.clock }), /profile-span-root-repair-path-refused/u);
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: { ...options,
+        openMode: "storage-doctor-read-only-no-migrate" }, operation, clock: f.clock }), /profile-span-root-repair-path-refused/u);
+      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: options, operation, clock: f.clock });
       try { assert.equal(database.getMeta().profileId, f.admission.profileBinding.profileId); }
       finally { database.close(); }
       operation.release();
-      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, options, operation, f.clock));
+      assert.throws(() => AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: options, operation, clock: f.clock }));
     } finally { stopped.release(); operation.release(); }
   });
 

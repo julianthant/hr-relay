@@ -163,7 +163,7 @@ function prepareColdLogout({ resources, machine, coldLogouts, clock, completedLo
     if (file === undefined) throw new Error("profile-logout-cold-operation-missing");
     const operation = LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
     machine.machine.assertColdPendingLogout(operation);
-    const stopped = await AuthorityDatabase.stopped.resumePendingLogout(machine, operation, pendingLogoutServices, clock);
+    const stopped = await AuthorityDatabase.stopped.resumePendingLogout({ machine, input: operation, services: pendingLogoutServices, clock });
     job.busy = activeCustodyCounts(profileResourceCustodyHolds(stopped.facts)) ?? false;
     if (!job.busy) {
       await stopped.complete();

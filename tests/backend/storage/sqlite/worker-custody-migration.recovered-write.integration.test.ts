@@ -79,7 +79,7 @@ it("keeps the committed write evidence through a verified backup and the startup
   const profileId = h.profile.admission.profileBinding.profileId;
   h.database.close(); h.profile.admission.release();
   prepareUnenrolledPredecessor(h.profile.machine, profileId);
-  assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, h.profile.machine, profileId, { primaryDisplay: null }, systemClock)).state, "upgraded");
+  assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, h.profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock: systemClock })).state, "upgraded");
   const after = new DatabaseSync(h.profile.path, { readOnly: true });
   try {
     assert.equal(after.prepare("SELECT 1 FROM runs WHERE id=?").get(WRITE_FIXTURE_RUN_ID), undefined);

@@ -133,14 +133,14 @@ function sequencerActions(manager: WorkerSessionManager, sequencer: ProductionWr
       manager,
       context.run.envelope.configFingerprint,
       () => sequencer.executeTransaction(context),
-      "headless", { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint },
+      { browserMode: "headless", screenshotContext: { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint } },
     );
   const executeDryRun = (context: WriteSequencerContext): Promise<TransactionDryRunPreview> =>
     withBoundRunConfigFingerprint(
       manager,
       context.run.envelope.configFingerprint,
       () => sequencer.executeDryRun(context),
-      "headless", { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint },
+      { browserMode: "headless", screenshotContext: { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint } },
     );
   return { execute, executeDryRun };
 }

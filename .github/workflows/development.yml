@@ -17,11 +17,14 @@ concurrency:
 
 jobs:
   checks:
+    needs: package-paths
     uses: ./.github/workflows/checks.yml
     with:
       kind: fast
+      development: ${{ needs.package-paths.outputs.development }}
 
   docs:
+    needs: package-paths
     name: docs
     if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-latest
@@ -29,12 +32,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - &task-merge
+        name: Check out the task merged with development
+        shell: bash
+        env:
+          DEVELOPMENT: ${{ needs.package-paths.outputs.development }}
+        run: bash scripts/ci/task-merge.sh
+      - uses: ./.github/actions/setup-node
       - name: Lint README.md and docs, and check their links
         run: npm run docs:check
 
@@ -42,16 +48,24 @@ jobs:
     if: startsWith(github.ref_name, 'task/')
     runs-on: ubuntu-slim
     outputs:
+      development: ${{ steps.merge.outputs.development }}
       changed: ${{ steps.filter.outputs.packaging }}
       windows: ${{ steps.filter.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin development and merge it into the task
+        id: merge
+        env:
+          DEVELOPMENT: origin/development
+        run: bash scripts/ci/task-merge.sh
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         with:
-          base: development
+          base: ${{ steps.merge.outputs.development }}
+          ref: ${{ steps.merge.outputs.merged }}
           filters: |
             packaging:
               - 'electron/**'
@@ -106,12 +120,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - *task-merge
+      - uses: ./.github/actions/setup-node
       - name: Build the macOS package
         run: npm run app:package:mac -- "$PACKAGE_ARCH" ${{ matrix.arch == 'x64' && '--store' || '' }}
       - name: Verify the DMG and run native probes from the ZIP
@@ -138,12 +150,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - *task-merge
+      - uses: ./.github/actions/setup-node
       - name: Build two arm64 packages signed for one update
         run: npm run app:package:mac:update-pair
       - uses: actions/upload-artifact@v7
@@ -159,18 +169,17 @@ jobs:
     if: needs.package-paths.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      RELAY_TEST_TIME_SCALE: "2.5"
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - *task-merge
+      - uses: ./.github/actions/setup-node
+      - name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Run Windows native and serial proofs
         shell: bash
         run: |
@@ -190,12 +199,10 @@ jobs:
         run: test "$DOCS_RESULT" = success
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/test
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+          fetch-depth: 0
+          persist-credentials: false
+      - *task-merge
+      - uses: ./.github/actions/setup-node
       - name: Require the Windows proof
         env:
           WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}
