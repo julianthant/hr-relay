@@ -63,7 +63,7 @@ it("reports the trial failure and the shutdown failure when both fail", async ()
   const failure = await withClose(() => Promise.reject(trial), () => Promise.reject(shutdown))
     .then(() => undefined, (error: unknown) => error);
   expect(failure).toBeInstanceOf(AggregateError);
-  expect(failure).toMatchObject({ message: "trial-timeout; shutdown also failed: stop-deadline", errors: [trial, shutdown], cause: trial });
+  expect(failure).toMatchObject({ message: "trial-timeout; shutdown also failed: stop-deadline", errors: [trial, shutdown], cause: shutdown });
 });
 
 it("passes a lone trial or shutdown failure through unchanged and closes once", async () => {

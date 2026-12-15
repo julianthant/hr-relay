@@ -147,7 +147,7 @@ export async function withClose<T>(work: () => Promise<T>, close: () => unknown)
   } catch (cause) {
     try { await close(); }
     catch (closing) {
-      throw new AggregateError([cause, closing], `${errorText(cause)}; shutdown also failed: ${errorText(closing)}`, { cause });
+      throw new AggregateError([cause, closing], `${errorText(cause)}; shutdown also failed: ${errorText(closing)}`, { cause: closing });
     }
     throw cause;
   }
