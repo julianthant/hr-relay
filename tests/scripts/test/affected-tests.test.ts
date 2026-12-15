@@ -168,7 +168,54 @@ describe("affected integration tests", () => {
     const head = commit();
 
     expect(() => createAffectedTestsPlanner(root)(base, head))
-      .toThrow('Unresolved fixture path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
+      .toThrow('Unresolved child-process path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
+  });
+
+  it("selects the tests that start a script whose import graph or started worker entries reach the changed module", () => {
+    const { root, write, commit } = fixture();
+    write("src/model.ts", "export const value = 1;");
+    write("src/lane.ts", 'import { value } from "./model.js"; console.log(value);');
+    write("src/host.ts", 'export const lane = new URL("./lane.js", import.meta.url);');
+    write("scripts/bench/run.ts", 'import { lane } from "../../src/host.js"; console.log(lane);');
+    write("scripts/bench/other.ts", 'import "./run.js";');
+    write("tests/scripts/bench/run.integration.test.ts", 'const entry = new URL("../../../scripts/bench/run.ts", import.meta.url);');
+    write("tests/scripts/bench/other.integration.test.ts", 'const entry = join(process.cwd(), "scripts", "bench", "other.ts");');
+    write("tests/unrelated.integration.test.ts", 'const text = "scripts/bench/run.ts";');
+    const base = commit();
+    write("src/model.ts", "export const value = 2;");
+    const head = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+      core: false, shardCount: 1,
+      shards: [["tests/scripts/bench/run.integration.test.ts", "tests/scripts/bench/other.integration.test.ts"]],
+      ...nothingOmitted,
+    });
+  });
+
+  it.each(["spawn", "spawnSync", "execFile", "execFileSync"])("selects %s through a literal script's transitive import", launch => {
+    const { root, write, commit } = fixture();
+    write("src/model.ts", "export const value = 1;");
+    write("src/service.ts", 'import "./model.js";');
+    write("scripts/run.ts", 'import "../src/service.js";');
+    write("tests/run.integration.test.ts", `${launch}(process.execPath, ["--import", "tsx", "scripts/run.ts", "scripts/data.ts"]);`);
+    write("tests/data.integration.test.ts", 'record(["scripts/run.ts", "scripts/missing.ts"]);');
+    const base = commit();
+    write("src/model.ts", "export const value = 2;");
+    expect(createAffectedTestsPlanner(root)(base, commit()).shards).toEqual([["tests/run.integration.test.ts"]]);
+  });
+
+  it.each([
+    ['new URL("../../scripts/bench/missing.ts", import.meta.url)', "../../scripts/bench/missing.ts"],
+    ['spawnSync(process.execPath, ["--import", "tsx", "scripts/missing.ts"])', "scripts/missing.ts"],
+  ])("fails the planner with the missing script path in %s", (entry, path) => {
+    const { root, write, commit } = fixture();
+    write("src/source.ts", "export const value = 1;");
+    write("tests/scripts/broken.integration.test.ts", entry);
+    const base = commit();
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+    expect(() => createAffectedTestsPlanner(root)(base, head))
+      .toThrow(`Unresolved child-process path "${path}" in tests/scripts/broken.integration.test.ts`);
   });
 
   it("reports reached native and serial integration tests even when no shard is scheduled", () => {
