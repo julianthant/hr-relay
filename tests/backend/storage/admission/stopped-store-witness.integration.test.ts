@@ -17,7 +17,7 @@ it.each([false, true])("commits SQLite before witness settlement and only acknow
     const original = readFileSync(witness);
     using database = new DatabaseSync(path);
     using reader = new DatabaseSync(path, { readOnly: true });
-    database.exec("BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1 WHERE id=1");
+    database.exec("BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
     const write = () => commitWithStoreWitness({ admission, database, path }, () => {
       database.exec("COMMIT");
       assert.equal(readMetaRow(reader).authority_generation, prior.generation + 1);

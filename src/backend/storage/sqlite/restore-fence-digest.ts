@@ -11,21 +11,15 @@ const byteLimit = 8 * 1024 * 1024;
 
 function encodeTable(read: ReadTable, available: number) {
   const rows: string[] = [];
-  const overflow = new RangeError("restore-fence-cache-capacity");
   let remaining = available;
-  try {
-    read({
-      append(_index, _key, row) {
-        remaining -= row.length * 2;
-        if (remaining < 0) throw overflow;
-        rows.push(row);
-      },
-      seal() {},
-    });
-  } catch (error) {
-    if (error === overflow) return undefined;
-    throw error;
-  }
+  read({
+    append(_index, _key, row) {
+      remaining -= row.length * 2;
+      if (remaining >= 0) rows.push(row);
+    },
+    seal() {},
+  });
+  if (remaining < 0) return undefined;
   const bytes = Buffer.from(JSON.stringify(rows.sort()));
   return bytes.length <= available ? bytes : undefined;
 }
