@@ -21,6 +21,11 @@ public sealed class NativePickerButton
 
 public static class NativePickerDialogControl
 {
+    private delegate bool EnumWindow(IntPtr window, IntPtr data);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool EnumWindows(EnumWindow callback, IntPtr data);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll", ExactSpelling = true)]
@@ -52,6 +57,31 @@ public static class NativePickerDialogControl
         return value.ToString();
     }
 
+    public static IntPtr FindDialog(uint expectedProcessId)
+    {
+        IntPtr found = IntPtr.Zero;
+        bool ambiguous = false;
+        bool complete = EnumWindows(delegate(IntPtr window, IntPtr data) {
+            uint processId;
+            if (GetWindowThreadProcessId(window, out processId) != 0 && processId == expectedProcessId
+                && IsWindowVisible(window) && WindowClass(window) == "#32770")
+            {
+                if (found != IntPtr.Zero) ambiguous = true;
+                found = window;
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (!complete) throw new InvalidOperationException("NATIVE_PICKER_ENUMERATION_FAILED");
+        if (ambiguous) throw new InvalidOperationException("NATIVE_PICKER_AMBIGUOUS_DIALOG");
+        return found;
+    }
+
+    public static void RequireDialog(IntPtr dialog, uint expectedProcessId)
+    {
+        if (dialog == IntPtr.Zero || FindDialog(expectedProcessId) != dialog)
+            throw new InvalidOperationException("NATIVE_PICKER_OWNED_DIALOG_UNAVAILABLE");
+    }
+
     public static NativePickerButton InspectOpenButton(IntPtr dialog, uint expectedProcessId)
     {
         if (Owner(dialog) != expectedProcessId || WindowClass(dialog) != "#32770")
@@ -71,6 +101,7 @@ public static class NativePickerDialogControl
 
     public static ulong SelectFile(IntPtr dialog, uint expectedProcessId)
     {
+        RequireDialog(dialog, expectedProcessId);
         NativePickerButton button = InspectOpenButton(dialog, expectedProcessId);
         if (button == null || !button.Enabled) throw new InvalidOperationException("NATIVE_PICKER_OPEN_CONTROL_NOT_READY");
         UIntPtr result;

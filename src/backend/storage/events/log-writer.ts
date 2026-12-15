@@ -4,9 +4,7 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { type LogWriterReplySchema, logAppendError, type LogAppendReceipt, type LogAppendResult,
   type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 import { waitForLogCommit, waitForRunLogCommit, type CommitWaiter } from "./log-writer-commit-wait.js";
-import { createLogWriterThread, observeWriterThread, proveExit, type LogWriterOptions, type SendLogRequest, type ActiveThreadReply } from "./log-writer-worker.js";
-
-const REPLY_DEADLINE_MS = 30_000;
+import { createLogWriterThread, observeWriterThread, proveExit, writerDeadline, type LogWriterOptions, type SendLogRequest, type ActiveThreadReply } from "./log-writer-worker.js";
 
 type Pending = {
   request: Exclude<LogWriterRequest, { kind: "state-version" }>;
@@ -72,7 +70,7 @@ function writerState(input: LogWriterOptions, maxWaitMs: number, statePath: stri
 
 type State = ReturnType<typeof writerState> & {
   failure?: Error; closure?: Promise<void>; pausedThrough?: number | undefined; ownedWorker?: Worker | undefined;
-  replyDeadline?: ReturnType<typeof setTimeout>; shutdownDeadline?: ReturnType<typeof setTimeout>;
+  cancelReplyDeadline?: () => void; cancelShutdownDeadline?: () => void;
   post?: SendLogRequest | undefined; stop?: ((error: unknown) => void) | undefined;
 };
 
@@ -81,7 +79,7 @@ function writerDeadlines(state: State) {
   const fail = (error: Error) => {
     if (state.failure !== undefined) return;
     state.failure = error;
-    clearTimeout(state.replyDeadline);
+    state.cancelReplyDeadline?.();
     state.stop?.(error);
     faulted.resolve();
     ready.reject(error);
@@ -93,14 +91,13 @@ function writerDeadlines(state: State) {
   };
   const failAfterExit = (error: Error) => { exited.resolve(); fail(error); };
   const watchReplies = (phase: "startup" | "commit") => {
-    clearTimeout(state.replyDeadline);
+    state.cancelReplyDeadline?.();
     if (phase === "commit" && (pending.size === 0 || state.pausedThrough !== undefined && state.through >= state.pausedThrough)) return;
-    const delay = REPLY_DEADLINE_MS + (phase === "startup" ? 0 : maxWaitMs);
-    state.replyDeadline = setTimeout(() => fail(new Error(`log-writer-${phase}-timeout`)), delay);
+    state.cancelReplyDeadline = writerDeadline(phase, fail, maxWaitMs);
   };
   const watchShutdown = () => {
-    clearTimeout(state.shutdownDeadline);
-    state.shutdownDeadline = setTimeout(() => fail(new Error("log-writer-shutdown-timeout")), REPLY_DEADLINE_MS);
+    state.cancelShutdownDeadline?.();
+    state.cancelShutdownDeadline = writerDeadline("shutdown", fail);
   };
   return { fail, failAfterExit, watchReplies, watchShutdown };
 }
@@ -135,7 +132,7 @@ function startThread(state: State, deadlines: Deadlines): void {
     watchReplies("startup");
     state.stop = observeWriterThread(worker, {
       onFault() { state.post = undefined; },
-      onReconcile() { if (epoch === 1) clearTimeout(state.replyDeadline); },
+      onReconcile() { if (epoch === 1) state.cancelReplyDeadline?.(); },
       onReady(send) {
         state.post = send;
         watchReplies("commit");
@@ -147,7 +144,7 @@ function startThread(state: State, deadlines: Deadlines): void {
       },
       onReply(reply) { acknowledge(state, deadlines, epoch, reply); },
       onExit(code, fault, wasReady) {
-        clearTimeout(state.replyDeadline);
+        state.cancelReplyDeadline?.();
         state.ownedWorker = undefined;
         state.post = undefined;
         state.stop = undefined;
@@ -234,8 +231,11 @@ function writerReads(state: State, { enqueue, publish }: Queue, { fail }: Deadli
     sampleStateVersion: (): Promise<string | undefined> => {
       if (state.post === undefined || state.closure !== undefined || state.failure !== undefined) return Promise.resolve(undefined);
       const result = Promise.withResolvers<string | undefined>(), id = ++state.sampleId;
-      const timer = setTimeout(() => fail(new Error("log-writer-state-version-timeout")), REPLY_DEADLINE_MS);
-      samples.set(id, version => { clearTimeout(timer); result.resolve(version); });
+      const cancel = writerDeadline("state-version", fail);
+      samples.set(id, version => {
+        cancel();
+        result.resolve(version);
+      });
       state.post({ kind: "state-version", id });
       return result.promise;
     },
@@ -283,7 +283,7 @@ function createWriter(state: State) {
           if (state.failure === undefined) enqueue({ request: { kind: "close", sequence: state.sent + 1 } });
           await Promise.race([exited.promise, faulted.promise]);
         } finally {
-          clearTimeout(state.shutdownDeadline);
+          state.cancelShutdownDeadline?.();
           if (state.ownedWorker === undefined && activeWriters.get(statePath) === writer) activeWriters.delete(statePath);
         }
         if (state.failure === undefined) return;
