@@ -23,7 +23,8 @@ function ReportContent({ data, range, workflow, held, pending, blocked, browsing
   if (data.state === "loading") return <ActivitySkeleton />;
   if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
-  if (browsing?.selection) return <ActivityDrilldown report={data.report} selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse} pending={pending} blocked={blocked} onRetry={onRetry} />;
+  if (browsing?.selection) return <ActivityDrilldown report={data.report} selection={browsing.selection} onSelection={browsing.onSelection}
+    browse={browsing.browse} pending={pending} blocked={blocked} onRetry={onRetry} />;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />;
   return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsLocked={held}
     onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;

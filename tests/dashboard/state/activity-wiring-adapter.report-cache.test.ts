@@ -111,7 +111,10 @@ it("never paints unknown or warning completion evidence as verified", async () =
     const run = report.runs?.[0]; assert.ok(run);
     const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
     try {
-      await act(async () => root.render(createElement(ActivityView, { data: { state: "loaded", report }, period: { range: report.range, today: selected.report.to, onRange: () => {} }, browsing: { selection: { metric: "outstanding", page: 0 }, onSelection: () => {}, browse: { state: "loaded", total: 1, totalMatches: 1, start: 0, rows: [run] } } })));
+      await act(async () => root.render(createElement(ActivityView, {
+        data: { state: "loaded", report }, period: { range: report.range, today: selected.report.to, onRange: () => {} },
+        browsing: { selection: { metric: "outstanding", page: 0 }, onSelection: () => {}, browse: { state: "loaded", total: 1, totalMatches: 1, start: 0, rows: [run] } },
+      })));
       const statusTitles = [...host.querySelectorAll<HTMLElement>("[title]")].map(element => element.title);
       assert.equal(statusTitles.includes(DS_STATUS.verifiedDone.meaning), false);
       assert.equal(statusTitles.includes(DS_STATUS.doneWarnings.meaning), true);
@@ -242,7 +245,11 @@ it("keeps the exact report rendered while the first browse is held and gates exp
   let state: ReturnType<typeof useActivityWiring>;
   function Scene() {
     state = useActivityWiring(client, selected.report, { metric: "completed", page: 0 }, { sources, enabled: true });
-    return createElement(ActivityView, { data: state.data, pending: state.pending, notice: state.notice, browsing: { selection: { metric: "completed", page: 0 }, onSelection: () => {}, browse: state.browse }, period: { range: selected.report, today: selected.report.to, onRange: () => {} } });
+    return createElement(ActivityView, {
+      data: state.data, pending: state.pending, notice: state.notice,
+      browsing: { selection: { metric: "completed", page: 0 }, onSelection: () => {}, browse: state.browse },
+      period: { range: selected.report, today: selected.report.to, onRange: () => {} },
+    });
   }
   try {
     await act(async () => root.render(createElement(Scene)));
@@ -306,7 +313,10 @@ it("retains a coherent completed report and browse across population refresh, fa
   let state: ReturnType<typeof useActivityWiring>;
   function Probe() {
     state = useActivityWiring(client, a.report, browse, { sources, enabled: true });
-    return createElement(ActivityView, { data: state.data, pending: state.pending, blocked: !state.exportReady, notice: state.notice, browsing: { selection: browse, onSelection: () => {}, browse: state.browse }, period: { range: a.report, today: a.report.to, onRange: () => {} } });
+    return createElement(ActivityView, {
+      data: state.data, pending: state.pending, blocked: !state.exportReady, notice: state.notice,
+      browsing: { selection: browse, onSelection: () => {}, browse: state.browse }, period: { range: a.report, today: a.report.to, onRange: () => {} },
+    });
   }
   const render = (show: boolean, nowIso = "2026-08-07T12:00:00.000Z") => createElement(DashboardClientProvider, { client: client as DashboardClient, children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso, children: show ? createElement(Probe) : null }) });
   try {

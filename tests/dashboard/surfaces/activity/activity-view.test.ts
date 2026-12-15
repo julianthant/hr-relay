@@ -119,7 +119,9 @@ it('draws the Runs chart and the Workflows table', async () => {
 
 it('offers one Retry beneath a plain sentence when the report cannot be shown', async () => {
   const onRetry = vi.fn();
-  await act(async () => { if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); } root.render(createElement(ActivityView, { data: { state: 'unavailable', reason: 'x' }, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onRetry })); });
+  if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
+  const view = root;
+  await act(async () => view.render(createElement(ActivityView, { data: { state: 'unavailable', reason: 'x' }, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onRetry })));
   const retries = [...document.querySelectorAll('button')].filter(item => item.textContent === 'Retry');
   assert.equal(retries.length, 1);
   assert.match(document.body.textContent, /Couldn't load Analytics\./);

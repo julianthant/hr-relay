@@ -88,7 +88,10 @@ it("retains search focus and stale rows while superseding browse requests, guard
   function Scene() {
     const [browse, setBrowse] = useState<import("../../../src/dashboard/surfaces/activity/activity-drilldown-model.js").ActivityBrowse | null>({ metric: "completed", page: 0 });
     state = useActivityWiring(client, selected.report, browse, { sources, enabled: true });
-    return createElement(ActivityView, { data: state.data, pending: state.pending, notice: state.notice, browsing: { selection: browse, onSelection: setBrowse, browse: state.browse }, period: { range: selected.report, today: selected.report.to, onRange: () => {} } });
+    return createElement(ActivityView, {
+      data: state.data, pending: state.pending, notice: state.notice, browsing: { selection: browse, onSelection: setBrowse, browse: state.browse },
+      period: { range: selected.report, today: selected.report.to, onRange: () => {} },
+    });
   }
   try {
     await act(async () => root.render(createElement(Scene)));
