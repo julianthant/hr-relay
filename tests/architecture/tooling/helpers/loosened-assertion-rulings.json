@@ -226,5 +226,11 @@
     "title": "names a required reference with no selection as a plain refusal, not a malformed workbook",
     "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], {}, 1, sources)).toThrow('Add the reference spreadsheet this run looks people up in. One picked only as a check does not count.');",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/scripts/test/ci-files.workflow.test.ts",
+    "title": "separate event and admitted proof workflows > keeps the workflow allowlist and promotion triggers",
+    "line": "expect(productionTrigger).toContain(\"push:\\n    branches: [main]\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3254#issuecomment-7725736984"
   }
 ]
