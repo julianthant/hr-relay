@@ -143,7 +143,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
     if (program === "git" && args[0] === "ls-remote") return tags;
     if (program === "gh") {
       const staging = "e".repeat(40);
-      if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }]);
+      if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }, { name: "codeql", bucket: "pass" }]);
       if (args[0] === "api" && args[1] === `${api}/pulls/42`) return JSON.stringify({
         head: { ref: "staging", sha: staging, repo: { full_name: repository } },
         base: { ref: "main", sha: attempted.commit, repo: { full_name: repository } },

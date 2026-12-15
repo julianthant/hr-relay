@@ -228,7 +228,7 @@ describe("profile restore continuity", () => {
     const f = await world();
     try {
       const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-settings-unknown" };
-      let database = FixtureAuthorityDatabase.open(options, undefined, undefined, undefined, undefined, f.store());
+      let database = FixtureAuthorityDatabase.open(options, { credentials: f.store() });
       let expected: unknown;
       const settingsCommandId = randomUUID();
       try {
@@ -259,7 +259,7 @@ describe("profile restore continuity", () => {
       } finally { database.close(); }
       const manifestPath = await f.backup();
       await f.restore().restore({ manifestPath }, f.operation());
-      database = AuthorityDatabase.open(f.renew(true), options, undefined, undefined, undefined, undefined, f.store());
+      database = AuthorityDatabase.open(f.renew(true), options, { credentials: f.store() });
       try {
         assert.deepEqual({ settings: database.authority.settingsCurrent.get(), command: database.authority.commands.get(settingsCommandId),
           audit: database.authority.commandAudits.findByCommand(settingsCommandId), intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId),

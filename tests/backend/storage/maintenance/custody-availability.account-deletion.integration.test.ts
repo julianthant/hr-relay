@@ -31,8 +31,8 @@ afterEach(() => {
 it("refuses direct Windows account deletion before credential capture and preserves all profile files", async () => {
   const f = await createBoundProfileFixture();
   const profileId = f.admission.profileBinding.profileId;
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "deletion-unknown-preserved" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "deletion-unknown-preserved" },
+    { clock, credentials: boundProfileCredentials(f.admission) });
   parkedUnknown(database, f.path, f.stateRoot); database.close();
   const epoch = createProfileRegistry(f.machine).advanceSession(null);
   f.admission.release();

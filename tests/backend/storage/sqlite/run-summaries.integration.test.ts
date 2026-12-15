@@ -8,7 +8,7 @@ it("keeps a complete prior generation across rollback and independent-reader sna
   const f=await foundationFixture();let peer:AuthorityDatabase|undefined;
   try{
     const before=f.db.dashboard.readRunSummaries();
-    peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:50,migrationOwner:"q-reader"},f.clock);
+    peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:50,migrationOwner:"q-reader"},{ clock: f.clock });
     peer.withAuthorityReadSnapshot(()=>{
       assert.deepEqual(peer?.dashboard.readRunSummaries(),before);
       f.createRun(id(4000));
@@ -22,7 +22,8 @@ it("keeps a complete prior generation across rollback and independent-reader sna
     f.db.withAuthorityTransaction(()=>{assert.throws(()=>peer?.authority.runs.updatePresentation({runId:f.run.envelope.runId,expectedVersion:f.run.version,displayName:"Must not commit",now:f.run.updatedAt}),/locked|busy/);});
     assert.deepEqual(f.db.dashboard.readRunSummaries(),current);
     assert.equal(f.db.getMeta().authorityGeneration,generation);
-    peer.close();peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:50,migrationOwner:"q-restart"},f.clock);
+    peer.close();
+    peer=AuthorityDatabase.open({path:f.path,busyTimeoutMs:50,migrationOwner:"q-restart"},{ clock: f.clock });
     assert.deepEqual(peer.dashboard.readRunSummaries(),current);
   }finally{peer?.close();await f.dispose();}
 });
@@ -39,7 +40,7 @@ it("prepares queue and run-panel statements once on each authority connection", 
   ];
   const missingId = id(4499);
   function checkConnection() {
-    const reader = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 50, migrationOwner: "summary-statement-cache" }, f.clock);
+    const reader = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 50, migrationOwner: "summary-statement-cache" }, { clock: f.clock });
     const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
     let prepared: StatementSync | undefined;
     try {

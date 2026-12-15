@@ -51,7 +51,7 @@ describe("D resolution command authority", () => {
       } } });
       assert.throws(() => lostAck.execute(command), /ack-lost/u);
       const before = snapshot(f);
-      const second = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "d-restart" }, f.clock);
+      const second = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "d-restart" }, { clock: f.clock });
       try {
         const kernel = resolutionKernel(second, f.clock);
         assert.equal(kernel.execute(command).state, "already-applied");
@@ -65,7 +65,7 @@ describe("D resolution command authority", () => {
   });
   it("two real connections fence the same annotation version", async () => {
     const f = await resolutionFixture();
-    const second = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "d-race" }, f.clock);
+    const second = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "d-race" }, { clock: f.clock });
     try {
       const other = resolutionKernel(second, f.clock);
       const commands = [resolutionCommand(), resolutionCommand()];

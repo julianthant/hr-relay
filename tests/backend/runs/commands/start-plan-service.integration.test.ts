@@ -58,8 +58,7 @@ async function harnessFor(descriptor: AnyWorkflowDescriptor, {
 } = {}) {
   const profile = await profileFixtures.create(); profiles.push(profile);
   const database = AuthorityDatabase.open(profile.admission,
-    { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, CLOCK,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: CLOCK, credentials: boundProfileCredentials(profile.admission) });
   databases.push(database);
   if (initialize) database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId: UUID_4 });
   const ids = sequentialIdFactory("b");

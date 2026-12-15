@@ -1,3 +1,4 @@
+import type { InboxPosition } from "./stream-sync-rows.js";
 import type { z } from "zod";
 import type { DashboardStreamEnvelope, StreamRow } from "../../../../models/dashboard/subscription.js";
 import type { ProjectionCursorSchema, RunId } from "../../../../rules/identity/ids.js";
@@ -24,6 +25,7 @@ export interface SnapshotRequest {
   readonly subscribers: Set<StreamOutbox>;
   readonly controller: AbortController;
   attempts: number;
+  publications?: { cursor: number; position: InboxPosition | undefined };
 }
 
 export interface SyncRead {

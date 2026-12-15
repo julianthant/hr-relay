@@ -3,7 +3,7 @@ import { readStoredNotificationSummary } from "../../../runs/queries/stored-noti
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
 import { isDeepStrictEqual } from "node:util";
 import { notificationStream } from "./notification-stream.js";
-import { notificationReadsOnModel, openNotificationBody, openNotificationList } from "./notification-sources.js";
+import { notificationReadsOnModel, openNotificationView, openPositionedNotificationList } from "./notification-sources.js";
 import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
 import { notificationSourceEventOf, notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
@@ -109,7 +109,7 @@ export function composeModelPublications(input: Pick<DashboardRuntimeResources, 
   return { subscribe: input.notificationInbox.onPublication, resolve: async (arrival, signal) => {
     const { notification: record, event, durable, sourceId } = arrival;
     const { actorId, notificationId } = record;
-    const body = await openNotificationBody(model, `notification-publication:${notificationId}`, signal);
+    const { body, position } = await openNotificationView(model, `notification-publication:${notificationId}`, signal);
     const result: unknown = JSON.parse(body);
     if (result === null) throw new Error(`NOTIFICATION_PUBLICATION_NOT_LISTED: ${notificationId}`);
     const { listed, target, standing } = PublicationViewSchema.parse(result);
@@ -118,7 +118,7 @@ export function composeModelPublications(input: Pick<DashboardRuntimeResources, 
     const summary = readStoredNotificationSummary(record.summary, notificationDescriptors.resolve, workflowId, context);
     const source = notificationSourceEventOf(record, { actorId, notificationId, adopted: false, event });
     const notification = notificationWireOf({ ...record, summary }, input.clock.nowMs(), { context, sourceEvent: source, standing });
-    return { publication: { sourceId: FingerprintSchema.parse(sourceId), actorId, durable, notification }, listed, target };
+    return { publication: { sourceId: FingerprintSchema.parse(sourceId), actorId, durable, notification }, listed, target, position };
   } };
 }
 
@@ -231,7 +231,7 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
     ...(model === undefined ? {} : { lane: notificationReadsOnModel(model, assertCurrent) }),
     ...notificationStream({
       snapshot, reportListReadFailure: input.reportListReadFailure,
-      readLaneList: model === undefined ? undefined : () => openNotificationList(model),
+      readLaneList: model === undefined ? undefined : signal => openPositionedNotificationList(model, signal),
       current: rows => {
         const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
         return prior?.rows === rows && prior.position === position() && within(prior, clock.nowMs());

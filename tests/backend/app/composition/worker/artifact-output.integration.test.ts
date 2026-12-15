@@ -105,8 +105,8 @@ it("publishes retained run output at its moved physical destination without rewr
     lifetime = await RuntimeLifetimeLock.acquire(0);
     await prepareApplicationDataWorkspace(workspace, target, lifetime, { hostFacts: { primaryDisplay: null }, clock: f.clock });
     machine = acquireEntrypointAdmission(target, "shared", lifetime); admission = machine.profiles.admitProfile(profileId);
-    database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "moved-output-proof" }, f.clock,
-      undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+    database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "moved-output-proof" },
+      { clock: f.clock, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
     assert.deepEqual(database.authority.runs.get(run.envelope.runId), run);
     assert.deepEqual(database.authority.configSnapshots.get(snapshotBefore.configSnapshotId), snapshotBefore);
     assert.deepEqual(database.authority.artifactOutbox.get(row.outboxId), row);
@@ -156,7 +156,7 @@ it.each([
     assert.equal(pending.prepared?.updateId, row.outboxId); assert.equal(pending.head, null); assert.equal(pending.updates[0]?.record.state, "pending");
     assert.deepEqual(pending.prepared?.artifact, output.artifact);
     if (kind === "collection") assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, "August 2/August 2.zip")), window !== "prepared" && window !== "published");
-    const restarted = AuthorityDatabase.open(f.profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "collection-restart" }, f.clock);
+    const restarted = AuthorityDatabase.open(f.profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "collection-restart" }, { clock: f.clock });
     try {
       assert.deepEqual(restarted.authority.generatedArtifacts.get(`sink:${sinkId}`)?.prepared, pending.prepared);
       await assert.rejects(make(false, restarted).projectOutbox([row.outboxId]), /prepared-conflict/u);

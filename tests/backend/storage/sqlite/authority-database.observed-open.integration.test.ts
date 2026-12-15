@@ -17,8 +17,8 @@ async function checkpointedStore() {
   cleanups.push(() => profile.close());
   const options = { path: profile.path, busyTimeoutMs: 250, migrationOwner: "observed-open" };
   const credentials = boundProfileCredentials(profile.admission);
-  const openSync = () => AuthorityDatabase.open(profile.admission, options, undefined, undefined, undefined, undefined, credentials);
-  const openObserved = () => AuthorityDatabase.openObserved(profile.admission, options, undefined, undefined, undefined, undefined, credentials);
+  const openSync = () => AuthorityDatabase.open(profile.admission, options, { credentials });
+  const openObserved = () => AuthorityDatabase.openObserved(profile.admission, options, { credentials });
   const seeded = openSync();
   try {
     seeded.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

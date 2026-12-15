@@ -42,7 +42,7 @@ async function fixture(
 ) {
   const profile = await profiles.create(); heldProfiles.push(profile);
   const root = profile.stateRoot, authorityPath = profile.path;
-  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "span-authority-test" }, clock);
+  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "span-authority-test" }, { clock });
   try {
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     for (const run of runs) database.authority.runs.enqueue(run);
@@ -54,7 +54,7 @@ async function fixture(
     root,
     authorityPath,
     emit: (event: Readonly<Record<string, unknown>>) => {
-      const writer = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-doctor-fixture" }, clock);
+      const writer = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-doctor-fixture" }, { clock });
       try {
         using _logs = bindFixtureLogFiles(writer, profile);
         createTimelineEmitter({ repository: writer.authority.timelineEvents, clock, pid: 4242 }).emit(event);
@@ -123,7 +123,7 @@ describe("storage doctor span/authority reconciliation", () => {
     const spy = vi.spyOn(ProductionAuthorityDatabase.stopped, "inspectSpanRunAuthorityReadOnly").mockImplementation((...args) => {
       if (!committed) {
         committed = true;
-        const writer = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-doctor-peer" }, clock);
+        const writer = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-doctor-peer" }, { clock });
         try {
           writer.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
             occurrence: 1, observedAt: NOW, createdAt: NOW, samples: [] }));
@@ -415,7 +415,7 @@ describe("storage doctor span/authority reconciliation", () => {
     const run = currentRun();
     const f = await fixture([run]);
     f.emit(rootEvent(run));
-    const database = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "delete-test" }, clock);
+    const database = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "delete-test" }, { clock });
     try { deleteRun(run)(database); } finally { database.close(); }
     f.retiredFile(rootEvent(run));
     const report = await f.read();

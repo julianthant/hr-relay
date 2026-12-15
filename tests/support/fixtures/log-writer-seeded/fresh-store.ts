@@ -24,7 +24,7 @@ async function exercise(workspace: string, lock: Awaited<ReturnType<typeof acqui
       const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
       assert.equal(selected.state, "active");
       const { database } = owner.storage.selectedContext(selected.token);
-      assertSeededNativeCounts(database, SeededStoreSizeSchema.parse({ runs: 913 }));
+      assertSeededNativeCounts(database, SeededStoreSizeSchema.parse({ runs: 913, pausedRuns: 20, mix: "unfinished" }));
       const runtime = await startBenchRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
         profile: { runtime: owner, token: selected.token }, isolation: rebuildRuntimeIsolation,
         workerProcess: { spawn() { throw new Error("seeded-worker-launch-refused"); } },

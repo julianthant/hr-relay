@@ -25,10 +25,21 @@ describe("GitHub promotion", () => {
     expect(run).toHaveBeenCalledTimes(alreadyMerged ? 3 : 2);
   });
 
+  it.each(["missing", "skipping", "pending", "fail", "cancel"])("refuses a %s codeql check", bucket => {
+    const release = githubRelease("42", (program, [command, route]) => {
+      if (program === "gh" && command === "api" && route === prRoute) return JSON.stringify(pull);
+      if (program === "gh" && command === "pr" && route === "checks") {
+        return JSON.stringify([{ name: "production", bucket: "pass" }, { name: bucket === "missing" ? "other" : "codeql", bucket: bucket === "missing" ? "pass" : bucket }]);
+      }
+      throw new Error("Unexpected command.");
+    }, vi.fn());
+    expect(() => release.verifyPromotion()).toThrow("codeql");
+  });
+
   it("refuses to merge if staging changed after the preflight", () => {
     const run = vi.fn((program: string, [command, route]: string[]) => {
       if (program === "gh" && command === "api" && route === prRoute) return JSON.stringify(pull);
-      if (program === "gh" && command === "pr" && route === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }]);
+      if (program === "gh" && command === "pr" && route === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }, { name: "codeql", bucket: "pass" }]);
       if (program === "gh" && command === "api" && route === `${api}/releases`) return "";
       if (program === "git" && command === "ls-remote") return "";
       throw new Error("Unexpected command.");
@@ -63,7 +74,7 @@ describe("GitHub promotion", () => {
     const run = vi.fn((program: string, args: string[]) => {
       const [command, route] = args;
       if (program === "gh" && command === "api") return apiResponse(args);
-      if (program === "gh" && command === "pr" && route === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }]);
+      if (program === "gh" && command === "pr" && route === "checks") return JSON.stringify([{ name: "production", bucket: "pass" }, { name: "codeql", bucket: "pass" }]);
       if (program === "git" && command === "ls-remote") return publishedTag === undefined ? "" : `${merged}\trefs/tags/${publishedTag}`;
       if (program === "gh" && command === "release" && route === "create") {
         expect(args[2]).toMatch(/^v\d{4}\.\d{2}\.\d{2}$/u);

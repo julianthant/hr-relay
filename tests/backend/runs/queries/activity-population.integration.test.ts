@@ -61,7 +61,7 @@ async function fixture() {
   const profile = await createBoundProfileFixture();
   const { path } = profile;
   const clock = manualClock(new Date(at));
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "activity-population-test" }, clock);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "activity-population-test" }, { clock });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const raw = new DatabaseSync(path);
   raw.exec("PRAGMA foreign_keys=ON");

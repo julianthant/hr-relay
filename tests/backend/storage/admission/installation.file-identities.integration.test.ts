@@ -51,6 +51,21 @@ it.skipIf(process.platform !== "linux")("captures stopped installation credentia
   } finally { restore(); lease.release(); await f.close(); }
 });
 
+interface ObservedFile {
+  readonly path: string;
+  readonly identity: ReturnType<typeof privateFiles.fileIdentityObservation>;
+}
+
+function assertNativeIdentity(file: ObservedFile, read: typeof privateFiles.readPrivateFile) {
+  const status = process.platform === "win32" ? lstatSync(file.path, { bigint: true }) : lstatSync(file.path);
+  const actual = read(file.path, { label: "protected.json", maxBytes: 25 * 1024 * 1024 });
+  assert.ok(actual);
+  assert.deepEqual(actual.identity, { device: status.dev, inode: status.ino });
+  assert.deepEqual(file.identity, privateFiles.fileIdentityObservation(actual.identity));
+  for (const value of Object.values(actual.identity)) assert.equal(typeof value, process.platform === "win32" ? "bigint" : "number");
+  if (process.platform !== "win32") for (const value of Object.values(file.identity)) assert.equal(typeof value, "number");
+}
+
 it("captures genuine stopped-profile authority with exact bigint reader identities and unchanged POSIX fingerprints", async () => {
   const lifetime = await runtimeLifetimeLock(), f = await createBoundProfileFixture({ lifetime });
   const profileId = f.admission.profileBinding.profileId;
@@ -67,16 +82,9 @@ it("captures genuine stopped-profile authority with exact bigint reader identiti
     const baseline = lease.captureStoppedProfileUpgrade(profileId, "manual"); baseline.assertHeld();
     assert.equal(observations.length, 2);
     assert.equal(observations[0], observations[1]);
-    const original = JSON.parse(observations[0]) as { files: { path: string; identity: ReturnType<typeof privateFiles.fileIdentityObservation> }[] };
+    const original = JSON.parse(observations[0]) as { files: ObservedFile[] };
     assert.ok(original.files.length > 0);
-    for (const file of original.files) {
-      const status = process.platform === "win32" ? lstatSync(file.path, { bigint: true }) : lstatSync(file.path);
-      const actual = read(file.path, { label: "protected.json", maxBytes: 25 * 1024 * 1024 }); assert.ok(actual);
-      assert.deepEqual(actual.identity, { device: status.dev, inode: status.ino });
-      assert.deepEqual(file.identity, privateFiles.fileIdentityObservation(actual.identity));
-      for (const value of Object.values(actual.identity)) assert.equal(typeof value, process.platform === "win32" ? "bigint" : "number");
-      if (process.platform !== "win32") for (const value of Object.values(file.identity)) assert.equal(typeof value, "number");
-    }
+    for (const file of original.files) assertNativeIdentity(file, read);
     const reader = vi.spyOn(privateFiles, "readPrivateFile").mockImplementation((path, options) => {
       const file = read(path, options);
       if (file === undefined) return undefined;

@@ -68,7 +68,7 @@ interface RecoveryOwner {
 }
 
 function recoveryStore(profile: BoundProfileStorageFixture, clock: TestClock, held: RecoveryOwner, disposers: (() => void | Promise<void>)[]) {
-  const open = () => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-recovery-test" }, clock);
+  const open = () => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-recovery-test" }, { clock });
   let database = open();
   held.database = database;
   let disposeAttempted = false, disposeFailure: Error | undefined;

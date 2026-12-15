@@ -84,12 +84,17 @@ function AttentionToggle({ sort, order, onSort }: SortProps) {
   </DropdownMenuCheckboxItem>;
 }
 
-export function QueueHeader({ title, ask, startId, onStartRun, day, today, onDay, sort, order: grouped, onSort, active, counts, onFilter, dayMark }: {
-  title: string; ask: ReactNode; startId: string; onStartRun: () => void;
-  day: string; today: string; onDay: (day: string) => void; dayMark?: ReactNode;
+export type QueueHeaderDays = Readonly<{ day: string; today: string; onDay: (day: string) => void }>;
+
+export type QueueHeaderOptions = Readonly<{
   sort: QueueSortKey; order: QueueOrder; onSort: (next: QueueSortKey, order: QueueOrder) => void;
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
-}) {
+}>;
+
+export function QueueHeader({ title, ask, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
+  title: string; ask: ReactNode; startId: string; onStartRun: () => void; dayMark?: ReactNode;
+  days: QueueHeaderDays; options: QueueHeaderOptions;
+}>) {
   const order = sort === "attention" ? grouped : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };

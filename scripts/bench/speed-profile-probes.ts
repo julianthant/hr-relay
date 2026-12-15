@@ -42,7 +42,7 @@ export function speedPatch(url: string, source: string): string {
     return wrap(first, 'reader.list({ disposition: "live", limit: pageSize, cursor })', "list-turn");
   }
   if (url.endsWith("/profiles/profile-runtime-storage.ts"))
-    return wrap(source, "AuthorityDatabase.open(admission, selectedAuthorityOptions(stateRoot), input.clock, undefined, undefined, undefined, input.credentials, slowOperations.hook)", "authority-open");
+    return wrap(source, "AuthorityDatabase.open(admission, selectedAuthorityOptions(stateRoot), { clock: input.clock, credentials: input.credentials, slowOperation: slowOperations.hook })", "authority-open");
   if (url.endsWith("/profiles/selected-context-preparation.ts")) {
     const start = "const database = await AuthorityDatabase.openObserved";
     return insert(insert(source, start, "const cpu = process.threadCpuUsage(); " + start), "return { database, slowOperations };",
