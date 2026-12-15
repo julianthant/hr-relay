@@ -61,10 +61,7 @@ function scriptedStatus() {
   return { status, dependencies };
 }
 
-export async function laneHarness(options: Readonly<{ maxPending?: number; status?: true; positioned?: true; retention?: number }> = {}) {
-  const { status, dependencies } = scriptedStatus();
-  const w = await makeWorld();
-  worlds.push(w);
+function scriptedDay(w: DashboardWorld) {
   const replica = createRunQueueProjection({ ...projectionDeps(w), replica: true });
   const reads: LaneRead[] = [];
   const state = { revision: 1 };
@@ -84,6 +81,14 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
   };
   const main = createRunQueueProjection({ ...projectionDeps(w), dayLane: lane });
   main.ingestFromTimeline(); main.ingestAuthority();
+  return { main, reads, state };
+}
+
+export async function laneHarness(options: Readonly<{ maxPending?: number; status?: true; positioned?: true; retention?: number }> = {}) {
+  const { status, dependencies } = scriptedStatus();
+  const w = await makeWorld();
+  worlds.push(w);
+  const { main, reads, state } = scriptedDay(w);
   const changes: RunQueueProjectionChange[] = [];
   main.onChange(change => changes.push(change));
   const inbox = createNotificationInbox({ authority: w.database, clock: w.clock, ids: sequentialIdFactory("f"), runReader: w.runReader, actorId: "local-operator" });
@@ -107,7 +112,7 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
         listChanged = listener;
         return () => { listChanged = () => assert.fail("closed list listener"); };
       } },
-    ...options.status === undefined ? { schedule: dependencies.schedule } : dependencies,
+    ...options.status === undefined ? {} : dependencies,
   });
   hubs.push(hub);
   const fold = () => { main.ingestFromTimeline(); main.ingestAuthority(); };

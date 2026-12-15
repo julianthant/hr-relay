@@ -21,7 +21,7 @@ async function opening(withPatch = false) {
     if (withPatch && id === "c") {
       taskEventsOf(w, 1, "searching");
       fold();
-      assert.equal(lane.changes.at(-1)?.kind, "patch");
+      assert(lane.changes.some(change => change.kind === "patch"));
     }
     await publish(id);
     status.move();
@@ -34,29 +34,27 @@ async function opening(withPatch = false) {
 
 it("frames one proven inbox past replay eviction and resumes exactly the later live publications", async () => {
   const { result, publish, main, proof, list, hub, sources, status } = await opening();
+  status.move();
   await publish("d");
   const cursor = main.cursor();
-  status.move();
   proof.resolve({ rows: list(), position: { generation: 1, seq: 4 } });
   const [outcome] = await result;
   assert.equal(outcome.status, "fulfilled");
   const connection = outcome.value;
   await status.settle(status.reads.at(-1), { state: "ready", pending: 0 });
-  const snapshot = connection.initial[1] ?? await connection.next();
+  assert.deepEqual(connection.initial.map(entry => entry.type), ["hello", "snapshot", "health"]);
+  const snapshot = connection.initial[1];
   assert(snapshot?.type === "snapshot");
   assert.equal(snapshot.cursor, cursor);
   assert.equal(snapshot.payload.snapshotCursor, cursor);
   const inbox = snapshot.rows.find(row => row.model === "notification-list");
   assert(inbox?.value.state === "available");
   assert.deepEqual(inbox.value.value.map(row => row.count), [4]);
-  const rest = [...connection.initial.slice(2)];
-  while (connection.pending) {
-    const next = await connection.next();
-    assert(next);
-    rest.push(next);
-  }
-  assert.equal(rest.filter(entry => entry.type === "health").length, 1);
-  assert(rest.every(entry => entry.type === "health" || entry.type === "change"));
+  const updated = await connection.next();
+  assert(updated?.type === "change");
+  assert.deepEqual(updated.rows.find(row => row.model === "notification-status")?.value,
+    { state: "available", value: { state: "ready", pending: 0 } });
+  assert.equal(connection.pending, 0);
   await publish("e");
   await publish("f");
   const live = [await connection.next(), await connection.next()];
