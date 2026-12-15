@@ -14,7 +14,6 @@
     "tests/backend/runs/commands/command-service.bulk-notices.integration.test.ts": 29,
     "tests/backend/runs/provenance/evidence-receipt.dry-run-preview-round-trip.integration.test.ts": 61,
     "tests/backend/runs/queries/run-detail.dashboard-read-scan-bounds.integration.test.ts": 28,
-    "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 50,
     "tests/backend/transports/http/routes/explorer.i9.integration.test.ts": 28,
     "tests/backend/transports/http/routes/explorer.onboarding-work-study.integration.test.ts": 28,
     "tests/dashboard/app/dashboard-app-model.test.ts": 24,
