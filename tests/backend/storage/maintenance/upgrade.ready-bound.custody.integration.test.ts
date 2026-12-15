@@ -53,7 +53,10 @@ function assertReadyTable(table: string, rows: UpgradeRows[string], before: Upgr
 function assertReadyUpgradeRows(path: string, before: UpgradeRows, after: UpgradeRows) {
   for (const [table, rows] of Object.entries(before)) {
     if (assertEmptyRetiredWorkbookTable(path, table, rows)) continue;
-    if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(path, table, rows); continue; }
+    if (table === "timeline_events" || table === "debug_events") {
+      assertRelocatedFixtureLogRows(path, table, rows);
+      continue;
+    }
     assertReadyTable(table, rows, before, after);
   }
 }
@@ -62,7 +65,10 @@ function assertQueuedUpgradeRows(path: string, before: UpgradeRows, after: Upgra
   for (const [table, rows] of Object.entries(before)) {
     if (assertEmptyRetiredWorkbookTable(path, table, rows)) continue;
     if (PRE_BUILD_RUN_TABLES.has(table)) continue;
-    if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(path, table, rows); continue; }
+    if (table === "timeline_events" || table === "debug_events") {
+      assertRelocatedFixtureLogRows(path, table, rows);
+      continue;
+    }
     if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
     else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, rows.length), rows);
     else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), upgradedRunSearch(rows));
