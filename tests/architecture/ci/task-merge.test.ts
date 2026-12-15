@@ -15,7 +15,7 @@ function mergeStep() {
 }
 
 it("installs the merged task dependencies from the npm cache before planning", () => {
-  assert.deepEqual(changes.match(/run: npm ci.*$/gmu), ["run: npm ci --prefer-offline --no-audit --fund=false"]);
+  assert.deepEqual(changes.match(/run: npm ci.*/gu), ["run: npm ci --prefer-offline --no-audit --fund=false"]);
   assert.ok(changes.indexOf("run: npm ci") < changes.indexOf("scripts/test/ci-plan.ts"));
 });
 
