@@ -7,10 +7,12 @@ const RUN_ID = "run-stalled";
 const DAY = "2026-12-14";
 const RESET_FRAME = `data: ${JSON.stringify({ type: "reset-required", reason: "cursor-expired", cursor: "pc:7" })}\n\n`;
 const held: ServerResponse[] = [];
+const streams: string[] = [];
 let close: (() => Promise<void>) | undefined;
 
 afterEach(async () => {
   for (const response of held.splice(0)) response.destroy();
+  streams.splice(0);
   await close?.();
   close = undefined;
 });
@@ -21,8 +23,9 @@ async function serve(stalled: string) {
     if (path.startsWith(stalled)) {
       held.push(response);
       if (path.startsWith("/events/v1")) {
+        streams.push(path);
         response.writeHead(200, { "content-type": "text/event-stream" });
-        response.write(RESET_FRAME);
+        if (streams.length === 1) response.write(RESET_FRAME);
       }
       return;
     }
@@ -45,7 +48,9 @@ it.each([
   expect((failure as Error).cause).toMatchObject({ name: "TimeoutError" });
 });
 
-it("lists the stream envelopes seen before the stall, including the reset reason", async () => {
+it("reopens the run panel stream after reset-required within the same deadline and names the reset", async () => {
   const origin = await serve("/events/v1");
-  await expect(measureRunDetailReads(origin, RUN_ID, DAY, 150)).rejects.toThrow(/envelopes: reset-required:cursor-expired$/u);
+  await expect(measureRunDetailReads(origin, RUN_ID, DAY, 150)).rejects.toThrow(/ of 150 ms; resets: 1; envelopes: reset-required:cursor-expired$/u);
+  expect(streams).toHaveLength(2);
+  expect(new Set(streams).size).toBe(1);
 });
