@@ -24,10 +24,43 @@ function systemPath(name: string): string {
 const edgeCleanupScript = `
 $ErrorActionPreference='Stop'
 $request=[Console]::In.ReadToEnd() | ConvertFrom-Json
-Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $null -ne $_.CommandLine -and $_.CommandLine.Contains('--user-data-dir='+$request.profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {
-  & $request.taskkill /PID $_.ProcessId /T /F
-  if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}
+$argument='--user-data-dir='+$request.profile
+function Get-Identity($process) {
+  if($null -eq $process.CreationDate){throw 'owned-edge-cleanup-failed: unknown creation date for '+$process.ProcessId}
+  [string]$process.ProcessId+'@'+$process.CreationDate.Ticks
 }
+$before=@(Get-CimInstance Win32_Process)
+$owned=@($before | Where-Object {$_.Name -eq 'msedge.exe' -and $null -ne $_.CommandLine -and $_.CommandLine.Contains($argument)})
+$browsers=@($owned | Where-Object {$_.CommandLine.Contains('--app=')})
+for($index=0; $index -lt $owned.Count; $index++){
+  $parent=$owned[$index]
+  $known=@($owned | ForEach-Object {$_.ProcessId})
+  $owned+=@($before | Where-Object {$_.ParentProcessId -eq $parent.ProcessId -and $known -notcontains $_.ProcessId -and ($null -eq $_.CreationDate -or $_.CreationDate -ge $parent.CreationDate)})
+}
+$ids=@($owned | ForEach-Object {$_.ProcessId})
+$identities=@($owned | ForEach-Object {Get-Identity $_})
+$results=@()
+foreach($browser in $browsers){
+  $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$browser.ProcessId)
+  if($null -eq $current -or (Get-Identity $current) -ne (Get-Identity $browser)){continue}
+  & $request.taskkill /PID $browser.ProcessId /T /F
+  $results+='taskkill '+$browser.ProcessId+' exit '+$LASTEXITCODE
+}
+$results
+$clock=[Diagnostics.Stopwatch]::StartNew()
+while($true){
+  $now=@(Get-CimInstance Win32_Process)
+  $unknown=@($now | Where-Object {$_.Name -eq 'msedge.exe' -and $null -eq $_.CommandLine} | ForEach-Object {$_.ProcessId})
+  $survivors=@($now | Where-Object {
+    ($ids -contains $_.ProcessId -and $identities -contains (Get-Identity $_)) -or
+    ($_.Name -eq 'msedge.exe' -and $null -ne $_.CommandLine -and $_.CommandLine.Contains($argument))
+  } | ForEach-Object {$_.ProcessId})
+  if($survivors.Count+$unknown.Count -eq 0){exit 0}
+  if($clock.ElapsedMilliseconds -ge $request.limitMs){break}
+  Start-Sleep -Milliseconds 100
+}
+[Console]::Error.WriteLine('owned-edge-cleanup-failed: survivors '+($survivors -join ',')+'; unknown '+($unknown -join ',')+'; '+($results -join ', '))
+exit 1
 `;
 
 async function cleanUpOwnedEdge(request: { readonly profile: string; readonly taskkill: string; readonly limitMs: number }) {
