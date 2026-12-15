@@ -204,14 +204,14 @@ describe("separate event and admitted proof workflows", () => {
     expect(productionTrigger).toContain("pull_request:\n    branches: [main]");
     expect(productionTrigger).toMatch(/workflow_dispatch:\n {4}inputs:\n {6}title:\n[^\n]*\n {8}required: true/u);
     expect(productionTrigger).toContain("push:\n    branches: [main]");
-    expect(job(staging, "checks")).toContain("uses: ./.github/workflows/checks.yml");
-    expect(job(staging, "checks")).toContain("kind: portable");
+    expect(staging).not.toContain("uses: ./.github/workflows/");
+    expect(job(staging, "changes")).toContain("workflow: 'portable'");
     expect(job(production, "checks")).toContain("uses: ./.github/workflows/checks.yml");
     expect(job(production, "checks")).toContain("kind: release");
     expect(checks).not.toMatch(/uses: \.\/\.github\/workflows\//u);
     expect(checks).not.toMatch(/windows/iu);
     expect(checks.split("\njobs:\n")[0]).toContain("value: ${{ toJSON(jobs) }}");
-    expect(jobNames(staging)).toEqual(["names", "checks", "staging"]);
+    expect(jobNames(staging)).toEqual(["names", ...Object.keys(portableResults), "unit", "staging"]);
     expect(jobNames(production)).toEqual(["checks", "codeql", "dependencies", "production"]);
     expect(jobNames(checks)).toEqual(["changes", "lint", "static", "privacy", "red-on-base", "ubuntu", "macos", "coverage", "unit-proofs", "integration", "architecture", "perf", "smoke", "unit"]);
     expect(job(checks, "lint")).toContain("run: npm run lint");
@@ -270,42 +270,52 @@ describe("separate event and admitted proof workflows", () => {
     expect(summary(production, "production", planFor("release"), { outcomes: skipped, context: { event_name: "push", head_ref: "" } })).toBe("skipped");
   });
 
-  it.each(["failure", "cancelled"])("fails the staging gate when names or checks is %s", result => {
-    const pull = { event_name: "pull_request", event: { action: "synchronize" } };
+  it.each(["failure", "cancelled", "skipped"])("rejects a %s required staging result", result => {
     const plan = planFor("portable");
-    const ok = { names: { result: "success" }, checks: { result: "success" } };
-    expect(summary(staging, "staging", plan, { outcomes: ok, context: pull })).toBe("success");
-    expect(summary(staging, "staging", plan, { outcomes: { ...ok, checks: { result } }, context: pull })).toBe("failure");
-    expect(summary(staging, "staging", plan, { outcomes: { ...ok, names: { result }, checks: { result: "skipped" } }, context: pull })).toBe("failure");
+    const ok = { names: { result: "success" }, unit: { result: "success" } };
+    expect(summary(staging, "staging", plan, { outcomes: ok })).toBe("success");
+    expect(summary(staging, "staging", plan, { outcomes: { ...ok, unit: { result } } })).toBe("failure");
+    expect(summary(staging, "staging", plan, { outcomes: { ...ok, names: { result } } })).toBe("failure");
   });
 });
 
-describe("per-PR cancellation with complete FIFO pipelines", () => {
-  it.each([staging, production])("supersedes the same PR while separating other keys", source => {
-    const header = source.split("\njobs:\n")[0];
+describe("complete FIFO pipelines", () => {
+  it("queues Staging from names through timing publication and the gate", () => {
+    const [header, jobs] = staging.split("\njobs:\n");
+    expect(header).toContain("concurrency:\n  group: ci-runners\n  queue: max\n  cancel-in-progress: false");
+    expect(jobs).not.toContain("concurrency:");
+    expect(job(staging, "changes")).toContain("needs: names");
+    expect(job(staging, "unit")).toContain(`needs: [${Object.keys(portableResults).join(", ")}]`);
+    expect(job(staging, "ubuntu")).toContain("matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}");
+    expect(job(staging, "static")).toContain("scripts/ci/allowed-workflows.ts");
+    expect(job(staging, "static")).toContain("run: npm run typecheck");
+    expect(job(staging, "lint")).toContain("run: npm run lint");
+    expect(job(staging, "privacy")).toContain("run: npm run privacy:check");
+  });
+
+  it("supersedes the same Production PR while separating other keys", () => {
+    const header = production.split("\njobs:\n")[0];
     const group = header.match(/^ {2}group: (.+)$/mu)?.[1];
     assert.ok(group);
-    const name = source === staging ? "Staging" : "Production";
+    const name = "Production";
     const key = (number: number | undefined, ref: string, action = "synchronize") => group.replace(/\$\{\{(.*?)\}\}/gu, (_, code: string) => String(runInNewContext(code, {
       github: { workflow: name, event: { action, pull_request: { number } }, ref },
     })));
     expect(key(90, "refs/pull/90/merge")).toBe(key(90, "refs/heads/updated-source"));
     expect(key(90, "refs/pull/90/merge")).toBe(`ci-${name}-90`);
     expect(key(90, "refs/pull/90/merge")).not.toBe(key(91, "refs/pull/91/merge"));
-    if (source === production) {
-      expect(key(undefined, "refs/heads/main", "")).toBe("ci-Production-refs/heads/main");
-      expect(key(undefined, "refs/heads/main", "")).not.toBe(key(undefined, "refs/heads/other", ""));
-    }
+    expect(key(undefined, "refs/heads/main", "")).toBe("ci-Production-refs/heads/main");
+    expect(key(undefined, "refs/heads/main", "")).not.toBe(key(undefined, "refs/heads/other", ""));
     const cancel = header.match(/^ {2}cancel-in-progress: (.+)$/mu)?.[1];
     assert.ok(cancel);
     const cancels = (event_name: string, action: string): unknown => runInNewContext(cancel.replace(/^\$\{\{\s*|\s*\}\}$/gu, ""), { github: { event_name, event: { action } } });
     expect(cancels("pull_request", "synchronize")).toBe(true);
   });
 
-  it.each([staging, production])("queues the transitive whole proof pipeline through the shared final proof", source => {
-    const admitted = job(source, "checks");
-    expect(admitted).toContain(source === staging ? "group: ci-runners" : "group: release-runners");
-    if (source === production) expect(admitted).not.toContain("group: ci-runners");
+  it("queues the complete Production call through the shared final proof", () => {
+    const admitted = job(production, "checks");
+    expect(admitted).toContain("group: release-runners");
+    expect(admitted).not.toContain("group: ci-runners");
     expect(admitted).toContain("queue: max");
     expect(admitted).toContain("cancel-in-progress: false");
     const calleeName = admitted.match(/uses: \.\/\.github\/workflows\/([\w-]+)\.yml/u)?.[1];
@@ -329,7 +339,7 @@ describe("per-PR cancellation with complete FIFO pipelines", () => {
 describe("cancelled admitted source work", () => {
   it.each(["staging", "production"])("stops inner checkout work while the %s gate rejects cancellation", name => {
     const entry = name === "staging" ? staging : production;
-    const inner = job(checks, "unit");
+    const inner = job(name === "staging" ? staging : checks, "unit");
     const outer = job(entry, name);
     const condition = (body: string, cancelled: boolean) => {
       const code = body.match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1];
@@ -352,6 +362,9 @@ describe("local CI actions", () => {
     ["development", "setup-node", "docs mac-package mac-update-pair windows development"],
     ["pr", "setup-node", "docs non-task-result"],
     ["release", "setup-node", "package"],
+    ["staging", "setup-node", "changes lint static privacy ubuntu perf smoke unit"],
+    ["staging", "browser-environment", "ubuntu perf smoke"],
+    ["staging", "test-shard", "ubuntu"],
     ["checks", "browser-environment", "ubuntu macos perf smoke"],
     ["checks", "test-shard", "ubuntu macos"],
   ])("uses %s jobs for %s", (workflow, action, jobs) => {
