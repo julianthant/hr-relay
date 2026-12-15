@@ -130,7 +130,7 @@ describe("separate event and admitted proof workflows", () => {
   it("uses small runners for selection, metadata, and workflow results", () => {
     for (const [workflow, name] of [
       [checks, "changes"], [development, "development"], [pr, "metadata"], [pr, "non-task-result"],
-      [staging, "staging"], [production, "production"],
+      [staging, "changes"], [staging, "staging"], [production, "production"],
     ]) expect(job(workflow, name)).toContain("runs-on: ubuntu-slim");
   });
 
@@ -168,7 +168,7 @@ describe("separate event and admitted proof workflows", () => {
       const workflow = expandActions(readFileSync(new URL(file.name, directory), "utf8"));
       expect(workflow).not.toContain("test:coverage");
       if (file.name !== "checks.yml") expect(file.name === "staging.yml" ? staging : workflow).not.toContain("--coverage");
-      if (file.name === "staging.yml") expect(workflow).not.toMatch(/COVERAGE_FLAGS:|coverage-ubuntu/u);
+      if (file.name === "staging.yml") expect(staging).not.toMatch(/COVERAGE_FLAGS:|coverage-ubuntu/u);
     }
     const coverage = job(checks, "coverage");
     const condition = coverage.match(/^ {4}if: (.+)$/mu)?.[1];

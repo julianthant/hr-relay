@@ -41,7 +41,7 @@ push again. For a missing commit or other Git failure, check the checkout and Gi
 
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Staging`
-(`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
+(`staging.yml`) defines its own jobs for the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
 Production also runs CodeQL on pushes to `main`. Pull request runs are titled with their pull request title.
 
@@ -111,19 +111,20 @@ CodeQL runs on pull requests into `main` and on pushes to `main`; `npm audit
 --omit=dev --audit-level=high` runs on pull requests into `main`. CodeQL default
 setup must be off.
 
-The `staging` gate needs `names` and `checks`. The `production` gate needs `checks`, `codeql` and
+The `staging` gate requires success from `names` and the final `unit` proof.
+After `names` passes, Staging plans the Ubuntu matrix. The final proof checks the plan, lint,
+static, privacy, the matrix, both suite summaries, perf and smoke. The `production` gate needs `checks`, `codeql` and
 `dependencies`, requires `codeql` and `dependencies` on `staging` and `hotfix/*` heads, and refuses any other head.
 Gates fail for any failed or cancelled dependency. Shared proof verification rejects missing
 outcomes and requires exactly skipped results for legitimate omissions. The fast callers verify
 the shared plan and job results in their `development` gate. The fast kind skips the shared
 `unit` job and suite summaries. Other kinds retain both.
 
-Development PRs use separate per-PR concurrency groups for metadata and fast checks. Staging
-and Production use per-workflow, per-PR concurrency keys. New Task pushes supersede older pushes
-on the same branch.
-Development has no shared runner lane. Staging admits its complete reusable call through the `ci-runners` FIFO; Production uses
-`release-runners`. Each queues with `queue: max` and `cancel-in-progress: false`, holding proofs,
-perf, smoke and timing publication until the call finishes. Callees never reacquire admission.
+Development PRs use separate per-PR concurrency groups for metadata and fast checks. Production cancels superseded runs for the same PR.
+New Task pushes supersede older pushes on the same branch. Development has no shared runner lane.
+Staging queues the whole workflow in the `ci-runners` FIFO, from `names` through the gate.
+Updates to the same PR queue behind earlier runs. Production queues its reusable call in
+`release-runners`. Both queues use `queue: max` and `cancel-in-progress: false`.
 GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
 
 `scripts/test/ci-plan.ts` owns selection, proof, publication and timing-history policy. Timing
@@ -132,7 +133,7 @@ orders successful histories newest first and excludes the current run. Unregiste
 are not queried. A valid absence of retained reports selects the committed seed; unexpected API
 failures and failed downloads fail CI. All shards use the same immutable `ci-balancing` input.
 Portable and release plans publish timings; fast plans reuse those timings without a publication job.
-After proofs pass, the shared final job merges portable/native duration reports into inherited
+After proofs pass, each final proof job merges the selected duration reports into inherited
 timings and publishes `ci-timings`. Failed or cancelled proofs and empty plans never publish.
 Report names include OS and selection group; the slower measurement wins for a file seen on
 both platforms. Omitted suites retain their prior measurements. Unmeasured files use the positive
