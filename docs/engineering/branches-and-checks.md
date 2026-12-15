@@ -16,7 +16,7 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | --- | --- |
 | `development` | `development`, `PR metadata` |
 | `staging` | `staging` |
-| `main` | `production` |
+| `main` | `production`, `codeql` |
 
 The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
 
@@ -43,7 +43,7 @@ push again. For a missing commit or other Git failure, check the checkout and Gi
 fix, chore and Dependabot heads. `Staging`
 (`staging.yml`) defines its own jobs for the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
-Production also runs CodeQL on pushes to `main`. Pull request runs are titled with their pull request title.
+`CodeQL` ([`codeql.yml`](../../.github/workflows/codeql.yml)) runs independently on pull requests into `main` and is the only workflow on branch pushes to `main`.
 
 Three push workflows add checks for their branch prefix and call no shared plan.
 `Dependency audit` (`dependency-audit.yml`) runs `npm audit --omit=dev --audit-level=high` in its
@@ -103,9 +103,9 @@ Manual releases omit perf and smoke and select all routine and native suites.
 A ready staging-to-main pull request uses the `release` plan with every unit, architecture and
 integration shard and five macOS native shards, whatever the path filters select. Its Ubuntu and
 macOS shards collect coverage. The `coverage` job merges the artifacts and enforces the configured
-floors through `scripts/ci/full-coverage.ts`, and the shared proof requires that job's success.
+floors through `scripts/ci/full-coverage.ts`, and the final unit proof requires that job's success.
 
-Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A ticket lands with green task CI and any required PUSH verdict for its head. A staging-to-main release lands on a green `production` check. The main-to-staging
+Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A ticket lands with green task CI and any required PUSH verdict for its head. The release command requires both `production` and `codeql` to pass by name. The main-to-staging
 sync runs the portable plan.
 
 Production runs its five macOS native shards on staging, hotfix and manual releases, selected native unit and
@@ -122,17 +122,18 @@ setup must be off.
 
 The `staging` gate requires success from `names` and the final `unit` proof.
 After `names` passes, Staging plans the Ubuntu matrix. The final proof checks the plan, lint,
-static, privacy, the matrix, both suite summaries, perf and smoke. The `production` gate needs `checks`, `codeql` and
-`dependencies`, requires `codeql` and `dependencies` on `staging` and `hotfix/*` heads, and refuses any other head.
+static, privacy, the matrix, both suite summaries, perf and smoke.
+The `production` gate requires the final `unit` proof.
+On pull requests it also requires the `dependencies` audit and accepts only `staging` and `hotfix/*` heads.
 Gates fail for any failed or cancelled dependency. Shared proof verification rejects missing
 outcomes and requires exactly skipped results for legitimate omissions. The fast callers verify
 the shared plan and job results in their `development` gate. The fast kind skips the shared
 `unit` job and suite summaries. Other kinds retain both.
 
-Development PRs use separate per-PR concurrency groups for metadata and fast checks. Production cancels superseded runs for the same PR.
+Development PRs use separate per-PR concurrency groups for metadata and fast checks. CodeQL cancels superseded runs for the same PR.
 New Task pushes supersede older pushes on the same branch. Development has no shared runner lane.
 Staging queues the whole workflow in the `ci-runners` FIFO, from `names` through the gate.
-Updates to the same PR queue behind earlier runs. Production queues its reusable call in
+Updates to the same PR queue behind earlier runs. Production queues its whole workflow in
 `release-runners`. Both queues use `queue: max` and `cancel-in-progress: false`.
 GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
 
