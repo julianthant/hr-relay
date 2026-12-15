@@ -290,3 +290,14 @@ it("keeps the full restore digest across protected changes and rollback without 
   const empty = advanceRestoreFenceDigest(source, new Set(["deleted_runs"]), prior);
   assert.equal(empty.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
 });
+
+it("preserves the indexed digest when a protected table exceeds the in-memory budget", () => {
+  using db = authority();
+  retainEvidence(db);
+  db.prepare("INSERT INTO run_batches VALUES (?,?)").run("large", "x".repeat(4 * 1024 * 1024));
+  const before = advanceRestoreFenceDigest(db, new Set());
+  assert.equal(before.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  db.exec("DELETE FROM run_results");
+  const after = advanceRestoreFenceDigest(db, new Set(["run_results"]), before);
+  assert.equal(after.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+});
