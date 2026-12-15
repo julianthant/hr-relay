@@ -5,13 +5,19 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { scopeProblems } from "../../../scripts/ci/branch-scope.js";
+import { invalidLandingHeads } from "../../support/helpers/names-check-cases.js";
 
 const script = fileURLToPath(new URL("../../../scripts/ci/branch-scope.ts", import.meta.url));
 const scope = (head: string, extra: Partial<Parameters<typeof scopeProblems>[0]> = {}) =>
   scopeProblems({ head, labels: [], changed: [], tests: [], ...extra });
 
 describe("branch prefix scope", () => {
+  it.each(invalidLandingHeads)("rejects invalid batch scope for %s", head => {
+    expect(scope(head)).toEqual([expect.stringContaining(head)]);
+  });
+
   it.each([
+    { label: "a batch combining source, tests and docs from different members", head: "landing/batch-42", extra: { changed: ["src/cli.ts", "tests/cli.test.ts", "docs/README.md"] }, problem: "" },
     { label: "a ci head without the label", head: "ci/pr-prefixes", extra: {}, problem: "needs-human" },
     { label: "a labelled ci head", head: "ci/pr-prefixes", extra: { labels: ["reviewed", "needs-human"] }, problem: "" },
     { label: "a docs head with prose and images", head: "docs/reference-links", extra: { changed: ["README.md", "docs/images/run-flow.svg"] }, problem: "" },

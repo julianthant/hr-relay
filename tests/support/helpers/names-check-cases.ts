@@ -15,7 +15,20 @@ export interface NameCase {
 
 const olderLane = ["--branch", "task/names-check-fixture/Old_Lane", "--origin-branch", "task/names-check-fixture/Old_Lane"] as const;
 
+export const invalidLandingHeads = ["landing", "landing/", "landing//42", "landing/batch/42", "landing/-42", "landing/batch-", "landing/batch--42", "landing/Batch_42", "landings/batch-42", "Landing/batch-42"];
+
+const batch = ["--branch", "landing/batch-42"];
+
 export const nameCases: readonly NameCase[] = [
+  { label: "accepts a Fleet batch branch", args: batch, ok: true, offender: "" },
+  { label: "accepts a batch PR into development", args: [...batch, "--base", "development", "--title", "Landing: update storage and docs"], ok: true, offender: "" },
+  { label: "rejects a missing batch title", args: [...batch, "--base", "development", "--title", ""], ok: false, offender: "pull request title" },
+  ...["main", "staging", "other"].map(base => ({
+    label: `rejects a batch into ${base}`, args: [...batch, "--base", base], ok: false, offender: "landing/batch-42",
+  })),
+  ...invalidLandingHeads.map(branch => ({
+    label: `rejects invalid batch head ${branch}`, args: ["--branch", branch, "--base", "development"], ok: false, offender: branch,
+  })),
   { label: "accepts main", args: ["--branch", "main"], ok: true, offender: "" },
   { label: "accepts development", args: ["--branch", "development"], ok: true, offender: "" },
   { label: "accepts staging", args: ["--branch", "staging"], ok: true, offender: "" },
