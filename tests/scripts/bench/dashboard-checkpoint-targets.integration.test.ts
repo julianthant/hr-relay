@@ -43,7 +43,10 @@ it("opens a seeded store's logs from the history archive, because finished nativ
 
 it("requires a finished native OCR run even when the archive has a review target", () => {
   const seeded = store([{ id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" }]);
-  const archive = store([{ id: uuid("5"), day: "2026-12-01", at: "2026-12-01T08:00:00.000Z", workflow: "ocr" }]);
+  const archive = store([
+    { id: uuid("5"), day: "2026-12-01", at: "2026-12-01T08:00:00.000Z", workflow: "ocr" },
+    { id: uuid("6"), day: "2026-12-02", at: "2026-12-02T08:00:00.000Z", workflow: "onboarding" },
+  ]);
   expect(() => checkpointTargets([seeded, archive], "seeded")).toThrow("checkpoint-review-run-missing");
   expect(() => checkpointTargets([store([])], "seeded")).toThrow("checkpoint-logs-run-missing");
 });

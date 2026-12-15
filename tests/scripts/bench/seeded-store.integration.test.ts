@@ -37,8 +37,9 @@ beforeEach(() => {
 it("removes the seeded log probe store while preserving a concurrent peer", async () => {
   const peer = mkdtempSync(join(workerRoot, STORE_PREFIX));
   try {
-    await withSeededStore(SIZE, async owned => {
+    await withSeededStore({ ...SIZE, mix: "unfinished" }, async owned => {
       expect(seededStores()).toEqual([basename(owned)]);
+      expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE state='terminal' AND dry_run=1")).toBe(1);
       expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE outcome='interrupted' AND dry_run=1")).toBe(1);
     }, { signin: true, logPush: true });
     expect(seededStores()).toEqual([]);
@@ -92,6 +93,7 @@ it("adds one finished OCR review and its page only to the checkpoint's native st
     const state = findFile(directory, "state.db");
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs + 2);
     for (const workflow of ["ocr", "ocr-page"]) {
+      expect(count(state, `SELECT count(*) AS count FROM runs WHERE workflow='${workflow}' AND state='terminal' AND outcome='done'`)).toBe(1);
       expect(count(state, `SELECT count(*) AS count FROM runs WHERE workflow='${workflow}' AND state='terminal' AND outcome='done' AND dry_run=0`)).toBe(1);
     }
     expect(count(findFile(directory, "imported-history.sqlite"), "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
@@ -140,7 +142,7 @@ it.each([
   const { stdout, stderr } = await bench("run-detail-lane.ts", ["--runs", "1", "--seed-mix", mix, ...SIZE_ARGS]);
   expect(stdout).toContain(`"seedMix": "${mix}"`);
   expect(stdout).toContain(`"expected": ${String(expected)},\n    "published": ${String(expected)}`);
-  expect(stderr).toContain(`Notification backlog: ${String(expected)} published in `);
+  expect(stderr).toMatch(new RegExp(`Notification backlog: ${String(expected)} published in \\d+ ms before the first trial`, "u"));
 }, 180_000);
 
 it.each(["development", "unfinished"] as const)("builds a valid %s store whose failed runs are already published", async mix => {

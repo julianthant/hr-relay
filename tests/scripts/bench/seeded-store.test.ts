@@ -33,7 +33,7 @@ function countingPlanner() {
 
 it.each([[4_565, 25], [18_260, 25]])("gathers %i native waiting runs with %i paused, past the old 400-copy limit", (runs, pausedRuns) => {
   const { copies, plan } = countingPlanner();
-  const rows = seededRunRows({ runs, pausedRuns, timelineEntries: 2, notifications: 0, mix: "unfinished" }, scaleInput, "waiting", plan).runs;
+  const rows = seededRunRows({ runs, pausedRuns, timelineEntries: 2, notifications: 0 }, scaleInput, "waiting", plan).runs;
   expect(rows).toHaveLength(runs);
   expect(rows.filter(row => row.state === "paused")).toHaveLength(pausedRuns);
   expect(rows.filter(row => row.state !== "paused").every(row => row.state === "waiting")).toBe(true);
@@ -43,14 +43,14 @@ it.each([[4_565, 25], [18_260, 25]])("gathers %i native waiting runs with %i pau
 
 it("gathers the 20x archive history with its paused runs", () => {
   const { plan } = countingPlanner();
-  const rows = seededRunRows({ runs: 18_260, pausedRuns: 25, timelineEntries: 14, notifications: 0, mix: "development" }, scaleInput, undefined, plan).runs;
+  const rows = seededRunRows({ runs: 18_260, pausedRuns: 25, timelineEntries: 14, notifications: 0 }, scaleInput, undefined, plan).runs;
   expect(rows).toHaveLength(18_260);
   expect(rows.filter(row => row.state === "paused")).toHaveLength(25);
 });
 
 it("stops with a named error when a copy adds nothing to a pool it still needs", () => {
   const noWaiting: typeof planCopySeed = () => ({ ...template, runs: template.runs.filter(row => row.state !== "waiting") });
-  expect(() => seededRunRows({ runs: 50, pausedRuns: 1, timelineEntries: 2, notifications: 0, mix: "unfinished" }, scaleInput, "waiting", noWaiting))
+  expect(() => seededRunRows({ runs: 50, pausedRuns: 1, timelineEntries: 2, notifications: 0 }, scaleInput, "waiting", noWaiting))
     .toThrow("seeded-store-size-unreachable");
 });
 
@@ -90,7 +90,7 @@ it("asks the builder for the checkpoint sign-in only when the checkpoint request
 it.each([false, true])("preserves a failing seed only when closure is unproved (%s)", async retain => {
   let directory: string | undefined;
   try {
-    await expect(withSeededStore({ runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5, mix: "development" }, (workspace, retainStore) => {
+    await expect(withSeededStore({ runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 }, (workspace, retainStore) => {
       directory = workspace;
       if (retain) retainStore();
       return Promise.reject(new Error("launch-failed"));

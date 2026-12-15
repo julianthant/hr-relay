@@ -6,6 +6,8 @@ it("defaults to the Development copy's run count, unfinished runs and mix", () =
 });
 
 it("reads stated sizes from the command line options", () => {
+  expect(seededSizeFromOptions({ seeded: true, "seed-runs": "40", "seed-paused": "4", "seed-timeline": "9", "seed-notifications": "7" }))
+    .toEqual({ runs: 40, pausedRuns: 4, timelineEntries: 9, notifications: 7, mix: "development" });
   expect(seededSizeFromOptions({ seeded: true, "seed-runs": "40", "seed-paused": "4", "seed-timeline": "9", "seed-notifications": "7", "seed-mix": "unfinished" }))
     .toEqual({ runs: 40, pausedRuns: 4, timelineEntries: 9, notifications: 7, mix: "unfinished" });
 });
