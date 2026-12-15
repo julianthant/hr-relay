@@ -186,23 +186,36 @@ describe("affected integration tests", () => {
     const head = commit();
 
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: false,
-      shardCount: 1,
+      core: false, shardCount: 1,
       shards: [["tests/scripts/bench/run.integration.test.ts", "tests/scripts/bench/other.integration.test.ts"]],
       ...nothingOmitted,
     });
   });
 
-  it("fails the planner with the path of a script reference that names no tracked script", () => {
+  it.each(["spawn", "spawnSync", "execFile", "execFileSync"])("selects %s through a literal script's transitive import", launch => {
+    const { root, write, commit } = fixture();
+    write("src/model.ts", "export const value = 1;");
+    write("src/service.ts", 'import "./model.js";');
+    write("scripts/run.ts", 'import "../src/service.js";');
+    write("tests/run.integration.test.ts", `${launch}(process.execPath, ["--import", "tsx", "scripts/run.ts", "scripts/data.ts"]);`);
+    write("tests/data.integration.test.ts", 'record(["scripts/run.ts", "scripts/missing.ts"]);');
+    const base = commit();
+    write("src/model.ts", "export const value = 2;");
+    expect(createAffectedTestsPlanner(root)(base, commit()).shards).toEqual([["tests/run.integration.test.ts"]]);
+  });
+
+  it.each([
+    ['new URL("../../scripts/bench/missing.ts", import.meta.url)', "../../scripts/bench/missing.ts"],
+    ['spawnSync(process.execPath, ["--import", "tsx", "scripts/missing.ts"])', "scripts/missing.ts"],
+  ])("fails the planner with the missing script path in %s", (entry, path) => {
     const { root, write, commit } = fixture();
     write("src/source.ts", "export const value = 1;");
-    write("tests/scripts/broken.integration.test.ts", 'const entry = new URL("../../scripts/bench/missing.ts", import.meta.url);');
+    write("tests/scripts/broken.integration.test.ts", entry);
     const base = commit();
     write("src/source.ts", "export const value = 2;");
     const head = commit();
-
     expect(() => createAffectedTestsPlanner(root)(base, head))
-      .toThrow('Unresolved child-process path "../../scripts/bench/missing.ts" in tests/scripts/broken.integration.test.ts');
+      .toThrow(`Unresolved child-process path "${path}" in tests/scripts/broken.integration.test.ts`);
   });
 
   it("reports reached native and serial integration tests even when no shard is scheduled", () => {
