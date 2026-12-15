@@ -155,8 +155,12 @@ function noteInterruption(interrupt: () => void): () => void {
 }
 
 function refusalOf(check: () => void): unknown {
-  try { check(); return undefined; }
-  catch (refusal) { return refusal; }
+  try {
+    check();
+    return undefined;
+  } catch (refusal) {
+    return refusal;
+  }
 }
 
 export function admitChanges(database: DatabaseSync, reader: ChangeLogReader, search: "all" | "progress" | "none", observed: number,
@@ -220,6 +224,29 @@ function validateAuthorityChangeClosure(database: DatabaseSync, closure: ReturnT
   return withoutNativeRecordReadMemo(() => validateStoredChanges(database, closure, check));
 }
 
+function closureUnits(database: DatabaseSync, closure: ReturnType<typeof authorityChangeClosure>, keys: ReadonlySet<DependencyKey>,
+  interrupt: () => void): ReadonlyMap<AuthorityTableName, ReadonlyMap<string, StoredRow>> {
+  const units = new Map<AuthorityTableName, Map<string, StoredRow>>();
+  const addUnit = (table: AuthorityTableName, row: StoredRow) => {
+    const rows = units.get(table) ?? new Map<string, StoredRow>();
+    units.set(table, rows.set(canonicalJsonStringify(currentRowKey(table).map(column => row[column])), row));
+  };
+  const singleton = database.prepare("SELECT * FROM database_states WHERE id=1").get();
+  if (singleton === undefined) throw new Error("authority-singleton-missing");
+  addUnit("database_states", singleton);
+  for (const { table, rowKey } of closure.rows.values()) {
+    const current = database.prepare(`SELECT * FROM ${table} WHERE ${currentRowKey(table).map(column => `${column}=?`).join(" AND ")}`).get(...rowKey);
+    if (current !== undefined) addUnit(table, current);
+  }
+  for (const key of keys) {
+    interrupt();
+    for (const table of AuthorityTableNameSchema.options) {
+      if (validatedRowByRow(table)) for (const row of tableDependents(database, table, key)) addUnit(table, row);
+    }
+  }
+  return units;
+}
+
 function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeof authorityChangeClosure>,
   { singletonKeys, search, interrupt }: AdmissionCheck): AuthorityChangeRoute {
   interrupt();
@@ -243,25 +270,7 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
   withAncestorRuns(database, runs);
   interrupt();
   for (const run of runs) keys.add(`run:${run}`);
-  const units = new Map<AuthorityTableName, Map<string, StoredRow>>();
-  const addUnit = (table: AuthorityTableName, row: StoredRow) => {
-    const rows = units.get(table) ?? new Map<string, StoredRow>();
-    units.set(table, rows.set(canonicalJsonStringify(currentRowKey(table).map(column => row[column])), row));
-  };
-  const singleton = database.prepare("SELECT * FROM database_states WHERE id=1").get();
-  if (singleton === undefined) throw new Error("authority-singleton-missing");
-  addUnit("database_states", singleton);
-  for (const { table, rowKey } of closure.rows.values()) {
-    const current = database.prepare(`SELECT * FROM ${table} WHERE ${currentRowKey(table).map(column => `${column}=?`).join(" AND ")}`).get(...rowKey);
-    if (current !== undefined) addUnit(table, current);
-  }
-  for (const key of keys) {
-    interrupt();
-    for (const table of AuthorityTableNameSchema.options) {
-      if (validatedRowByRow(table)) for (const row of tableDependents(database, table, key)) addUnit(table, row);
-    }
-  }
-  for (const [table, rows] of units) {
+  for (const [table, rows] of closureUnits(database, closure, keys, interrupt)) {
     if (table === "run_search" && (search !== "all" || !searchReady)) continue;
     for (const row of rows.values()) {
       interrupt();

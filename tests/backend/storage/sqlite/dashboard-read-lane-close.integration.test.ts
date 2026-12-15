@@ -298,7 +298,8 @@ function closingOnRunEvidence(database: AuthorityDatabase, onRead: () => void, o
   return new Proxy(database, { get(target, property) {
     if (property === "changes") return tracked;
     const value: unknown = Reflect.get(target, property, target);
-    return typeof value === "function" ? value.bind(target) : value;
+    if (typeof value !== "function") return value;
+    return (...input: unknown[]): unknown => Reflect.apply(value, target, input);
   } });
 }
 
