@@ -87,7 +87,7 @@ type AdapterRefs = { base?: string; head?: string; draft?: boolean; affected?: t
 export function selectUsingAdapter(kind: "fast" | "portable" | "release", event: string, refs: AdapterRefs, selectedFilters: Record<string, string>): CiPlan {
   const { base = "", head = "", draft = false, affected = none } = refs;
   const outputs: Record<string, string> = {};
-  runInNewContext(githubScript("select"), {
+  runInNewContext(githubScript("select", kind === "release" ? workflowSources.production : workflowSources.checks), {
     require: () => ({ execFileSync: (_node: string, args: string[]) => JSON.stringify(createCiPlan(JSON.parse(args[4] ?? ""))) }),
     context: { eventName: event, ref: `refs/heads/${head || "main"}`, payload: event === "pull_request" ? { pull_request: { base: { ref: base }, head: { ref: head }, draft } } : {} },
     process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify(affected) } : {}) } },
@@ -124,8 +124,8 @@ export function uploadGate(workflow: string, upload: string, succeeded: boolean)
   return Boolean(runInNewContext(code, { success: () => succeeded, steps: { publish: { outputs: { upload } } } }));
 }
 
-export function githubScript(id: "select" | "timings"): string {
-  const source = job(workflowSources.checks, "changes").match(new RegExp(` {8}id: ${id}[\\s\\S]*? {10}script: \\|\\n((?: {12}[^\\n]*\\n|\\n)+)`, "u"))?.[1];
+export function githubScript(id: "select" | "timings", workflow = workflowSources.checks): string {
+  const source = job(workflow, "changes").match(new RegExp(` {8}id: ${id}[\\s\\S]*? {10}script: \\|\\n((?: {12}[^\\n]*\\n|\\n)+)`, "u"))?.[1];
   assert.ok(source);
   return source.replace(/^ {12}/gmu, "");
 }
