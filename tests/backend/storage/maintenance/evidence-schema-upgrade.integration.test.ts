@@ -58,7 +58,14 @@ async function countFullVerifications(startup: () => Promise<void>): Promise<num
 }
 type PredecessorRerun = Awaited<ReturnType<typeof predecessorSeparationsRerun>>;
 type ConvertedReadback = Readonly<{ f: PredecessorRerun; database: AuthorityDatabase; admission: RuntimeAdmission; journal: ReturnType<typeof conversions>; before: ReturnType<typeof frozenRows> }>;
-type CertifiedRerun = Readonly<{ f: PredecessorRerun; database: AuthorityDatabase; admission: RuntimeAdmission; machine: RuntimeAdmission; credentials: CredentialStore; before: ReturnType<typeof frozenRows> }>;
+type CertifiedRerun = Readonly<{
+  f: PredecessorRerun;
+  database: AuthorityDatabase;
+  admission: RuntimeAdmission;
+  machine: RuntimeAdmission;
+  credentials: CredentialStore;
+  before: ReturnType<typeof frozenRows>
+}>;
 
 async function assertConvertedEvidence({ f, database, admission, journal, before }: ConvertedReadback) {
   const { createReceiptService } = await import("../../../../src/backend/runs/trust/receipt-service.js");

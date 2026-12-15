@@ -117,7 +117,11 @@ for (const invalid of [false, true]) it(`retires only verified old shutdown pair
   const failure = new Error("mock native verification refused");
   if (invalid) vi.mocked(verifyBackupBytesAtPath).mockRejectedValueOnce(failure);
   try {
-    if (invalid) { await assert.rejects(f.retain(), error => error === failure); assert.deepEqual(new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))])), before); return; }
+    if (invalid) {
+      await assert.rejects(f.retain(), error => error === failure);
+      assert.deepEqual(new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))])), before);
+      return;
+    }
     await f.retain();
     const remaining = readdirSync(directory); assert.equal(remaining.length, 8);
     for (const [path, proof] of proofs) {

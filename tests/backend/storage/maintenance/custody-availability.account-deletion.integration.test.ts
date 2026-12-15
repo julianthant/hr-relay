@@ -21,7 +21,12 @@ import { clock, files, parkedUnknown } from "./custody-availability.custody-file
 const host = vi.hoisted(() => ({ platform: "win32" }));
 vi.mock("node:os", async actual => ({ ...await actual<typeof import("node:os")>(), platform: () => host.platform }));
 const originalArgv = [...process.argv];
-afterEach(() => { host.platform = "win32"; vi.restoreAllMocks(); syncBuiltinESMExports(); process.argv.splice(0, process.argv.length, ...originalArgv); });
+afterEach(() => {
+  host.platform = "win32";
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
+  process.argv.splice(0, process.argv.length, ...originalArgv);
+});
 
 it("refuses direct Windows account deletion before credential capture and preserves all profile files", async () => {
   const f = await createBoundProfileFixture();

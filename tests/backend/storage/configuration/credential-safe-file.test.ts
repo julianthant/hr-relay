@@ -5,7 +5,10 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
-import { clearOperationProofSlots, revalidateOperationProof, outermostOperationProof, withOperationProof, readPrivateFile, PrivateFileReadTransitionError, removeExactPath, unpublishedDraftAbortMembership } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import {
+  clearOperationProofSlots, revalidateOperationProof, outermostOperationProof, withOperationProof,
+  readPrivateFile, PrivateFileReadTransitionError, removeExactPath, unpublishedDraftAbortMembership
+} from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 
 for (const label of ["authority database", "managed data"] as const) {
   it(`reads retained 0644 ${label} bytes without changing mode or identity`, () => {
