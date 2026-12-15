@@ -136,7 +136,7 @@ jobs:
           base=$(git merge-base origin/development HEAD)
           parents=$(git show -s --format=%P "$GITHUB_SHA")
           read -r first second rest <<< "$parents"
-          cap=2
+          cap=1
           if [[ -n "$second" ]]; then
             if git merge-base --is-ancestor "$second" origin/development; then
               cap=6

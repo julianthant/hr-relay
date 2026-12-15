@@ -6,7 +6,7 @@ import { ImportGraph } from "./import-graph.js";
 import { isDirectExecution } from "./scope-files.js";
 
 const shardSeconds = 300;
-const shardLimit = 2;
+const shardLimit = 1;
 const durationsSchema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
 const globalInputs = [
   "vitest.config.ts",
@@ -99,15 +99,22 @@ function distancesFrom(changed: readonly string[], importers: Importers): Map<st
   return distances;
 }
 
-function pack(files: readonly string[], durations: Readonly<Record<string, number>>): string[][] {
+function pack(files: readonly string[], durations: Readonly<Record<string, number>>, limit: number, distances: ReadonlyMap<string, number>) {
   const measured = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
   const middle = (measured.length - 1) / 2;
   const fallback = ((measured[Math.floor(middle)] ?? 1) + (measured[Math.ceil(middle)] ?? 1)) / 2;
+  const coder: string[] = [];
+  let remaining = shardSeconds;
   const shards: string[][] = [];
   let shard: string[] | undefined;
   let load = 0;
   for (const file of files) {
     const seconds = Math.max(0.1, durations[file] ?? fallback);
+    if (limit === 1 && (distances.get(file) === 0 || seconds <= remaining)) {
+      coder.push(file);
+      remaining -= seconds;
+      continue;
+    }
     if (shard === undefined || load + seconds > shardSeconds || seconds > shardSeconds) {
       shard = [];
       shards.push(shard);
@@ -117,7 +124,11 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
     load += seconds;
     if (seconds > shardSeconds) shard = undefined;
   }
-  return shards;
+  if (limit === 1) {
+    const selected = coder.length ? [coder] : [];
+    return { shards: selected, shardCount: selected.length + shards.length, pastCap: shards.flat() };
+  }
+  return { shards: shards.slice(0, limit), shardCount: shards.length, pastCap: shards.slice(limit).flat() };
 }
 
 function readDurations(root: string): Readonly<Record<string, number>> {
@@ -170,12 +181,10 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
       file.startsWith("tests/") && !file.startsWith("tests/perf/") && file.endsWith(".integration.test.ts")
       && (global || distances.has(file)))
       .sort((a, b) => (distances.get(a) ?? Infinity) - (distances.get(b) ?? Infinity) || a.localeCompare(b));
-    const shards = pack(ordered.filter(file => !excludedTests.has(file)), durations);
+    const packed = pack(ordered.filter(file => !excludedTests.has(file)), durations, limit, distances);
     return {
-      core: global || shards.length > limit,
-      shardCount: shards.length,
-      shards: shards.slice(0, limit),
-      pastCap: shards.slice(limit).flat(),
+      core: global || packed.pastCap.length > 0,
+      ...packed,
       excluded: ordered.filter(file => excludedTests.has(file)),
     };
   };
@@ -183,9 +192,10 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
 
 if (isDirectExecution(import.meta.url)) {
   const [base, head, cap, ...extra] = process.argv.slice(2);
-  if (!base || !head || (cap !== "2" && cap !== "6") || extra.length > 0) {
-    throw new Error("Usage: affected-tests <base-ref> <head-ref> <2|6>");
+  if (!base || !head || (cap !== "1" && cap !== "6") || extra.length > 0) {
+    throw new Error("Usage: affected-tests <base-ref> <head-ref> <1|6>");
   }
   const plan = createAffectedTestsPlanner(process.cwd())(base, head, Number(cap));
-  process.stdout.write(JSON.stringify({ ...plan, landing: cap === "6" }) + "\n");
+  const allPastCap = plan.shards.length === 0 && plan.pastCap.length > 0;
+  process.stdout.write(JSON.stringify({ ...plan, landing: cap === "6", ...(allPastCap ? { allPastCap } : {}) }) + "\n");
 }

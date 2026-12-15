@@ -66,8 +66,10 @@ with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
 The fast plan combines lint, static checks (typecheck and build) and privacy in one `checks` job.
-A coder push selects one unit shard, one architecture shard and up to two affected integration
-shards. I get a landing run when the pushed commit is a merge whose second parent is on
+A coder push selects two unit shards, one architecture shard and at most one affected integration
+shard. The integration shard keeps all mandatory tests even above the five-minute packing target.
+Other affected tests run only if they fit within that target. The job deadline stays at 20 minutes.
+I get a landing run when the pushed commit is a merge whose second parent is on
 `development`, even if that branch has since advanced. The merge CI makes in its checkout
 does not count. A landing run selects two unit shards, two architecture shards and up to six
 affected integration shards. Both summaries list files past the cap and native or serial exclusions.

@@ -7,7 +7,7 @@ const contextSchema = z.object({
   workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch"]),
   landing: z.boolean().optional(),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
-  affected: z.object({ core: z.boolean(), shardCount: z.number().int().nonnegative(),
+  affected: z.object({ core: z.boolean(), allPastCap: z.boolean().optional(), shardCount: z.number().int().nonnegative(),
     shards: z.array(z.array(z.string().startsWith("tests/")).min(1)) }).optional(),
 });
 const matrixSchema = z.object({ include: z.array(z.object({
@@ -55,7 +55,9 @@ function affectedShards(context: Context, fast: boolean) {
   if (!fast && context.affected === undefined) return [];
   if (fast && context.affected !== undefined) {
     const { shards, shardCount } = context.affected;
-    if (shards.length !== Math.min(shardCount, context.landing ? 6 : 2)) {
+    if (context.affected.allPastCap) {
+      if (context.landing || !context.affected.core || !shardCount || shards.length) throw new Error("Invalid omitted shard plan.");
+    } else if (shards.length !== Math.min(shardCount, context.landing ? 6 : 1)) {
       throw new Error("Affected shard count does not match the push cap.");
     }
     return shards;
@@ -78,7 +80,7 @@ function selectSuites(context: Context, manual: boolean, fast: boolean, coverage
 
 function buildMatrix({ selected, affected }: ReturnType<typeof selectSuites>, fast: boolean, fullRelease: boolean, landing: boolean) {
   const ubuntu = [
-    ...(selected.unit ? jobs("unit", fast ? (landing ? 2 : 1) : 3) : []),
+    ...(selected.unit ? jobs("unit", fast ? 2 : 3) : []),
     ...(selected.architecture ? jobs("architecture", fast && !landing ? 1 : 2) : []),
     ...(fast ? affected.map((files, i) => ({ suite: "integration" as const, shard: i + 1, shards: affected.length, files }))
       : selected.integration ? jobs("integration", 30) : []),
@@ -147,14 +149,14 @@ function verifyTestJobs(plan: CiPlan, results: Results) {
 
 function verifyFastMatrix(plan: CiPlan) {
   const expected = plan.fastShards;
-  if (!expected || expected.integration > (expected.landing ? 6 : 2) || plan.integration !== (expected.integration > 0)
+  if (!expected || expected.integration > (expected.landing ? 6 : 1) || plan.integration !== (expected.integration > 0)
     || (!expected.landing && plan.smoke) || plan.macos.include.length > 0) {
     throw new Error("Invalid fast shard plan.");
   }
-  const width = expected.landing ? 2 : 1;
+  const architectureShards = expected.landing ? 2 : 1;
   const rows = [
-    ...jobs("unit", plan.unit ? width : 0),
-    ...jobs("architecture", plan.architecture ? width : 0),
+    ...jobs("unit", plan.unit ? 2 : 0),
+    ...jobs("architecture", plan.architecture ? architectureShards : 0),
     ...jobs("integration", expected.integration),
   ];
   if (rows.length !== plan.testJobs || rows.some(({ suite, shard, shards }, index) => {

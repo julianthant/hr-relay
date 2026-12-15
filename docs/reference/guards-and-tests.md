@@ -194,14 +194,17 @@ Project/file/suite and full behavior or refusal titles remain visible. Short uni
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
 `development.yml` (`Development`) runs the fast plan on every [working branch push](../engineering/branches-and-checks.md#workflows-and-checks).
 The [full-suite runner](#full-suite-runner) covers pushes to `development`.
-The fast plan combines lint, static and privacy in `checks`. A coder push selects one unit shard,
-one architecture shard and up to two affected integration shards, with no smoke. A landing head
+The fast plan combines lint, static and privacy in `checks`. A coder push selects two unit shards,
+one architecture shard and at most one affected integration shard, with no smoke. A landing head
 is a pushed merge commit whose second parent is an ancestor of or equal to the pinned
 `development` commit. It selects two unit shards, two architecture shards and up to six affected
 integration shards. Browser-facing changes on landing heads also select smoke outside that cap.
-Path filters still determine which suites run. The selector packs mandatory tests first, then
-other affected files in dependency order against a five-minute target per shard. Both plans
-list files past the cap and native or serial exclusions in the run summary.
+Path filters determine which suites run. The coder shard keeps every eligible changed integration
+test and every test the selector explicitly requires for the changed sources, even when their
+estimated total exceeds 300 seconds. Other affected files fill the remaining time in dependency
+order. A file that does not fit leaves room for a smaller one. Landing runs pack files in order
+with a 300-second target per shard. Both plans list files past the cap and native or serial
+exclusions in the run summary. The job deadline is 20 minutes.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
