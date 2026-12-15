@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { metadataHistory } from "../ci/names-check-metadata.js";
@@ -51,10 +53,20 @@ describe("development task push", () => {
     expect(checks).toContain("SOURCE_GUARDS: &source-guards >-");
     expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
     const ubuntu = job(development, "ubuntu", false);
-    expect(ubuntu).toContain("if: matrix.suite == 'architecture'");
     expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
-    expect(ubuntu).toContain("if: matrix.suite != 'architecture'");
-    expect(ubuntu).toContain('scripts/test/ci-run.sh architecture ubuntu "$SLICE" --maxWorkers=3 "${guards[@]/#/--exclude=}"');
+    const dir = mkdtempSync(join(tmpdir(), "architecture-selection-"));
+    try {
+      const listing = join(dir, "files.json");
+      const other = "tests/architecture/tooling/guard-manifest.test.ts";
+      writeFileSync(listing, JSON.stringify([...paths, other].map(file => ({ file: resolve(file) }))));
+      const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/test/ci-files.ts", "select", "architecture", "ubuntu", listing, "1/1"], {
+        encoding: "utf8", env: { ...process.env, SOURCE_GUARDS: paths.join(" ") },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(other + "\0");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("scopes cancellation to newer pushes to the same task branch", () => {
