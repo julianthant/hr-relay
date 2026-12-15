@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { hello, PUBLISHED_ROW, publicationEnvelope, snapshotEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
 import { drainSeededRuns, backlogLimitMs, publishedRunCount, waitForNotificationBacklog } from "../../../scripts/bench/seeded-notification-drain.js";
@@ -196,4 +197,59 @@ it("fails at the deadline when the serial publisher never delivers the stored no
   await expect(drainSeededRuns(database, ["a"], stream.open, 1_000))
     .rejects.toThrow(/run-detail-bench-backlog-undrained: 1 of 1 .*stream/u);
   expect(stream.requests.slice(0, 3)).toEqual([0, 1, 2]);
+});
+
+it.each([false, true])("waits for every queued gap notice after seeded delivery (reset %s)", async reset => {
+  using database = seededDatabase();
+  const requests: string[] = [];
+  const pending: string[] = [];
+  let send: (event: Record<string, unknown>) => void;
+  let publisher: Promise<void> | undefined;
+
+  async function deliverQueue() {
+    while (pending.length > 0) {
+      await delay(320);
+      const sourceId = pending.shift();
+      if (!sourceId) throw new Error("missing queued notice");
+      send(gapPublication(30 + requests.length - pending.length, sourceId));
+      if (reset && requests.length === 3 && pending.length === 2) {
+        send({ type: "reset-required", reason: "cursor-expired", cursor: "pc:34" });
+        return;
+      }
+    }
+  }
+
+  async function open(signal: AbortSignal, headers?: HeadersInit) {
+    const cursor = new Headers(headers).get("Last-Event-ID");
+    if (!cursor) return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        send = event => { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); };
+        signal.addEventListener("abort", () => { controller.error(signal.reason); }, { once: true });
+        send(hello("pc:19"));
+        send(snapshotEnvelope("pc:20", []));
+        send({ type: "health", state: "live" });
+      },
+    }));
+    requests.push(cursor);
+    if (requests.length === 3) {
+      send(publicationEnvelope({ cursor: "pc:25" }));
+      await delay(320);
+    }
+    const sourceId = String(requests.length).padStart(64, "0");
+    const event = { kind: "backfill-gap", requestedCursor: cursor, projectionGeneration: 7 };
+    database.prepare("INSERT INTO notifications VALUES (NULL, ?, ?, 1)").run(JSON.stringify([{ sourceId, event }]), GAP_ID);
+    pending.push(sourceId);
+    if (requests.length === 3 || (requests.length === 4 && reset)) publisher = deliverQueue();
+    return new Response(`data: ${JSON.stringify(snapshotEnvelope("pc:26", []))}\n\n`);
+  }
+
+  try {
+    const result = await drainSeededRuns(database, ["a"], open, 4_000);
+    expect(pending).toEqual([]);
+    expect(requests).toEqual(reset ? ["pc:1", "pc:2", "pc:3", "pc:4"] : ["pc:1", "pc:2", "pc:3"]);
+    expect(result.gapNotices).toBe(requests.length);
+    expect(result.streamWaitMs).toBeGreaterThanOrEqual(3 * 320);
+  } finally {
+    await publisher;
+  }
 });
