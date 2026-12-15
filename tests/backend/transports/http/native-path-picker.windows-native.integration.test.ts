@@ -38,7 +38,7 @@ function paths() {
   return { folder, file };
 }
 
-async function exercise(request: NativePathPickerRequest, action: "select" | "cancel" | "abort", path?: string) {
+async function exercise(request: NativePathPickerRequest, action: "select" | "cancel" | "abort", path?: string, script = driverScript) {
   const controller = new AbortController();
   let driver: ChildProcessWithoutNullStreams | undefined;
   let driverClosed: Promise<void> | undefined;
@@ -69,7 +69,7 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
     const pid = child.pid;
     assert.ok(pid);
     driver = spawn(child.spawnfile, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-EncodedCommand",
-      Buffer.from(driverScript, "utf16le").toString("base64")], { windowsHide: true, stdio: "pipe" });
+      Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true, stdio: "pipe" });
     const driving = driver;
     driving.stdout.setEncoding("utf8");
     driving.stderr.setEncoding("utf8");
@@ -193,6 +193,28 @@ describe.runIf(process.platform === "win32")("Windows native picker dialogs", ()
     const p = paths();
     assert.deepEqual(await exercise({ field: "paths.i9CheckTrackerPath", initialPath: p.file }, "select", p.file),
       { state: "selected", field: "paths.i9CheckTrackerPath", path: p.file });
+  });
+
+  it("selects the owned file when the desktop UI Automation search returns no dialog", async () => {
+    const p = paths();
+    const script = driverScript.replace("$condition = New-Object System.Windows.Automation.AndCondition($pidCondition, $classCondition)",
+      "$condition = [System.Windows.Automation.Condition]::FalseCondition")
+      .replace("$phase = 'filename'", `$phase = 'filename'
+      if ($desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $condition).Count -ne 0) {
+        throw 'NATIVE_PICKER_EXPECTED_EMPTY_SEARCH'
+      }`);
+    assert.ok(script.includes("::FalseCondition"));
+    assert.ok(script.includes("NATIVE_PICKER_EXPECTED_EMPTY_SEARCH"));
+    assert.deepEqual(await exercise({ field: "paths.i9CheckTrackerPath", initialPath: p.file }, "select", p.file, script),
+      { state: "selected", field: "paths.i9CheckTrackerPath", path: p.file });
+  });
+
+  it("refuses to enter the filename after losing the acquired dialog handle", async () => {
+    const p = paths();
+    const script = driverScript.replace("$phase = 'filename'", "$phase = 'filename'\n      $dialogHandle = [IntPtr]::Zero");
+    assert.notEqual(script, driverScript);
+    await assert.rejects(exercise({ field: "paths.i9CheckTrackerPath", initialPath: p.file }, "select", p.file, script),
+      /phase=filename exited=False acquired=True[\s\S]*NATIVE_PICKER_OWNED_DIALOG_UNAVAILABLE/u);
   });
 
   it.each(["paths.reportsDir", "paths.i9CheckTrackerPath"] as const)("returns explicit user Cancel for %s", async field => {
