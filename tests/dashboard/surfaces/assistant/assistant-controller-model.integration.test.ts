@@ -142,7 +142,7 @@ it('gives the automatic chat title only after the first reply settles, never rac
   function Harness() {
     current = useAssistantController(client, 1, { shellMounted: false });
     return createElement(AssistantPanel, { conversationPort: { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) },
-      served: current, title: 'New chat', onAutomaticTitle: title => { titles.push(title); } });
+      served: current, controls: { title: 'New chat', onAutomaticTitle: title => { titles.push(title); } } });
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness) })));
