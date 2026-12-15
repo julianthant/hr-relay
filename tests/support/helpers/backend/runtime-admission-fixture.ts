@@ -58,10 +58,11 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
 }) {
   const repoRoot = profile.workspace;
   let protectedRecord = initialProtectedStoreRecord(), protectedFault: Error | undefined;
+  let protectedRead = () => protectedRecord;
   const faults = new Set<string>(); const probes: string[] = []; let supportMissing = false;
   const readProtected = () => {
     if (protectedFault !== undefined) throw protectedFault;
-    return protectedRecord;
+    return protectedRead();
   };
   const freshPreflight = () => composeRuntimePreflight({ admission: profile.admission, credentials: boundProfileCredentials(profile.admission),
     database, clock, repoRoot, isolation: rebuildRuntimeIsolation, descriptors,
@@ -84,6 +85,7 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
     },
     missing() { supportMissing = true; },
     failProtectedReads(fault: Error | undefined) { protectedFault = fault; },
+    readProtectedWith(read: typeof protectedRead) { protectedRead = read; },
   };
 }
 
