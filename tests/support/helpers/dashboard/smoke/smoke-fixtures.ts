@@ -6,6 +6,7 @@ import { DASHBOARD_BUILD_STAMP_META } from "../../../../../src/models/dashboard/
 import { MOCK_DIST_DIR, MOCK_REPO_ROOT } from "../served-fixtures/bundle.js";
 import { scenarioResumeProof, startScenarioServer, type PreviewScenario } from "../served-fixtures/scenario-server.js";
 import { startSeededServer, type SeededServer } from "../served-fixtures/seeded-bff.js";
+import { closeScenario } from "./close-scenario.js";
 import { DashboardPage } from "./dashboard-page.js";
 
 export interface PageFailures {
@@ -71,9 +72,10 @@ export const test = base.extend<TestFixtures>({
     } finally {
       if (scenario !== "live-lifecycle") {
         await saveFailureFrame(page, testInfo);
-        await page.close();
+        await closeScenario(page, server);
+      } else {
+        await server.close();
       }
-      await server.close();
     }
   },
   failures: [async ({ page }, use) => {
