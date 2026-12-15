@@ -109,8 +109,7 @@ afterEach(cleanup);
     const path = await databasePath();
     const database = AuthorityDatabase.open(
       { path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      CLOCK,
-      { afterStorageStep: (step) => { if (step === "timeline-event") throw new Error("injected nested outbox failure"); } },
+      { clock: CLOCK, writeCommitHooks: { afterStorageStep: (step) => { if (step === "timeline-event") throw new Error("injected nested outbox failure"); } } },
     );
     openDatabases.push(database);
     databasePaths.set(database, path);

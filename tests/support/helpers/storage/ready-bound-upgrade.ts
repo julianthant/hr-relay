@@ -152,8 +152,7 @@ export async function readyBoundEight(work: "idle" | "queued" = "idle", sourceVe
   const profile = await createBoundProfileFixture();
   const binding = profile.admission.profileBinding;
   const credentials = boundProfileCredentials(profile.admission);
-  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
-    undefined, undefined, undefined, credentials);
+  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, { clock: systemClock, credentials });
   let command: ReturnType<typeof SettingsCommandRequestSchema.parse>;
   let saved: ReturnType<typeof executeSettingsCommand>;
   try {

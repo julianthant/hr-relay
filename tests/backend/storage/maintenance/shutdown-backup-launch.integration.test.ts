@@ -163,7 +163,7 @@ async function afterWorkSession(withRun = false) {
   cleanups.push(() => f.close());
   if (withRun) {
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-receipt" },
-      undefined, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+      { credentials: boundProfileCredentials(f.admission) });
     try {
       database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       database.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));

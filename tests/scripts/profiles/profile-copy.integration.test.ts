@@ -81,7 +81,7 @@ it("imports the newest production workbook library into the independently signed
     try {
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "profile-copy-test" },
-        systemClock, undefined, undefined, undefined, credentials);
+        { clock: systemClock, credentials });
       try {
         expect(database.getMeta()).toMatchObject(binding);
         expect(database.authority.runs.get(queued.envelope.runId)).toBeUndefined();

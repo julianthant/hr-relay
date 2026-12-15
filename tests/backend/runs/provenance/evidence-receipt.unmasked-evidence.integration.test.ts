@@ -32,7 +32,7 @@ describe("durable receipt boundaries", () => {
     let database: AuthorityDatabase | undefined;
     try {
       const admission = profile.admission;
-      database = AuthorityDatabase.open(admission, options, clock);
+      database = AuthorityDatabase.open(admission, options, { clock });
       database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       const base = RunRecordSchema.parse(kualiReceiptEvidence().run);
       const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope,
@@ -55,10 +55,10 @@ describe("durable receipt boundaries", () => {
         }
         search.rebuild({ restart: true, limit: 500 }, generation, run.updatedAt);
       } finally { raw.close(); }
-      database = AuthorityDatabase.open(admission, options, clock);
+      database = AuthorityDatabase.open(admission, options, { clock });
       database.authority.evidenceReceipts.insert(receipt);
       database.close();
-      database = AuthorityDatabase.open(admission, options, clock);
+      database = AuthorityDatabase.open(admission, options, { clock });
       const reopened = database.authority.evidenceReceipts.get(receipt.receiptId);
       assert.deepEqual(reopened, receipt);
       const projected = projectReceiptForOperator(reopened);

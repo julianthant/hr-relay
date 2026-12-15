@@ -132,7 +132,7 @@ describe("atomic success terminal authority", () => {
       /has no exact stored checkpoint|timeline-checkpoint-reference-mismatch/,
     );
     assert.throws(() => AuthorityDatabase.open(
-      { path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, CLOCK,
+      { path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock: CLOCK },
     ), /timeline-checkpoint-reference-mismatch/);
     const repair = new DatabaseSync(path);
     try {
@@ -196,7 +196,7 @@ describe("public settlement write boundaries", () => {
           raw.exec("DROP TRIGGER injected_completion");
           assert.equal(service.terminalize(request, personLookupDescriptor, built?.factoryAuthorization).state, "applied");
           const settled = database.authority.runs.get(RUN_ID); assert.ok(settled?.completion);
-          const reopened = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "c-replay" }, CLOCK);
+          const reopened = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "c-replay" }, { clock: CLOCK });
           try {
             const replay = new RunRecordService({ database: reopened, clock: CLOCK, publishQueued: () => { throw new Error("unexpected queue publication"); }, ids: { uuid: () => UUID_7 } });
             const generation = reopened.getMeta().authorityGeneration;

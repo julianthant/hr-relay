@@ -62,7 +62,7 @@ export function withSeedDatabase(admission: RuntimeAdmission, seed: Readonly<{ n
     if (result.state !== "applied") throw new Error("docs-demo-fixture-login-clear-failed");
   }
   const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"),
-    busyTimeoutMs: 1000, migrationOwner: "docs-demo" }, capturedInstantClock(at), undefined, undefined, undefined, credentials);
+    busyTimeoutMs: 1000, migrationOwner: "docs-demo" }, { clock: capturedInstantClock(at), credentials });
   try {
     database.bindAssistantEpoch(() => seed.epoch);
     populate(database);

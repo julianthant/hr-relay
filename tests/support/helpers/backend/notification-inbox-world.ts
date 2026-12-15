@@ -71,8 +71,7 @@ export function createNotificationInboxTestWorld(profileFixture: () => Promise<B
     const opened: { database?: AuthorityDatabase } = {};
     disposers.push(async () => { opened.database?.close(); await profile.close(); });
     const open = () => AuthorityDatabase.open(profile.admission,
-      { path: profile.path, busyTimeoutMs: 250, migrationOwner: "inbox-test" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      { path: profile.path, busyTimeoutMs: 250, migrationOwner: "inbox-test" }, { clock, credentials: boundProfileCredentials(profile.admission) });
     const database = open();
     opened.database = database;
 

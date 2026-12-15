@@ -38,8 +38,7 @@ async function fixture() {
   });
   const admission = bound.admission, stateRoot = bound.stateRoot, path = bound.path;
   try {
-    database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "backup-inspection-test" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(admission));
+    database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "backup-inspection-test" }, { clock, credentials: boundProfileCredentials(admission) });
     assert.equal(inspectAuthorityBackupReadOnly(admission, path).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     database.close();
   } catch (error) {
@@ -175,8 +174,7 @@ for (const fault of ["missing", "copied", "foreign", "expired", "census-changed"
 
 for (const state of ["open", "closing"] as const) it(`refuses a registered ${state} browser root before stopped backup IO`, async () => {
   const f = await fixture(), roots = createBrowserRoots(f.admission);
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "backup-registry-test" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "backup-registry-test" }, { clock, credentials: boundProfileCredentials(f.admission) });
   let launch: ReturnType<typeof roots.beginLaunch> | undefined;
   try {
     const resolved = resolveConfigWithProvenance({}, { primaryDisplay: null }, clock, f.admission);

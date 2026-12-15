@@ -132,7 +132,7 @@ export async function openRouteStorage(options: RouteOptions) {
   const ids = sequentialIdFactory("c");
   const database = AuthorityDatabase.open(
     { path: join(stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "bff-flow-test" },
-    clock,
+    { clock },
   );
   const { timelineLog, close: closeLogs } = openHarnessLogs(database, stateRoot);
   database.withAuthorityTransaction(repositories => {

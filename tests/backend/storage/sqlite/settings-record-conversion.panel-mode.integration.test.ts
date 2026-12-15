@@ -108,7 +108,7 @@ it.each([false, true])("upgrades a private schema-41 store with a settled panel-
   } finally { raw.close(); }
 
   function checkReopenedSettings() {
-    const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, f.clock);
+    const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, { clock: f.clock });
     world.databases.push(reopened);
     assert.equal(f.execute(save(2, { "preferences.animations": { set: false } }), reopened).state, "applied");
     assert.deepEqual(reopened.authority.settingsCurrent.get()?.settings, { preferences: { ...(changeTheme ? { theme: "light" } : {}), animations: false } });

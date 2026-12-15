@@ -118,7 +118,7 @@ async function doctorOneRun(gates: (e: RunRecord["envelope"]) => readonly Readon
   const profile = await profiles.create();
   cleanups.push(() => profile.close());
   const record = queuedRun();
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "span-label-test" }, clock);
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "span-label-test" }, { clock });
   try {
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     database.withAuthorityTransaction(() => {

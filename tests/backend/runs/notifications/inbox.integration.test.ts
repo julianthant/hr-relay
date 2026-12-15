@@ -108,7 +108,6 @@ describe("notification collection commands", () => {
     assert.deepEqual(result.affectedTargets, []);
     assert.equal(result.noChange, "no-matching-notifications");
     const audit = database.authority.commandAudits.findByCommand(request.commandId); assert.ok(audit);
-    // The receipt is derived for each reply from the audit's version changes; the audit stores the result without it.
     const { notificationReceipt, ...stored } = result;
     assert.deepEqual(notificationReceipt, { actorId: "local-operator", changes: [] });
     assert.deepEqual(audit.result, stored); assert.deepEqual(audit.versionChanges, []);
@@ -240,8 +239,7 @@ async function harness() {
   const profile = await createBoundProfileFixture({ sharedMachine: true }); profiles.push(profile);
   const clock = manualClock(new Date("2026-09-14T12:00:00Z"));
   const path = profile.path;
-  const open = () => AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "notification-test" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const open = () => AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "notification-test" }, { clock, credentials: boundProfileCredentials(profile.admission) });
   const inbox = (db: AuthorityDatabase) => createNotificationInbox({ authority: db, clock, ids: sequentialIdFactory("a"), actorId: "local-operator" });
   return { open, inbox, clock, path, lifetime: profile.lifetime, workspace: profile.workspace, profileId: profile.admission.profileBinding.profileId };
 }
@@ -264,8 +262,8 @@ afterEach(_afterEachFixture0);
       const machine = acquireSharedRuntimeAdmission(process.argv[2], lifetime);
       const admission = machine.profiles.admitProfile(process.argv[3]);
       registerBoundProfile(admission, machine);
-      const db = AuthorityDatabase.open(admission,{path:join(admission.stateRoot,"state.db"),busyTimeoutMs:250,migrationOwner:"crash-proof"},clock,
-        undefined,undefined,undefined,boundProfileCredentials(admission));
+      const db = AuthorityDatabase.open(admission,{path:join(admission.stateRoot,"state.db"),busyTimeoutMs:250,migrationOwner:"crash-proof"},
+        { clock, credentials: boundProfileCredentials(admission) });
       const inbox = createNotificationInbox({authority:db,clock,ids:{uuid:()=>"00000000-0000-4000-8000-000000000991"},actorId:"local-operator"});
       const event = ${JSON.stringify(event)};
       if(process.argv[4]==="before") db.withAuthorityTransaction(()=>{void inbox.publish(event);process.exit(71);});
