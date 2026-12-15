@@ -15,7 +15,6 @@ import { LOCAL_OPERATOR_ACTOR_ID } from '../../../../src/rules/identity/ids.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 
-/** Presses one key in a composer holding "Hello" with the caret after "He"; `native` means the textarea keeps its own handling. */
 async function press(sendShortcut: 'enter' | 'mod-enter', init: KeyboardEventInit) {
   const sent: string[] = [];
   const port = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, sendShortcut });
@@ -23,7 +22,7 @@ async function press(sendShortcut: 'enter' | 'mod-enter', init: KeyboardEventIni
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: port },
-      createElement(ComposerInput, { initialText: 'Hello', onSend: async value => { sent.push(value.text); return true; } }))));
+      createElement(ComposerInput, { draft: { initialText: 'Hello' }, onSend: async value => { sent.push(value.text); return true; } }))));
     const textarea = host.querySelector('textarea')!;
     textarea.setSelectionRange(2, 2);
     const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
@@ -61,9 +60,9 @@ afterEach(async () => { await act(async () => { mounted?.unmount(); publishAssis
 const servedPreference = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 async function mount(props: { preview: boolean; connected?: boolean; initialText?: string; onSend?: Parameters<typeof ComposerInput>[0]['onSend']; preferences?: ReturnType<typeof createPersonPreferences> }) {
   const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
-  const served = props.preview ? {} : props.connected === false ? {} : { modelPreference: servedPreference };
+  const served = props.preview ? {} : props.connected === false ? {} : { model: { preference: servedPreference } };
   await act(async () => mounted?.render(createElement(PersonPreferencesContext.Provider, { value: props.preferences }, createElement(ComposerInput, {
-    preview: props.preview, initialText: props.initialText, onSend: props.onSend ?? (async () => true), ...served
+    preview: props.preview, draft: { initialText: props.initialText }, onSend: props.onSend ?? (async () => true), ...served
   }))));
   return host;
 }
@@ -137,7 +136,6 @@ describe('served composer menus', () => {
   });
 });
 
-/** A server holding one preference: the composer is mounted from what it serves and saves through the real controller and executor. */
 function preferenceServer() {
   let view = AssistantModelPreferenceViewSchema.parse({ profileId: crypto.randomUUID(), epoch: 1, revision: 0, preference: servedPreference });
   const feedback: CommandOutcome[] = [];
@@ -155,14 +153,13 @@ function preferenceServer() {
     },
     async executeBulkCommand(): Promise<never> { throw new Error('unexpected-bulk'); },
   };
-  /** One page load: read the preference, then show the composer on it. */
   async function load() {
     await act(async () => mounted?.unmount());
     document.body.replaceChildren();
     const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
     const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} };
     const commands = { executor: new CommandExecutor(() => scope), scope, feedback: (value: CommandOutcome) => { feedback.push(value); } };
-    const render = (preference: typeof view.preference) => mounted!.render(createElement(ComposerInput, { preview: false, onSend: async () => true, modelPreference: preference }));
+    const render = (preference: typeof view.preference) => mounted!.render(createElement(ComposerInput, { preview: false, onSend: async () => true, model: { preference } }));
     const controller = createAssistantController(client, { authority: 'selected', commands, preferenceChanged: next => render(next.preference) });
     await act(async () => {
       publishAssistantModelChoice({ preference: view.preference, models: [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.1-terra' }], choose: next => controller.choose(next) });
@@ -230,5 +227,30 @@ describe('mock composer menus', () => {
     expect(button(host, 'Voice input')).not.toBeNull();
     const menu = await open(button(host, 'Add files')!);
     expect(menu!.textContent).toContain('Add to this chat');
+  });
+});
+
+describe('grouped composer controls', () => {
+  it('reads and retains the draft port, reports edits and stops the reply through the submission group', async () => {
+    const retained: string[] = [], edits: string[] = [], onStop = vi.fn();
+    const port = { read: () => ({ text: 'Saved draft', files: [] }), retain: (draft: { text: string }) => { retained.push(draft.text); } };
+    const host = document.createElement('div');
+    document.body.append(host);
+    mounted = createRoot(host);
+    await act(async () => mounted?.render(createElement(ComposerInput, { preview: false, onSend: async () => true,
+      draft: { port, onEdit: value => { edits.push(value); } }, submission: { onStop } })));
+    const textarea = host.querySelector('textarea')!;
+    expect(textarea.value).toBe('Saved draft');
+    expect(retained).toEqual(['Saved draft']);
+    expect(button(host, 'Stop reply')).toBeNull();
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, '');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(edits).toEqual(['']);
+    expect(retained.at(-1)).toBe('');
+    await act(async () => { button(host, 'Stop reply')!.click(); });
+    expect(onStop).toHaveBeenCalledOnce();
   });
 });
