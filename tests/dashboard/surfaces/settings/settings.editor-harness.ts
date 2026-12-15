@@ -115,7 +115,8 @@ function mountReopenable(client: DashboardClient, page?: () => ReturnType<typeof
     root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso: "2026-08-28T18:00:00.000Z",
         children: open ? page?.() ?? settingsPage("general") : null }) }) }));
-  }); await act(async () => undefined); };
+  });
+  await act(async () => undefined); };
 }
 
 async function mountSurface(client: DashboardClient, Surface: () => ReturnType<typeof createElement> | null) {

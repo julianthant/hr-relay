@@ -74,7 +74,7 @@ describe("independent protected Settings surface", () => {
     const before = structuredClone(h.controller().protectedEditor.draft);
     await settingsAction(() => h.controller().protectedEditor.submit());
     assert.equal(h.controller().protectedEditor.save.state, "conflict"); assert.deepEqual(h.controller().protectedEditor.draft, before); assert.equal(h.commands.length, 1);
-    assert.doesNotMatch(h.host.textContent ?? "", /Credentials changed|Retry edit/u); // the model toasts the conflict once
+    assert.doesNotMatch(h.host.textContent ?? "", /Credentials changed|Retry edit/u);
     const current = h.controller().editor;
     assert.equal(current.state, "loaded");
     if (current.state !== "loaded" || current.document.protectedSettings.state !== "available") throw new Error("protected-conflict-readback-unavailable");
