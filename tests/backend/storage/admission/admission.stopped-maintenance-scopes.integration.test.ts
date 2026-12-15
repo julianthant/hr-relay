@@ -113,10 +113,11 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
   const exclusive = refused(exclusiveRequired);
   const exclusiveInstallation = refused("runtime-admission: exclusive installation authority required");
   const boundProfile = refused("profile-bound-authority-required");
-  const stopped = refused(stoppedMachineRequired);
+  const stoppedMachine = shared ? exclusive : refused(stoppedMachineRequired);
   const settings = refused(stoppedSettingsRequired);
   const upgradeOwner = refused(stoppedUpgradeOwnerRequired);
   const offline = refused(offlineRequired);
+  const maintenance = shared ? exclusive : offline;
   const incomplete = refused("profile-incomplete-inventory-purpose-required");
   return {
     "upgrade.forStoppedProfileUpgrade": shared ? exclusive : refused("profile-initialization-authority-required"),
@@ -144,19 +145,19 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     "upgrade.sealStoppedEvidenceSchemaConversion": settings,
     "upgrade.assertEvidenceSchemaConversion": boundProfile,
     "checks.assertCredentialRead": [],
-    "profiles.admitStoppedProfile": shared ? exclusive : offline,
-    "profiles.admitStoppedProfileSettingsUpgrade": shared ? exclusive : offline,
-    "profiles.admitStoppedProfileBackup": shared ? exclusive : offline,
-    "profiles.admitStoppedProfileRepair": shared ? exclusive : offline,
+    "profiles.admitStoppedProfile": maintenance,
+    "profiles.admitStoppedProfileSettingsUpgrade": maintenance,
+    "profiles.admitStoppedProfileBackup": maintenance,
+    "profiles.admitStoppedProfileRepair": maintenance,
     "profiles.assertStoppedStartupRecoveryDatabase": refused(startupRecoveryRequired),
     "stopped.readStoppedControlCredentialInventorySource": refused("stopped-control-inventory-unissued"),
-    "machine.beginStoppedMachineControlUpgrade": shared ? exclusive : offline,
-    "stopped.forStoppedIncompleteProfileInventory": shared ? exclusive : stopped,
-    "stopped.upgradeBrowserRoots": shared ? exclusive : stopped,
-    "stopped.startCleanFlatStore": shared ? exclusive : stopped,
-    "stopped.forStoppedFlatBackup": shared ? exclusive : stopped,
+    "machine.beginStoppedMachineControlUpgrade": maintenance,
+    "stopped.forStoppedIncompleteProfileInventory": stoppedMachine,
+    "stopped.upgradeBrowserRoots": stoppedMachine,
+    "stopped.startCleanFlatStore": stoppedMachine,
+    "stopped.forStoppedFlatBackup": stoppedMachine,
     "stopped.readIncompleteProfileRegistration": incomplete,
-    "stopped.reclassifyIncompleteProfileAsDraft": shared ? exclusive : stopped,
+    "stopped.reclassifyIncompleteProfileAsDraft": stoppedMachine,
     "stopped.assertStoppedIncompleteProfileInventory": incomplete,
     "machine.requiresFlatStoreMigration": [flat],
   } satisfies Record<OrdinaryMethod, Outcome>;

@@ -1,6 +1,6 @@
 import fs, { existsSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join, sep } from "node:path";
+import { sep } from "node:path";
 import { vi } from "vitest";
 
 export function refuseSynchronousRegistryReads(machine: string) {
