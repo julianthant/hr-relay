@@ -156,9 +156,9 @@ export async function drainSeededRuns(database: DatabaseSync, runIds: readonly s
       signal.throwIfAborted();
       const elapsed = systemClock.monotonicMs() - started;
       if (elapsed >= limitMs) throw new Error(`run-detail-bench-backlog-undrained: ${String(expected)} of ${String(expected)} notifications published but stream delivery unconfirmed after ${elapsed.toFixed(0)} ms of ${String(limitMs)} ms`);
-      if (expected === 0 || confirmed(state)) {
-        return { ...backlog, streamWaitMs: elapsed - backlog.waitedMs, gapNotices: state.target?.notices().length ?? 0 };
-      }
+      const streamWaitMs = elapsed - backlog.waitedMs;
+      if (expected === 0) return { ...backlog, streamWaitMs, gapNotices: 0 };
+      if (state.target && confirmed(state)) return { ...backlog, streamWaitMs, gapNotices: state.target.notices().length };
       await delay(Math.min(POLL_MS, limitMs - elapsed));
     }
   } finally {
