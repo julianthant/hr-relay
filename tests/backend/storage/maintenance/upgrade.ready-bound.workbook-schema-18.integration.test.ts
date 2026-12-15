@@ -14,6 +14,11 @@ import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, hostFac
 
 type StoredTables = ReturnType<typeof rawEight>;
 
+function assertPreBuildRunsDeleted(before: StoredTables, after: StoredTables) {
+  assert.deepEqual([after.runs ?? [], after.run_results ?? [], after.run_receipts ?? []], [[], [], []]);
+  assert.deepEqual((after.deleted_runs ?? []).map(row => [row.run_id, row.cleanup_state]).sort(), (before.runs ?? []).map(row => [row.id, "pending"]).sort());
+}
+
 function assertUpgradedTableRows(table: string, before: StoredTables, after: StoredTables) {
   const rows = before[table];
   assert.ok(rows);
@@ -44,10 +49,7 @@ it.each(workbookFormats.flatMap(format => (["run", "terminal-run", "plan", "cons
     assert.equal(manifest.sha256, digest(join(f.stateRoot, "backups", "authority", manifest.backupFileName)));
     assert.deepEqual(rawEight(join(f.stateRoot, "backups", "authority", manifest.backupFileName), 18), before);
     const after = rawEight(f.path, 18), runOwned = owner.includes("run");
-    if (runOwned) {
-      assert.deepEqual([after.runs ?? [], after.run_results ?? [], after.run_receipts ?? []], [[], [], []]);
-      assert.deepEqual((after.deleted_runs ?? []).map(row => [row.run_id, row.cleanup_state]).sort(), (before.runs ?? []).map(row => [row.id, "pending"]).sort());
-    }
+    if (runOwned) assertPreBuildRunsDeleted(before, after);
     for (const [table, rows] of Object.entries(before)) {
       if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
       if (runOwned && (PRE_BUILD_RUN_TABLES.has(table) || table === "run_results" || table === "run_receipts")) continue;
