@@ -37,6 +37,24 @@ describe("development task push", () => {
     expect(job(development, "docs")).toContain("run: npm run docs:check");
   });
 
+  it("runs the source guards once before Development starts any test or package proof", () => {
+    for (const name of ["red-on-base", "ubuntu", "smoke", "windows", "mac-package", "mac-update-pair"]) {
+      const body = job(development, name);
+      expect(body).toContain("needs: [changes, checks]");
+      expect(body.match(/^ {4}if: (.+)$/mu)?.[1]).not.toMatch(/always\(|cancelled\(|failure\(/u);
+    }
+    const checks = job(development, "checks");
+    const paths = ["exception-growth", "touched-file-comments", "child-process-imports", "module-interface-lock"]
+      .map(name => `tests/architecture/tooling/${name}.test.ts`);
+    expect(checks.match(/tests\/architecture\/tooling\/[\w-]+\.test\.ts/gu)).toEqual(paths);
+    expect(checks).toContain("SOURCE_GUARDS: &source-guards >-");
+    expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
+    const ubuntu = job(development, "ubuntu", false);
+    expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
+    expect(ubuntu).toContain("if: matrix.suite != 'architecture'");
+    expect(ubuntu).toContain('scripts/test/ci-run.sh architecture ubuntu "$SLICE" --maxWorkers=3 "${guards[@]/#/--exclude=}"');
+  });
+
   it("scopes cancellation to newer pushes to the same task branch", () => {
     const header = development.split("\njobs:\n")[0];
     expect(header).toContain("group: ci-${{ github.workflow }}-${{ github.ref }}");

@@ -32,7 +32,7 @@ it("merges the same development revision before each fast task proof", () => {
   }
   for (const name of ["checks", "red-on-base", "ubuntu", "smoke"]) {
     const body = job(workflowSources.development, name);
-    assert.ok(body.includes("needs: changes"), name);
+    assert.ok(body.includes(name === "checks" ? "needs: changes" : "needs: [changes, checks]"), name);
     assert.match(body, /actions\/checkout@v7[\s\S]*?- \*task-merge\n +- (?:uses: actions\/setup-node|name: Select the source-size baseline)/u);
   }
 });
