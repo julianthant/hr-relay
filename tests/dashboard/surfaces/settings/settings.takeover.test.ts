@@ -13,11 +13,9 @@ describe("curly quotes around a section name (unit F4b finding 3)", () => {
     assert.equal(resolution.state, "unknown");
     const markup = renderToStaticMarkup(createElement(DashboardClientProvider, {
       client: {} as DashboardClient,
-      children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined,
-        section: "budgets",
-        actorId: "local-operator",
-        descriptorFingerprint: "a".repeat(64),
-        onSection: () => undefined,
+      children: createElement(SettingsPage, {
+        navigation: { section: "budgets", onClose: () => undefined, onSection: () => undefined },
+        profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "a".repeat(64) },
       }),
     }));
     assert.doesNotMatch(markup, /No such settings section/u);

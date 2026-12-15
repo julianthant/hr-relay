@@ -1,0 +1,32 @@
+name: Perf
+
+run-name: ${{ github.ref_name }}
+
+on:
+  push:
+    branches: ['perf/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    name: perf
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: integration
+      - run: npm run test:perf
