@@ -135,7 +135,8 @@ function panelSummary(trials: readonly Pick<z.infer<typeof RunDetailTrial>, "pan
 }
 
 export function summarizePanels(trials: readonly Pick<z.infer<typeof RunDetailTrial>, "panelMs" | "streamResets">[]) {
-  return { allTrials: panelSummary(trials), withoutRetries: panelSummary(trials.filter(({ streamResets }) => streamResets === 0)) };
+  const withoutRetries = trials.filter(({ streamResets }) => streamResets === 0);
+  return { allTrials: panelSummary(trials), withoutRetries: panelSummary(withoutRetries), trialsWithRetries: trials.length - withoutRetries.length };
 }
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
