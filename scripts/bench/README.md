@@ -446,8 +446,10 @@ With `--seeded`, the Run Detail lane opens a dashboard-day stream before timing 
 It waits for a notification for each seeded run parked at a gate, then checks that the stream delivered
 the last of those notifications in insertion order. The check matches the stored publication's
 `sourceId` to a `notification-publication` event. The stream delivers publications in order.
-On the first `hello` for a projection generation, the bench reconnects with that generation and
-`Last-Event-ID: pc:1` to receive retained publications that preceded the first connection.
+The bench requests replay from at most 255 cursors before the first `hello` in each projection generation.
+After a reset it resumes from the last publication or the start of that window, whichever is later.
+A retryable refusal keeps the replay request. If the server returns a fresh snapshot instead of replay,
+the bench moves the cursor forward and pauses before retrying within the same deadline.
 Only the matching event proves delivery, whether replayed or live.
 `notificationBacklog.waitedMs` measures the wait for the database count and `streamWaitMs` measures
 the extra wait for delivery. Both share one limit of 60 s plus 100 ms per expected notification.

@@ -9,6 +9,7 @@ import { benchDatabase } from "./bench-sqlite.js";
 const BASE_LIMIT_MS = 60_000;
 const LIMIT_MS_PER_NOTIFICATION = 100;
 const POLL_MS = 250;
+const REPLAY_LOOKBACK = 255;
 const IdRows = z.array(z.strictObject({ id: z.string() }));
 const CountRow = z.strictObject({ count: z.int() });
 
@@ -47,29 +48,42 @@ function lastSource(database: DatabaseSync, runIds: readonly string[]) {
   return FingerprintSchema.parse(row?.source);
 }
 
+function replayStart(cursor: string, previous = 1) {
+  return Math.max(previous, Number(cursor.slice(3)) - REPLAY_LOOKBACK);
+}
+
 async function observePublications(open: OpenStream, signal: AbortSignal, state: { delivered: Set<string>; source?: string }) {
   let generation: number | undefined;
-  let resume: HeadersInit | undefined;
+  let cursor = 1;
   for (;;) {
     signal.throwIfAborted();
-    const response = await open(signal, resume);
+    const response = await open(signal, generation === undefined ? undefined : {
+      "Last-Event-ID": `pc:${String(cursor)}`, "Dashboard-Projection-Generation": String(generation),
+    });
     const result = await readBenchStream(response, event => {
       if (event.type === "hello" && event.projectionGeneration !== generation) {
         generation = event.projectionGeneration;
-        resume = { "Last-Event-ID": "pc:1", "Dashboard-Projection-Generation": String(generation) };
+        cursor = replayStart(event.cursor);
         return "replay";
       }
       if (event.type === "reset-required") {
-        resume = undefined;
+        cursor = replayStart(event.cursor, cursor);
         return "reset";
       }
+      if (event.type === "snapshot") {
+        const retained = replayStart(event.cursor, cursor);
+        cursor = retained > cursor ? retained : Math.floor((cursor + Number(event.cursor.slice(3))) / 2);
+        return "gap";
+      }
       if (event.type === "notification-publication") {
+        cursor = Number(event.cursor.slice(3));
         state.delivered.add(event.publication.sourceId);
         if (state.source === event.publication.sourceId) return "delivered";
       }
       return undefined;
     }, []);
     if (result === "delivered") return;
+    if (result !== "replay") await delay(POLL_MS, undefined, { signal });
   }
 }
 
