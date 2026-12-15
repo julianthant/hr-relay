@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openS
 import { dirname } from "node:path";
 import { createRequire } from "node:module";
 import { NATIVE_BRIDGE_VERSION, assertWindowsNoReparse, assertWindowsPrivateParent, createWindowsPrivateDirectory, flushWindowsPath, windowsPrivatePathRejects } from "./windows-private-path.js";
+import { fcntl } from "./darwin-witness.js";
 import { retainAuthoritySourceClosure } from "./source-closure.js";
 
 export type PrivacyRule = "owner" | "ancestor" | "group-write" | "directory-0700" | "file-0600" | "file-0400" | "private" | "private-read-write" | "owner-write-only";
@@ -36,12 +37,22 @@ export function posixPrivatePathRejects(_path: string, stat: PathStat, rule: Pri
   return exact === undefined ? (mode & 0o222) !== 0o200 : (mode & 0o7777) !== exact;
 }
 
-export function fsyncPath(path: string): void {
+type WitnessSync = "barrier" | "full";
+const F_BARRIERFSYNC = 85;
+const F_FULLFSYNC = 51;
+
+export function syncPrivateDescriptor(fd: number, mode?: WitnessSync): void {
+  if (mode === undefined || process.platform !== "darwin") return fsyncSync(fd);
+  if (mode === "barrier" && fcntl(fd, F_BARRIERFSYNC) === 0) return;
+  if (fcntl(fd, F_FULLFSYNC) !== 0) throw new Error("witness-full-flush-refused");
+}
+
+export function fsyncPath(path: string, mode?: WitnessSync): void {
   if (process.platform === "win32") { flushWindowsPath(path); return; }
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   let primary: { error: unknown } | undefined;
   let descriptorIdentity: ReturnType<typeof fstatSync> | undefined;
-  try { descriptorIdentity = fstatSync(descriptor); fsyncSync(descriptor); }
+  try { descriptorIdentity = fstatSync(descriptor); syncPrivateDescriptor(descriptor, mode); }
   catch (error) { primary = { error }; }
   try { closeSync(descriptor); }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
@@ -49,7 +60,7 @@ export function fsyncPath(path: string): void {
   if (primary !== undefined) throw primary.error;
 }
 
-export function writePrivateStage(path: string, bytes: Uint8Array): void {
+export function writePrivateStage(path: string, bytes: Uint8Array, mode?: WitnessSync): void {
   if (process.platform === "win32") {
     assertWindowsPrivateParent(dirname(path));
     const descriptor = openSync(path, "wx", 0o600);
@@ -67,7 +78,7 @@ export function writePrivateStage(path: string, bytes: Uint8Array): void {
     return;
   }
   writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
-  fsyncPath(path);
+  fsyncPath(path, mode);
 }
 
 export function replacePrivateFile(stage: string, path: string): void { renameSync(stage, path); }

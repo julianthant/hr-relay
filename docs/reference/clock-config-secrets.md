@@ -916,6 +916,14 @@ versions, and a contiguous change log from the committed cursor. Changed tables 
 Oversized tables use the private SQLite index. The writer installs the new cache only after
 witness settlement. Offline proof still reads the full source.
 
+On macOS the writer checks the device IDs of the control and machine directories and the
+database and WAL files. It requires WAL mode with full synchronization and a WAL on the database
+volume. It fully flushes the lock nonce and the control directory after each pin rename, first
+before SQLite commits and then before reporting success. When the volumes differ it also fully
+flushes the WAL after commit and the machine directory after witness publication if that directory
+is on a separate volume from control. Intermediate writes use barriers. A failed barrier requires
+a full flush. If macOS cannot confirm a required full flush, the write reports failure.
+
 An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation
 unchanged; a failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`. A record that fails its strict
