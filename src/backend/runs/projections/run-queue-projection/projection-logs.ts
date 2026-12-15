@@ -1,5 +1,5 @@
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import type { SpanEventWire } from "../../../../models/events/types.js";
+import type { SpanEventWire } from "../../../../models/events/span-wire.js";
 import type { TimelineRepository } from "../../../../models/events/timeline.js";
 import type { RunId } from "../../../../rules/identity/ids.js";
 import { readTimelineRecords, timelineSpanLocation, type TimelineLine } from "../../../storage/events/timeline-reader.js";
