@@ -69,6 +69,21 @@ function untouched(f: Fixture) {
     join(f.workspace, ".tracker", "control", "profile-flat-claim.json"), join(f.workspace, ".tracker", "control", "profile-owner-claims")]) assert.equal(existsSync(path), false, path);
 }
 
+function assertArchivedFiles(f: Fixture, root: string, record: ReturnType<typeof StorageBackupSchema.parse>) {
+  for (const path of ["profile/state.db", "control/installation.json", "workspace-data/reports/historical-report.csv", `profile/artifacts/${f.artifact.split("/").at(-1) ?? ""}`]) {
+    assert.ok(record.files.some(entry => entry.path === path), path);
+  }
+  for (const entry of record.files) {
+    const copied = join(root, "files", entry.path);
+    const original = entry.path.startsWith("profile/") ? join(f.stateRoot, entry.path.slice("profile/".length))
+      : entry.path.startsWith("control/") ? join(f.workspace, ".tracker", entry.path)
+        : join(f.workspace, "data", entry.path.slice("workspace-data/".length));
+    assert.equal(entry.mode, statSync(original).mode & 0o7777);
+    assert.equal(statSync(copied).mode & 0o7777, 0o600);
+    assert.deepEqual(readFileSync(copied), readFileSync(original));
+  }
+}
+
 closureIt("archives raw native6 bytes without login or person adoption and excludes preserved auth owners", async () => {
   const f = await createHistoricalFlatProfileFixture({ closedBrowser: true });
   const paths = [f.databasePath, f.protectedPath, f.artifact, f.reportPath, f.browserPreferencesPath];
@@ -114,18 +129,7 @@ closureIt("archives raw native6 bytes without login or person adoption and exclu
     assert.deepEqual(retainedStorageBackup(f.workspace, installationId, report.archive), {
       backupPath: report.archive.backupPath, backupDigest: report.archive.backupDigest,
     });
-    for (const path of ["profile/state.db", "control/installation.json", "workspace-data/reports/historical-report.csv", `profile/artifacts/${f.artifact.split("/").at(-1) ?? ""}`]) {
-      assert.ok(record.files.some(entry => entry.path === path), path);
-    }
-    for (const entry of record.files) {
-      const copied = join(root, "files", entry.path);
-      const original = entry.path.startsWith("profile/") ? join(f.stateRoot, entry.path.slice("profile/".length))
-        : entry.path.startsWith("control/") ? join(f.workspace, ".tracker", entry.path)
-          : join(f.workspace, "data", entry.path.slice("workspace-data/".length));
-      assert.equal(entry.mode, statSync(original).mode & 0o7777);
-      assert.equal(statSync(copied).mode & 0o7777, 0o600);
-      assert.deepEqual(readFileSync(copied), readFileSync(original));
-    }
+    assertArchivedFiles(f, root, record);
     assert.deepEqual(readFileSync(join(root, "files", "profile", "state.db")), before[0]?.bytes);
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
       const member = source.members.find(entry => entry.path === `profile/state.db${suffix}`);
