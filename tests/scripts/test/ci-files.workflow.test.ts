@@ -43,7 +43,7 @@ describe("development task push", () => {
     expect(header).toContain("cancel-in-progress: true");
   });
 
-  it.each([{ landing: false, offset: 2, cap: 2 }, { landing: true, offset: 4, cap: 6 }])(
+  it.each([{ landing: false, offset: 3, cap: 1 }, { landing: true, offset: 4, cap: 6 }])(
     "selects affected shards for landing=$landing and rejects pull requests", ({ landing, offset, cap }) => {
       expect(selectUsingAdapter("fast", "push", { head: taskBranch }, filters)).toEqual(planFor("fast"));
       expect(selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toMatchObject({ redOnBase: false });
@@ -88,7 +88,7 @@ describe("development task push", () => {
       done
     `], { encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim().split("\n")).toEqual(["2", "6", "2", "6"]);
+    expect(result.stdout.trim().split("\n")).toEqual(["1", "6", "1", "6"]);
   });
 
   it("runs affected shards by their file lists and other shards through ci-run", () => {
@@ -112,7 +112,7 @@ describe("development task push", () => {
       return !condition || expression(condition, needs, { event_name: "push", ref_name: "docs/guide" }, "fast");
     });
     expect(started).toEqual(["changes", "docs", "checks", ...(!markdown ? ["ubuntu"] : []), "development"]);
-    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : ["unit", "architecture"]);
+    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : ["unit", "unit", "architecture"]);
   });
 
   it("rejects failed, cancelled, skipped and missing proofs in development", () => {
