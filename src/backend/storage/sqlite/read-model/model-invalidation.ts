@@ -40,6 +40,26 @@ export function discardView(replica: Replica, model: ModelEntities, key: ViewKey
   return run === undefined || runClaim(run) === undefined;
 }
 
+export function trackOpens({ opened, fresh, repin }: Replica, key: ViewKey, change: 1 | -1): void {
+  const count = opened.get(key) ?? 0;
+  if (count === 0 && change === 1 && runKey(key) !== undefined) fresh.add(key);
+  if (count + change > 0) opened.set(key, count + change);
+  else {
+    opened.delete(key);
+    fresh.delete(key);
+  }
+  repin.add(key);
+}
+
+export function nextViews(replica: Replica, model: ModelEntities) {
+  const { dirty, fresh, repin } = replica;
+  const waiting = [...new Set([...dirty, ...repin])];
+  const opened = waiting.filter(key => fresh.has(key)), others = waiting.filter(key => !fresh.has(key));
+  const alone = opened.length > 0 && !replica.yielding;
+  const needsRender = (key: ViewKey) => !discardView(replica, model, key) && (runKey(key) === undefined || dirty.has(key));
+  return { alone, now: [...opened, ...others.filter(key => !alone || !needsRender(key))], later: alone ? others.filter(needsRender) : [] };
+}
+
 export function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>): void {
   const { notifications, observed, dirty } = replica;
   const noticesChanged = notifications?.update(model, changed);

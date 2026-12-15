@@ -486,6 +486,10 @@ captures through the existing queries. Confirmed-action and recovery notes also 
 
 Notification subjects use the registered title projection and the matching retained evidence receipt when a workflow declares one, through the same canonical title resolver as Queue. Unavailable or refused title authority withholds the subject without falling back to a checkpoint or guessed name; a readable linked run and descriptor still serve the workflow-only context. Other declared subject projections retain their checkpoint identity checks. Workflow-only previews omit the subject and retain the reason. A retained failed-row summary can supply that reason when the source publication is unavailable only if it exactly matches a current error-catalog sentence; other retained summaries leave the reason unavailable. Toast eligibility still requires the source-event policy. Run rows show the unavailable notice when their context or display reason cannot be read. This display context belongs only to the served inbox; durable notification summaries and OS delivery are unchanged.
 
+A newly opened run renders and publishes in its own model step, ahead of the other waiting views.
+The next step publishes those views even if more runs have opened. A run render discarded because the
+authority moved goes first again.
+
 The model worker indexes notification candidates by run and refreshes publications and inbox
 state table-wide. The worker validates and serializes separate bodies for the inbox, each
 destination and each collection operation. HTTP serves those strings directly. The observer

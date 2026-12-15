@@ -7,7 +7,7 @@ import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { lifecycleFacts, readColdModelPage, readModelChanges, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
-import { discardView, invalidateObservedViews, invalidateRuns, notificationKey, runKey } from "./model-invalidation.js";
+import { discardView, invalidateObservedViews, invalidateRuns, nextViews, notificationKey, runKey, trackOpens } from "./model-invalidation.js";
 import { renderRun, type RunReads, type RunView } from "./run-views.js";
 
 const STARTUP_PAGE_SIZE = 25;
@@ -91,6 +91,8 @@ export interface Replica {
   readonly runView?: RunView | undefined;
   readonly reads: Map<ViewKey, RunReads>;
   readonly repin: Set<ViewKey>;
+  readonly fresh: Set<ViewKey>;
+  yielding: boolean;
   through?: number;
   facts?: string;
   readonly closing: (() => boolean) | undefined;
@@ -125,11 +127,7 @@ function request(replica: Replica, message: ModelRequest): void {
     replica.facts = message.facts;
     invalidateRuns(replica);
   }
-  const count = replica.opened.get(key) ?? 0;
-  if (message.kind === "model-open") replica.opened.set(key, count + 1);
-  else if (count <= 1) replica.opened.delete(key);
-  else replica.opened.set(key, count - 1);
-  replica.repin.add(key);
+  trackOpens(replica, key, message.kind === "model-open" ? 1 : -1);
 }
 
 function addActiveViews(dirty: Set<ViewKey>, id: string): void {
@@ -154,11 +152,17 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
 
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
   const { dirty, bodies, observed } = replica;
-  const removed = new Set<ViewKey>(), retry = new Set<ViewKey>(), rendered: ViewBody[] = [];
-  for (const key of new Set([...dirty, ...replica.repin])) {
+  const { alone, now, later } = nextViews(replica, model);
+  const removed = new Set(later), retry = new Set(later), rendered: ViewBody[] = [];
+  replica.yielding = false;
+  for (const key of now) {
     const released = discardView(replica, model, key);
     const item = released ? undefined : renderView(replica, model, key);
-    if (item !== undefined) { rendered.push(item); continue; }
+    if (item !== undefined) {
+      rendered.push(item);
+      if (replica.fresh.delete(key)) replica.yielding = alone;
+      continue;
+    }
     if (!released) retry.add(key);
     removed.add(key);
   }
@@ -289,7 +293,7 @@ export function createModelReplica(input: { readonly database: AuthorityDatabase
   const clock = input.clock ?? systemClock;
   const replica: Replica = { closing: input.closing, activity: input.activity,
     notifications: input.notifications, database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
-    runView: input.runView, reads: new Map(), repin: new Set(),
+    runView: input.runView, reads: new Map(), repin: new Set(), fresh: new Set(), yielding: false,
     observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };
