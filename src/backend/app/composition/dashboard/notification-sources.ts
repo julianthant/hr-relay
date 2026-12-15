@@ -17,27 +17,47 @@ const NotificationSourceReadSchema = z.strictObject({
 function sectionReader<T>(key: "notifications" | "notification-list", schema: z.ZodType<T>) {
   const decoded = new WeakMap<ReadModel, { body: string; view: T }>();
   return async (model: ReadModel, signal?: AbortSignal) => {
-    const body = await openNotificationBody(model, key, signal);
+    const { body, position } = await openNotificationView(model, key, signal);
     const prior = decoded.get(model);
-    if (prior?.body === body) return prior.view;
+    if (prior?.body === body) return { view: prior.view, position };
     const view = schema.parse(JSON.parse(body));
     decoded.set(model, { body, view });
-    return view;
+    return { view, position };
   };
 }
 
-export async function openNotificationBody(model: ReadModel, key: NotificationKey, signal?: AbortSignal) {
+export async function openNotificationView(model: ReadModel, key: NotificationKey, signal?: AbortSignal) {
   const owner = new AbortController();
   const deadline = AbortSignal.timeout(10_000);
   try {
     const read = AbortSignal.any(signal === undefined ? [owner.signal, deadline] : [owner.signal, deadline, signal]);
     const openView = model.open.bind(model, key);
-    return await openView(read);
+    const body = await openView(read);
+    const rendered = key === "notification-list" || key.startsWith("notification-publication:") ? model.body(key) : undefined;
+    const position = rendered?.body === body ? { generation: rendered.generation, seq: rendered.seq } : undefined;
+    return { body, position };
   } finally { owner.abort(); }
 }
 
-export const openNotifications = sectionReader("notifications", NotificationSourceReadSchema);
-export const openNotificationList = sectionReader("notification-list", z.array(NotificationWireSchema));
+async function openNotificationBody(model: ReadModel, key: NotificationKey, signal?: AbortSignal) {
+  return (await openNotificationView(model, key, signal)).body;
+}
+
+const readNotifications = sectionReader("notifications", NotificationSourceReadSchema);
+const readList = sectionReader("notification-list", z.array(NotificationWireSchema));
+
+export async function openNotifications(model: ReadModel, signal?: AbortSignal) {
+  return (await readNotifications(model, signal)).view;
+}
+
+export async function openNotificationList(model: ReadModel, signal?: AbortSignal) {
+  return (await readList(model, signal)).view;
+}
+
+export async function openPositionedNotificationList(model: ReadModel, signal?: AbortSignal) {
+  const { view: rows, position } = await readList(model, signal);
+  return { rows, position };
+}
 
 export function notificationReadsOnModel(model: ReadModel, assertCurrent: () => void) {
   const view = (actor: string, key: NotificationKey, signal?: AbortSignal) => {
