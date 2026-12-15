@@ -28,7 +28,7 @@ import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/ru
 import { queuedRunFixture } from "../../../support/fixtures/backend/queued-run.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { NoteWireSchema } from "../../../../src/models/events/types.js";
+import { NoteWireSchema } from "../../../../src/models/events/span-wire.js";
 import { type RunParent } from "../../../../src/models/run/envelope.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
