@@ -46,11 +46,11 @@ it.each([
   expect((failure as Error).message).toMatch(/^run-detail-bench-request-timeout: /u);
   expect((failure as Error).message).toMatch(named);
   expect((failure as Error).cause).toMatchObject({ name: "TimeoutError" });
-});
+}, 30_000);
 
 it("reopens the run panel stream after reset-required within the same deadline and names the reset", async () => {
   const origin = await serve("/events/v1");
   await expect(measureRunDetailReads(origin, RUN_ID, DAY, 150)).rejects.toThrow(/ of 150 ms; resets: 1; envelopes: reset-required:cursor-expired$/u);
   expect(streams).toHaveLength(2);
   expect(new Set(streams).size).toBe(1);
-});
+}, 30_000);

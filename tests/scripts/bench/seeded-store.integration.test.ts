@@ -121,13 +121,19 @@ it("sizes 20x archive and native pools with 25 paused runs", () => {
 }, 120_000);
 
 it.each([
-  ["run-detail-lane.ts", ["--runs", "1"], ['"results"', '"expected": 10,\n    "published": 10']],
-  ["notification-scan.ts", ["--runs", "1"], ['"passed": true']],
-])("completes %s in seeded mode and removes the store", async (script, args, markers) => {
+  ["run-detail-lane.ts", ["--runs", "1"], '"results"'],
+  ["notification-scan.ts", ["--runs", "1"], '"passed": true'],
+])("completes %s in seeded mode and removes the store", async (script, args, marker) => {
   const before = seededStores();
   const { stdout } = await bench(script, [...args, ...SIZE_ARGS]);
-  for (const marker of markers) expect(stdout).toContain(marker);
+  expect(stdout).toContain(marker);
   expect(seededStores()).toEqual(before);
+}, 180_000);
+
+it("drains the seeded notification backlog before the Run Detail trials", async () => {
+  const { stdout, stderr } = await bench("run-detail-lane.ts", ["--runs", "1", ...SIZE_ARGS]);
+  expect(stdout).toContain('"expected": 10,\n    "published": 10');
+  expect(stderr).toMatch(/Notification backlog: 10 published in \d+ ms before the first trial/u);
 }, 180_000);
 
 it("writes the seeded G2 report outside the checkout and removes the store", async () => {
