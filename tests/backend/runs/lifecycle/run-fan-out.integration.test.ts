@@ -32,7 +32,7 @@ async function openDatabase(profile?: Awaited<ReturnType<typeof createBoundProfi
   profile ??= await createBoundProfileFixture();
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    manualClock(new Date(NOW)),
+    { clock: manualClock(new Date(NOW)) },
   );
   profiles.push(profile);
   seedSyntheticRuntimeConfig(database);
@@ -199,7 +199,7 @@ describe("fanOutQueuedRuns", () => {
     profiles.push(profile);
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      manualClock(new Date(NOW)),
+      { clock: manualClock(new Date(NOW)) },
     );
     databases.push(database);
     assert.equal(database.authority.runtimeConfig.get(), undefined);

@@ -121,7 +121,7 @@ export function createOnboardingWriteWorld() {
   async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {}, hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">) {
     const profile = await createBoundProfileFixture();
     const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
-    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, clock);
+    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
     disposers.push(async () => { database.close(); await profile.close(); });
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });

@@ -11,7 +11,7 @@ async function withStoredRun(check: (input: ReturnType<typeof prepareReadLaneSta
   try {
     const open = () => AuthorityDatabase.open(profile.admission, {
       path: profile.path, busyTimeoutMs: 250, migrationOwner: "read-lane-proof-test",
-    }, undefined, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    }, { credentials: boundProfileCredentials(profile.admission) });
     const run = runRecordOf({ seed: 1, workflow: "person-lookup" });
     const writer = open();
     try {

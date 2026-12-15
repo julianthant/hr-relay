@@ -114,7 +114,7 @@ try {
     const credentials = createCredentialStore({ admission, stateRoot: state,
       });
     const path = join(state, "state.db"), directory = join(state, "backups", "authority"), processLockRoot = join(root, ${JSON.stringify(rebuildRuntimeIsolation.processLockRoot)});
-    const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-crash-test" }, undefined, undefined, undefined, undefined, credentials);
+    const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-crash-test" }, { credentials });
     const report = await new AuthorityBackupService(admission, db.backup, { directory }).request({ trigger: "schema-migration", requiredGeneration: db.getMeta().authorityGeneration });
     db.close();
     const manifestPath = join(directory, report.manifests[0].backupFileName + ".manifest.json");
@@ -201,7 +201,7 @@ it("supported single-authority restore re-checks healthy without inventing repai
   const clock=manualClock(new Date("2026-09-19T12:00:00.000Z")), authorityPath=join(stateRoot,"state.db");
   try {
     copyFileSync(join(process.cwd(),"package.json"),join(workspace,"package.json"));
-    AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"preflight-restore"},clock,undefined,undefined,undefined,boundProfileCredentials(admission)).close();
+    AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"preflight-restore"},{ clock, credentials: boundProfileCredentials(admission) }).close();
     const backup=await withOfflineMaintenance(admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, admission, operation,
       { clock, processLockRoot: join(workspace,rebuildRuntimeIsolation.processLockRoot) }).then(closure => backupStoppedAuthority(closure, admission, { stateRoot,
       clock, processLockRoot: join(workspace,rebuildRuntimeIsolation.processLockRoot), restore: operation, trigger: "schema-migration" })));

@@ -55,7 +55,7 @@ function workerProfiles() {
   function open(root: string, clock: TestClock) {
     const fixture = owner(root);
     return FixtureDatabase.open({ path: fixture.path, busyTimeoutMs: 250, migrationOwner: "worker-composition-fixture" },
-      clock, undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
+      { clock, credentials: boundProfileCredentials(fixture.admission) });
   }
   function resolvedSettings(stateRoot: string, clock: TestClock) {
     const database = open(stateRoot, clock), fixture = owner(stateRoot);
@@ -176,8 +176,7 @@ function workerInput({ owner, open, reopen }: Profiles, ensureBaselineRuntimeCon
       clock: options.clock,
       ids: { uuid: randomUUID },
       admission: owner(options.repoRoot).machine,
-      openDatabase: (input: unknown, clock: Clock, slowOperation?: SlowOperationHook) => FixtureDatabase.open(input, clock,
-        undefined, undefined, undefined, undefined, slowOperation),
+      openDatabase: (input: unknown, clock: Clock, slowOperation?: SlowOperationHook) => FixtureDatabase.open(input, { clock, slowOperation }),
       repoRoot: options.repoRoot,
       sessionFactory: options.sessions.factory,
       duoCeremony: duoCeremonyGatesOver(reopen(owner(options.repoRoot).stateRoot, options.clock), options.clock, new ManualScheduler(options.clock)),
@@ -210,7 +209,7 @@ function syntheticClosure({ owner, databaseDescriptors, closeDatabases }: Profil
       },
       openDatabase(options: unknown, openClock: Clock) {
         assert.ok(issued); assert.ok(store);
-        database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, store);
+        database = AuthorityDatabase.open(issued, options, { clock: openClock, credentials: store });
         bindFixtureLogQueue(database);
         descriptorsObserved = databaseDescriptors(fixture.stateRoot).length > 0;
         assert.equal(descriptorsObserved, true);

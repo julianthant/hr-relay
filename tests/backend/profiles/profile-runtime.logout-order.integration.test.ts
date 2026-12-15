@@ -189,7 +189,7 @@ it("commits cold logout settlement before publishing completion and releasing st
       prepareLogout(_profileId, admission) {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
         const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250,
-          migrationOwner: "cold-logout", openMode: "read-write" }, clock, undefined, undefined, undefined, credentials);
+          migrationOwner: "cold-logout", openMode: "read-write" }, { clock, credentials });
         try {
           return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
         } finally { database.close(); }

@@ -61,7 +61,7 @@ afterEach(async () => {
 });
 
 function seedTransaction(person: RuntimeAdmission, path: string) {
-  const database = FixtureDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "person-transactions-test" }, clock);
+  const database = FixtureDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "person-transactions-test" }, { clock });
   try {
     const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, person);
     const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint,
@@ -76,7 +76,7 @@ function seedTransaction(person: RuntimeAdmission, path: string) {
 }
 
 function seedRunWithoutRoot(person: RuntimeAdmission, path: string, claim: boolean): string {
-  const database = FixtureDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "person-stores-test" }, clock);
+  const database = FixtureDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "person-stores-test" }, { clock });
   try {
     const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, person);
     database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint,

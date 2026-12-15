@@ -40,7 +40,7 @@ function leavePendingLogout(fixture: Awaited<ReturnType<typeof createBoundProfil
     const owner = fixture.machine.profiles.admitProfile(active.profileId);
     try {
       database = AuthorityDatabase.open(owner, { path: fixture.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 },
-        systemClock, undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
+        { clock: systemClock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
       const logout = session.logOut(active.token, { at });
       assert.ok(logout.state === "cancelling" && logout.operationId);
       return join(fixture.machine.stateRoot, "machine", "operations", `${logout.operationId}.json`);

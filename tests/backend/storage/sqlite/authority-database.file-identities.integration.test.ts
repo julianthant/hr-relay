@@ -32,8 +32,7 @@ it("opens existing profile authority with an exact high Windows file ID and refu
   });
   syncBuiltinESMExports();
   try {
-    const open = () => AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "exact-file-id" }, undefined,
-      undefined, undefined, undefined, credentials);
+    const open = () => AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "exact-file-id" }, { credentials });
     const database = open();
     try { assert.equal(database.getMeta().schemaVersion > 0, true); assert.ok(reads >= 2); }
     finally { database.close(); }

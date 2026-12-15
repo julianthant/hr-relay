@@ -128,8 +128,7 @@ it("traces the no-password restart sequence across two checkouts without clearin
     assert.equal(selected.activeProfileId, profileId, step);
   };
   try {
-    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials: boundProfileCredentials(f.admission) });
     try {
       database.withAuthorityTransaction(({ workerPools, workerSlots }) => {
         const workflow = "person-lookup", now = clock.now().toISOString();

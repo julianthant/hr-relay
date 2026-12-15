@@ -86,7 +86,7 @@ function sessionLifecycle(machine: ReturnType<typeof acquireEntrypointAdmission>
         let database = databases.get(profileId);
         if (database === undefined) {
           database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-world" },
-            input.clock ?? systemClock, undefined, undefined, undefined, credentialsFor(owner));
+            { clock: input.clock ?? systemClock, credentials: credentialsFor(owner) });
           databases.set(profileId, database);
         }
         return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };

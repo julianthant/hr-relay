@@ -132,8 +132,7 @@ export function persistCorruptJournaledSettings(input: SettingsInput): Readonly<
   input.admission.checks.assertAuthorityDatabase(join(input.stateRoot, "state.db"));
   const databasePath = join(input.stateRoot, "state.db");
   const options = { path: databasePath, busyTimeoutMs: 250, migrationOwner: "unit-test" };
-  const open = () => AuthorityDatabase.open(input.admission, options, input.clock, undefined, undefined, undefined,
-    input.credentials);
+  const open = () => AuthorityDatabase.open(input.admission, options, { clock: input.clock, credentials: input.credentials });
   const database = open();
   const { baseline, command, record } = settingsChange(database, input.clock);
   try {

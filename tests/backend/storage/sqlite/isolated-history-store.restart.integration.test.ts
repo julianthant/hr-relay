@@ -109,7 +109,7 @@ it("reopens both histories after the copy stops mid-run with a checkpoint for an
   copy.closeDatabase();
   const reopened = AuthorityDatabase.open(copy.admission, {
     path: copy.authorityPath, busyTimeoutMs: 250, migrationOwner: "isolated-history-restart",
-  }, clock, undefined, undefined, undefined, copy.credentials);
+  }, { clock, credentials: copy.credentials });
   cleanups.push(() => { reopened.close(); });
   expect(reopened.authority.runs.get(local.runId)?.lifecycle.state).toBe("claimed");
 

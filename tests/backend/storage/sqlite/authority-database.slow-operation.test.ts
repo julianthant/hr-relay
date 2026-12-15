@@ -18,7 +18,7 @@ describe("slow storage operations", () => {
   function open(hook?: (operation: SlowCall) => void, clock: Clock = manualClock(AT)): AuthorityDatabase {
     database = AuthorityDatabase.open(profile.admission, {
       path: profile.path, busyTimeoutMs: 250, migrationOwner: "slow-operation",
-    }, clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission), hook);
+    }, { clock, credentials: boundProfileCredentials(profile.admission), slowOperation: hook });
     return database;
   }
 

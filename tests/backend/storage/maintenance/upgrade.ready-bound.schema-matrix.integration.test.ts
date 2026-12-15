@@ -100,7 +100,8 @@ it.each([11, 12] as const)('upgrades populated schema %s workbooks without repla
     assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: false, hostFacts }, clock: systemClock })).state, 'upgraded');
     const admission = f.machine.profiles.admitProfile(f.claim);
     try {
-      const database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: 'workbook-upgrade-proof' }, systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: f.stateRoot }));
+      const database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: 'workbook-upgrade-proof' },
+        { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: f.stateRoot }) });
       try {
         assert.deepEqual(database.authority.workbooks.read(first.libraryId), second);
         assert.deepEqual(database.authority.workbooks.creation(first.libraryId), first);
@@ -136,8 +137,8 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
     const admission = f.machine.profiles.admitProfile(f.claim);
     try {
       const credentials = createCredentialStore({ admission, stateRoot: f.stateRoot });
-      using database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
-        undefined, undefined, undefined, credentials);
+      using database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" },
+        { clock: systemClock, credentials });
       assert.deepEqual(database.authority.ocrExtractions.get(id), { binding: "unbound-source", extractionId: id, extraction });
       for (const retained of historicalOcrExtractions()) {
         const extractionId = `${retained.sourceSha256}#${retained.sourcePage}#${retained.formType}`;
@@ -150,8 +151,8 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
     } finally { admission.release(); }
     const restarted = f.machine.profiles.admitProfile(f.claim);
     try {
-      const database = AuthorityDatabase.open(restarted, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
-        undefined, undefined, undefined, createCredentialStore({ admission: restarted, stateRoot: f.stateRoot }));
+      const database = AuthorityDatabase.open(restarted, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" },
+        { clock: systemClock, credentials: createCredentialStore({ admission: restarted, stateRoot: f.stateRoot }) });
       try { assert.equal(database.authority.ocrExtractions.findBySource(extraction.sourceSha256).length, historicalOcrExtractions().length + 1); }
       finally { database.close(); }
     } finally { restarted.release(); }

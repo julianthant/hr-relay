@@ -23,7 +23,7 @@ type Launch = Parameters<ReturnType<typeof browser.fakeLauncher>["launcher"]["la
 async function closedRoots(count = 1) {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "browser-root-closure-tests" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { clock, credentials: boundProfileCredentials(bound.admission) });
   const profileRoot = join(bound.stateRoot, "browsers");
   const probeWith = (launcher = browser.fakeLauncher().launcher) => createNativeBrowserProbe({ clock, scheduler, ...timing, signal: new AbortController().signal, launcher });
   const directories: string[] = [];
