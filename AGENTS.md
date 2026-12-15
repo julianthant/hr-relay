@@ -122,7 +122,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Spec | `.work/specs/<feature>.md` |
 | Evidence | `.work/evidence/<feature>/<lane>/`, masked captures only, deleted when the ticket merges or closes |
 
-- Use only the branch prefixes above. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
+- Use only the branch prefixes above. Reserve [`landing/<kebab>`](docs/engineering/branches-and-checks.md#branch-protection) for Fleet batches into `development`. Only Fleet may create them once routing is enabled. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
 - Push your own `task/**` branches without asking. Verify their history contains only the published base and authorized topic commits.
 - Fleet merges `origin/development`, carries a PUSH forward under the range-diff rule, opens the Task PR with `Closes #<n>` from `roadmap/tickets/<n>/pr-body.md` and removes the worktree and branch after merge. A coder resolves conflicts in a landing round.
 - After Fleet merges `development`, Fleet runs `git range-diff` on the reviewed and new ranges against their development bases and checks the merge resolution.

@@ -18,6 +18,12 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `staging` | `staging` |
 | `main` | `production`, `codeql` |
 
+I reserve `landing/<kebab>` for Fleet batch pull requests into `development`. The batch ID is one
+segment of lowercase ASCII letters and digits, with single hyphens between groups, as in
+`landing/batch-42`. PR metadata checks the name and title. The name grants no authority.
+Before enabling batch routing, I must restrict creation of `landing/**` branches to Fleet.
+A push to this prefix does not run Development.
+
 The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
 
 I keep Fleet on `development` and deploy releases to a separate production worktree. The

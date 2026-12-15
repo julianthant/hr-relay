@@ -15,7 +15,7 @@ export interface NameCase {
 
 const olderLane = ["--branch", "task/names-check-fixture/Old_Lane", "--origin-branch", "task/names-check-fixture/Old_Lane"] as const;
 
-export const invalidLandingHeads = ["landing", "landing/", "landing//42", "landing/batch/42", "landing/-42", "landing/batch-", "landing/batch--42", "landing/Batch_42", "landings/batch-42", "Landing/batch-42"];
+const invalidLandingHeads = ["landing", "landing/", "landing//42", "landing/batch/42", "landing/-42", "landing/batch-", "landing/batch--42", "landing/Batch_42", "landings/batch-42", "Landing/batch-42"];
 
 const batch = ["--branch", "landing/batch-42"];
 

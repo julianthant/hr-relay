@@ -5,14 +5,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { scopeProblems } from "../../../scripts/ci/branch-scope.js";
-import { invalidLandingHeads } from "../../support/helpers/names-check-cases.js";
 
 const script = fileURLToPath(new URL("../../../scripts/ci/branch-scope.ts", import.meta.url));
 const scope = (head: string, extra: Partial<Parameters<typeof scopeProblems>[0]> = {}) =>
   scopeProblems({ head, labels: [], changed: [], tests: [], ...extra });
 
 describe("branch prefix scope", () => {
-  it.each(invalidLandingHeads)("rejects invalid batch scope for %s", head => {
+  it.each(["landing", "landing/", "landing/one/two", "landing/bad--id", "landingX/batch-42", "Landing/42"])("rejects invalid batch scope for %s", head => {
     expect(scope(head)).toEqual([expect.stringContaining(head)]);
   });
 
