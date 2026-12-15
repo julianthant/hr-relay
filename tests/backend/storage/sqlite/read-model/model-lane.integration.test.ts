@@ -46,6 +46,7 @@ async function start() {
   const ready = AbortSignal.timeout(5_000);
   await waitForStartup(lanes.ready, model.whenAt(0, ready), ready);
   expect(model.position().state).toBe("live");
+  expect(lanes.status().restarts).toBe(0);
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
 
