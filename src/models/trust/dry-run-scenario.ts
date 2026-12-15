@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TransactionSubjectMatchSchema } from "../events/types.js";
+import { TransactionSubjectMatchSchema } from "../events/span-wire.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import {
   ErrorCodeSchema,

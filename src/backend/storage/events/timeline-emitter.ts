@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Clock } from "../../../rules/time/clock.js";
 import { localDatePart } from "../../../rules/time/clock.js";
-import { SpanEventWireSchema } from "../../../models/events/types.js";
+import { SpanEventWireSchema } from "../../../models/events/span-wire.js";
 import type { TimelineRepository } from "../../../models/events/timeline.js";
 
 export interface TimelineEmitter { emit(event: unknown): void; }
