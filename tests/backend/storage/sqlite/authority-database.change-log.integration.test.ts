@@ -38,7 +38,7 @@ function refusal(work: () => void): string | undefined {
 async function store(runs = 3) {
   const profile = await profileFixtures.create();
   const clock = manualClock(new Date("2026-11-13T12:00:00Z"));
-  const open = (owner: string) => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: owner }, clock);
+  const open = (owner: string) => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: owner }, { clock });
   const writer = open("change-log-writer");
   writer.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   for (let seed = 1; seed <= runs; seed += 1) writer.authority.runs.enqueue(runRecordOf({ seed, workflow: "person-lookup" }));

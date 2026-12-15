@@ -60,8 +60,8 @@ function restorePredecessorSchema(path: string, sourceVersion: number) {
 
 async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 | 12 | 13 | 14 | 15 | 16 | typeof CURRENT_AUTHORITY_SCHEMA_VERSION = CURRENT_AUTHORITY_SCHEMA_VERSION) {
   const profile = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-fixture" }, systemClock,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-fixture" },
+    { clock: systemClock, credentials: boundProfileCredentials(profile.admission) });
   const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, hostFacts, systemClock, { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
   const now = systemClock.now().toISOString();
   try {
@@ -186,8 +186,8 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     assert.deepEqual(fixedLayoutEntries(join(machine.stateRoot, "machine", "credential-keys")), f.keys);
     profile = machine.profiles.admitProfile(f.before.binding.profileId);
     assert.deepEqual(fixedLayoutEntries(join(profile.stateRoot, "credentials")), f.credentials);
-    database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "fixed-layout-readback" }, systemClock,
-      undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+    database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "fixed-layout-readback" },
+      { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
     assertLayoutReadback(f, profile, database, sourceVersion);
     const owner = machine;
     assert.throws(() => RuntimeAdmission.issue.forFixedLayoutProfile(owner, { operationId: randomUUID(), profileId: f.before.binding.profileId }), /claim-unissued/u);

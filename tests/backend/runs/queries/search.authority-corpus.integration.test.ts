@@ -149,7 +149,7 @@ describe("cross-date search authority read", () => {
       const second = insertMeasuredSearchRun(database, { authorityPath: path, seed: 92 });
       const search = (on: AuthorityDatabase | undefined = database) => on?.authority.runs.search({ q: "", scope: "run", facets: {}, limit: 10 });
       assert.equal(search()?.totalMatches, 2);
-      peer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "search-genuine-peer" }, clock);
+      peer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "search-genuine-peer" }, { clock });
       const advance = (on: AuthorityDatabase | undefined, runId: string) => {
         const current = z.object({ version: z.number() }).parse(raw.prepare("SELECT version FROM runs WHERE id=?").get(runId));
         return on?.authority.runs.advanceRevision({ runId, expectedVersion: current.version, now: clock.now().toISOString() });
@@ -189,7 +189,7 @@ describe("cross-date search authority read", () => {
     try {
       const run = insertMeasuredSearchRun(database, { authorityPath: path, seed: 93 });
       const search = () => database.authority.runs.search({ q: run.envelope.runId, scope: "run", facets: {}, limit: 1 });
-      peer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "search-pinned-peer" }, clock);
+      peer = AuthorityDatabase.open({ path, busyTimeoutMs: 1000, migrationOwner: "search-pinned-peer" }, { clock });
       database.withAuthorityReadSnapshot(() => {
         const before = search(), generation = database.getMeta().authorityGeneration;
         const applied = peer?.authority.runs.advanceRevision({ runId: run.envelope.runId, expectedVersion: run.version, now: clock.now().toISOString() });

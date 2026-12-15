@@ -34,7 +34,7 @@ const heldTemplates = new Set<"global" | "profile">();
 
 async function openInitializedProfile(configScope: "global" | "profile") {
   const profile = await createBoundProfileFixture();
-  const database = FixtureAuthorityDatabase.open(databaseOptions(profile.path), CLOCK);
+  const database = FixtureAuthorityDatabase.open(databaseOptions(profile.path), { clock: CLOCK });
   try {
     const resolved = configScope === "profile" ? resolveConfigWithProvenance(initialSettingsFileRecord().settings,
       { primaryDisplay: null }, CLOCK, { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot }) : undefined;
@@ -119,7 +119,7 @@ function admissionFor(path: string): RuntimeAdmission {
 
 function openDatabase(path: string): AuthorityDatabase {
   timelineFixturePaths.set(resolve(dirname(path)), path);
-  const database = FixtureAuthorityDatabase.open(databaseOptions(path), CLOCK);
+  const database = FixtureAuthorityDatabase.open(databaseOptions(path), { clock: CLOCK });
   databases.push(database);
   timelineFixtureOwners.set(resolve(dirname(path)),database);
   if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

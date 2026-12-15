@@ -24,7 +24,7 @@ export function resetNow(cursor: ProjectionCursor): DashboardStreamEnvelope {
   });
 }
 
-function statusOnly(entry: OutboxEntry): boolean {
+export function statusOnly(entry: OutboxEntry): boolean {
   return entry.kind === "change" && entry.change.day === undefined && entry.change.monthCountResult === undefined
     && entry.reads.length === 0 && entry.rows.length + entry.sync.length === 1
     && (entry.rows[0] ?? entry.sync[0])?.model === "notification-status";

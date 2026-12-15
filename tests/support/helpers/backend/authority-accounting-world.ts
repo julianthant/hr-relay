@@ -187,7 +187,7 @@ export function createAuthorityAccountingTestWorld() {
 
   async function openDatabase(path: string | undefined = undefined, busyTimeoutMs = 250): Promise<AuthorityDatabase> {
     path ??= await databasePath();
-    const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, CLOCK);
+    const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, { clock: CLOCK });
     openDatabases.push(database);
     databasePaths.set(database, path);
     return database;

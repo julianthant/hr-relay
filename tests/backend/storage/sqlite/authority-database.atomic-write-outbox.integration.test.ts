@@ -38,7 +38,7 @@ async function open(hooks?: AuthorityWriteCommitHooks) {
   const profile = await createBoundProfileFixture();
   const { path } = profile;
   cleanups.push(() => profile.close());
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" }, CLOCK, hooks);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" }, { clock: CLOCK, writeCommitHooks: hooks });
   cleanups.unshift(() => {
     releaseSeededWriteOwners(database, NOW);
     database.close();

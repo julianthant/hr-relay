@@ -227,7 +227,7 @@ function restoreCommands({ admissions, CLOCK, roots }: RestoreState) {
 function restoreDatabase({ CLOCK }: RestoreState) {
   function open(paths: DrillPaths): AuthorityDatabase {
     return AuthorityDatabase.open(
-      { path: paths.authorityPath, busyTimeoutMs: 250, migrationOwner: "restore-drill" }, CLOCK,
+      { path: paths.authorityPath, busyTimeoutMs: 250, migrationOwner: "restore-drill" }, { clock: CLOCK },
     );
   }
 

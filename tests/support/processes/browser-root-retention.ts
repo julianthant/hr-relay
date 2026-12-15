@@ -72,7 +72,8 @@ async function openBrowserRoot(input: RetentionInput) {
   const workspace = join(input.workspace, `.${input.scenario}-${input.nonce}`);
   assert.equal(fs.realpathSync(workspace), workspace);
   const f = await createBoundProfileFixture({ workspace });
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-retention" }, systemClock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-retention" },
+    { clock: systemClock, credentials: boundProfileCredentials(f.admission) });
   const worker = testAdmittedWorker(database, systemClock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
   const roots = createBrowserRoots(f.admission), profileRoot = join(f.stateRoot, "browsers"), profileDirectory = join(profileRoot, "w1", "crm");
   const owner: BrowserRootLaunchInput = { profileId: f.admission.profileBinding.profileId, profileRoot, profileDirectory,
@@ -236,8 +237,8 @@ async function runUnknownHandoff(input: Readonly<{ scenario: string; workspace: 
   const lifetime = await RuntimeLifetimeLock.acquire(seed.lifetimePort);
   assert.equal(lifetime.port, seed.lifetimePort); lifetime.assertHeld();
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime), admission = machine.profiles.admitProfile(seed.profileId);
-  const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-resume" }, systemClock,
-    undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+  const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-resume" },
+    { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
   const roots = createBrowserRoots(admission); retainedOwners.add({ lifetime, machine, admission, database, roots });
   const before = fs.readFileSync(registryPath), inventory = roots.inventory();
   assert.equal(hash(before), seed.registryHash); const row = inventory.roots[0]; assert.ok(row && row.owner.kind === "worker");
@@ -263,8 +264,8 @@ async function seedUnknown(input: RetentionInput, paths: {
 }) {
   const { workspace, registryPath, seedPath, scheduler } = paths;
   const f = await createBoundProfileFixture({ workspace });
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-seed" }, systemClock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "browser-root-unknown-seed" },
+    { clock: systemClock, credentials: boundProfileCredentials(f.admission) });
   const worker = testAdmittedWorker(database, systemClock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["crm"] });
   const roots = createBrowserRoots(f.admission), profileRoot = join(f.stateRoot, "browsers"), profileDirectory = join(profileRoot, "w1", "crm");
   retainedOwners.add({ f, database, roots });

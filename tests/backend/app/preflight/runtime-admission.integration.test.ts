@@ -129,7 +129,7 @@ const signal = (): AbortSignal => new AbortController().signal;
 async function harness(beforeCrmEndpoint?: () => Promise<void>) {
   const f = await runtimeFixture(["executor.run", "system.ucpath.prod", "system.crm.prod"]);
   const {root:repoRoot, clock}=f;
-  const database=AuthorityDatabase.open({path:f.databasePath,busyTimeoutMs:250,migrationOwner:"setup-admission"},clock);
+  const database=AuthorityDatabase.open({path:f.databasePath,busyTimeoutMs:250,migrationOwner:"setup-admission"},{ clock });
   cleanup.push(async () => {
     releaseSeededWriteOwners(database, clock.now().toISOString());
     database.close();
@@ -412,7 +412,7 @@ await _afterEachFixture0();
 
 for (const capability of ["dashboard.serve", "executor.run"] as const) it(`the default runtime factory verifies actual credential-owned authority for ${capability}`, async () => {
   const f = await runtimeFixture([capability]);
-  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "default-preflight-owner" }, f.clock);
+  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "default-preflight-owner" }, { clock: f.clock });
   try {
     const config = f.input.config, fingerprint = sha256Hex(canonicalJsonStringify(config));
     database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: f.input.scope.configSnapshotId, fingerprint,
@@ -432,7 +432,7 @@ for (const capability of ["dashboard.serve", "executor.run"] as const) it(`the d
 
 for (const fault of ["missing", "foreign", "stale"] as const) it(`the default runtime composition refuses a ${fault} credential owner before protected value reads`, async () => {
   const f = await runtimeFixture(["executor.run"]), foreign = fault === "foreign" ? await runtimeFixture(["executor.run"]) : undefined;
-  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "preflight-owner-refusal" }, f.clock);
+  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "preflight-owner-refusal" }, { clock: f.clock });
   let secretReads = 0;
   const input = { admission: f.admission, credentials: f.credentials, database, clock: f.clock, repoRoot: f.root,
     isolation: rebuildRuntimeIsolation, descriptors: { resolve: () => undefined }, descriptorSetHash: personLookupDescriptor.contractFingerprint,

@@ -79,7 +79,7 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, {
         path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "isolated-library-import",
-      }, systemClock, undefined, undefined, undefined, credentials);
+      }, { clock: systemClock, credentials });
       try {
         const report = await importIsolatedProfileData(admission, database, {
           source: { manifestPath: join(directory, newest.name), binding }, destination: admission.profileBinding,

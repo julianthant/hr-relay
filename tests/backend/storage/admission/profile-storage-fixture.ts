@@ -25,8 +25,8 @@ export async function openProfileStorageFixture(fields: ProfileFields) {
   const session = createProfileSession({ admission: machine, machineRoot: machine.stateRoot,
     activity: { hasUnquiescedWork: () => busy },
     prepareLogout: (_profileId, owner) => {
-      logoutDatabase = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" }, systemClock,
-        undefined, undefined, undefined, createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
+      logoutDatabase = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" },
+        { clock: systemClock, credentials: createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }) });
       return { source: logoutDatabase.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never {
         throw error instanceof Error ? error : new AggregateError([error], "logout-intent-publication-failed", { cause: error });
       } };

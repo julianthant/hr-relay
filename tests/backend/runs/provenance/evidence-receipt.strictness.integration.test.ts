@@ -47,7 +47,7 @@ async function personLookupReceipt() {
   profiles.push(profile);
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "evidence-receipt-guard" },
-    manualClock(new Date("2026-08-04T00:11:13.500Z")),
+    { clock: manualClock(new Date("2026-08-04T00:11:13.500Z")) },
   );
   testWorkerPorts(database, manualClock(new Date("2026-08-04T00:11:13.500Z")), { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
   databases.push(database);
@@ -59,8 +59,6 @@ async function personLookupReceipt() {
     checkpoints: seeded.checkpoints,
   }).receipt;
 }
-
-/* ── half 1: receipt strictness ──────────────────────────────────────────── */
 
 describe("evidence receipt — strictness", () => {
   it("rejects an unknown key at every level of a real receipt", async () => {
@@ -117,14 +115,13 @@ describe("evidence receipt — strictness", () => {
     assert.ok(commit !== undefined);
     assert.equal(commit.writeState, "verified");
     assert.ok(commit.proofRef !== undefined, "a verified write must file its binding proof");
-
-    // Both halves are schema-enforced, so a caller cannot hand-build around them.
     const base = JSON.parse(JSON.stringify(receipt)) as Record<string, unknown>;
     const commitJson = JSON.parse(JSON.stringify(commit)) as Record<string, unknown>;
     const poison = (patch: Record<string, unknown>) => RunEvidenceReceiptSchema.safeParse({
       ...base,
       actions: [{ ...commitJson, ...patch }],
     }).success;
+    assert.equal(poison({ writeState: "not-attempted" }), false);
     assert.equal(poison({ proofRef: undefined }), false, "verified without a proof ref was accepted");
     assert.equal(poison({ writeState: "not-attempted", proofRef: undefined }), false,
       "a commit claiming it was never attempted was accepted");
@@ -239,9 +236,6 @@ describe("evidence receipt — strictness", () => {
       decision.reason.includes(evidence.evidenceDigest),
       "the gate decision does not name the evidence the approval was bound to",
     );
-
-    // Every fact the gate contributed is sourced from the operator decision,
-    // dated by authority's instant — not by a checkpoint that does not exist.
     const gateFacts = receipt.observations.filter((fact) => fact.source.kind === "gate-result");
     assert.ok(gateFacts.length >= 4, "the gate payload contributed no facts");
     for (const fact of gateFacts) {
@@ -250,8 +244,6 @@ describe("evidence receipt — strictness", () => {
       assert.equal(fact.source.resolvedBy, GATE_RESOLVED_BY);
       assert.equal(fact.source.resolvedAt, GATE_RESOLVED_AT);
     }
-
-    // The gate retains the complete approved EID and its classification.
     const eid = gateFacts.find((fact) => fact.field === "eid");
     assert.ok(eid !== undefined && eid.state === "satisfied");
     const approvedEid = String(
@@ -292,9 +284,6 @@ describe("evidence receipt — strictness", () => {
 
   it("refuses an undeclared (workflow, gate) pair by name, with no default arm", () => {
     const declaredWorkflow = String(separationsIdentityCheckDescriptor.id);
-
-    // A gate id nobody declared, under a workflow that DOES declare one — the
-    // shape a second gate added to an existing graph would have.
     assert.equal(findGateDecision(declaredWorkflow, "second-approval"), undefined);
     assert.throws(
       () => gateDecisionFor(declaredWorkflow, "second-approval"),
@@ -307,17 +296,11 @@ describe("evidence receipt — strictness", () => {
         return true;
       },
     );
-
-    // And a whole workflow nobody declared, which is what a brand-new gated
-    // descriptor looks like on its first receipt.
     assert.equal(findGateDecision("no-such-workflow", "identity-approval"), undefined);
     assert.throws(
       () => gateDecisionFor("no-such-workflow", "identity-approval"),
       /no declared gate decision for no-such-workflow\/identity-approval/,
     );
-
-    // The declared pair still resolves, so the two refusals above are about the
-    // lookup being SPECIFIC rather than about it being broken.
     assert.equal(
       gateDecisionFor(declaredWorkflow, "identity-approval").gateId,
       "identity-approval",

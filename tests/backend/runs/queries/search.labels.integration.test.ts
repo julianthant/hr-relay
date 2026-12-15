@@ -12,7 +12,7 @@ import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-ad
 it("displays safe operator names for unavailable workflows without indexing them", async () => {
   const profile = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-09-21T12:00:00Z"));
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "search-display-name" }, clock);
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "search-display-name" }, { clock });
   try {
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const named = runRecordOf({ seed: 4121, displayName: "Intake packet" });

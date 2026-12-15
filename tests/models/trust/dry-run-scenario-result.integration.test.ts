@@ -27,7 +27,7 @@ async function openDatabase(path?: string): Promise<AuthorityDatabase> {
   path ??= await databasePath();
   const database = AuthorityDatabase.open(
     { path, busyTimeoutMs: 250, migrationOwner: "dry-run-result-test" },
-    manualClock(new Date(NOW)),
+    { clock: manualClock(new Date(NOW)) },
   );
   if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   return database;

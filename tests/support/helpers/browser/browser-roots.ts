@@ -47,8 +47,8 @@ export function mockBrowserRootPort() {
 }
 
 export async function seedRegisteredBrowserProfiles(fixture: Pick<Awaited<ReturnType<typeof createBoundProfileFixture>>, "admission" | "stateRoot" | "path">, clock: TestClock, systems: readonly BrowserSystemId[]) {
-  const database = AuthorityDatabase.open(fixture.admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "registered-browser-fixture" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
+  const database = AuthorityDatabase.open(fixture.admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "registered-browser-fixture" },
+    { clock, credentials: boundProfileCredentials(fixture.admission) });
   const profileRoot = join(fixture.stateRoot, "browsers"), paths: string[] = [];
   try {
     const resolved = resolveConfigWithProvenance({}, { primaryDisplay: null }, clock, fixture.admission);

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { developmentHeadProblem } from "./names-check.ts";
 
 interface ChangedTest {
   readonly before: string;
@@ -34,6 +35,8 @@ function strays(changed: readonly string[], allowed: (path: string) => boolean):
 }
 
 export function scopeProblems({ head, labels, changed, tests }: ScopeInput): string[] {
+  const problem = developmentHeadProblem(head);
+  if (problem) return [problem];
   const prefix = head.slice(0, Math.max(0, head.indexOf("/")));
   if (prefix === "ci") {
     return labels.includes("needs-human") ? [] : ["A ci/ pull request needs the needs-human label."];

@@ -38,7 +38,7 @@ export function selectedAuthorityOptions(stateRoot: string) {
 export async function openSelectedAuthority({ admission, credentials, clock, createSlowOperationEvents }: SelectedAuthorityOpen): Promise<OpenedSelectedAuthority> {
   const slowOperations = createSlowOperationEvents("http", clock);
   const database = await AuthorityDatabase.openObserved(admission, selectedAuthorityOptions(admission.stateRoot),
-    clock, undefined, undefined, undefined, credentials, slowOperations.hook);
+    { clock, credentials, slowOperation: slowOperations.hook });
   return { database, slowOperations };
 }
 

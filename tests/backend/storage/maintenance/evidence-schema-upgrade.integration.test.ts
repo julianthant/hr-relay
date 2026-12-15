@@ -197,8 +197,8 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
       const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-evidence-sign-in-refused");
       const admission = machine.profiles.admitProfile(active.profileId);
-      const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "converted-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
-        undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+      const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "converted-evidence-readback", busyTimeoutMs: 250 },
+        { clock: CLOCK, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
       try {
         await assertConvertedEvidence({ f, database, admission, journal, before });
       } finally { database.close(); admission.release(); }
@@ -260,8 +260,7 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-rerun-sign-in-refused");
       assert.equal(runtime.storage.session.changeDetails(active.token, { timekeeperInitials: "QZ" }).state, "changed");
       const admission = machine.profiles.admitProfile(active.profileId), credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-      const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "certified-rerun-readback", busyTimeoutMs: 250 }, CLOCK,
-        undefined, undefined, undefined, credentials);
+      const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "certified-rerun-readback", busyTimeoutMs: 250 }, { clock: CLOCK, credentials });
       try {
         await assertCertifiedRerun({ f, database, admission, machine, credentials, before });
       } finally { database.close(); admission.release(); }

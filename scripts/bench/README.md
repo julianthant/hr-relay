@@ -53,16 +53,28 @@ node --import tsx scripts/bench/read-lanes.ts --seeded
 node --import tsx scripts/bench/run-detail-lane.ts --seeded --runs 5 --seed-runs 913
 node --import tsx scripts/bench/notification-scan.ts --seeded
 node --import tsx scripts/bench/notification-scan.ts --seeded --seed-runs 18260 --seed-paused 400 --seed-notifications 2000
+node --import tsx scripts/bench/run-detail-lane.ts --seeded --seed-mix unfinished
 ```
 
 Size options: `--seed-runs` (default 913, the Development copy's count), `--seed-paused`
-(20), `--seed-timeline` (14, the least timeline entries each run holds) and `--seed-notifications`
-(100). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
+(2), `--seed-timeline` (14, the least timeline entries each run holds), `--seed-notifications`
+(100) and `--seed-mix` (`development`). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
 times the first candidate build in the model worker (`scanMs`) and records the committed sequence
 and indexed run count. The 1× build must take under 10 ms. The 20× build is report-only.
-After catch-up, `warmMs` measures delivery and decoding alongside a navigation click. The store also holds that many native runs, the paused ones plus runs parked
-at a gate. Native runs use templates that require no artifact files. The bench checks those counts
-before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
+After catch-up, `warmMs` measures delivery and decoding alongside a navigation click. The store also holds that many native runs, in the states `--seed-mix` names. Native runs are dry
+runs, use templates that require no artifact files and hold no log rows. The notification scan checks
+the paused, unfinished and finished counts before timing, so an empty scan cannot pass as fast.
+Native receipts are not seeded.
+
+| Mix | Native runs | Use |
+| --- | --- | --- |
+| `development` (default) | The paused runs, one run waiting at a gate, and the rest finished: 70% done, 17% cancelled and 13% failed. Each failed run's notifications are already published. | Timings that describe real use. The shares come from the Development copy. |
+| `unfinished` | The paused runs, and the rest waiting at a gate | Stress case for the startup notification backlog and for shutdown, which pauses every unfinished run |
+
+The unfinished count in the `development` mix stays the same at every `--seed-runs` size. The history
+archive does not change with the mix. Every seeded report names its mix, as `seedMix` or in the data mode.
+Figures from different mixes are not comparable. A figure without a mix comes from a store whose native
+runs were all unfinished.
 
 `dashboard-checkpoint.ts` also takes `--seeded`; see [Dashboard checkpoint](#dashboard-checkpoint).
 
@@ -252,7 +264,7 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm
 The seeded run prints the same table, with the same measures and targets, and writes the same report and
 profiles. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
 keep no target. Both build modes take a private lock. Only the checkpoint gives its store a per-run
-sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
+sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused, <mix> mix` or
 `<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
 checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
 missing. Only the seeded checkpoint adds a finished native OCR run and its page run to the requested background
@@ -285,7 +297,8 @@ timed launches interleave on one host, alternating which SHA goes first. The com
 p50, p95, range and sample count per measure and the host load at start and peak, and reports no measurable difference
 where the two ranges overlap. Before creating either worktree, the command checks that both SHAs contain the comparison's
 private build entry, `scripts/bench/dashboard-checkpoint-build.ts`. An older SHA without that entry fails with
-`checkpoint-compare-sha-unsupported`. `--seeded` with `staging`, and `--base` or `--head` without `--seeded`, throw
+`checkpoint-compare-sha-unsupported`. An SHA from before `--seed-mix` cannot build the same store and fails with
+`checkpoint-compare-seed-mix-unsupported`. `--seeded` with `staging`, and `--base` or `--head` without `--seeded`, throw
 named errors.
 
 ## Idle dashboard benchmark
@@ -442,11 +455,32 @@ Footprint prints the three-trial report. Queue Day writes a private JSON report 
 directory. Search, Run Detail, Settings and the notification scan print their JSON report to
 standard output.
 
-With `--seeded`, the Run Detail lane waits before its first trial until every seeded run parked at a gate has a
-published notification. It reports that wait as `notificationBacklog`, separate from the timings, and fails with
-`run-detail-bench-backlog-undrained` and the count reached after 60 s plus 100 ms for each expected notification.
-The lane does not cover opening Run Detail during a notification backlog; #3290 tracks that case. `streamResets`
-counts how often a trial reopened its stream after a reset or a retryable snapshot refusal, and `panelMs` includes
-that time. The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
-and `trialsWithRetries` counts the rest. The lane does not complete at 18,260 seeded runs yet; #3296 tracks that failure.
+With `--seeded`, the Run Detail lane opens a dashboard-day stream before timing the first trial.
+It waits for the database to hold a notification for every seeded run parked at a gate. The stream
+delivers publications in order. Seeing the final stored `sourceId` on either stream proves delivery.
+
+After the database count matches and the listener reports `health: live`, a second request asks for
+replay from `pc:1` in the listener's generation. The bench reads replay through its closing change.
+If history expired or crossed a snapshot, the server publishes a `backfill-gap` notice. Seeing that
+notice on the listener or in replay proves the publisher caught up if the database stored it after
+the final seeded notification. The report counts these notices in `notificationBacklog.gapNotices`.
+
+The listener reconnects fresh after a reset or retryable refusal. The bench pauses between requests
+and advances to the next historical cursor after a missed gap notice. The server deduplicates notices
+by requested cursor within each generation.
+
+Once the bench confirms seeded delivery, it lets any replay request finish and waits for the newest
+notice it caused to arrive on the stream. If the listener resets during that wait, the bench requests
+replay again on reconnect. A new gap notice then follows the earlier ones in publication order.
+The wait for these notices counts toward `streamWaitMs`.
+
+`notificationBacklog.waitedMs` measures the wait for the database count and `streamWaitMs` measures
+the extra wait for delivery. Both share one limit of 60 s plus 100 ms per expected notification.
+If the limit expires, `run-detail-bench-backlog-undrained` reports the count reached.
+
+The lane excludes opening Run Detail during a notification backlog (#3290). `streamResets` counts how often
+a trial reopened its stream after a reset or a retryable snapshot refusal. `panelMs` includes that time.
+The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
+and `trialsWithRetries` counts the rest. The lane prints validated results before shutdown.
+A shutdown error still fails the command (#3310).
 If a trial and the shutdown both fail, the error reports both, trial first.
