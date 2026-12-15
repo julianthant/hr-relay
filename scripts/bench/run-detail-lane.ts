@@ -8,6 +8,7 @@ import { NotificationBacklog, seededNotificationDrain } from "./seeded-notificat
 import { nativeStatePath, runReadBench } from "./seeded-store.js";
 import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import { WireErrorSchema } from "../../src/models/dashboard/primitives.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -58,7 +59,9 @@ async function takeRunPanel(origin: string, target: { runId: string; day: string
   }
 }
 
-const StreamRetryRefusal = z.object({ code: z.enum(["STORAGE_SNAPSHOT_CHANGED", "DASHBOARD_SNAPSHOT_OVERTAKEN"]), retryable: z.literal(true) });
+const StreamRetryRefusal = WireErrorSchema.extend({
+  code: z.enum(["STORAGE_SNAPSHOT_CHANGED", "DASHBOARD_SNAPSHOT_OVERTAKEN"]), retryable: z.literal(true),
+});
 
 async function streamRefusal(response: Response, seen: string[]) {
   const body: unknown = await response.json().catch((error: unknown) => error);

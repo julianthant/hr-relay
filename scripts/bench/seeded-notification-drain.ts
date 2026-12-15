@@ -25,12 +25,13 @@ export function publishedRunCount(database: DatabaseSync, runIds: readonly strin
 export async function waitForNotificationBacklog(input: Readonly<{ expected: number; limitMs: number; pollMs: number; published: () => number }>) {
   const started = systemClock.monotonicMs();
   for (;;) {
-    const published = input.published(), waitedMs = systemClock.monotonicMs() - started;
-    if (published === input.expected) return { expected: input.expected, published, waitedMs };
+    const published = input.published();
+    const waitedMs = systemClock.monotonicMs() - started;
     if (waitedMs >= input.limitMs) {
       throw new Error(`run-detail-bench-backlog-undrained: ${String(published)} of ${String(input.expected)} notifications published after ${waitedMs.toFixed(0)} ms of ${String(input.limitMs)} ms`);
     }
-    await delay(input.pollMs);
+    if (published === input.expected) return { expected: input.expected, published, waitedMs };
+    await delay(Math.min(input.pollMs, input.limitMs - waitedMs));
   }
 }
 
