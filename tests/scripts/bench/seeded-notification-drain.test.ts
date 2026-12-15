@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { publicationEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
+import { hello, publicationEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
 import { drainSeededRuns, backlogLimitMs, publishedRunCount, waitForNotificationBacklog } from "../../../scripts/bench/seeded-notification-drain.js";
 
 it("waits until every seeded run has a published notification and reports the wait", async () => {
@@ -63,7 +63,8 @@ it("retries a reset and waits for the last seeded publication in insertion order
   };
   const result = await drainSeededRuns(database, ["a", "z"], open, 2_000);
   expect(calls).toBe(2);
-  expect(result).toMatchObject({ expected: 2, published: 2, streamWaitMs: expect.any(Number) });
+  expect(result).toMatchObject({ expected: 2, published: 2 });
+  expect(result.streamWaitMs).toBeGreaterThanOrEqual(0);
 });
 
 it("keeps the original deadline when a different publication arrives after the database matches", async () => {
@@ -75,4 +76,17 @@ it("keeps the original deadline when a different publication arrives after the d
     },
   })));
   await expect(drainSeededRuns(database, ["z"], open, 50)).rejects.toThrow(/run-detail-bench-backlog-undrained: 1 of 1 .*stream/u);
+});
+
+it("recovers the last publication from replay when a fresh connection missed it", async () => {
+  using database = seededDatabase();
+  const requests: (HeadersInit | undefined)[] = [];
+  const open = (_signal: AbortSignal, headers?: HeadersInit) => {
+    requests.push(headers);
+    const events = [hello("pc:6")];
+    if (headers !== undefined) events.push(publicationEnvelope());
+    return Promise.resolve(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")));
+  };
+  await drainSeededRuns(database, ["z", "a"], open, 2_000);
+  expect(requests).toEqual([undefined, { "Last-Event-ID": "pc:1", "Dashboard-Projection-Generation": "7" }]);
 });
