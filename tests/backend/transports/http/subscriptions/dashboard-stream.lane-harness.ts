@@ -95,6 +95,7 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
   let listChanged: () => void = () => assert.fail("missing list listener");
   const list = () => w.database.authority.notifications.listByActor("local-operator").map(record => notificationWireOf(record, w.clock.nowMs()));
   const proof = Promise.withResolvers<{ rows: ReturnType<typeof list>; position: { generation: number; seq: number } }>();
+  const proofSignals: AbortSignal[] = [];
   let seq = 0;
   const sources: string[] = [];
   const hub = createDashboardStreamHub({ projection: main, retention: options.retention, maxPending: options.maxPending ?? 64,
@@ -107,7 +108,11 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
       return { publication: wire, listed: wire.notification, position: options.positioned && { generation: 1, seq: ++seq } };
     }, target: () => STORAGE_TARGET },
     notificationList: { read: list,
-      readPositioned: options.positioned && (() => proof.promise),
+      readPositioned: options.positioned && (signal => {
+        assert(signal);
+        proofSignals.push(signal);
+        return proof.promise;
+      }),
       onChange: listener => {
         listChanged = listener;
         return () => { listChanged = () => assert.fail("closed list listener"); };
@@ -120,7 +125,7 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
     await inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
     main.ingestAuthority();
   };
-  return { w, main, hub, reads, state, changes, fold, publish, status, listChanged, proof, list, sources };
+  return { w, main, hub, reads, state, changes, fold, publish, status, listChanged, proof, proofSignals, list, sources };
 }
 
 export function lastRead(reads: readonly LaneRead[]): LaneRead {

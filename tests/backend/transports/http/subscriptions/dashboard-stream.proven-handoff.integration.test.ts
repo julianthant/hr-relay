@@ -29,6 +29,8 @@ async function opening(withPatch = false) {
     await tick();
   }
   assert.equal(reads.length, 3);
+  assert.equal(lane.proofSignals.length, 1);
+  assert.equal(lane.proofSignals[0].aborted, false);
   return { ...lane, result };
 }
 
@@ -66,7 +68,7 @@ it("frames one proven inbox past replay eviction and resumes exactly the later l
 });
 
 it.each(["patch", "stale", "generation", "deadline", "queued"])("refuses an unproved final inbox handoff on %s", async reason => {
-  const { result, proof, list, hub, status, publish, listChanged } = await opening(reason === "patch");
+  const { result, proof, proofSignals, list, hub, status, publish, listChanged } = await opening(reason === "patch");
   if (reason === "queued") listChanged();
   await publish("d");
   if (reason === "deadline") {
@@ -78,6 +80,7 @@ it.each(["patch", "stale", "generation", "deadline", "queued"])("refuses an unpr
   }
   const [outcome] = await result;
   assert.equal(outcome.status, "rejected");
+  assert.equal(proofSignals[0].aborted, true);
   const { status: code, body } = failureStatus(outcome.reason);
   assert.equal(code, 503);
   assert(body.retryable && body.code === "DASHBOARD_SNAPSHOT_OVERTAKEN");
