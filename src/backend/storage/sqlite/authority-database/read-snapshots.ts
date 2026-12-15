@@ -1,3 +1,4 @@
+import { laneTrace } from "../lane-close-trace.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { z } from "zod";
 import { CHANGE_LOG_TABLE } from "../../../../models/config/authority.js";
@@ -5,10 +6,9 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
-import { admitChangesInterruptibly, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
+import { admitChanges, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
   readSingletonImage, validateAuthorityStore, type ChangeLogReader } from "../authority-change-admission.js";
 import { readIntPragma } from "../authority-connection.js";
-import { isAdmissionInterruption } from "../authority-change-interruption.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { validateHistoryRead } from "../isolated-history-store.js";
@@ -54,10 +54,8 @@ export type ReadSnapshotConnection = Readonly<{
 const HISTORY_SNAPSHOT_ATTEMPTS = 5;
 type ErrorMode = "search-rebuild" | "original";
 
-type PeerValidation = Readonly<{ errorMode: ErrorMode; searchValidation: SearchValidation; interrupt: () => void }>;
-
 function validatePeerStore(
-  connection: Pick<ReadSnapshotConnection, "database" | "state" | "changeReader">, { errorMode, searchValidation, interrupt }: PeerValidation,
+  connection: Pick<ReadSnapshotConnection, "database" | "state" | "changeReader">, errorMode: ErrorMode, searchValidation: SearchValidation,
 ): void {
   const { state } = connection;
   const database = connection.database();
@@ -67,9 +65,14 @@ function validatePeerStore(
   state.validatedExternalDataVersion = undefined;
   try {
     if (reader === undefined) validateAuthorityStore(database, searchValidation);
-    else admitChangesInterruptibly(database, reader, { search: searchValidation, observed, interrupt });
+    else {
+      const from = reader.cursor;
+      laneTrace(`admission start after ${from}`);
+      admitChanges(database, reader, searchValidation, observed);
+      laneTrace(`admission end ${reader.cursor - from} entries`);
+    }
   } catch (error) {
-    if (errorMode === "original" || isAdmissionInterruption(error)) throw error;
+    if (errorMode === "original") throw error;
     throw new Error("run-search-index-rebuild-required", { cause: error });
   }
   const stable = observed === state.snapshotExternalDataVersion && readIntPragma(database, "data_version") === observed;
@@ -78,17 +81,16 @@ function validatePeerStore(
 
 export function validateExternalQuerySources(
   connection: ReadSnapshotConnection, errorMode: ErrorMode = "search-rebuild", searchValidation: SearchValidation = "all",
-  interrupt: () => void = () => undefined,
 ): void {
   const { transactions } = connection;
   if (transactions.mode === "authority" || transactions.mode === "projection") return;
   const owner = connection.historyOwner();
   if (owner === undefined) {
-    validatePeerStore(connection, { errorMode, searchValidation, interrupt });
+    validatePeerStore(connection, errorMode, searchValidation);
     return;
   }
   owner.withAuthorityReadSnapshot(() => {
-    validateExternalQuerySources(owner, errorMode, searchValidation, interrupt);
+    validateExternalQuerySources(owner, errorMode, searchValidation);
     if (owner.authorityGeneration() !== connection.authorityGeneration()) throw new AuthoritySnapshotChangedError();
   });
 }

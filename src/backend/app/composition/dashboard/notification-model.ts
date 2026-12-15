@@ -1,3 +1,4 @@
+import { laneTrace } from "../../../storage/sqlite/lane-close-trace.js";
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
 import type { NotificationView } from "../../../storage/sqlite/read-model/model-replica.js";
 import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
@@ -45,13 +46,17 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
   read?.phase("row preparation");
   read?.checkClosing();
   const standing = new Set<string>();
-  const list = notificationListProjection(records, now, deps(read?.checkClosing), (record, at, dependencies) => {
+  laneTrace("deps start");
+  const held = deps();
+  laneTrace("deps end");
+  const list = notificationListProjection(records, now, held, (record, at, dependencies) => {
     read?.phase("rows");
     read?.checkClosing();
     const row = notificationProjection(record, at, dependencies);
     if (row.kind !== "backfill-gap" && row.standing) standing.add(row.notificationId);
     return row;
   });
+  laneTrace("rows end");
   const listed = new Map<string, NotificationWire>();
   for (const row of list) {
     read?.phase("assembly");

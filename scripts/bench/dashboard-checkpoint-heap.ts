@@ -1,3 +1,4 @@
+import { laneTrace } from "../../src/backend/storage/sqlite/lane-close-trace.js";
 import { Session } from "node:inspector";
 import { z } from "zod";
 import { createLedger, requestCapture, requireCaptures, saveProfile, type Capture, type CaptureContext, type Ledger } from "./dashboard-checkpoint-captures.js";
@@ -114,7 +115,10 @@ function startHeapSampling(directory: string, captures: Ledger) {
     if (moment !== "quit") {
       for (const [sessionId, thread] of workers) {
         const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
-        collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
+        collectProfile(directory, worker, deliver => {
+          laneTrace(`heap ${label} sent ${thread}`);
+          send(sessionId, "HeapProfiler.getSamplingProfile", {}, profile => { laneTrace(`heap ${label} reply ${thread}`); deliver(profile); });
+        });
       }
     }
     collectProfile(directory, entry, deliver => {

@@ -1,3 +1,4 @@
+import { enableLaneTrace, laneTrace, onLanePause } from "../../src/backend/storage/sqlite/lane-close-trace.js";
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector";
 import { tmpdir } from "node:os";
@@ -82,10 +83,31 @@ function startLaneProfiles(session: Session, directory: string, captures: Ledger
     if (stop !== undefined) stops.set(id, stop);
     session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id, method }) });
   };
+  let model: string | undefined;
+  const PausedSchema = z.object({ method: z.literal("Debugger.paused"), params: z.object({ callFrames: z.array(z.object({
+    functionName: z.string(), url: z.string().optional(), location: z.object({ lineNumber: z.int(), columnNumber: z.int().optional() }) })) }) });
+  let paused: ((frames: z.infer<typeof PausedSchema>["params"]["callFrames"]) => void) | undefined;
+  session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
+    if (paused === undefined || params.sessionId !== model) return;
+    const event = PausedSchema.safeParse(JSON.parse(params.message));
+    if (event.success) paused(event.data.params.callFrames);
+  });
+  onLanePause(async () => {
+    const id = model;
+    if (id === undefined) { laneTrace("model inspector session missing"); return; }
+    const frames = new Promise<z.infer<typeof PausedSchema>["params"]["callFrames"]>(resolve => { paused = resolve; });
+    send(id, "Debugger.enable");
+    send(id, "Debugger.pause");
+    const stack = await Promise.race([frames, delay(2_000, undefined)]);
+    if (stack === undefined) { laneTrace("script pause unanswered after 2000 ms"); return; }
+    for (const { functionName, url, location } of stack.slice(0, 45)) laneTrace(`script ${functionName || "(anonymous)"} ${basename(url ?? "")}:${location.lineNumber + 1}:${location.columnNumber ?? 0}`);
+    send(id, "Debugger.resume");
+  });
   session.on("NodeWorker.attachedToWorker", ({ params }) => {
     const file = laneProfileFile(params.workerInfo.title, params.workerInfo.workerId);
     if (file !== undefined) {
       started = true;
+      if (file.startsWith("lane-model-")) model = params.sessionId;
       lanes.set(params.sessionId, requestCapture(captures, file));
       send(params.sessionId, "Profiler.enable");
       send(params.sessionId, "Profiler.start");
@@ -94,16 +116,22 @@ function startLaneProfiles(session: Session, directory: string, captures: Ledger
   });
   session.on("NodeWorker.detachedFromWorker", ({ params }) => { lanes.delete(params.sessionId); });
   session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
-    const reply = LaneReplySchema.parse(JSON.parse(params.message));
+    const raw: unknown = JSON.parse(params.message);
+    if (typeof raw !== "object" || raw === null || !("id" in raw)) return;
+    const reply = LaneReplySchema.parse(raw);
     const entry = stops.get(reply.id);
     if (entry === undefined) return;
     stops.delete(reply.id);
+    laneTrace(`Profiler.stop reply ${entry.id}`);
     saveProfile(directory, entry, reply.result?.profile);
   });
   session.post("NodeWorker.enable", { waitForDebuggerOnStart: true });
   return () => {
     if (!started) requestCapture(captures, "read lanes", "read lanes").state = "lane never started";
-    for (const [sessionId, entry] of lanes) send(sessionId, "Profiler.stop", entry);
+    for (const [sessionId, entry] of lanes) {
+      laneTrace(`Profiler.stop sent ${entry.id}`);
+      send(sessionId, "Profiler.stop", entry);
+    }
     lanes.clear();
   };
 }
@@ -186,6 +214,7 @@ function observePeak(heap: ReturnType<typeof createHeapProbe>, previous: number)
 
 function startCheckpointProbe(directory: string, onReady?: () => void): void {
   const profiled = checkpointProbeMode(directory) === "profiled";
+  if (profiled) enableLaneTrace();
   const captures = launchLedger(directory);
   const profile = profiled ? startBackendProfile(directory, captures) : undefined;
   const heap = createHeapProbe({ directory, profiled, captures });

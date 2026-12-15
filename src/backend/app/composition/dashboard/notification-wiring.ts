@@ -68,7 +68,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       command: commandById,
       checkpoints: { listByAttempt: (workflowId, itemId, nodeId, attempt) => database.authority.runCheckpoints.listByAttempt(workflowId, itemId, nodeId, attempt) },
   });
-  return (interrupt?: () => void) => {
+  return () => {
     const sources = new Map<string, ReturnType<typeof database.authority.notificationPublications.latest>>();
     const runs = new Map<string, ReturnType<typeof lifecycle.read>>();
     const commands = new Map<string, ReturnType<typeof commandById>>();
@@ -87,7 +87,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       if (!commands.has(id)) commands.set(id, commandById(id));
       return commands.get(id);
     };
-    const revision = runEvidence(interrupt) ?? (() => undefined);
+    const revision = runEvidence() ?? (() => undefined);
     return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
       runs: { get: id => database.authority.runs.get(id) },

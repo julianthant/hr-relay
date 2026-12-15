@@ -1,3 +1,4 @@
+import { laneTrace, sampleModelThread, traceLaneDeadline } from "./lane-close-trace.js";
 import { receiveMessageOnPort, type MessagePort, type Worker } from "node:worker_threads";
 
 const LANE_CLOSE_GRACE_MS = 2_000;
@@ -26,6 +27,7 @@ export function noteLaneActivity(board: Uint8Array, activity: string): void {
   slot.fill(0);
   encoder.encodeInto(activity, slot);
   Atomics.store(generation, 0, next);
+  if (!/ (?:targets|rows|assembly) /u.test(activity)) laneTrace(`activity ${activity}`);
 }
 
 export function readLaneActivity(board: Uint8Array): string {
@@ -76,6 +78,10 @@ export async function closeReadLane(lane: ClosingLane, onForcedExit: ((error: Er
   let forceReason: Error | undefined;
   if (lane.ready) {
     const asked = readLaneActivity(lane.activity);
+    const askedAt = performance.now();
+    laneTrace(`close requested ${name} while ${asked}`);
+    if (name === "model") sampleModelThread("close");
+    void exited.then(() => { laneTrace(`exited ${name} ${Math.round(performance.now() - askedAt)} ms after the request`); });
     if (name === "model") Atomics.store(lane.activity, CLOSE_FLAG, 1);
     try { worker.postMessage({ kind: "close" }); }
     catch (cause) { forceReason = new Error(`dashboard read lane shutdown delivery failed: ${name}`, { cause }); }
@@ -84,6 +90,10 @@ export async function closeReadLane(lane: ClosingLane, onForcedExit: ((error: Er
       if (await exitsWithin(exited, LANE_CLOSE_GRACE_MS - LANE_LOADING_GRACE_MS)) return;
       forceReason = new Error(`dashboard read lane exceeded its graceful shutdown deadline: ${name} (asked to close while ${asked}; at the deadline ${readLaneActivity(lane.activity)})`);
     }
+  }
+  if (forceReason !== undefined && name === "model") {
+    laneTrace(`deadline ${name} at ${readLaneActivity(lane.activity)}`);
+    await traceLaneDeadline();
   }
   if (!await exitsWithin(Promise.all([worker.terminate(), exited]), LANE_EXIT_PROOF_MS)) {
     throw new Error(`dashboard read lane exit unobserved: ${name}`, { cause: forceReason });

@@ -1,3 +1,4 @@
+import { laneTracing, sampleModelThread } from "./lane-close-trace.js";
 import { Worker } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -14,7 +15,7 @@ import { definitions, laneGate, ReadLaneClosedError, ReadLaneReadError, ReadLane
 import { DashboardCheckpointHost, type WAL_CHECKPOINT_DEFAULTS, type WalCheckpointAttempt } from "./dashboard-read-checkpoint-host.js";
 import { createModelConnection } from "./read-model/model-connection.js";
 import type { ReadModel } from "./read-model/read-model.js";
-import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
+import { closeReadLane, createLaneActivity, readLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
 
 export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError } from "./dashboard-read-protocol.js";
@@ -270,6 +271,16 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
         execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), resourceLimits: { maxYoungGenerationSizeMb: 24 } });
     } catch (error) { releaseSource(); throw error; }
     lane.worker = worker;
+    if (lane.name === "model" && laneTracing()) {
+      let previous = "", since = 0, samples = 0;
+      const watch = setInterval(() => {
+        const activity = readLaneActivity(lane.activity);
+        if (activity !== previous) { previous = activity; since = performance.now(); return; }
+        if (activity === "idle" || activity === "closed" || performance.now() - since < 500 || samples++ > 60) return;
+        sampleModelThread(`unchanged ${Math.round(performance.now() - since)} ms at ${activity}`);
+      }, 250).unref();
+      worker.once("exit", () => { clearInterval(watch); });
+    }
     lane.ready = false;
     const bootStartedAt = clock.nowMs();
     let booted = false;

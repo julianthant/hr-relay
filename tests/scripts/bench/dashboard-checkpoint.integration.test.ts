@@ -38,12 +38,24 @@ async function withOwnedTemp(use: (root: string) => Promise<void>): Promise<void
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
+function printLaneTrace(args: readonly string[], stderr: string) {
+  const shape = args.includes("--tsx") ? "tsx" : "bundle";
+  const lines = stderr.split("\n").filter(line => line.startsWith("LANEDIAG "));
+  const { RUNNER_TEMP } = process.env;
+  if (RUNNER_TEMP !== undefined && lines.length > 0) {
+    mkdirSync(join(RUNNER_TEMP, "durations"), { recursive: true });
+    writeFileSync(join(RUNNER_TEMP, "durations", `lane-trace-${shape}.txt`), lines.map(line => line.slice(0, 320)).join("\n"));
+  }
+  process.stderr.write(`LANEDIAG ${shape} ${lines.length} lines\n${lines.slice(-600).map(line => `${shape} ${line.slice(0, 320)}`).join("\n")}\n`);
+}
+
 function checkpoint(root: string, args: readonly string[], snapshot?: string) {
   return run(process.execPath, ["--import", "tsx", entry, "--seeded", "--warm", "1", ...args], {
     env: { ...process.env, TMPDIR: root, [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: snapshot },
     timeout: 470_000, maxBuffer: 64 * 1024 * 1024,
-  }).catch((error: unknown) => {
+  }).then(result => { printLaneTrace(args, result.stderr); return result; }).catch((error: unknown) => {
     if (error instanceof Error && "stderr" in error && typeof error.stderr === "string") {
+      printLaneTrace(args, error.stderr);
       const shape = args.includes("--tsx") ? "tsx" : "bundle";
       const deadline = /dashboard read lane exceeded its graceful shutdown deadline: model \(asked to close while [a-z0-9 (),-]+; at the deadline [a-z0-9 (),-]+\)/u.exec(error.stderr);
       if (deadline) process.stderr.write(`Error: seeded checkpoint ${shape} after 2000 ms grace ${deadline[0]}\n`);
