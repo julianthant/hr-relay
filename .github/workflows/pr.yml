@@ -60,7 +60,6 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: node scripts/ci/branch-scope.ts "$PR_BASE_SHA" "$PR_HEAD_REF" "$PR_LABELS"
 
-  # Fix, chore and Dependabot heads have no Development push run.
   non-task-checks:
     if: ${{ !startsWith(github.head_ref, 'task/') && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) }}
     concurrency:
@@ -79,16 +78,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Lint README.md and docs, and check their links
         run: npm run docs:check
 
   non-task-result:
-    # A skipped job named development could mask an earlier test result.
     name: ${{ !startsWith(github.head_ref, 'task/') && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) && 'development' || 'Non-task result' }}
     needs: [non-task-checks, docs]
     if: ${{ !cancelled() && !startsWith(github.head_ref, 'task/') && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) }}
@@ -100,12 +94,10 @@ jobs:
         run: test "$DOCS_RESULT" = success
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/test
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+          sparse-checkout: |
+            scripts/test
+            .github/actions
+      - uses: ./.github/actions/setup-node
       - name: Require every fast proof
         env:
           CHECKS_RESULT: ${{ needs.non-task-checks.result }}

@@ -4,7 +4,7 @@ import { demoRunInput } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
-import { SpanEventWireSchema } from "../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../src/models/events/span-wire.js";
 
 const seed = { now: new Date("2026-11-24T20:00:00.000Z"), existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
   profileId: "11111111-1111-4111-8111-111111111111", buildId: COPY_HISTORY_SEED_BUILD };

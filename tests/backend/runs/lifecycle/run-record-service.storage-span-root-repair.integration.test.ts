@@ -20,7 +20,7 @@ import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtur
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { timelineEventFromRow } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { StartPlanRecordSchema,derivePlannedInputFingerprint } from "../../../../src/models/run/start-plan.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";

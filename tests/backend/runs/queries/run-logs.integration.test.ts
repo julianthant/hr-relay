@@ -11,7 +11,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
 import { ucpathSession } from "../../../../src/backend/systems/ucpath/session-provider.js";
 import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
-import { NoteWireSchema } from "../../../../src/models/events/types.js";
+import { NoteWireSchema } from "../../../../src/models/events/span-wire.js";
 import { SearchPersonOrg, SearchPersonOrgOutputSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { NodeIdSchema, TraceIdSchema } from "../../../../src/rules/identity/ids.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
