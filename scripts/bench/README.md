@@ -456,19 +456,18 @@ directory. Search, Run Detail, Settings and the notification scan print their JS
 standard output.
 
 With `--seeded`, the Run Detail lane opens a dashboard-day stream before timing the first trial.
-It waits for a notification for each seeded run parked at a gate, then checks that the stream delivered
-the last of those notifications in insertion order. The check matches the stored publication's
-`sourceId` to a `notification-publication` event. The stream delivers publications in order.
-The bench requests replay from at most 255 cursors before the first `hello` in each projection generation.
-After a reset it resumes from the last publication or the start of that window, whichever is later.
-A retryable refusal keeps the replay request. The bench pauses after a replay gap and searches between
-the last cursor that returned a fresh snapshot and the earliest cursor that resumed. It reads through
-snapshots sent after the stream goes live.
+It waits for the database to hold a notification for every seeded run parked at a gate. The stream
+delivers publications in order. Seeing the final stored `sourceId` on either stream proves delivery.
 
-If a snapshot boundary prevents replay of the final notification, the bench requires two pieces of wire
-evidence. The snapshot's `notification-list` must contain the stored notification ID and revision, and
-the stream must deliver a `backfill-gap` publication stored after that notification. The second event
-shows that the serial publisher caught up. The inbox row alone can arrive while delivery is still pending.
+After the database count matches and the listener reports `health: live`, a second request asks for
+replay from `pc:1` in the listener's generation. The bench reads replay through its closing change.
+If history expired or crossed a snapshot, the server publishes a `backfill-gap` notice. Seeing that
+notice on the listener or in replay proves the publisher caught up if the database stored it after
+the final seeded notification. The report counts these notices in `notificationBacklog.gapNotices`.
+
+The listener reconnects fresh after a reset or retryable refusal. The bench pauses between requests
+and advances to the next historical cursor after a missed gap notice. The server deduplicates notices
+by requested cursor within each generation.
 
 `notificationBacklog.waitedMs` measures the wait for the database count and `streamWaitMs` measures
 the extra wait for delivery. Both share one limit of 60 s plus 100 ms per expected notification.

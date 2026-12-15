@@ -10,11 +10,10 @@ import { benchDatabase } from "./bench-sqlite.js";
 const BASE_LIMIT_MS = 60_000;
 const LIMIT_MS_PER_NOTIFICATION = 100;
 const POLL_MS = 250;
-const REPLAY_LOOKBACK = 255;
 const IdRows = z.array(z.strictObject({ id: z.string() }));
 const CountRow = z.strictObject({ count: z.int() });
 
-export const NotificationBacklog = z.strictObject({ expected: z.int(), published: z.int(), waitedMs: z.number(), streamWaitMs: z.number() });
+export const NotificationBacklog = z.strictObject({ expected: z.int(), published: z.int(), waitedMs: z.number(), streamWaitMs: z.number(), gapNotices: z.int() });
 
 export function backlogLimitMs(expected: number) {
   return BASE_LIMIT_MS + expected * LIMIT_MS_PER_NOTIFICATION;
@@ -43,162 +42,120 @@ type OpenStream = (signal: AbortSignal, headers?: HeadersInit) => Promise<Respon
 
 function lastSource(database: DatabaseSync, runIds: readonly string[]) {
   const row = database.prepare(`
-    SELECT id, version, rowid AS ordinal, json_extract(publications_json, '$[#-1].sourceId') AS source
+    SELECT rowid AS ordinal, json_extract(publications_json, '$[#-1].sourceId') AS source
     FROM notifications WHERE run_id IN (SELECT value FROM json_each(?))
     ORDER BY rowid DESC LIMIT 1`).get(JSON.stringify(runIds));
-  const target = z.strictObject({ id: z.string(), version: z.int(), ordinal: z.int(), source: FingerprintSchema }).parse({ ...row });
-  const later = database.prepare("SELECT json_extract(publications_json, '$[#-1].sourceId') AS source FROM notifications WHERE rowid > ?");
-  return { ...target, laterGap: (gaps: Set<string>) => gaps.size > 0 && later.all(target.ordinal).some(entry =>
-    typeof entry.source === "string" && gaps.has(entry.source)) };
-}
-
-function replayStart(cursor: string, previous = 1) {
-  return Math.max(previous, Number(cursor.slice(3)) - REPLAY_LOOKBACK);
+  const target = z.strictObject({ ordinal: z.int(), source: FingerprintSchema }).parse({ ...row });
+  const notices = database.prepare(`
+    SELECT json_extract(publications_json, '$[#-1].sourceId') AS source,
+      json_extract(publications_json, '$[#-1].event.requestedCursor') AS cursor,
+      json_extract(publications_json, '$[#-1].event.projectionGeneration') AS generation
+    FROM notifications WHERE rowid > ? AND json_extract(publications_json, '$[#-1].event.kind') = 'backfill-gap'`);
+  return { source: target.source, notices: () => notices.all(target.ordinal) };
 }
 
 type Delivery = {
   delivered: Set<string>;
-  inbox: Map<string, number>;
-  gaps: Set<string>;
+  live?: number;
   target?: ReturnType<typeof lastSource>;
-  recovered: boolean;
 };
-
-type Replay = { cursor: number; generation?: number; lower?: number; upper?: number; consumed: number };
-
-function gapAt(search: Replay, snapshot: string) {
-  const end = Number(snapshot.slice(3));
-  search.lower = search.cursor;
-  if (search.upper === undefined || search.upper <= search.lower) {
-    search.upper = end;
-    const retained = replayStart(snapshot, search.cursor);
-    if (retained > search.lower) {
-      search.cursor = retained;
-      return "gap";
-    }
-  }
-  search.cursor = Math.ceil((search.lower + search.upper) / 2);
-  return "gap";
-}
-
-function replayComplete(search: Replay, state: Delivery) {
-  if (search.lower === undefined) return;
-  search.upper = search.cursor;
-  if (search.upper > search.lower + 1) {
-    search.cursor = Math.floor((search.lower + search.upper) / 2);
-    return "replay";
-  }
-  search.lower = undefined;
-  search.upper = undefined;
-  state.recovered = true;
-}
-
-function rememberInbox(event: Extract<DashboardStreamEnvelope, { type: "snapshot" }>, state: Delivery) {
-  for (const row of event.rows) {
-    if (row.model !== "notification-list" || row.value.state !== "available") continue;
-    for (const notice of row.value.value) {
-      if (notice.kind === "notification") state.inbox.set(notice.notificationId, notice.revision);
-    }
-  }
-}
 
 function confirmed(state: Delivery) {
   const target = state.target;
-  if (!target) return false;
-  if (state.delivered.has(target.source)) return true;
-  if (!state.recovered || state.inbox.get(target.id) !== target.version) return false;
-  return target.laterGap(state.gaps);
+  return target && (state.delivered.has(target.source)
+    || target.notices().some(row => state.delivered.has(FingerprintSchema.parse(row.source))));
 }
 
-function beginGeneration(search: Replay, state: Delivery, event: Extract<DashboardStreamEnvelope, { type: "hello" }>) {
-  search.generation = event.projectionGeneration;
-  search.cursor = replayStart(event.cursor);
-  search.consumed = 1;
-  search.lower = undefined;
-  search.upper = undefined;
-  state.recovered = false;
-  state.inbox.clear();
-  state.gaps.clear();
-}
-
-function rememberPublication(search: Replay, state: Delivery, event: Extract<DashboardStreamEnvelope, { type: "notification-publication" }>) {
-  if (search.lower === undefined) search.consumed = Math.max(search.consumed, Number(event.cursor.slice(3)));
-  state.delivered.add(event.publication.sourceId);
-  if (event.publication.notification.kind === "backfill-gap") state.gaps.add(event.publication.sourceId);
-}
-
-function consumeReplay(search: Replay, state: Delivery) {
+function consumeStream(state: Delivery, listener: boolean) {
+  let generation: number | undefined;
   let head = 0;
-  let resumed = false;
+  let live = false;
   return (event: DashboardStreamEnvelope) => {
+    if (event.type === "reset-required") return "reset";
     if (event.type === "hello") {
+      generation = event.projectionGeneration;
       head = Number(event.cursor.slice(3));
-      if (event.projectionGeneration !== search.generation) {
-        beginGeneration(search, state, event);
-        return "replay";
-      }
     }
-    if (event.type === "health" && event.state === "live") resumed = true;
-    if (event.type === "reset-required") {
-      search.cursor = replayStart(event.cursor, search.consumed);
-      search.lower = undefined;
-      search.upper = undefined;
-      return "reset";
-    }
-    if (event.type === "snapshot" && !resumed) {
-      rememberInbox(event, state);
-      return gapAt(search, event.cursor);
+    if (event.type === "health" && event.state === "live") {
+      live = true;
+      if (listener) state.live = generation;
     }
     if (event.type === "notification-publication") {
-      rememberPublication(search, state, event);
-      if (confirmed(state)) return "delivered";
+      state.delivered.add(event.publication.sourceId);
+      if (state.target?.source === event.publication.sourceId) return "delivered";
+      if (event.publication.notification.kind === "backfill-gap" && confirmed(state)) return "delivered";
     }
-    if (event.type === "change" && Number(event.cursor.slice(3)) > head) {
-      if (replayComplete(search, state) === "replay") return "replay";
-      if (confirmed(state)) return "delivered";
-    }
+    if (!listener && event.type === "snapshot" && !live) return "gap";
+    if (!listener && event.type === "change" && Number(event.cursor.slice(3)) > head) return "replayed";
     return undefined;
   };
 }
 
-async function observePublications(open: OpenStream, signal: AbortSignal, state: Delivery) {
-  const search: Replay = { cursor: 1, consumed: 1 };
+async function listen(open: OpenStream, signal: AbortSignal, state: Delivery) {
   for (;;) {
     signal.throwIfAborted();
-    const response = await open(signal, search.generation === undefined ? undefined : {
-      "Last-Event-ID": `pc:${String(search.cursor)}`, "Dashboard-Projection-Generation": String(search.generation),
-    });
-    const result = await readBenchStream(response, consumeReplay(search, state), []);
+    const response = await open(signal);
+    const result = await readBenchStream(response, consumeStream(state, true), []);
+    state.live = undefined;
     if (result === "delivered") return;
-    if (result !== "replay") await delay(POLL_MS, undefined, { signal });
+    await delay(POLL_MS, undefined, { signal });
+  }
+}
+
+async function probe(open: OpenStream, signal: AbortSignal, state: Delivery) {
+  const nextCursor = new Map<number, number>();
+  while (!confirmed(state)) {
+    signal.throwIfAborted();
+    const generation = state.live;
+    if (generation !== undefined) {
+      const cursor = nextCursor.get(generation) ?? 1;
+      const requested = `pc:${String(cursor)}`;
+      const response = await open(signal, {
+        "Last-Event-ID": requested, "Dashboard-Projection-Generation": String(generation),
+      });
+      const result = await readBenchStream(response, consumeStream(state, false), []);
+      if (result === "delivered") return;
+      if (result === "gap" || state.target?.notices().some(row => row.cursor === requested && row.generation === generation)) {
+        nextCursor.set(generation, cursor + 1);
+      }
+    }
+    await delay(POLL_MS, undefined, { signal });
   }
 }
 
 export async function drainSeededRuns(database: DatabaseSync, runIds: readonly string[], open: OpenStream, limitMs = backlogLimitMs(runIds.length)) {
   const expected = runIds.length;
   const controller = new AbortController();
-  const state: Delivery = { delivered: new Set(), inbox: new Map(), gaps: new Set(), recovered: false };
+  const { signal } = controller;
+  const state: Delivery = { delivered: new Set() };
   const started = systemClock.monotonicMs();
-  const stream = expected === 0 ? undefined : observePublications(open, controller.signal, state).catch((error: unknown) => {
-    if (!controller.signal.aborted) controller.abort(error);
-  });
+  const fail = (error: unknown) => {
+    if (!signal.aborted) controller.abort(error);
+  };
+  const listener = expected === 0 ? undefined : listen(open, signal, state).catch(fail);
+  let replay: Promise<void> | undefined;
   try {
     const backlog = await waitForNotificationBacklog({ expected, limitMs, pollMs: POLL_MS,
       published: () => {
-        controller.signal.throwIfAborted();
+        signal.throwIfAborted();
         return publishedRunCount(database, runIds);
       } });
-    if (expected > 0) state.target = lastSource(database, runIds);
+    if (expected > 0) {
+      state.target = lastSource(database, runIds);
+      replay = probe(open, signal, state).catch(fail);
+    }
     for (;;) {
-      controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       const elapsed = systemClock.monotonicMs() - started;
       if (elapsed >= limitMs) throw new Error(`run-detail-bench-backlog-undrained: ${String(expected)} of ${String(expected)} notifications published but stream delivery unconfirmed after ${elapsed.toFixed(0)} ms of ${String(limitMs)} ms`);
-      if (expected === 0 || confirmed(state)) return { ...backlog, streamWaitMs: elapsed - backlog.waitedMs };
+      if (expected === 0 || confirmed(state)) {
+        return { ...backlog, streamWaitMs: elapsed - backlog.waitedMs, gapNotices: state.target?.notices().length ?? 0 };
+      }
       await delay(Math.min(POLL_MS, limitMs - elapsed));
     }
   } finally {
     controller.abort();
-    await stream;
+    await Promise.all([listener, replay]);
   }
 }
 
