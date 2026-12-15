@@ -135,15 +135,16 @@ it.each([
   expect(seededStores()).toEqual(before);
 }, 180_000);
 
-it.each([
-  ["development", 1],
-  ["unfinished", 10],
-])("drains the %s mix's startup notifications before the Run Detail trials", async (mix, expected) => {
+async function checkNotificationDrain(mix: string, expected: number) {
   const { stdout, stderr } = await bench("run-detail-lane.ts", ["--runs", "1", "--seed-mix", mix, ...SIZE_ARGS]);
   expect(stdout).toContain(`"seedMix": "${mix}"`);
   expect(stdout).toContain(`"expected": ${String(expected)},\n    "published": ${String(expected)}`);
-  expect(stderr).toMatch(new RegExp(`Notification backlog: ${String(expected)} published in \\d+ ms before the first trial`, "u"));
-}, 180_000);
+  expect(stderr).toMatch(new RegExp(`Notification backlog: ${String(expected)} published in \\d+ ms, stream delivery in another \\d+ ms before the first trial`, "u"));
+}
+
+it("drains the development mix's startup notifications before the Run Detail trials", () => checkNotificationDrain("development", 1), 180_000);
+
+it("drains the seeded notification backlog before the Run Detail trials", () => checkNotificationDrain("unfinished", 10), 180_000);
 
 it.each(["development", "unfinished"] as const)("builds a valid %s store whose failed runs are already published", async mix => {
   await withSeededStore({ ...SIZE, mix }, async directory => {
