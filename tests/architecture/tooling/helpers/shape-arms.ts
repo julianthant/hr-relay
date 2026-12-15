@@ -204,21 +204,33 @@ function countReactViolations(source: ts.SourceFile, program: ts.Program) {
   return { hooks, props };
 }
 
-export function reactComponentFindings(cwd: string, files: readonly string[]): Record<string, Record<string, number>> {
+export type SourceFileCache = Map<string, ts.SourceFile | undefined>;
+
+function createScanProgram(cwd: string, files: readonly string[], options: { allowJs: boolean; cache: SourceFileCache }) {
+  const compilerOptions: ts.CompilerOptions = {
+    allowJs: options.allowJs, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler, paths: { "@/*": [resolve(cwd, "src/dashboard/*")] },
+    strict: true, target: ts.ScriptTarget.ES2024, types: [],
+  };
+  const host = ts.createCompilerHost(compilerOptions);
+  const parse = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, language, onError, create) => {
+    if (!options.cache.has(fileName)) options.cache.set(fileName, parse(fileName, language, onError, create));
+    return options.cache.get(fileName);
+  };
+  return ts.createProgram(files.map(file => resolve(cwd, file)), compilerOptions, host);
+}
+
+export function reactComponentFindings(
+  cwd: string,
+  files: readonly string[],
+  cache: SourceFileCache = new Map(),
+): Record<string, Record<string, number>> {
   const hookFindings: Record<string, number> = {};
   const propFindings: Record<string, number> = {};
   const dashboard = files.filter(file => file.startsWith("src/dashboard/") && /\.[jt]sx$/u.test(file));
   if (dashboard.length > 0) {
-    const program = ts.createProgram(dashboard.map(file => resolve(cwd, file)), {
-      allowJs: true,
-      jsx: ts.JsxEmit.ReactJSX,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      paths: { "@/*": [resolve(cwd, "src/dashboard/*")] },
-      strict: true,
-      target: ts.ScriptTarget.ES2024,
-      types: [],
-    });
+    const program = createScanProgram(cwd, dashboard, { allowJs: true, cache });
     for (const file of dashboard) {
       const source = program.getSourceFile(resolve(cwd, file));
       if (!source) throw new Error(`Cannot scan Dashboard component source ${file}.`);
@@ -264,11 +276,12 @@ export function effectAndTimerFindings(
   return { [SHAPE_ARM_RULES.effectHooks]: effects, [SHAPE_ARM_RULES.timerCalls]: timers };
 }
 
-export function restTupleFindings(cwd: string, files: readonly string[]): Record<string, number> {
-  const program = ts.createProgram(files.map(file => resolve(cwd, file)), {
-    jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
-    paths: { "@/*": [resolve(cwd, "src/dashboard/*")] }, strict: true, target: ts.ScriptTarget.ES2024, types: [],
-  });
+export function restTupleFindings(
+  cwd: string,
+  files: readonly string[],
+  cache: SourceFileCache = new Map(),
+): Record<string, number> {
+  const program = createScanProgram(cwd, files, { allowJs: false, cache });
   const checker = program.getTypeChecker(), findings: Record<string, number> = {};
   for (const file of files) {
     const source = program.getSourceFile(resolve(cwd, file));
