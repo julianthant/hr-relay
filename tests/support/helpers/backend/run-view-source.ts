@@ -23,11 +23,13 @@ export function runViewSource(rows: RunRecord[]) {
     changes: { observeReads, capturedChangeKey: () => ({ changeLogSeq: entries.length, schemaCookie: 1 }), readChangePage: (seq: number) => entries.slice(seq) },
     dashboard: { readApplicationActivity: empty },
     authority: {
-      runs: { listPage: () => rows, get: (id: string) => rows.find(row => row.envelope.runId === id) },
+      runs: { listPage: () => rows, get: (id: string) => rows.find(row => row.envelope.runId === id),
+        admission: () => ({ state: "open" }), quitAdmission: () => undefined },
+      runtimeConfig: { get: () => undefined }, artifactOutbox: { listPending: empty },
       notifications: { listByActor: empty }, notificationHealth: { get: () => undefined },
       workerPools: { list: empty }, workerSlots: { list: empty }, runSessions: { list: empty },
-      writeIntents: list, evidenceReceipts: list, failures: list, runStateFacts: { list: empty },
-      runResults: { get: () => undefined }, dependencies: { listByParentRun: empty },
+      writeIntents: { ...list, get: () => undefined }, evidenceReceipts: list, failures: list, runStateFacts: { list: empty },
+      runResults: { get: () => undefined }, dependencies: { listByParentRun: empty, groups: empty },
       gateResults: { listByRun: () => [...gates] }, runCheckpoints: { listByItem: () => [...checkpoints] },
     },
   } as unknown as AuthorityDatabase;
