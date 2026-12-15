@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 
@@ -38,7 +39,6 @@ describe("affected integration job summary", () => {
       input: JSON.stringify({ ...scheduled, pastCap, excluded }),
       env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
     });
-
     expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
@@ -96,7 +96,7 @@ describe("affected integration tests", () => {
     });
   });
 
-  it("packs in dependency order using the median and caps the returned shards at eight", () => {
+  it("packs in dependency order using the median and reports omissions at both push caps", () => {
     const { root, write, commit } = fixture({
       "tests/a.integration.test.ts": 100,
       "tests/b.integration.test.ts": 200,
@@ -110,18 +110,19 @@ describe("affected integration tests", () => {
     write("src/source.ts", "export const value = 2;");
     const head = commit();
 
-    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: true,
-      shardCount: 10,
-      shards: ["ab", "c", "de", "fg", "hi", "jk", "lm", "no"].map(group => [...group].map(name)),
-      pastCap: ["p", "q", "r"].map(name),
-      excluded: [],
+    const groups = ["ab", "c", "de", "fg", "hi", "jk", "lm", "no", "pq", "r"].map(group => [...group].map(name));
+    const entry = fileURLToPath(new URL("../../../scripts/test/affected-tests.ts", import.meta.url));
+    for (const cap of [2, 6]) {
+      const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, base, head, String(cap)],
+        { cwd: root, encoding: "utf8" });
+      expect(JSON.parse(output)).toEqual({ core: true, landing: cap === 6, shardCount: 10, excluded: [],
+        shards: groups.slice(0, cap), pastCap: groups.slice(cap).flat() });
+    }
+    expect(createAffectedTestsPlanner(root)(base, head, 8)).toEqual({
+      core: true, shardCount: 10, shards: groups.slice(0, 8), pastCap: ["p", "q", "r"].map(name), excluded: [],
     });
     expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({
-      core: false,
-      shardCount: 10,
-      shards: ["ab", "c", "de", "fg", "hi", "jk", "lm", "no", "pq", "r"].map(group => [...group].map(name)),
-      ...nothingOmitted,
+      core: false, shardCount: 10, shards: groups, ...nothingOmitted,
     });
   });
 
@@ -312,7 +313,7 @@ describe("affected integration tests", () => {
     const head = commit();
 
     const expected = [["a"], ["b"], ["c"]].map(group => group.map(name));
-    expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual(expected);
+    expect(createAffectedTestsPlanner(root)(base, head, 6).shards).toEqual(expected);
     expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({
       core: false, shardCount: 3, shards: expected, ...nothingOmitted,
     });

@@ -48,13 +48,18 @@ describe("development task push", () => {
     expect(selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toMatchObject({ redOnBase: false });
     expect(() => selectUsingAdapter("fast", "pull_request", { base: "development", head: taskBranch }, filters)).toThrow();
     const affected = { core: true, shardCount: 9, shards: [["tests/a.integration.test.ts"], ["tests/b.integration.test.ts"]] };
-    expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(5))
+    expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(2))
       .toEqual(affected.shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
     const select = job(development, "changes").split("id: affected")[1]?.split("\n      - ")[0] ?? "";
     expect(select).not.toContain("if:");
     expect(select).toContain("base=$(git merge-base origin/development HEAD)");
     expect(select).not.toContain("--all");
-    expect(select).toContain('scripts/test/affected-tests.ts "$base" HEAD');
+    expect(select).toContain('git show -s --format=%P "$GITHUB_SHA"');
+    expect(select).toContain('git merge-base --is-ancestor "$second" origin/development');
+    expect(select).toContain("GITHUB_STEP_SUMMARY");
+    expect(select).toContain('["Past the cap", pastCap]');
+    expect(select).toContain('["Excluded (native or serial)", excluded]');
+    expect(select).toContain('scripts/test/affected-tests.ts "$base" HEAD "$cap"');
     expect(job(development, "changes")).toContain("fetch-depth: 0");
   });
 
@@ -79,14 +84,15 @@ describe("development task push", () => {
       return !condition || expression(condition, needs, { event_name: "push", ref_name: "docs/guide" }, "fast");
     });
     expect(started).toEqual(["changes", "docs", "checks", ...(!markdown ? ["ubuntu"] : []), "development"]);
-    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : ["unit", "unit", "unit", "architecture", "architecture"]);
+    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : ["unit", "architecture"]);
   });
 
   it("rejects failed, cancelled, skipped and missing proofs in development", () => {
     const skipped = { result: "skipped" };
     const success = { result: "success" };
+    const affected = { core: false, shardCount: 0, shards: [], landing: true };
     for (const plan of [planFor("fast"), planFor("fast", { head: "fix/demo" }),
-      selectUsingAdapter("fast", "push", { head: taskBranch }, { ...filters, smoke: "true" })]) {
+      selectUsingAdapter("fast", "push", { head: taskBranch, affected }, { ...filters, smoke: "true" })]) {
       const positive = { changes: { ...success, outputs: { changed: "false" } }, checks: success, docs: success,
         "red-on-base": plan.redOnBase ? success : skipped, ubuntu: success, smoke: plan.smoke ? success : skipped,
         "mac-package": skipped, "mac-update-pair": skipped };
