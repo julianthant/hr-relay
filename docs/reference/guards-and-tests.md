@@ -429,6 +429,8 @@ and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` checks triggers, Production supersession, the Staging FIFO,
 gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.prefix.workflow.test.ts` checks that the `deps/`, `perf/` and `spike/`
+push workflows start only on their prefix, list only their own jobs and that Spike has no gate.
 `tests/scripts/test/ci-files.shared-workflow.test.ts` reads composite steps and checks portable and release
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
@@ -753,7 +755,7 @@ job. On development PRs, the independent `PR metadata` job runs it and requires 
 `allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in
 `PR metadata` job and in the static jobs for portable and release pull requests.
 The approved paths under `.github/workflows/` are `checks.yml`, `development.yml`, `pr.yml`,
-`staging.yml`, `production.yml` and `release.yml`. Adding another workflow requires `needs-human` on
+`staging.yml`, `production.yml`, `release.yml`, `dependency-audit.yml`, `perf.yml` and `spike.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 
