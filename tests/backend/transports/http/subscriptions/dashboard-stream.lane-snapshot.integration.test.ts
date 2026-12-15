@@ -344,10 +344,7 @@ describe("a stream snapshot read on the navigation lane", () => {
 
   it("refuses three overtaken reads without overflowing on status moves and recovers on reconnect", async () => {
     const { main, hub, reads, publish, status } = await laneHarness({ status: true });
-    const refused = assert.rejects(hub.connect({ day: DAY }), (error: unknown) => {
-      const result = failureStatus(error);
-      return result.status === 503 && result.body.retryable && result.body.code === "DASHBOARD_SNAPSHOT_OVERTAKEN";
-    });
+    const opening = Promise.allSettled([hub.connect({ day: DAY })]);
     for (const identity of ["a", "b", "c"]) {
       const read = lastRead(reads);
       await publish(identity);
@@ -356,7 +353,11 @@ describe("a stream snapshot read on the navigation lane", () => {
       read.answer(read.capture());
       await tick();
     }
-    await refused;
+    const [outcome] = await opening;
+    assert.equal(outcome.status, "rejected");
+    const result = failureStatus(outcome.reason);
+    assert.equal(result.status, 503);
+    assert.ok(result.body.retryable && result.body.code === "DASHBOARD_SNAPSHOT_OVERTAKEN");
     assert.equal(reads.length, 3);
     assert.equal(hub.subscriberCount(), 0);
     const reconnect = hub.connect({ day: DAY });
