@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { FingerprintSchema } from "../../src/rules/identity/ids.js";
+import { readBenchStream } from "./run-detail-stream.js";
 import { benchDatabase } from "./bench-sqlite.js";
 
 const BASE_LIMIT_MS = 60_000;
@@ -10,7 +12,7 @@ const POLL_MS = 250;
 const IdRows = z.array(z.strictObject({ id: z.string() }));
 const CountRow = z.strictObject({ count: z.int() });
 
-export const NotificationBacklog = z.strictObject({ expected: z.int(), published: z.int(), waitedMs: z.number() });
+export const NotificationBacklog = z.strictObject({ expected: z.int(), published: z.int(), waitedMs: z.number(), streamWaitMs: z.number() });
 
 export function backlogLimitMs(expected: number) {
   return BASE_LIMIT_MS + expected * LIMIT_MS_PER_NOTIFICATION;
@@ -35,14 +37,63 @@ export async function waitForNotificationBacklog(input: Readonly<{ expected: num
   }
 }
 
+type OpenStream = (signal: AbortSignal) => Promise<Response>;
+
+function lastSource(database: DatabaseSync, runIds: readonly string[]) {
+  const row = database.prepare(`
+    SELECT json_extract(publications_json, '$[#-1].sourceId') AS source
+    FROM notifications WHERE run_id IN (SELECT value FROM json_each(?))
+    ORDER BY rowid DESC LIMIT 1`).get(JSON.stringify(runIds));
+  return FingerprintSchema.parse(row?.source);
+}
+
+async function observePublications(open: OpenStream, signal: AbortSignal, state: { delivered: Set<string>; source?: string }) {
+  for (;;) {
+    signal.throwIfAborted();
+    const result = await readBenchStream(await open(signal), event => {
+      if (event.type === "reset-required") return "reset";
+      if (event.type === "notification-publication") {
+        state.delivered.add(event.publication.sourceId);
+        if (state.source === event.publication.sourceId) return "delivered";
+      }
+      return undefined;
+    }, []);
+    if (result === "delivered") return;
+  }
+}
+
+export async function drainSeededRuns(database: DatabaseSync, runIds: readonly string[], open: OpenStream, limitMs = backlogLimitMs(runIds.length)) {
+  const expected = runIds.length;
+  const controller = new AbortController();
+  const state: { delivered: Set<string>; source?: string } = { delivered: new Set() };
+  const started = systemClock.monotonicMs();
+  const stream = expected === 0 ? undefined : observePublications(open, controller.signal, state).catch((error: unknown) => {
+    if (!controller.signal.aborted) controller.abort(error);
+  });
+  try {
+    const backlog = await waitForNotificationBacklog({ expected, limitMs, pollMs: POLL_MS,
+      published: () => { controller.signal.throwIfAborted(); return publishedRunCount(database, runIds); } });
+    if (expected > 0) state.source = lastSource(database, runIds);
+    for (;;) {
+      controller.signal.throwIfAborted();
+      const elapsed = systemClock.monotonicMs() - started;
+      if (elapsed >= limitMs) throw new Error(`run-detail-bench-backlog-undrained: ${String(expected)} of ${String(expected)} notifications published but stream delivery unconfirmed after ${elapsed.toFixed(0)} ms of ${String(limitMs)} ms`);
+      if (state.source === undefined || state.delivered.has(state.source)) return { ...backlog, streamWaitMs: elapsed - backlog.waitedMs };
+      await delay(Math.min(POLL_MS, limitMs - elapsed));
+    }
+  } finally {
+    controller.abort();
+    await stream;
+  }
+}
+
 export function seededNotificationDrain(statePath: string) {
   using before = benchDatabase(statePath, { readOnly: true });
   const runIds = IdRows.parse(before.prepare("SELECT id FROM runs WHERE state='parked-gate'").all().map(row => ({ ...row }))).map(({ id }) => id);
-  return async () => {
+  return async (origin: string, day: string) => {
     using database = benchDatabase(statePath, { readOnly: true });
-    const backlog = await waitForNotificationBacklog({ expected: runIds.length, limitMs: backlogLimitMs(runIds.length), pollMs: POLL_MS,
-      published: () => publishedRunCount(database, runIds) });
-    process.stderr.write(`Notification backlog: ${String(backlog.published)} published in ${backlog.waitedMs.toFixed(0)} ms before the first trial\n`);
+    const backlog = await drainSeededRuns(database, runIds, signal => fetch(`${origin}/events/v1?topics=dashboard-day:${day}`, { signal }));
+    process.stderr.write(`Notification backlog: ${String(backlog.published)} published in ${backlog.waitedMs.toFixed(0)} ms, stream delivery in another ${backlog.streamWaitMs.toFixed(0)} ms before the first trial\n`);
     return backlog;
   };
 }
