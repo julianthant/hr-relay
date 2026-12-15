@@ -342,7 +342,7 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture. It also follows `new URL("<relative>", import.meta.url)` literals and segmented `join`/`resolve(process.cwd(), "scripts", ...)` paths from any file to a script under `scripts/`, and `new URL("<relative>", import.meta.url)` literals a module in `src/` or `scripts/` uses to start a worker or child entry, so a test that starts a script is selected when any module that script imports or starts changes. The planner follows literal `"scripts/..."` entries passed to `fork`, `spawn`, `spawnSync`, `execFile` or `execFileSync`, including the script after Node or tsx options in an inline argument array. It ignores script names used as fixture data or as arguments after the entry. A path literal that names no tracked fixture or script fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Staging, hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI.
@@ -724,6 +724,8 @@ disposition. Both use catalog text and set the retry flag to false. The mapper p
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
+Before the dashboard starts, the smoke fixture sets the page’s build stamp to `smoke` and the short
+Git commit. Branch names can contain words the smoke checks reject in operator text.
 
 Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
 preview scenario in a child process and serve the built dashboard from the real backend over that store

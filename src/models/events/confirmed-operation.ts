@@ -49,6 +49,7 @@ export const ConfirmationPublicationSchema = z.strictObject({
     || checkpoint.itemId!==ledger.itemId || checkpoint.attempt!==ledger.attempt){
     context.addIssue({code:"custom",message:"confirmation publication checkpoint owner mismatch"});
   }
+}).superRefine(({ ledger, span, checkpoint }, context) => {
   const outcome = TransactionOutcomeSchema.safeParse(checkpoint.output.value);
   if (!outcome.success || outcome.data.disposition !== "committed" || checkpoint.writtenAt !== ledger.confirmedAt
     || canonicalJsonStringify(outcome.data) !== canonicalJsonStringify(span.outcome)
@@ -83,21 +84,27 @@ export function confirmationPublicationFromRow(intent: WriteIntentRecord, json: 
   return publication;
 }
 
-export function reconstructConfirmedOperation(repositories: Readonly<{
+type ConfirmationRepositories = Readonly<{
   writeAttempts: { get(id: string): WriteAttemptRecord | undefined };
   writeIntents: { get(id: string): WriteIntentRecord | undefined; getPublication(id:string): ConfirmationPublication | undefined;
     authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean };
   commands: { get(id: string): unknown };
   commandAudits: { get(id: string): unknown };
   runCheckpoints: { get(key: { workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId: string }): RunCheckpointRecord | undefined };
-}>,
-  record: Pick<TimelineEventRecord, "payload">) {
-  if (record.payload.kind !== "operation-confirmed") throw new Error("confirmed-history-kind-required");
-  const { facts, writeAttemptId, proofDigest, checkpoint: reference, spanOccurredAt } = record.payload;
+}>;
+type ConfirmedPayload = Extract<TimelineEventRecord["payload"], { kind: "operation-confirmed" }>;
+
+function readAttempt(repositories: ConfirmationRepositories, { facts, writeAttemptId }: ConfirmedPayload) {
   const attempt = repositories.writeAttempts.get(writeAttemptId);
   if (attempt === undefined || attempt.writeIntentId !== facts.writeIntentId || attempt.generation !== facts.intentGeneration
     || attempt.runId !== facts.runId || attempt.runAttempt !== facts.attempt
     || attempt.bindingProofDigest !== facts.bindingProofDigest || attempt.fencedAt !== facts.fencedAt) throw new Error("confirmed-history-attempt-mismatch");
+  return attempt;
+}
+
+function readConfirmation(repositories: ConfirmationRepositories, payload: ConfirmedPayload) {
+  const { facts, proofDigest } = payload;
+  const attempt = readAttempt(repositories, payload);
   let confirmation;
   if (attempt.outcome.state === "committed") confirmation = {proof:attempt.outcome.completionProof,confirmedAt:attempt.outcome.confirmedAt};
   else if (attempt.outcome.state === "parked") {
@@ -108,10 +115,10 @@ export function reconstructConfirmedOperation(repositories: Readonly<{
     confirmation = {proof:intent.completionProof,confirmedAt:intent.confirmedAt};
   } else throw new Error("confirmed-history-attempt-mismatch");
   if (confirmation.confirmedAt !== facts.confirmedAt || sha256Hex(canonicalJsonStringify(confirmation.proof)) !== proofDigest) throw new Error("confirmed-history-attempt-mismatch");
-  const publication = repositories.writeIntents.getPublication(facts.writeIntentId);
-  if (publication === undefined || canonicalJsonStringify(publication.timeline.payload) !== canonicalJsonStringify(record.payload)) {
-    throw new Error("confirmed-history-publication-mismatch");
-  }
+  return confirmation;
+}
+
+function readCheckpoint(repositories: ConfirmationRepositories, { facts, checkpoint: reference }: ConfirmedPayload, publication: ConfirmationPublication) {
   const storedCheckpoint = repositories.runCheckpoints.get({ workflowId: reference.workflowId, itemId: reference.itemId, nodeId: reference.nodeId,
     attempt: reference.attempt, claimGeneration: reference.claimGeneration, runId: reference.runId });
   if (storedCheckpoint === undefined && !repositories.writeIntents.authenticatedDeletion(facts.runId,publication)) throw new Error("confirmed-history-checkpoint-missing");
@@ -123,6 +130,19 @@ export function reconstructConfirmedOperation(repositories: Readonly<{
     || canonicalJsonStringify(timelineCheckpointReference(checkpoint)) !== canonicalJsonStringify(reference)) {
     throw new Error("confirmed-history-checkpoint-mismatch");
   }
+  return checkpoint;
+}
+
+export function reconstructConfirmedOperation(repositories: ConfirmationRepositories,
+  record: Pick<TimelineEventRecord, "payload">) {
+  if (record.payload.kind !== "operation-confirmed") throw new Error("confirmed-history-kind-required");
+  const { facts, spanOccurredAt } = record.payload;
+  const confirmation = readConfirmation(repositories, record.payload);
+  const publication = repositories.writeIntents.getPublication(facts.writeIntentId);
+  if (publication === undefined || canonicalJsonStringify(publication.timeline.payload) !== canonicalJsonStringify(record.payload)) {
+    throw new Error("confirmed-history-publication-mismatch");
+  }
+  const checkpoint = readCheckpoint(repositories, record.payload, publication);
   const parsedOutcome = TransactionOutcomeSchema.safeParse(checkpoint.output.value);
   if (!parsedOutcome.success) throw new Error("confirmed-history-outcome-invalid");
   const outcome = parsedOutcome.data;
