@@ -67,7 +67,7 @@ function validatePeerStore(
     if (reader === undefined) validateAuthorityStore(database, searchValidation);
     else {
       const from = reader.cursor;
-      laneTrace(`admission start after ${from}`);
+      laneTrace(`admission start after ${from}, ${changeLogHighWater(database) - from} pending`);
       admitChanges(database, reader, searchValidation, observed);
       laneTrace(`admission end ${reader.cursor - from} entries`);
     }

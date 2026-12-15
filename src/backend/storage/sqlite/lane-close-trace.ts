@@ -54,8 +54,8 @@ export async function traceLaneDeadline(): Promise<void> {
   sampleModelThread("deadline");
   try { for (const tid of readdirSync("/proc/self/task").slice(0, 60)) laneTrace(`deadline thread ${threadSample(tid)}`); }
   catch { laneTrace("thread list unavailable"); }
+  try { await hooks.pause?.(); } catch { laneTrace("script pause failed"); }
+  sampleModelThread("after pause request");
   await nativeStack(read(marker));
   sampleModelThread("after native stack");
-  await hooks.pause?.();
-  sampleModelThread("after pause request");
 }

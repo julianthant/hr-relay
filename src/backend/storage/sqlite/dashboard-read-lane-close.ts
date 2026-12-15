@@ -1,4 +1,4 @@
-import { laneTrace, sampleModelThread, traceLaneDeadline } from "./lane-close-trace.js";
+import { laneTrace, laneTracing, sampleModelThread, traceLaneDeadline } from "./lane-close-trace.js";
 import { receiveMessageOnPort, type MessagePort, type Worker } from "node:worker_threads";
 
 const LANE_CLOSE_GRACE_MS = 2_000;
@@ -73,10 +73,25 @@ interface ClosingLane {
   readonly activity: Uint8Array;
 }
 
+async function holdForRowPreparation(board: Uint8Array): Promise<void> {
+  const armedAt = performance.now();
+  laneTrace(`hold armed while ${readLaneActivity(board)}`);
+  while (performance.now() - armedAt < 2_000) {
+    const activity = readLaneActivity(board);
+    if (activity.startsWith("read model notification-list row preparation ")) {
+      laneTrace(`hold fired after ${Math.round(performance.now() - armedAt)} ms at ${activity}`);
+      return;
+    }
+    await new Promise(resolve => { setTimeout(resolve, 2); });
+  }
+  laneTrace(`hold expired at ${readLaneActivity(board)}`);
+}
+
 export async function closeReadLane(lane: ClosingLane, onForcedExit: ((error: Error) => void) | undefined): Promise<void> {
   const { name, worker, exited } = lane;
   let forceReason: Error | undefined;
   if (lane.ready) {
+    if (name === "model" && laneTracing()) await holdForRowPreparation(lane.activity);
     const asked = readLaneActivity(lane.activity);
     const askedAt = performance.now();
     laneTrace(`close requested ${name} while ${asked}`);
