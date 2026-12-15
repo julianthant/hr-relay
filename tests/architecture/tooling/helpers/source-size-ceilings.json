@@ -29,9 +29,7 @@
     "src/models/task/task-contract.ts": 453,
     "src/models/trust/dry-run-scenario.ts": 213,
     "src/models/trust/evidence-classification.ts": 212,
-    "src/models/trust/evidence-classification/ocr-and-intake.ts": 230,
-    "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 747,
-    "tests/backend/storage/admission/admission.profile-storage.integration.test.ts": 725
+    "src/models/trust/evidence-classification/ocr-and-intake.ts": 230
   },
   "functions": {
     "src/backend/storage/sqlite/assistant-history.ts#createAssistantM1HistoryRepository": 413,
