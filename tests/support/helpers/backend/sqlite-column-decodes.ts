@@ -29,7 +29,9 @@ function journalBudget(selection: Selection) {
   expectStatement(b, "SELECT installation_id AS installationId,profile_id AS profileId FROM database_states WHERE id=1",
     { database_states: 3 }, bindings);
   addCount(b.parse, "installationId,profileId", bindings);
-  expectStatement(b, "SELECT * FROM command_audits WHERE command_id = ? ORDER BY id", { command_audits: archive ? 16 : 6 }, audits.length);
+  const audit = archive ? "SELECT * FROM command_audits WHERE command_id = ? ORDER BY id"
+    : "SELECT * FROM command_audits INDEXED BY command_audits_command_idx WHERE command_id = ? ORDER BY id";
+  expectStatement(b, audit, { command_audits: archive ? 16 : 6 }, audits.length);
   expectStatement(b, "SELECT * FROM commands WHERE id = ?", { commands: archive ? 34 : 12 }, pauses);
   addCount(b.json, "lookup_json", candidates);
   addCount(b.json, "request_json", commands.length);

@@ -207,7 +207,9 @@ export function observeHydration(sqlite: SQLite, passes: number) {
           executions.set(key, (executions.get(key) ?? 0) + 1);
           continue;
         }
-        assert.match(sql, /^SELECT \* FROM command_audits WHERE command_id = \? ORDER BY id$/u, "unprojected journal read");
+        const native = sql === "SELECT * FROM command_audits INDEXED BY command_audits_command_idx WHERE command_id = ? ORDER BY id";
+        if (native) assert.equal(tables.get("command_audits"), 6);
+        else assert.match(sql, /^SELECT \* FROM command_audits WHERE command_id = \? ORDER BY id$/u, "unprojected journal read");
         assert.ok(typeof key === "string" && auditIds.includes(key) && !audits.has(key), "audit executions require one matching command");
         audits.add(key);
       }
