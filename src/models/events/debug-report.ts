@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RunIdSchema } from "../../rules/identity/ids.js";
+import { type CommandId, RunIdSchema } from "../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../failures/error-catalog.js";
 import { PreflightReadinessWireSchema } from "../preflight/preflight-contract.js";
 import { WireErrorSchema } from "../dashboard/primitives.js";
@@ -59,7 +59,7 @@ function failureReason(value: unknown, status: number, state: string, knownCode:
   return { code, reason: uncertain ? "outcome-unknown" : state === "refused" || state === "rejected" || state === "conflict" ? "operation-refused" : "operation-failed" };
 }
 
-function startupFailure(startup: RunWorkerStartupFailure, commandId: string) {
+function startupFailure(startup: RunWorkerStartupFailure, commandId: CommandId) {
   return { code: startup.code, reason: startup.state === "unknown" ? "outcome-unknown" : "operation-refused",
     correlationId: startup.commandId ?? commandId };
 }
