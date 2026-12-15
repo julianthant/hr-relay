@@ -32,7 +32,10 @@ async function serve(stalled: string) {
     response.writeHead(200, { "content-type": "application/json" }).end("{}");
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  close = () => new Promise(resolve => { server.closeAllConnections(); server.close(() => { resolve(); }); });
+  close = () => new Promise(resolve => {
+    server.close(() => { resolve(); });
+    server.closeAllConnections();
+  });
   return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
 }
 

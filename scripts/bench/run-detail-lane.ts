@@ -128,7 +128,7 @@ const RunDetailTrial = z.strictObject({ panelMs: z.number(), streamResets: z.int
 
 function refuseWorkers() {
   const controller = new AbortController();
-  return { signal: controller.signal, spawn(): never {
+  return { signal: controller.signal, spawn: (): never => {
     const error = new Error("run-detail-bench-workflow-start-refused");
     controller.abort(error);
     throw error;
