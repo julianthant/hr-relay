@@ -33,7 +33,7 @@ it("seeks one audit per unfinished run at shutdown despite a large settled journ
     try {
       activity.requestShutdown(profile.admission.profileBinding.profileId);
       await activity.awaitCancellation();
-      const queries = reads.mock.contexts.map(statement => statement.sourceSQL)
+      const queries = reads.mock.contexts.filter(statement => statement instanceof StatementSync).map(statement => statement.sourceSQL)
         .filter(sql => /FROM command_audits\b.*WHERE command_id = \?/u.test(sql));
       assert.equal(queries.length, active);
       for (const sql of new Set(queries)) {
