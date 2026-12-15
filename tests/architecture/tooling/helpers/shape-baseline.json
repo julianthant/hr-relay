@@ -210,7 +210,6 @@
   "shape/component-hooks": {},
   "shape/component-props": {
     "src/dashboard/surfaces/activity/activity-view.tsx": 1,
-    "src/dashboard/surfaces/notifications/notifications-popover.tsx": 1,
     "src/dashboard/surfaces/queue/queue-header.tsx": 1,
     "src/dashboard/surfaces/settings/settings.tsx": 1,
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 1,
