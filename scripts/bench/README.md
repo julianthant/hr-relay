@@ -455,11 +455,32 @@ Footprint prints the three-trial report. Queue Day writes a private JSON report 
 directory. Search, Run Detail, Settings and the notification scan print their JSON report to
 standard output.
 
-With `--seeded`, the Run Detail lane waits before its first trial until every seeded run parked at a gate has a
-published notification. It reports that wait as `notificationBacklog`, separate from the timings, and fails with
-`run-detail-bench-backlog-undrained` and the count reached after 60 s plus 100 ms for each expected notification.
-The lane does not cover opening Run Detail during a notification backlog; #3290 tracks that case. `streamResets`
-counts how often a trial reopened its stream after a reset or a retryable snapshot refusal, and `panelMs` includes
-that time. The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
-and `trialsWithRetries` counts the rest. The lane does not complete at 18,260 seeded runs yet; #3296 tracks that failure.
+With `--seeded`, the Run Detail lane opens a dashboard-day stream before timing the first trial.
+It waits for the database to hold a notification for every seeded run parked at a gate. The stream
+delivers publications in order. Seeing the final stored `sourceId` on either stream proves delivery.
+
+After the database count matches and the listener reports `health: live`, a second request asks for
+replay from `pc:1` in the listener's generation. The bench reads replay through its closing change.
+If history expired or crossed a snapshot, the server publishes a `backfill-gap` notice. Seeing that
+notice on the listener or in replay proves the publisher caught up if the database stored it after
+the final seeded notification. The report counts these notices in `notificationBacklog.gapNotices`.
+
+The listener reconnects fresh after a reset or retryable refusal. The bench pauses between requests
+and advances to the next historical cursor after a missed gap notice. The server deduplicates notices
+by requested cursor within each generation.
+
+Once the bench confirms seeded delivery, it lets any replay request finish and waits for the newest
+notice it caused to arrive on the stream. If the listener resets during that wait, the bench requests
+replay again on reconnect. A new gap notice then follows the earlier ones in publication order.
+The wait for these notices counts toward `streamWaitMs`.
+
+`notificationBacklog.waitedMs` measures the wait for the database count and `streamWaitMs` measures
+the extra wait for delivery. Both share one limit of 60 s plus 100 ms per expected notification.
+If the limit expires, `run-detail-bench-backlog-undrained` reports the count reached.
+
+The lane excludes opening Run Detail during a notification backlog (#3290). `streamResets` counts how often
+a trial reopened its stream after a reset or a retryable snapshot refusal. `panelMs` includes that time.
+The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
+and `trialsWithRetries` counts the rest. The lane prints validated results before shutdown.
+A shutdown error still fails the command (#3310).
 If a trial and the shutdown both fail, the error reports both, trial first.
