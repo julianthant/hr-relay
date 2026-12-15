@@ -52,9 +52,9 @@ function underWriteLock(statements: readonly string[]): string[] {
 
 async function peers() {
   const profile = await profileFixtures.create();
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "write-lock-scope" }, clock);
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "write-lock-scope" }, { clock });
   seedEvidenceOwner(database);
-  const peer = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "write-lock-scope-peer" }, clock);
+  const peer = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "write-lock-scope-peer" }, { clock });
   appendEvidence(database, "own-first");
   appendEvidence(peer, "peer-commit");
   return { profile, database, peer, async close() { peer.close(); database.close(); await profile.close(); } };
@@ -95,7 +95,7 @@ describe("authority write lock scope", () => {
 
   it("names a busy write and writes nothing", async () => {
     const profile = await profileFixtures.create();
-    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 50, migrationOwner: "write-lock-busy" }, clock);
+    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 50, migrationOwner: "write-lock-busy" }, { clock });
     const raw = new DatabaseSync(profile.path);
     try {
       seedEvidenceOwner(database);

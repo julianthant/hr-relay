@@ -46,7 +46,7 @@ it("reads the custody again after this connection commits a change", async () =>
 it("reads the custody again after another connection commits a change", async () => {
   const { database, path } = await open();
   assert.deepEqual(slotIds(database), []);
-  const peer = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "custody-unchanged-state-peer" }, clock);
+  const peer = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "custody-unchanged-state-peer" }, { clock });
   cleanups.push(() => { peer.close(); });
   const workerId = allocateSlot(peer, 1);
   assert.deepEqual(slotIds(database), [workerId]);

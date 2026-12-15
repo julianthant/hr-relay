@@ -29,7 +29,7 @@ async function openDatabase(path: string | undefined = undefined, busyTimeoutMs 
   path ??= await databasePath();
   const fixture = fixtures.get(path);
   assert.ok(fixture);
-  const database = AuthorityDatabase.open(fixture.admission, { path, busyTimeoutMs, migrationOwner: "unit-test" }, CLOCK, undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
+  const database = AuthorityDatabase.open(fixture.admission, { path, busyTimeoutMs, migrationOwner: "unit-test" }, { clock: CLOCK, credentials: boundProfileCredentials(fixture.admission) });
   openDatabases.push(database);
   return database;
 }

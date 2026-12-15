@@ -213,7 +213,7 @@ it("matches a schema-56 backup's evidence in timeline_events across the log cuto
   try {
     const commit = currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT);
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "restore-fence-cutover" },
-      manualClock(new Date("2026-09-08T12:00:00.000Z")));
+      { clock: manualClock(new Date("2026-09-08T12:00:00.000Z")) });
     try {
       seedAtomicWriteOwner(database, commit, profile.path);
       fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });

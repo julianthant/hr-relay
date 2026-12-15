@@ -24,7 +24,7 @@ export function createRunClaimFixtures(
     const root = profile.stateRoot; roots.push(root);
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      CLOCK,
+      { clock: CLOCK },
     );
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     for (const poolIndex of [1, 2]) database.withAuthorityTransaction(repositories => {

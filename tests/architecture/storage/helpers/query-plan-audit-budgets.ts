@@ -18,7 +18,7 @@ import type { trustWorld } from "../../../support/helpers/backend/trust-authorit
 export function reopenForAudit(fixture: Awaited<ReturnType<typeof trustWorld>>) {
   const { admission, path } = fixture.profile;
   return AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "query-budget" },
-    fixture.world.clock, undefined, undefined, undefined, boundProfileCredentials(admission));
+    { clock: fixture.world.clock, credentials: boundProfileCredentials(admission) });
 }
 
 type Read = {

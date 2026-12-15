@@ -71,7 +71,7 @@ async function createProfileFixture(cleanups: (() => Promise<void> | void)[], cl
     openDatabase(input: unknown, readClock: Clock = clock) {
       const options = AuthorityDatabaseOptionsSchema.parse(input);
       assert.equal(options.path, join(fixture.stateRoot, "state.db"));
-      return CanonicalAuthorityDatabase.open(selected.admission, options, readClock, undefined, undefined, undefined, selected.credentials);
+      return CanonicalAuthorityDatabase.open(selected.admission, options, { clock: readClock, credentials: selected.credentials });
     },
     async restart() {
       await selected.close();

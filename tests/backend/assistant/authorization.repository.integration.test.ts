@@ -13,7 +13,8 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 it("registers the forward schema while refusing foreign chats atomically", async () => {
   const profile = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
-  const database = AuthorityDatabase.open(profile.admission, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 100, migrationOwner: "assistant-repository-test" }, clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const database = AuthorityDatabase.open(profile.admission, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 100, migrationOwner: "assistant-repository-test" },
+    { clock, credentials: boundProfileCredentials(profile.admission) });
   cleanups.push(async () => { database.close(); await profile.close(); });
   assert.equal(database.getMeta().schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
   assert.deepEqual(auditMigrationTableCoverage(), []);

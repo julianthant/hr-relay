@@ -69,7 +69,7 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   profiles.push(profile);
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    CLOCK,
+    { clock: CLOCK },
   );
   databases.push(database);
   return database;

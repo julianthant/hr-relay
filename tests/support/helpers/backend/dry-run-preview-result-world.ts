@@ -98,7 +98,7 @@ export function createDryRunPreviewResultTestWorld() {
     const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      clock,
+      { clock },
     );
     openDatabases.push(database);
 

@@ -45,7 +45,7 @@ async function orderingHarness(flushDiagnostics?: () => Promise<void>, contract 
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "subject-fence-guard" },
-    clock,
+    { clock },
   );
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const world = createWriteFixtureWorld();

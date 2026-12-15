@@ -77,7 +77,7 @@ async function prepare(arm: "read" | "write" | "preview" = "read") {
   copyFileSync(join(process.cwd(), "package.json"), join(profile.workspace, "package.json"));
   copyFileSync(join(process.cwd(), "package-lock.json"), join(profile.workspace, "package-lock.json"));
   const openAuthority = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 500,
-    migrationOwner: "child-crash-test" }, systemClock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    migrationOwner: "child-crash-test" }, { clock: systemClock, credentials: boundProfileCredentials(profile.admission) });
   const database = openAuthority();
   let logFault: Error | undefined;
   const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => { logFault ??= error; } });
