@@ -8,7 +8,7 @@ import { checkpointRecordKey, type RunCheckpointRecord } from "../../../models/w
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
 import { observationLeafPaths, readObservationPath, resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
-import type { SpanEventWire } from "../../../models/events/types.js";
+import type { SpanEventWire } from "../../../models/events/span-wire.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 
 

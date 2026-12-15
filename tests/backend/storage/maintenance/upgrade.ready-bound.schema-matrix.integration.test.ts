@@ -129,27 +129,24 @@ it("backs up schema-11 extraction evidence before conversion and retains both so
         assert.equal(manifests.length, 1);
         const backup = verifyStoppedBackupManifestAtPath(stopped, join(directory, manifests[0]));
         assert.equal(backup.manifest.schemaVersion, 11);
-        const raw = new DatabaseSync(backup.backupPath, { readOnly: true });
-        try { assert.deepEqual(raw.prepare("SELECT * FROM artifacts").all(), before); }
-        finally { raw.close(); }
+        using raw = new DatabaseSync(backup.backupPath, { readOnly: true });
+        assert.deepEqual(raw.prepare("SELECT * FROM artifacts").all(), before);
       } finally { stopped.release(); }
     } finally { restore.release(); }
     const admission = f.machine.profiles.admitProfile(f.claim);
     try {
       const credentials = createCredentialStore({ admission, stateRoot: f.stateRoot });
-      const database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
+      using database = AuthorityDatabase.open(admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
         undefined, undefined, undefined, credentials);
-      try {
-        assert.deepEqual(database.authority.ocrExtractions.get(id), { binding: "unbound-source", extractionId: id, extraction });
-        for (const retained of historicalOcrExtractions()) {
-          const extractionId = `${retained.sourceSha256}#${retained.sourcePage}#${retained.formType}`;
-          assert.deepEqual(database.authority.ocrExtractions.get(extractionId), { binding: "unbound-source", extractionId, extraction: retained });
-        }
-        const reading = donePage(sourceFixture(1).inputs[0]).output;
-        assert.equal(database.authority.ocrExtractions.insert(reading).state, "inserted");
-        assert.deepEqual(database.authority.ocrExtractions.findBySource(extraction.sourceSha256).map(record => record.binding).sort(),
-          ["source-bound", ...historicalOcrExtractions().map(() => "unbound-source")]);
-      } finally { database.close(); }
+      assert.deepEqual(database.authority.ocrExtractions.get(id), { binding: "unbound-source", extractionId: id, extraction });
+      for (const retained of historicalOcrExtractions()) {
+        const extractionId = `${retained.sourceSha256}#${retained.sourcePage}#${retained.formType}`;
+        assert.deepEqual(database.authority.ocrExtractions.get(extractionId), { binding: "unbound-source", extractionId, extraction: retained });
+      }
+      const reading = donePage(sourceFixture(1).inputs[0]).output;
+      assert.equal(database.authority.ocrExtractions.insert(reading).state, "inserted");
+      assert.deepEqual(database.authority.ocrExtractions.findBySource(extraction.sourceSha256).map(record => record.binding).sort(),
+        ["source-bound", ...historicalOcrExtractions().map(() => "unbound-source")]);
     } finally { admission.release(); }
     const restarted = f.machine.profiles.admitProfile(f.claim);
     try {

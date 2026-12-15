@@ -70,6 +70,7 @@ export const ConfirmedActionEventSchema = z.discriminatedUnion("kind", [
     if (event.meaning === "submit") {
       if (event.purpose !== "saved-effect" || event.disposition !== "committed" || event.durableProof === undefined) context.addIssue({ code: "custom", message: "submit requires saved effect and durable committed proof" });
     } else if (event.disposition !== undefined || event.durableProof !== undefined || event.purpose === "saved-effect") context.addIssue({ code: "custom", message: "only submit may carry durable write proof" });
+  }).superRefine((event, context) => {
     const action = event.action;
     const verifier = event.proof.verifier;
     if ((event.source.kind === "browser") !== (action.physicalSessionId !== undefined)) context.addIssue({ code: "custom", path: ["source"], message: "fact source/session mismatch" });
@@ -78,16 +79,25 @@ export const ConfirmedActionEventSchema = z.discriminatedUnion("kind", [
       : confirmedStepOccurrence(action);
     if (event.stepOccurrence !== step) context.addIssue({ code: "custom", path: ["stepOccurrence"], message: "fact step occurrence mismatch" });
     if (verifier.state !== "completed") context.addIssue({ code: "custom", path: ["proof", "verifier"], message: "verifier did not complete" });
+  }).superRefine((event, context) => {
+    const action = event.action;
+    const verifier = event.proof.verifier;
     if (action.runId !== verifier.runId || action.definitionFingerprint !== verifier.definitionFingerprint
       || action.logicalSessionId !== verifier.logicalSessionId
       || JSON.stringify(action.childInvocation) !== JSON.stringify(verifier.childInvocation)
       || action.attempt !== verifier.attempt
       || action.claimGeneration !== verifier.claimGeneration || action.nodeId !== verifier.nodeId
       || action.physicalSessionId !== verifier.physicalSessionId) context.addIssue({ code: "custom", message: "fact verifier identity mismatch" });
+  }).superRefine((event, context) => {
+    const action = event.action;
+    const verifier = event.proof.verifier;
     if (event.meaning === "submit" && action.state !== "completed") context.addIssue({ code: "custom", path: ["action"], message: "submit gesture did not complete" });
     if (event.meaning === "verification" && (action.state !== "completed" || action.logicalActionId !== verifier.logicalActionId
       || action.occurrence !== verifier.occurrence || action.taskAttempt !== verifier.taskAttempt
       || action.invocationId !== verifier.invocationId)) context.addIssue({ code: "custom", path: ["action"], message: "verification action differs from proof" });
+  }).superRefine((event, context) => {
+    const action = event.action;
+    const verifier = event.proof.verifier;
     if (event.meaning !== "submit" && (action.taskAttempt !== verifier.taskAttempt
       || action.occurrencePath.join("/") !== verifier.occurrencePath.join("/")
       || action.taskId !== verifier.taskId || action.invocationId !== verifier.invocationId)) context.addIssue({ code: "custom", message: "fact verifier invocation mismatch" });
