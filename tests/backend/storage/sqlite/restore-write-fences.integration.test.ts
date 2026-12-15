@@ -265,7 +265,12 @@ it("keeps the full restore digest across protected changes and rollback without 
   using db = authority();
   retainEvidence(db);
   const statements: string[] = [];
-  const source = { prepare(sql: string) { statements.push(sql); return db.prepare(sql); } };
+  const source = {
+    prepare(sql: string) {
+      statements.push(sql);
+      return db.prepare(sql);
+    },
+  };
   let prior = advanceRestoreFenceDigest(source, new Set());
   assert.equal(prior.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
   for (const [sql, rollback] of [
