@@ -311,8 +311,8 @@ describe("affected integration tests", () => {
     const base = commit();
     write("src/source.ts", "export const value = 2;");
     const head = commit();
-
     const expected = [["a"], ["b"], ["c"]].map(group => group.map(name));
+    expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual(expected.slice(0, 2));
     expect(createAffectedTestsPlanner(root)(base, head, 6).shards).toEqual(expected);
     expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({
       core: false, shardCount: 3, shards: expected, ...nothingOmitted,

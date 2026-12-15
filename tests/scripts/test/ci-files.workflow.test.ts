@@ -43,25 +43,27 @@ describe("development task push", () => {
     expect(header).toContain("cancel-in-progress: true");
   });
 
-  it("selects affected shards for working pushes and rejects pull requests", () => {
-    expect(selectUsingAdapter("fast", "push", { head: taskBranch }, filters)).toEqual(planFor("fast"));
-    expect(selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toMatchObject({ redOnBase: false });
-    expect(() => selectUsingAdapter("fast", "pull_request", { base: "development", head: taskBranch }, filters)).toThrow();
-    const affected = { core: true, shardCount: 9, shards: [["tests/a.integration.test.ts"], ["tests/b.integration.test.ts"]] };
-    expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(2))
-      .toEqual(affected.shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
-    const select = job(development, "changes").split("id: affected")[1]?.split("\n      - ")[0] ?? "";
-    expect(select).not.toContain("if:");
-    expect(select).toContain("base=$(git merge-base origin/development HEAD)");
-    expect(select).not.toContain("--all");
-    expect(select).toContain('git show -s --format=%P "$GITHUB_SHA"');
-    expect(select).toContain('git merge-base --is-ancestor "$second" origin/development');
-    expect(select).toContain("GITHUB_STEP_SUMMARY");
-    expect(select).toContain('["Past the cap", pastCap]');
-    expect(select).toContain('["Excluded (native or serial)", excluded]');
-    expect(select).toContain('scripts/test/affected-tests.ts "$base" HEAD "$cap"');
-    expect(job(development, "changes")).toContain("fetch-depth: 0");
-  });
+  it.each([{ landing: false, offset: 2, cap: 2 }, { landing: true, offset: 4, cap: 6 }])(
+    "selects affected shards for landing=$landing and rejects pull requests", ({ landing, offset, cap }) => {
+      expect(selectUsingAdapter("fast", "push", { head: taskBranch }, filters)).toEqual(planFor("fast"));
+      expect(selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toMatchObject({ redOnBase: false });
+      expect(() => selectUsingAdapter("fast", "pull_request", { base: "development", head: taskBranch }, filters)).toThrow();
+      const shards = Array.from({ length: cap }, (_, i) => [`tests/${i}.integration.test.ts`]);
+      const affected = { core: true, shardCount: 9, shards, landing };
+      expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(offset))
+        .toEqual(shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: cap, files })));
+      const select = job(development, "changes").split("id: affected")[1]?.split("\n      - ")[0] ?? "";
+      expect(select).not.toContain("if:");
+      expect(select).toContain("base=$(git merge-base origin/development HEAD)");
+      expect(select).not.toContain("--all");
+      expect(select).toContain('git show -s --format=%P "$GITHUB_SHA"');
+      expect(select).toContain('git merge-base --is-ancestor "$second" origin/development');
+      expect(select).toContain("GITHUB_STEP_SUMMARY");
+      expect(select).toContain('["Past the cap", pastCap]');
+      expect(select).toContain('["Excluded (native or serial)", excluded]');
+      expect(select).toContain('scripts/test/affected-tests.ts "$base" HEAD "$cap"');
+      expect(job(development, "changes")).toContain("fetch-depth: 0");
+    });
 
   it("classifies the pushed second parent even when the checkout has a synthetic merge", () => {
     const script = job(development, "changes").match(/(parents=.+?) +plan=\$\(/su)?.[1];
