@@ -469,6 +469,11 @@ The listener reconnects fresh after a reset or retryable refusal. The bench paus
 and advances to the next historical cursor after a missed gap notice. The server deduplicates notices
 by requested cursor within each generation.
 
+Once the bench confirms seeded delivery, it lets any replay request finish and waits for the newest
+notice it caused to arrive on the stream. If the listener resets during that wait, the bench requests
+replay again on reconnect. A new gap notice then follows the earlier ones in publication order.
+The wait for these notices counts toward `streamWaitMs`.
+
 `notificationBacklog.waitedMs` measures the wait for the database count and `streamWaitMs` measures
 the extra wait for delivery. Both share one limit of 60 s plus 100 ms per expected notification.
 If the limit expires, `run-detail-bench-backlog-undrained` reports the count reached.

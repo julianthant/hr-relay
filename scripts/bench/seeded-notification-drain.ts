@@ -50,13 +50,14 @@ function lastSource(database: DatabaseSync, runIds: readonly string[]) {
     SELECT json_extract(publications_json, '$[#-1].sourceId') AS source,
       json_extract(publications_json, '$[#-1].event.requestedCursor') AS cursor,
       json_extract(publications_json, '$[#-1].event.projectionGeneration') AS generation
-    FROM notifications WHERE rowid > ? AND json_extract(publications_json, '$[#-1].event.kind') = 'backfill-gap'`);
+    FROM notifications WHERE rowid > ? AND json_extract(publications_json, '$[#-1].event.kind') = 'backfill-gap' ORDER BY rowid`);
   return { source: target.source, notices: () => notices.all(target.ordinal) };
 }
 
 type Delivery = {
   delivered: Set<string>;
-  live?: number;
+  live?: { generation: number };
+  probing: boolean;
   target?: ReturnType<typeof lastSource>;
 };
 
@@ -66,12 +67,17 @@ function confirmed(state: Delivery) {
     || target.notices().some(row => state.delivered.has(FingerprintSchema.parse(row.source))));
 }
 
+function drained(state: Delivery) {
+  if (state.probing || !state.target) return false;
+  const newest = state.target.notices().at(-1);
+  return state.delivered.has(newest ? FingerprintSchema.parse(newest.source) : state.target.source);
+}
+
 function recordPublication(state: Delivery, event: Extract<DashboardStreamEnvelope, { type: "notification-publication" }>) {
   const { sourceId, notification } = event.publication;
   state.delivered.add(sourceId);
-  if (state.target?.source === sourceId) return "delivered";
-  if (notification.kind === "backfill-gap" && confirmed(state)) return "delivered";
-  return undefined;
+  if (state.target?.source !== sourceId && notification.kind !== "backfill-gap") return undefined;
+  return drained(state) ? "delivered" : undefined;
 }
 
 function consumeListener(state: Delivery) {
@@ -79,7 +85,7 @@ function consumeListener(state: Delivery) {
   return (event: DashboardStreamEnvelope) => {
     if (event.type === "reset-required") return "reset";
     if (event.type === "hello") generation = event.projectionGeneration;
-    if (event.type === "health" && event.state === "live") state.live = generation;
+    if (event.type === "health" && event.state === "live" && generation !== undefined) state.live ??= { generation };
     if (event.type === "notification-publication") return recordPublication(state, event);
     return undefined;
   };
@@ -112,19 +118,23 @@ async function followStream(open: OpenStream, signal: AbortSignal, state: Delive
 
 async function probe(open: OpenStream, signal: AbortSignal, state: Delivery) {
   const nextCursor = new Map<number, number>();
-  while (!confirmed(state)) {
+  let lastGapListener: Delivery["live"];
+  while (!drained(state)) {
     signal.throwIfAborted();
-    const generation = state.live;
-    if (generation !== undefined) {
+    const listener = state.live;
+    if (listener && (listener !== lastGapListener || !confirmed(state))) {
+      const { generation } = listener;
       const cursor = nextCursor.get(generation) ?? 1;
       const requested = `pc:${String(cursor)}`;
+      state.probing = true;
       const response = await open(signal, {
         "Last-Event-ID": requested, "Dashboard-Projection-Generation": String(generation),
       });
       const result = await readBenchStream(response, consumeProbe(state), []);
-      if (result === "delivered") return;
+      state.probing = false;
       if (result === "gap" || state.target?.notices().some(row => row.cursor === requested && row.generation === generation)) {
         nextCursor.set(generation, cursor + 1);
+        lastGapListener = listener;
       }
     }
     await delay(POLL_MS, undefined, { signal });
@@ -135,7 +145,7 @@ export async function drainSeededRuns(database: DatabaseSync, runIds: readonly s
   const expected = runIds.length;
   const controller = new AbortController();
   const { signal } = controller;
-  const state: Delivery = { delivered: new Set() };
+  const state: Delivery = { delivered: new Set(), probing: false };
   const started = systemClock.monotonicMs();
   const fail = (error: unknown) => {
     if (!signal.aborted) controller.abort(error);
@@ -158,7 +168,7 @@ export async function drainSeededRuns(database: DatabaseSync, runIds: readonly s
       if (elapsed >= limitMs) throw new Error(`run-detail-bench-backlog-undrained: ${String(expected)} of ${String(expected)} notifications published but stream delivery unconfirmed after ${elapsed.toFixed(0)} ms of ${String(limitMs)} ms`);
       const streamWaitMs = elapsed - backlog.waitedMs;
       if (expected === 0) return { ...backlog, streamWaitMs, gapNotices: 0 };
-      if (state.target && confirmed(state)) return { ...backlog, streamWaitMs, gapNotices: state.target.notices().length };
+      if (state.target && drained(state)) return { ...backlog, streamWaitMs, gapNotices: state.target.notices().length };
       await delay(Math.min(POLL_MS, limitMs - elapsed));
     }
   } finally {
