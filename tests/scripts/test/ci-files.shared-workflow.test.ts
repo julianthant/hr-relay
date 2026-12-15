@@ -161,7 +161,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(manual) } } }, {})).toBe(false);
   });
 
-  it("collects coverage on the staging-to-main release shards and merges it without a second test pass", () => {
+  it("collects and merges coverage in Production alone among the entry workflows", () => {
     const directory = new URL("../../../.github/workflows/", import.meta.url);
     for (const file of readdirSync(directory, { withFileTypes: true })) {
       if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
@@ -194,7 +194,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(jobNames(production)).not.toContain("release-batch");
   });
 
-  it.each(["portable", "release"] as const)("requires perf and smoke through the shipped %s gate and publication shell", workflow => {
+  it.each(["portable", "release"] as const)("requires perf and smoke in the %s workflow that owns timing publication", workflow => {
     const source = workflow === "release" ? production : checks;
     const positive = workflow === "portable" ? portableResults : releaseResults;
     const plan = planFor(workflow);
@@ -235,8 +235,9 @@ describe("separate event and admitted proof workflows", () => {
     }
   });
 
-  it("retains explicit budgets and complete inner/outer fences without nested admission", () => {
+  it("checks the proof graph and timing publication in both shared and inline jobs", () => {
     for (const workflow of [checks, production]) {
+      expect(job(workflow, "unit")).toContain("needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]");
       expect(workflow).not.toContain("group: ci-runners");
       expect(job(workflow, "changes")).toContain("scripts/test/ci-plan.ts', 'plan'");
       expect(job(workflow, "unit")).toContain("!cancelled()");
@@ -249,7 +250,6 @@ describe("separate event and admitted proof workflows", () => {
       expect(job(workflow, "unit").match(/actions\/checkout@v7/gu)).toHaveLength(1);
       expect(job(workflow, "unit").match(/run: npm ci/gu)).toHaveLength(1);
     }
-    expect(job(checks, "unit")).toContain("needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]");
     expect(job(checks, "unit")).not.toMatch(/^ {4}needs:.*\btimings\b/mu);
     expect(job(staging, "staging")).toContain("needs: [names, checks]");
     expect(job(production, "production")).toContain("needs: [unit, dependencies]");
@@ -310,7 +310,7 @@ describe("separate event and admitted proof workflows", () => {
     expect(publication(source, omitted, quiet)).toBe("upload=false\n");
   });
 
-  it("requires the selected native group and preserves legitimate work omissions", () => {
+  it("requires selected native work through the inline release proof and production gate", () => {
     const plan = planFor("release");
     expect(summary(production, "integration", plan, { outcomes: releaseResults })).toBe("success");
     for (const platform of ["macos"]) {

@@ -16,7 +16,7 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | --- | --- |
 | `development` | `development`, `PR metadata` |
 | `staging` | `staging` |
-| `main` | `production` |
+| `main` | `production`, `codeql` |
 
 The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
 
@@ -43,7 +43,7 @@ push again. For a missing commit or other Git failure, check the checkout and Gi
 fix, chore and Dependabot heads. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
-Production also runs CodeQL on pushes to `main`. Pull request runs are titled with their pull request title.
+`CodeQL` ([`codeql.yml`](../../.github/workflows/codeql.yml)) runs independently on pull requests into `main` and is the only workflow on branch pushes to `main`.
 
 `Mac Release` ([`release.yml`](../../.github/workflows/release.yml)) builds Mac packages on `v*` tag
 pushes. Its publish job waits for approval in the `production` environment before signing the
@@ -95,9 +95,9 @@ Manual releases omit perf and smoke and select all routine and native suites.
 A ready staging-to-main pull request uses the `release` plan with every unit, architecture and
 integration shard and five macOS native shards, whatever the path filters select. Its Ubuntu and
 macOS shards collect coverage. The `coverage` job merges the artifacts and enforces the configured
-floors through `scripts/ci/full-coverage.ts`, and the shared proof requires that job's success.
+floors through `scripts/ci/full-coverage.ts`, and the final unit proof requires that job's success.
 
-Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A ticket lands with green task CI and any required PUSH verdict for its head. A staging-to-main release lands on a green `production` check. The main-to-staging
+Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A ticket lands with green task CI and any required PUSH verdict for its head. The release command requires both `production` and `codeql` to pass by name. The main-to-staging
 sync runs the portable plan.
 
 Production runs its five macOS native shards on staging, hotfix and manual releases, selected native unit and
@@ -111,19 +111,19 @@ CodeQL runs on pull requests into `main` and on pushes to `main`; `npm audit
 --omit=dev --audit-level=high` runs on pull requests into `main`. CodeQL default
 setup must be off.
 
-The `staging` gate needs `names` and `checks`. The `production` gate needs `checks`, `codeql` and
-`dependencies`, requires `codeql` and `dependencies` on `staging` and `hotfix/*` heads, and refuses any other head.
+The `staging` gate needs `names` and `checks`. The `production` gate requires the final `unit` proof.
+On pull requests it also requires the `dependencies` audit and accepts only `staging` and `hotfix/*` heads.
 Gates fail for any failed or cancelled dependency. Shared proof verification rejects missing
 outcomes and requires exactly skipped results for legitimate omissions. The fast callers verify
 the shared plan and job results in their `development` gate. The fast kind skips the shared
 `unit` job and suite summaries. Other kinds retain both.
 
 Development PRs use separate per-PR concurrency groups for metadata and fast checks. Staging
-and Production use per-workflow, per-PR concurrency keys. New Task pushes supersede older pushes
+and CodeQL use per-workflow, per-PR concurrency keys. New Task pushes supersede older pushes
 on the same branch.
-Development has no shared runner lane. Staging admits its complete reusable call through the `ci-runners` FIFO; Production uses
-`release-runners`. Each queues with `queue: max` and `cancel-in-progress: false`, holding proofs,
-perf, smoke and timing publication until the call finishes. Callees never reacquire admission.
+Development has no shared runner lane. Staging admits its complete reusable call through the `ci-runners` FIFO; Production queues its entire workflow
+in `release-runners`, including successive runs of the same pull request. Each queues with `queue: max` and `cancel-in-progress: false`, holding proofs,
+perf, smoke and timing publication until the run finishes. Callees never reacquire admission.
 GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
 
 `scripts/test/ci-plan.ts` owns selection, proof, publication and timing-history policy. Timing

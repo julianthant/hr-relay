@@ -204,9 +204,9 @@ scenario into a fresh temporary store and reads it through the dashboard backend
 stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
 `staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names` and `checks`.
-`production.yml` (`Production`) keeps main pull requests, CodeQL on main pushes and operator
-manual starts with a required title. It calls `checks.yml` with kind `release`. A ready staging release selects every suite and collects coverage. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
-The callers share the same test job definitions and typed selection/result/timing policy in
+`production.yml` (`Production`) runs its own release jobs on pull requests into `main` and operator
+manual starts with a required title. `codeql.yml` supplies the separate required `codeql` check on pull requests into `main` and scans pushes to `main`. A ready staging release selects every suite and collects coverage. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
+The workflows share local actions and the typed selection, result and timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
 `scripts/test/ci-files.ts` names the native
@@ -236,7 +236,7 @@ Other native files count half because two workers share them.
 | smoke | Ubuntu | 1 | `npm run test:smoke` on the built dashboard on ready Staging/Production pull requests |
 | native | macOS on ready staging release, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
-Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The job-level whole-pipeline FIFO
+Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The whole-pipeline FIFO
 admission and draft policy are described in [branches and checks](../engineering/branches-and-checks.md).
 Each shard downloads the same `ci-balancing` input and uploads Vitest JSON reports as `durations-*`.
 Report basenames include the runner OS and selection group, so merged artifacts preserve both platforms.
@@ -400,20 +400,20 @@ CI reads trailers from every non-merge commit in `<merge-base>..HEAD`. An except
 effect after Fleet merges development into the task branch. Malformed trailers or exceptions
 that match no planned case fail the job and name the commit.
 
-All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
+Staging and CodeQL cancel superseded runs for the same pull request.
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
 same key. Development has no shared admission lane. Staging admits one complete reusable call
-through the `ci-runners` FIFO; Production uses `release-runners`. Both use `queue: max` and
+through the `ci-runners` FIFO; Production queues the entire workflow in `release-runners`, including successive runs for one pull request. Both use `queue: max` and
 `cancel-in-progress: false`; no callee reacquires admission.
 
-`checks.yml` defines the test jobs and passes the selected suites and shard numbers to
+`checks.yml` and `production.yml` define the test jobs and pass the selected suites and shard numbers to
 [local composite actions](../../.github/actions/). Development runs its `development` gate in the caller using
 the shared plan and job results.
 Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
 into the caller gate. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
 suites require Ubuntu success; selected full-release unit/integration also require native
 success. Expected omissions must be exactly skipped; malformed selectors, matrix counts and
-missing outputs fail. The shared final job for portable and release plans uses one checkout/install to check proofs,
+missing outputs fail. Each portable or release plan uses one checkout/install to check proofs,
 merge durations, publish timings only after all proofs pass, and perform final verification. It has no separate timings job.
 
 Fast plans reuse full-check timings without publishing an artifact. Timing discovery enumerates
@@ -749,8 +749,8 @@ job. On development PRs, the independent `PR metadata` job runs it and requires 
 `--all` lists off-pattern local branches and linked worktrees without deleting them.
 
 `allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in
-`PR metadata` job and in the shared static CI job for portable and release pull requests.
-The approved paths under `.github/workflows/` are `checks.yml`, `development.yml`, `pr.yml`,
+`PR metadata` job and in the static jobs for portable and release pull requests.
+The approved paths under `.github/workflows/` are `checks.yml`, `codeql.yml`, `development.yml`, `pr.yml`,
 `staging.yml`, `production.yml` and `release.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.

@@ -188,7 +188,7 @@ describe("development pull requests", () => {
 });
 
 describe("separate event and admitted proof workflows", () => {
-  it("keeps the expected entry and reusable workflows", () => {
+  it("routes staging to shared checks and main pull requests to inline release jobs", () => {
     expect(readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter(name => /\.ya?ml$/u.test(name)).sort()).toEqual([
       "checks.yml", "codeql.yml", "development.yml", "pr.yml", "production.yml", "release.yml", "staging.yml",
     ]);
@@ -208,6 +208,13 @@ describe("separate event and admitted proof workflows", () => {
     expect(job(staging, "checks")).toContain("kind: portable");
     expect(production).not.toMatch(/uses: \.\/\.github\/workflows\/|inputs\.kind|task-merge/u);
     expect(job(production, "changes")).toContain('workflow: "release"');
+    expect(job(production, "lint")).toContain("run: npm run lint");
+    expect(job(production, "static")).toContain("run: npm run typecheck");
+    expect(job(production, "privacy")).toContain("run: npm run privacy:check");
+    expect(job(production, "unit-proofs")).toContain('ci-plan.ts unit-proof "$PLAN" "$RESULTS"');
+    for (const platform of ["ubuntu", "macos"]) {
+      expect(job(production, platform)).toContain("matrix: ${{ fromJSON(needs.changes.outputs.plan)." + platform + " }}");
+    }
     expect(checks).not.toMatch(/uses: \.\/\.github\/workflows\//u);
     expect(checks).not.toMatch(/windows/iu);
     expect(checks.split("\njobs:\n")[0]).toContain("value: ${{ toJSON(jobs) }}");
@@ -221,12 +228,15 @@ describe("separate event and admitted proof workflows", () => {
     expect(job(checks, "static")).not.toContain("npm run lint");
   });
 
-  it("runs codeql on main pull requests and pushes, and dependencies on main pull requests", () => {
+  it("runs only CodeQL on main pushes and audits dependencies on main pull requests", () => {
     const codeql = load("codeql");
     expect(jobNames(codeql)).toEqual(["codeql"]);
     expect(codeql).toContain("pull_request:\n    branches: [main]");
     expect(codeql).toContain("push:\n    branches: [main]");
     expect(codeql).not.toContain("workflow_dispatch:");
+    expect(load("release")).toContain("push:\n    tags: ['v*']");
+    expect(development).toContain("push:\n    branches: ['task/**']");
+    for (const source of [pr, staging, production, checks]) expect(source).not.toMatch(/^ {2}push:/mu);
     expect(job(codeql, "codeql")).not.toMatch(/^ {4}if:/mu);
     expect(job(codeql, "codeql")).toContain("security-events: write");
     expect(job(codeql, "codeql")).toContain("github/codeql-action/init@v4");
@@ -246,7 +256,7 @@ describe("separate event and admitted proof workflows", () => {
     { event_name: "workflow_dispatch", head_ref: "", checks: "success", expected: "success" },
     { event_name: "workflow_dispatch", head_ref: "", checks: "failure", expected: "failure" },
     ...["failure", "cancelled", "skipped", ""].map(checks => ({ event_name: "pull_request", head_ref: "staging", checks, expected: "failure" })),
-  ])("runs the production gate ($event_name/$head_ref/$checks)", ({ event_name, head_ref, checks: result, expected }) => {
+  ])("requires the final unit proof for production ($event_name/$head_ref/$checks)", ({ event_name, head_ref, checks: result, expected }) => {
     expect(summary(production, "production", planFor("release"), { outcomes: { ...productionOk, unit: { result } }, context: { event_name, head_ref } })).toBe(expected);
   });
 
@@ -279,7 +289,8 @@ describe("separate event and admitted proof workflows", () => {
 });
 
 describe("per-PR cancellation with complete FIFO pipelines", () => {
-  it.each([staging, load("codeql")])("supersedes the same PR while separating other keys", source => {
+  it.each(["staging", "codeql"])("supersedes the same PR while separating other keys in %s", file => {
+    const source = load(file);
     const header = source.split("\njobs:\n")[0];
     const group = header.match(/^ {2}group: (.+)$/mu)?.[1];
     assert.ok(group);
@@ -300,7 +311,7 @@ describe("per-PR cancellation with complete FIFO pipelines", () => {
     expect(cancels("pull_request", "synchronize")).toBe(true);
   });
 
-  it.each([staging, production])("queues the transitive whole proof pipeline through the shared final proof", source => {
+  it.each([staging, production])("queues the complete staging call or inline production graph through its final proof", source => {
     const admitted = source === staging ? job(source, "checks") : source.split("\njobs:\n")[0];
     expect(admitted).toContain(source === staging ? "group: ci-runners" : "group: release-runners");
     if (source === production) expect(admitted).not.toContain("group: ci-runners");

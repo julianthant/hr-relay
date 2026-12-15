@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-const approved = new Set(["checks.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml"]);
+const approved = new Set(["checks.yml", "codeql.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml"]);
 const directory = ".github/workflows/";
 const base = process.argv[2];
 if (!base || !/^[a-f0-9]{40}$/u.test(base)) throw new Error("PR_BASE_SHA must be a commit SHA.");
