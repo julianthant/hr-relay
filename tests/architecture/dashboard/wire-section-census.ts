@@ -125,7 +125,7 @@ export async function reachableSections(worlds: DashboardWorld[]): Promise<{ rea
 async function collectCaptureSections(world: DashboardWorld, reachable: Set<string>): Promise<void> {
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open({ path: profile.path,
-    busyTimeoutMs: 1000, migrationOwner: "wire-capture-census" }, world.clock);
+    busyTimeoutMs: 1000, migrationOwner: "wire-capture-census" }, { clock: world.clock });
   try {
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const run = world.authority.getRun(uuidOf(1));

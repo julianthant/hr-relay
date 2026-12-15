@@ -95,7 +95,7 @@ function fixtureResources() {
     let database: AuthorityDatabase;
     try {
       database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-        clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+        { clock, credentials: boundProfileCredentials(profile.admission) });
     } catch (error) {
       const failures: unknown[] = [error];
       try { await profile.close(); } catch (cleanupError) { failures.push(cleanupError); }

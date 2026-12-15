@@ -125,7 +125,7 @@ export async function verifyRetainedDelegatedPreviewEvidence(
     closeLogs(); closeLogs = undefined;
     f.harness.authority.closeDatabase();
     if (beforeReopen !== undefined && await beforeReopen(f.harness.authority.profile) === "refused") return;
-    reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "retained-preview-reopen" }, f.clock);
+    reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "retained-preview-reopen" }, { clock: f.clock });
     const database = reopened, reader = testRunService(database, f.clock);
     const log = openTimelineLogReader(f.harness.authority.stateRoot, f.harness.authority.profile.admission.profileBinding, 500);
     closeLogs = log.close;

@@ -31,8 +31,8 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
     const clock = manualClock(new Date("2026-09-10T20:00:00Z"));
     const f = { root, path, clock, input: { processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) } };
     try {
-      const open = () => AuthorityDatabase.open(profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-restore" }, f.clock,
-        undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      const open = () => AuthorityDatabase.open(profile.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-restore" },
+        { clock: f.clock, credentials: boundProfileCredentials(profile.admission) });
       let db = open();
       const inbox = createNotificationInbox({ authority: db, clock: f.clock, ids: sequentialIdFactory("a"), actorId: "local-operator" });
       const event = { kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: "a".repeat(64) };
@@ -133,8 +133,8 @@ describe("assistant history through backup and restore", () => {
     const profile = await createBoundProfileFixture(), admission = profile.admission, root = profile.stateRoot;
     const clock = manualClock(new Date("2026-09-10T20:00:00Z")), now = clock.now().toISOString();
     try {
-      const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-history-restore" }, clock,
-        undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-history-restore" },
+        { clock, credentials: boundProfileCredentials(profile.admission) });
       open().close();
       const phaseOneChat = (() => {
         using raw = new DatabaseSync(profile.path);

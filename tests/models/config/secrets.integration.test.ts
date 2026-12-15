@@ -48,7 +48,7 @@ describe("SQLite settings authority", () => {
     const store = createCredentialStore({ admission: profile.admission, stateRoot: profile.stateRoot });
     const options = { path: profile.path, busyTimeoutMs: 250, migrationOwner: "restore-proof" };
     const pair = { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot };
-    const database = AuthorityDatabase.open(profile.admission, options, clock, undefined, undefined, undefined, store);
+    const database = AuthorityDatabase.open(profile.admission, options, { clock, credentials: store });
     let restored: AuthorityDatabase | undefined;
     try {
       seedInitialSettingsRuntimeConfig(database, capturedInstantClock(NOW), pair);
@@ -65,7 +65,7 @@ describe("SQLite settings authority", () => {
       const result = await restoreNewestPersonBackup(profile.admission, profile.admission.machine.acquireOfflineMaintenance(), clock);
       assert.equal(result.state, "restored");
       const { admission, credentials } = profile.renewAfterRestore();
-      restored = AuthorityDatabase.open(admission, options, clock, undefined, undefined, undefined, credentials);
+      restored = AuthorityDatabase.open(admission, options, { clock, credentials });
       assert.equal(restored.authority.commands.get(request.commandId), undefined);
       assert.equal(credentials.read().revision, revision + 1);
       assert.equal(requireSecret("sharepointOnboardingRosterUrl", createCredentialSecretSource(credentials)), "https://roster.example.test/synthetic-private-value");

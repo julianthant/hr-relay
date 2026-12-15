@@ -88,7 +88,7 @@ it("keeps hand-entered records after refused Retry at the gate and a database re
   await f.harness.manager.closeAll("worker-stop");
   f.database.close();
   const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "ocr-manual-entry-restart" },
-    f.clock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
   f.harness.authority.replaceClosedDatabase(reopened);
   const reader = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID },
     publishQueued: () => assert.fail("Restart must not enqueue a run") });
@@ -186,7 +186,6 @@ it.each([
       assert.equal(f.ocrCalls(), 0);
       return;
     }
-    // The rerun resubmits the original PDF (same stored document, new reading) and the OCR child is admitted past its first checkpoint.
     const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact"); assert.ok(descriptor);
     const original = EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value);
     assert.equal(original.fileName, "source.pdf");

@@ -43,8 +43,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       }
       const backupDirectory = join(f.stateRoot, "backups", "authority");
       const originalPassword = store.read().entries.ucpathPassword?.value; assert.ok(originalPassword);
-      const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-test" }, clock,
-        undefined, undefined, undefined, store);
+      const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-test" }, { clock, credentials: store });
       let backup: Awaited<ReturnType<AuthorityBackupService["request"]>>;
       try {
         backup = await new AuthorityBackupService(f.admission, database.backup, { directory: backupDirectory }, clock)

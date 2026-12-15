@@ -119,10 +119,7 @@ function fixtureFactory(cleanups: (() => void | Promise<void>)[], serviceDatabas
     const clock = manualClock(new Date(NOW));
     const database = AuthorityDatabase.open(
       { path: join(root, "state.db"), migrationOwner: "unit-test", busyTimeoutMs: 250 },
-      clock,
-      undefined,
-      terminalizationHooks,
-      lifecycleHooks,
+      { clock, terminalizationHooks, lifecycleHooks },
     );
     const closeDatabase = databaseCloser(database, clock, options);
     cleanups.push(closeDatabase);

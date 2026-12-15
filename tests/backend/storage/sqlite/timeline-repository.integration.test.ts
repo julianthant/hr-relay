@@ -261,7 +261,7 @@ const probe = String.raw`
     assert.equal(state(), afterPrune, 'replay changes no authority after a prune');
     assert.equal(f.db.authority.failureResolution.read(f.record.runId, f.record.failureId)?.resolution.status, 'resolved');
     AuthorityDatabase.stopped.inspectExistingReadOnly(f.path);
-    const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: 'retention-reopen' }, f.clock);
+    const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: 'retention-reopen' }, { clock: f.clock });
     try { assert.deepEqual(other.authority.timelineEvents.page({}), f.db.authority.timelineEvents.page({})); }
     finally { other.close(); }
   } finally { await f.dispose(); }

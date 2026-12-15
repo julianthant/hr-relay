@@ -62,7 +62,7 @@ export function createKernelStubCommandFixtures(input: {
     const profile = await createBoundProfileFixture();
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: input.migrationOwner },
-      clock,
+      { clock },
     );
     input.profiles.push(profile);
     input.roots.push(profile.workspace);
