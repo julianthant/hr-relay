@@ -40,7 +40,7 @@ it.each([false, true])("commits SQLite before witness settlement and only acknow
 });
 
 it.skipIf(process.platform === "win32").each([
-  "shared", "separate", "unsupported", "pending failure", "settled failure", "WAL failure", "machine failure",
+  "shared", "separate", "database only", "machine only", "WAL mismatch", "unsupported", "pending failure", "settled failure", "WAL failure", "machine failure",
 ])("orders witnessed SQLite commits through checked macOS flushes (%s)", async scenario => {
   const fixture = await createBoundProfileFixture({ sharedMachine: true });
   try {
@@ -53,11 +53,15 @@ it.skipIf(process.platform === "win32").each([
     database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
     database.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
     const separate = ["separate", "WAL failure", "machine failure"].includes(scenario);
+    const otherMachine = separate || scenario === "machine only";
+    const otherDatabase = separate || scenario === "database only";
+    const device = lstatSync(store.control, { bigint: true }).dev;
     const events: string[] = [];
     vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     vi.spyOn(darwin, "volume").mockImplementation(file => {
-      if (separate && file.startsWith(machine)) return 2n;
-      if (separate && (file === path || file === path + "-wal")) return 3n;
+      if (otherMachine && file.startsWith(machine)) return device + 1n;
+      if (scenario === "WAL mismatch" && file === path + "-wal") return device + 3n;
+      if (otherDatabase && (file === path || file === path + "-wal")) return device + 2n;
       return lstatSync(file, { bigint: true }).dev;
     });
     vi.spyOn(darwin, "fcntl").mockImplementation((fd, command) => {
@@ -83,6 +87,13 @@ it.skipIf(process.platform === "win32").each([
       });
       events.push("ack");
     };
+    if (scenario === "WAL mismatch") {
+      const original = readFileSync(pin);
+      assert.throws(write, /wal-volume/u);
+      assert.deepEqual(readFileSync(pin), original);
+      assert.equal(database.isTransaction, true);
+      return;
+    }
     if (scenario.endsWith(" failure")) {
       assert.throws(write, /full-flush/u);
       assert.equal(database.isTransaction, scenario === "pending failure");
@@ -92,7 +103,7 @@ it.skipIf(process.platform === "win32").each([
     }
     write();
     const expected = ["flush file", "order control", "order file", "flush pending", "commit",
-      ...(separate ? ["flush WAL"] : []), "order file", separate ? "flush machine" : "order machine",
+      ...(otherDatabase || otherMachine ? ["flush WAL"] : []), "order file", otherMachine ? "flush machine" : "order machine",
       "order file", "flush settled", "order control", "ack"];
     assert.deepEqual(events, scenario === "unsupported" ? expected.flatMap(event =>
       event.startsWith("order ") ? [event, event.replace("order ", "flush ")] : [event.replace(/pending|settled/u, "control")]) : expected);
