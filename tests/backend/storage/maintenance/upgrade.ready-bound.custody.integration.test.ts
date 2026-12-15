@@ -39,6 +39,50 @@ import { assertEmptyRetiredWorkbookTable, assertRelocatedFixtureLogRows, assertG
 
 const retiredAuthorityTables = new Set<string>(["timeline_events", "debug_events", ...RETIRED_WORKBOOK_TABLES]);
 
+type UpgradeRows = ReturnType<typeof rawEight>;
+
+function assertReadyTable(table: string, rows: UpgradeRows[string], before: UpgradeRows, after: UpgradeRows) {
+  if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+  else if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, pause_state: null })));
+  else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, rows.length), rows);
+  else if (table === "run_results" || table === "run_receipts") assertUpgradedRunSettlementRows(table, after[table] ?? [], before);
+  else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), upgradedRunSearch(rows));
+  else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), rows.map(row => ({ ...row })));
+}
+
+function assertReadyUpgradeRows(path: string, before: UpgradeRows, after: UpgradeRows) {
+  for (const [table, rows] of Object.entries(before)) {
+    if (assertEmptyRetiredWorkbookTable(path, table, rows)) continue;
+    if (table === "timeline_events" || table === "debug_events") {
+      assertRelocatedFixtureLogRows(path, table, rows);
+      continue;
+    }
+    assertReadyTable(table, rows, before, after);
+  }
+}
+
+function assertQueuedUpgradeRows(path: string, before: UpgradeRows, after: UpgradeRows, sourceVersion: number) {
+  for (const [table, rows] of Object.entries(before)) {
+    if (assertEmptyRetiredWorkbookTable(path, table, rows)) continue;
+    if (PRE_BUILD_RUN_TABLES.has(table)) continue;
+    if (table === "timeline_events" || table === "debug_events") {
+      assertRelocatedFixtureLogRows(path, table, rows);
+      continue;
+    }
+    if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
+    else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, rows.length), rows);
+    else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), upgradedRunSearch(rows));
+    else assert.deepEqual(after[table]?.map(row => sourceVersion < 16 ? prePreferencesSettingsRow(table, row) : { ...row }), rows.map(row => ({ ...row })), table);
+  }
+}
+
+function assertEmptyAssistantTables(path: string) {
+  for (const table of ["assistant_chats", "assistant_actions"]) {
+    const raw = new DatabaseSync(path, { readOnly: true });
+    try { assert.equal(raw.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0); } finally { raw.close(); }
+  }
+}
+
 it("upgrades a genuinely READY bound profile with exact preference conversion, retained historical rows, credentials and replay", async () => {
   const f = await readyBoundEight();
   try {
@@ -53,16 +97,7 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
     assert.deepEqual(result, { state: "upgraded", fromSchemaVersion: 8, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertGrantTableRetired(f.path);
     const after = rawEight(f.path);
-    for (const [table, rows] of Object.entries(before)) {
-      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
-      if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
-      if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "runs") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, pause_state: null })));
-      else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, rows.length), rows);
-      else if (table === "run_results" || table === "run_receipts") assertUpgradedRunSettlementRows(table, after[table] ?? [], before);
-      else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), upgradedRunSearch(rows));
-      else assert.deepEqual(after[table]?.map(row => prePreferencesSettingsRow(table, row)), rows.map(row => ({ ...row })));
-    }
+    assertReadyUpgradeRows(f.path, before, after);
     assert.equal(after.database_upgrades?.length, (before.database_upgrades?.length ?? 0) + 1);
     assert.equal(digest(join(f.stateRoot, "credentials", "protected.json")), protectedBefore);
     const witness = requireStoreWitness(storeOwner(f.machine, f.claim), f.path);
@@ -77,10 +112,7 @@ it("upgrades a genuinely READY bound profile with exact preference conversion, r
       const database = AuthorityDatabase.open(fresh, { path: f.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock, undefined, undefined, undefined, credentials);
       try {
         assert.equal(database.authority.assistantModelPreference.get(), undefined);
-        for (const table of ["assistant_chats", "assistant_actions"]) {
-          const raw = new DatabaseSync(f.path, { readOnly: true });
-          try { assert.equal(raw.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0); } finally { raw.close(); }
-        }
+        assertEmptyAssistantTables(f.path);
         const replay = executeSettingsCommand({ authority: database, clock: systemClock, ids: { uuid: randomUUID },
           settings: createSettingsApplicationExecutor(() => { throw new Error("ready-upgrade-replay-reapplied"); }, credentials) }, f.command);
         assert.deepEqual(replay, { ...f.saved, state: "already-applied" });
@@ -240,15 +272,7 @@ it.each([8, 11, 12, 13, 14, 15, 16, 19, 20] as const)("automatically upgrades sc
     assert.deepEqual(after.runs ?? [], []);
     assert.deepEqual((after.deleted_runs ?? []).map(row => [row.run_id, row.cleanup_state]).sort(),
       (before.runs ?? []).map(row => [row.id, "pending"]).sort());
-    for (const [table, rows] of Object.entries(before)) {
-      if (assertEmptyRetiredWorkbookTable(f.path, table, rows)) continue;
-      if (PRE_BUILD_RUN_TABLES.has(table)) continue;
-      if (table === "timeline_events" || table === "debug_events") { assertRelocatedFixtureLogRows(f.path, table, rows); continue; }
-      if (table === "database_states") assert.deepEqual(after[table]?.map(row => ({ ...row })), rows.map(row => ({ ...row, schema_version: CURRENT_AUTHORITY_SCHEMA_VERSION })));
-      else if (table === "database_upgrades") assert.deepEqual(after[table]?.slice(0, rows.length), rows);
-      else if (table === "run_search") assert.deepEqual(after[table]?.map(row => ({ ...row })), upgradedRunSearch(rows));
-      else assert.deepEqual(after[table]?.map(row => sourceVersion < 16 ? prePreferencesSettingsRow(table, row) : { ...row }), rows.map(row => ({ ...row })), table);
-    }
+    assertQueuedUpgradeRows(f.path, before, after, sourceVersion);
     assert.equal(after.database_upgrades?.length, (before.database_upgrades?.length ?? 0) + 1);
     assert.deepEqual(readFileSync(join(f.stateRoot, "files", "upgrade-proof.txt")), outputBytes);
   } finally { await f.close(); }
