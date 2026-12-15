@@ -14,7 +14,7 @@ import { G4LogRunSchema } from "./read-lanes-log-push.js";
 import { serveG4 } from "./read-lanes-g4-backend.js";
 import { withBenchClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench } from "./seeded-store.js";
-import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
+import { reportedSeedMix, SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
 import { admitG4Copy, G4_SAMPLES, measureG4 } from "./read-lanes-measurement.js";
 import { runG4Workload } from "./read-lanes-queue-admission.js";
 import { startG4AdmissionBackend } from "./read-lanes-queue-backend.js";
@@ -163,7 +163,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     process.stdout.write(`${JSON.stringify(await inBenchWorkspace(clonedWorkspace, () => measure(ShapeSchema.parse(values.shape), clonedWorkspace, measureMode)))}\n`);
   } else {
     await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
-      if (measureMode === "counts") { process.stdout.write(`${JSON.stringify(await measure("A", workspace, "counts"))}\n`); return; }
+      if (measureMode === "counts") { process.stdout.write(`${JSON.stringify({ seedMix: reportedSeedMix(values), ...await measure("A", workspace, "counts") })}\n`); return; }
       const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");
       const fixtureArgs = values.seeded === true ? ["--seeded", "--seeded-workspace", workspace] : [];
       const results: Record<Shape, Run[]> = { A: [], B: [] };
@@ -181,13 +181,13 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
       const firstRead = summarizeFirstReads({ firstReads: collectFirstReads(results) });
       const limiters = [...new Set(shapes.flatMap(shape => shape.limiters))];
       const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version, profile,
-        freshCopy: values.seeded !== true, commit: benchGit(),
+        freshCopy: values.seeded !== true, seedMix: reportedSeedMix(values), commit: benchGit(),
         host: { cpus: availableParallelism(), loadavg: loadavg() },
         verdict: limiters.length === 0 ? "pass" : "fail", limiters, firstReadFailures: firstRead.failures,
         shapes, firstReads: firstRead.firstReads, limits: firstRead.limits, runs: results };
       const path = join(values["g2-output-dir"], `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
       writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
-      process.stdout.write(`${JSON.stringify({ verdict: report.verdict, limiters: report.limiters, firstReadFailures: report.firstReadFailures, firstReads: report.firstReads, shapes: report.shapes }, null, 2)}\nwrote ${path}\n`);
+      process.stdout.write(`${JSON.stringify({ verdict: report.verdict, seedMix: report.seedMix, limiters: report.limiters, firstReadFailures: report.firstReadFailures, firstReads: report.firstReads, shapes: report.shapes }, null, 2)}\nwrote ${path}\n`);
     } });
   }
 }
