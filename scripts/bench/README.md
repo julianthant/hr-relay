@@ -435,4 +435,5 @@ published notification. It reports that wait as `notificationBacklog`, separate 
 `run-detail-bench-backlog-undrained` and the count reached after 60 s plus 100 ms for each expected notification.
 The lane does not cover opening Run Detail during a notification backlog; #3290 tracks that case. `streamResets`
 counts how often a trial reopened its stream after a reset or a retryable snapshot refusal, and `panelMs` includes
-that time.
+that time. The report keeps every trial. `panels` summarises all trials and the trials without retries separately.
+If a trial and the shutdown both fail, the error reports both, trial first.

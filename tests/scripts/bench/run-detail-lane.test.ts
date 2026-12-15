@@ -77,7 +77,7 @@ it("passes a lone trial or shutdown failure through unchanged and closes once", 
 });
 
 it("summarises every trial and the trials without stream retries separately", () => {
-  const trials = [[298, 0], [404, 1], [38, 0], [1_385, 3], [26, 0]].map(([panelMs, streamResets]) => ({ panelMs, streamResets }));
+  const trials = ([[298, 0], [404, 1], [38, 0], [1_385, 3], [26, 0]] as const).map(([panelMs, streamResets]) => ({ panelMs, streamResets }));
   expect(summarizePanels(trials)).toEqual({
     allTrials: { trials: 5, minMs: 26, medianMs: 298, maxMs: 1_385 },
     withoutRetries: { trials: 3, minMs: 26, medianMs: 38, maxMs: 298 },

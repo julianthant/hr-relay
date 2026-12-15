@@ -126,6 +126,35 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
 const route = (name: string) => z.strictObject({ route: z.literal(name), ms: z.number(), bytes: z.int() });
 const RunDetailTrial = z.strictObject({ panelMs: z.number(), streamResets: z.int().nonnegative(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
 
+function panelSummary(trials: readonly Pick<z.infer<typeof RunDetailTrial>, "panelMs">[]) {
+  const sorted = trials.map(({ panelMs }) => panelMs).sort((left, right) => left - right);
+  const minMs = sorted.at(0), maxMs = sorted.at(-1);
+  const lower = sorted[Math.floor((sorted.length - 1) / 2)], upper = sorted[Math.floor(sorted.length / 2)];
+  if (minMs === undefined || maxMs === undefined || lower === undefined || upper === undefined) return { trials: 0 };
+  return { trials: sorted.length, minMs, medianMs: (lower + upper) / 2, maxMs };
+}
+
+export function summarizePanels(trials: readonly Pick<z.infer<typeof RunDetailTrial>, "panelMs" | "streamResets">[]) {
+  return { allTrials: panelSummary(trials), withoutRetries: panelSummary(trials.filter(({ streamResets }) => streamResets === 0)) };
+}
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+export async function withClose<T>(work: () => Promise<T>, close: () => unknown): Promise<T> {
+  let result: T;
+  try {
+    result = await work();
+  } catch (cause) {
+    try { await close(); }
+    catch (closing) {
+      throw new AggregateError([cause, closing], `${errorText(cause)}; shutdown also failed: ${errorText(closing)}`, { cause });
+    }
+    throw cause;
+  }
+  await close();
+  return result;
+}
+
 function refuseWorkers() {
   const controller = new AbortController();
   return { signal: controller.signal, spawn: (): never => {
@@ -145,43 +174,41 @@ async function benchmark(profile: "staging" | "development", repetitions: number
   ]);
   const drain = seeded ? seededNotificationDrain(nativeStatePath(workspace)) : undefined;
   const lock = await acquireRuntimeLifetimeLock(0);
-  try {
+  return withClose(async () => {
     const admission = benchAdmission(workspace, "exclusive", lock);
-    try {
+    return withClose(async () => {
       const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
-      return await measureProfile(owner, admission, lock);
-    } finally { admission.release(); }
-  } finally { await lock.close(); }
+      return withClose(() => measureProfile(owner, admission, lock), () => owner.logout.close());
+    }, () => { admission.release(); });
+  }, () => lock.close());
 
   async function measureProfile(owner: ReturnType<typeof composeProfileRuntime>, admission: ReturnType<typeof benchAdmission>, lock: Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>) {
-    try {
-      const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
-      if (selected.state !== "active") throw new Error("run-detail-bench-copy-sign-in-required");
-      const { database } = owner.storage.selectedContext(selected.token);
-      const history = database.history.dashboardHistory();
-      if (history === database) throw new Error("run-detail-bench-copy-history-required");
-      const run = history.authority.runs.listPage({ offset: 0, limit: 100 }).find(candidate =>
-        candidate.lifecycle.state === "terminal" && history.authority.timelineEvents.page({
-          after: 0, limit: 1, runId: candidate.envelope.runId,
-        }).length > 0);
-      if (run === undefined) throw new Error("run-detail-bench-copy-run-required");
-      const unexpectedWorker = refuseWorkers();
-      const runtime = await startBenchRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
-        profile: { runtime: owner, token: selected.token }, isolation: rebuildRuntimeIsolation,
-        workerProcess: { spawn: unexpectedWorker.spawn },
-      });
-      try {
-        const origin = `http://127.0.0.1:${runtime.port}`;
-        const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
-        const notificationBacklog = await drain?.();
-        const results = await sampleReads(origin, run.envelope.runId, day, repetitions);
-        unexpectedWorker.signal.throwIfAborted();
-        runBench("run detail", { results: z.array(RunDetailTrial).length(repetitions), notificationBacklog: NotificationBacklog.optional() },
-          { results, notificationBacklog });
-        return { profile, node: process.version, commit: benchGit(),
-          host: { cpus: availableParallelism(), loadavg: loadavg() }, notificationBacklog, results };
-      } finally { await runtime.stop(); }
-    } finally { await owner.logout.close(); }
+    const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
+    if (selected.state !== "active") throw new Error("run-detail-bench-copy-sign-in-required");
+    const { database } = owner.storage.selectedContext(selected.token);
+    const history = database.history.dashboardHistory();
+    if (history === database) throw new Error("run-detail-bench-copy-history-required");
+    const run = history.authority.runs.listPage({ offset: 0, limit: 100 }).find(candidate =>
+      candidate.lifecycle.state === "terminal" && history.authority.timelineEvents.page({
+        after: 0, limit: 1, runId: candidate.envelope.runId,
+      }).length > 0);
+    if (run === undefined) throw new Error("run-detail-bench-copy-run-required");
+    const unexpectedWorker = refuseWorkers();
+    const runtime = await startBenchRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
+      profile: { runtime: owner, token: selected.token }, isolation: rebuildRuntimeIsolation,
+      workerProcess: { spawn: unexpectedWorker.spawn },
+    });
+    return withClose(async () => {
+      const origin = `http://127.0.0.1:${runtime.port}`;
+      const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
+      const notificationBacklog = await drain?.();
+      const results = await sampleReads(origin, run.envelope.runId, day, repetitions);
+      unexpectedWorker.signal.throwIfAborted();
+      runBench("run detail", { results: z.array(RunDetailTrial).length(repetitions), notificationBacklog: NotificationBacklog.optional() },
+        { results, notificationBacklog });
+      return { profile, node: process.version, commit: benchGit(),
+        host: { cpus: availableParallelism(), loadavg: loadavg() }, notificationBacklog, panels: summarizePanels(results), results };
+    }, () => runtime.stop());
   }
 }
 
