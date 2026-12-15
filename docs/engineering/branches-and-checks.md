@@ -30,17 +30,15 @@ the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes.
-Task CI tests the pushed head merged with `origin/development`. The `package-paths` job pins
-development at checkout. Both workflows fetch complete history for task merges and record that
-same development SHA in each merge summary. The package and fast path filters compare the pinned
-commit with the local merge. The fast checks, docs, selected macOS and Windows proofs and the
-`development` gate all use the merged tree.
-If Git reports a conflict, merge development into the task branch, resolve the conflicts and
+`Development` (`development.yml`) runs the fast plan on pushes to `task/`, `feat/`, `fix/`, `chore/`,
+`ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/`, `revert/` and `dependabot/` branches.
+The plan job pins `origin/development` and merges it into the pushed head. The path filters compare
+the pinned commit with that merge. Each proof and the gate fetch complete history and merge
+the same revision. Each merge summary records the development SHA.
+If Git reports a conflict, merge development into the working branch, resolve the conflicts and
 push again. For a missing commit or other Git failure, check the checkout and Git diagnostics.
 
-`Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
-fix, chore and Dependabot heads. `Staging`
+`Pull request` (`pr.yml`) runs only `PR metadata` on pull requests into `development`. `Staging`
 (`staging.yml`) defines its own jobs for the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
 `CodeQL` ([`codeql.yml`](../../.github/workflows/codeql.yml)) runs independently on pull requests into `main` and is the only workflow on branch pushes to `main`.
@@ -50,8 +48,8 @@ Three push workflows add checks for their branch prefix and call no shared plan.
 `dependencies` job on `deps/**` pushes. `Perf` (`perf.yml`) runs `npm run test:perf` in its `perf`
 job on `perf/**` pushes. `Spike` (`spike.yml`) runs lint, typecheck and the privacy check in its
 `checks` job on `spike/**` pushes. Spike has no `development` job and no gate, because a spike
-branch never opens a pull request. A `docs/` branch needs no workflow: a Markdown-only change
-selects no test suites.
+branch never opens a pull request. A `docs/` push uses Development. Ordinary Markdown changes
+select no test shards.
 
 `Mac Release` ([`release.yml`](../../.github/workflows/release.yml)) builds Mac packages on `v*` tag
 pushes. Its publish job waits for approval in the `production` environment before signing the
@@ -67,27 +65,25 @@ trust a key generated in that run and carry the loopback feed marker, and build 
 with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
-The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
-architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
-eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
+The fast plan combines lint, static checks (typecheck and build) and privacy in one `checks` job.
+It selects three unit shards, two architecture shards and up to eight five-minute integration
+shards from `scripts/test/affected-tests.ts`. Working branches run all four smoke lanes when changes match the dashboard,
 selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
-Ready Staging and Production pull requests always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
-shards. On task pushes, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
+Ready Staging and Production pull requests always select all four lanes. On working branches, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
 Other Markdown-only changes skip the test suites. The `development` result verifies successful
 selected shards, exactly skipped omitted work and all mandatory checks. On task pushes, the
 `development` result also requires the Ubuntu [red-on-base proof](../reference/guards-and-tests.md#ci-scheduling).
-A failed, cancelled or missing proof blocks the task gate.
+A failed, cancelled or missing proof blocks the gate.
 
-Task pushes and non-Task development pull requests also run the `docs` job: `npm run docs:check`
+Every working branch push runs the `docs` job. `npm run docs:check`
 lints `README.md` and `docs/**/*.md` and checks their relative links. The `development` result
 requires it. The [docs style guide](../style-guide.md) lists what it rejects.
 
 On each development pull request, the independent `PR metadata` job checks the head name, title,
 workflow allowlist and [branch prefix scope](../reference/guards-and-tests.md#branch-prefix-scope). A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
-edit, synchronization, reopen, ready for review and label changes. Only the metadata job uses a
-runner on Task PR events. Their `development` result comes from the push at the PR head SHA.
-Non-Task PRs get the `development` result from fast checks on open, synchronization, reopen and
-ready for review. Edits and label changes rerun metadata alone.
+edit, synchronization, reopen, ready for review and label changes. Every development PR uses the `development` result
+from its head push. Push again if the head predates push checks for its prefix. Fork PRs are
+not admitted.
 
 No GitHub workflow runs on a push to `development` or `staging`. The
 [full-suite runner](../reference/guards-and-tests.md#full-suite-runner) covers `development` merges outside GitHub Actions.
@@ -126,12 +122,11 @@ static, privacy, the matrix, both suite summaries, perf and smoke.
 The `production` gate requires the final `unit` proof.
 On pull requests it also requires the `dependencies` audit and accepts only `staging` and `hotfix/*` heads.
 Gates fail for any failed or cancelled dependency. Shared proof verification rejects missing
-outcomes and requires exactly skipped results for legitimate omissions. The fast callers verify
-the shared plan and job results in their `development` gate. The fast kind skips the shared
-`unit` job and suite summaries. Other kinds retain both.
+outcomes and requires exactly skipped results for legitimate omissions. The `development` gate verifies the fast plan directly.
+Staging and Production retain the suite summaries and final `unit` proof.
 
-Development PRs use separate per-PR concurrency groups for metadata and fast checks. CodeQL cancels superseded runs for the same PR.
-New Task pushes supersede older pushes on the same branch. Development has no shared runner lane.
+Metadata runs in its own per-PR concurrency group. CodeQL cancels superseded runs for the same PR.
+New working branch pushes supersede older pushes on the same branch. Development has no shared runner lane.
 Staging queues the whole workflow in the `ci-runners` FIFO, from `names` through the gate.
 Updates to the same PR queue behind earlier runs. Production queues its whole workflow in
 `release-runners`. Both queues use `queue: max` and `cancel-in-progress: false`.

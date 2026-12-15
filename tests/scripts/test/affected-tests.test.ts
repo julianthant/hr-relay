@@ -16,7 +16,7 @@ afterEach(() => {
 describe("affected integration job summary", () => {
   it.each([
     {
-      draft: false, pastCap: ["tests/cap-a.integration.test.ts", "tests/cap-b.integration.test.ts"],
+      pastCap: ["tests/cap-a.integration.test.ts", "tests/cap-b.integration.test.ts"],
       excluded: ["tests/native.integration.test.ts"],
       summary: [
         "## Affected tests not run", "", "### Past the cap", "",
@@ -24,10 +24,9 @@ describe("affected integration job summary", () => {
         "### Excluded (native or serial)", "", "    tests/native.integration.test.ts", "",
       ].join("\n"),
     },
-    { draft: false, ...nothingOmitted, summary: "## Every affected test ran\n" },
-    { draft: true, ...nothingOmitted, summary: null },
-  ])("writes the summary for draft=$draft and omitted cap files $pastCap", ({ draft, pastCap, excluded, summary }) => {
-    const workflow = readFileSync(new URL("../../../.github/workflows/checks.yml", import.meta.url), "utf8");
+    { ...nothingOmitted, summary: "## Every affected test ran\n" },
+  ])("writes the summary for omitted cap files $pastCap", ({ pastCap, excluded, summary }) => {
+    const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
     const script = workflow.match(/id: affected\n[\s\S]*?\| node -e '([^']+)'/u)?.[1];
     if (!script) throw new Error("Missing affected integration plan adapter");
     const root = mkdtempSync(join(tmpdir(), "affected-summary-"));
@@ -37,7 +36,7 @@ describe("affected integration job summary", () => {
     const scheduled = { core: false, shardCount: 1, shards: [["tests/scheduled.integration.test.ts"]] };
     execFileSync(process.execPath, ["-e", script], {
       input: JSON.stringify({ ...scheduled, pastCap, excluded }),
-      env: { ...process.env, DRAFT: String(draft), GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
     });
 
     expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
