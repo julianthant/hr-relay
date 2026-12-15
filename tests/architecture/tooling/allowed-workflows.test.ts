@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../../../scripts/ci/allowed-workflows.ts", import.meta.url));
 
 describe("allowed workflows check", () => {
-  it("requires needs-human to add a workflow outside the six approved files", () => {
+  it("requires needs-human to add a workflow outside the nine approved files", () => {
     const cwd = mkdtempSync(join(tmpdir(), "allowed-workflows-"));
     const git = (...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
     const commit = (): void => {
@@ -24,7 +24,10 @@ describe("allowed workflows check", () => {
       const base = git("rev-parse", "HEAD");
       const check = (labels: string[]) => spawnSync(process.execPath, [script, base, JSON.stringify(labels)], { cwd, encoding: "utf8" });
 
-      for (const file of ["checks.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml"]) writeWorkflow(file);
+      for (const file of [
+        "checks.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml",
+        "dependency-audit.yml", "perf.yml", "spike.yml",
+      ]) writeWorkflow(file);
       commit();
       expect(check([]).status).toBe(0);
 
