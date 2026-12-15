@@ -221,9 +221,8 @@ if (isDirectExecution(import.meta.url)) {
     const [job, jobs] = slice.split("/").map(Number);
     const listed = readVitestListing(listing, process.cwd());
     const durations = ciDurationsSchema.parse(JSON.parse(readFileSync(DURATIONS_PATH, "utf8")));
-    for (const file of checked) {
-      if (!listed.includes(file)) throw new Error(`Checked guard missing from architecture listing: ${file}`);
-    }
+    const missing = checked.find(file => !listed.includes(file));
+    if (missing) throw new Error(`Checked guard missing from architecture listing: ${missing}`);
     const remaining = listed.filter(file => !checked.includes(file));
     const files = selectCiFiles(remaining, project, runner, { job, jobs, durations });
     process.stdout.write(files.map(file => file + "\0").join(""));
