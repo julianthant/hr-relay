@@ -7,6 +7,8 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { validateAuthorityStore } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
+import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 const profileFixtures = createProfileFixtureSet();
@@ -15,8 +17,8 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
 const WHOLE_STORE = /\b(?:settings_snapshots|command_audits|workbook_\w+)\b/u;
-const AUDIT_BY_RUN = /\bFROM run_references AS reference JOIN command_audits AS \w+ ON [^\n]+ WHERE reference\.run_id\s*=\s*\?/u;
-const AUDIT_BY_CHANGED_RUNS = /\bFROM runs AS run\s+WHERE run\.id IN \(SELECT value FROM json_each\(\?\)\)[\s\S]+FROM run_references AS reference JOIN command_audits AS audit[^\n]+\s+WHERE reference\.run_id = run\.id\b/u;
+const AUDIT_BY_RUN = /\bFROM run_references AS reference CROSS JOIN command_audits AS \w+ ON [^\n]+ WHERE reference\.run_id\s*=\s*\?/u;
+const AUDIT_BY_CHANGED_RUNS = /\bFROM runs AS run\s+WHERE run\.id IN \(SELECT value FROM json_each\(\?\)\)[\s\S]+FROM run_references AS reference CROSS JOIN command_audits AS audit[^\n]+\s+WHERE reference\.run_id = run\.id\b/u;
 const scopedAudit = (sql: string) => AUDIT_BY_RUN.test(sql) || AUDIT_BY_CHANGED_RUNS.test(sql);
 const wholeStore = (sql: string) => WHOLE_STORE.test(sql) && !scopedAudit(sql);
 const LOG_READ = /\bFROM authority_changes WHERE seq>\?/u;
@@ -61,6 +63,22 @@ async function peers() {
 }
 
 describe("authority write lock scope", () => {
+  it("starts both open-time audit checks with the run references before reading command audits", async () => {
+    const h = await sourceBoundHarness();
+    try {
+      h.start(h.proposal());
+      using raw = new DatabaseSync(h.authorityPath, { readOnly: true });
+      const queries = traceSql(() => validateAuthorityStore(raw)).filter(sql => sql.includes("command_audits AS audit"));
+      assert.equal(queries.length, 2);
+      for (const sql of queries) {
+        assert.match(sql, /FROM run_references AS reference CROSS JOIN command_audits AS audit/u);
+        const plan = raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(row => String(row.detail));
+        const reference = plan.findIndex(step => /^(?:SCAN|SEARCH) reference\b/u.test(step));
+        assert.ok(reference >= 0 && plan.findIndex(step => /^(?:SCAN|SEARCH) audit\b/u.test(step)) > reference, plan.join(", "));
+      }
+    } finally { await h.dispose(); }
+  });
+
   it("appends durable run evidence after a peer commit without whole-store reads under the write lock", async () => {
     const f = await peers();
     try {
