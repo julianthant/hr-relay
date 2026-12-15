@@ -87,7 +87,8 @@ type AdapterRefs = { base?: string; head?: string; draft?: boolean; affected?: t
 export function selectUsingAdapter(kind: "fast" | "portable" | "release", event: string, refs: AdapterRefs, selectedFilters: Record<string, string>): CiPlan {
   const { base = "", head = "", draft = false, affected = none } = refs;
   const outputs: Record<string, string> = {};
-  runInNewContext(githubScript("select", kind === "release" ? workflowSources.production : workflowSources.checks), {
+  const source = { fast: workflowSources.checks, portable: workflowSources.staging, release: workflowSources.production }[kind];
+  runInNewContext(githubScript("select", source), {
     require: () => ({ execFileSync: (_node: string, args: string[]) => JSON.stringify(createCiPlan(JSON.parse(args[4] ?? ""))) }),
     context: { eventName: event, ref: `refs/heads/${head || "main"}`, payload: event === "pull_request" ? { pull_request: { base: { ref: base }, head: { ref: head }, draft } } : {} },
     process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify(affected) } : {}) } },

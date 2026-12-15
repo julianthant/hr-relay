@@ -41,7 +41,7 @@ push again. For a missing commit or other Git failure, check the checkout and Gi
 
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Staging`
-(`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
+(`staging.yml`) defines its own jobs for the `portable` plan on pull requests into `staging`. `Production`
 (`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
 `CodeQL` ([`codeql.yml`](../../.github/workflows/codeql.yml)) runs independently on pull requests into `main` and is the only workflow on branch pushes to `main`.
 
@@ -103,27 +103,30 @@ sync runs the portable plan.
 Production runs its five macOS native shards on staging, hotfix and manual releases, selected native unit and
 integration proofs, and isolated single-worker serial and storage groups. Native integration
 first verifies full Chromium through `scripts/test/chromium-preflight.ts`; setup has no retries.
-The [local actions](../../.github/actions/) install Node from `.node-version` and cache npm
-(`setup-node`), prepare Chromium, dashboard assets and test storage (`browser-environment`),
+The [local actions](../../.github/actions/) install Node from `.node-version` and run
+`npm ci --prefer-offline --no-audit --fund=false` with the npm cache (`setup-node`),
+prepare Chromium, dashboard assets and test storage (`browser-environment`),
 and run the selected Ubuntu and macOS groups (`test-shard`). The workflows own the matrices,
 timeouts, RAM and time-scale budgets. The [check rules](../../AGENTS.md#testing-instructions) own placement and release authorization.
 CodeQL runs on pull requests into `main` and on pushes to `main`; `npm audit
 --omit=dev --audit-level=high` runs on pull requests into `main`. CodeQL default
 setup must be off.
 
-The `staging` gate needs `names` and `checks`. The `production` gate requires the final `unit` proof.
+The `staging` gate requires success from `names` and the final `unit` proof.
+After `names` passes, Staging plans the Ubuntu matrix. The final proof checks the plan, lint,
+static, privacy, the matrix, both suite summaries, perf and smoke.
+The `production` gate requires the final `unit` proof.
 On pull requests it also requires the `dependencies` audit and accepts only `staging` and `hotfix/*` heads.
 Gates fail for any failed or cancelled dependency. Shared proof verification rejects missing
 outcomes and requires exactly skipped results for legitimate omissions. The fast callers verify
 the shared plan and job results in their `development` gate. The fast kind skips the shared
 `unit` job and suite summaries. Other kinds retain both.
 
-Development PRs use separate per-PR concurrency groups for metadata and fast checks. Staging
-and CodeQL use per-workflow, per-PR concurrency keys. New Task pushes supersede older pushes
-on the same branch.
-Development has no shared runner lane. Staging admits its complete reusable call through the `ci-runners` FIFO; Production queues its entire workflow
-in `release-runners`, including successive runs of the same pull request. Each queues with `queue: max` and `cancel-in-progress: false`, holding proofs,
-perf, smoke and timing publication until the run finishes. Callees never reacquire admission.
+Development PRs use separate per-PR concurrency groups for metadata and fast checks. CodeQL cancels superseded runs for the same PR.
+New Task pushes supersede older pushes on the same branch. Development has no shared runner lane.
+Staging queues the whole workflow in the `ci-runners` FIFO, from `names` through the gate.
+Updates to the same PR queue behind earlier runs. Production queues its whole workflow in
+`release-runners`. Both queues use `queue: max` and `cancel-in-progress: false`.
 GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
 
 `scripts/test/ci-plan.ts` owns selection, proof, publication and timing-history policy. Timing
@@ -132,7 +135,7 @@ orders successful histories newest first and excludes the current run. Unregiste
 are not queried. A valid absence of retained reports selects the committed seed; unexpected API
 failures and failed downloads fail CI. All shards use the same immutable `ci-balancing` input.
 Portable and release plans publish timings; fast plans reuse those timings without a publication job.
-After proofs pass, the shared final job merges portable/native duration reports into inherited
+After proofs pass, each final proof job merges the selected duration reports into inherited
 timings and publishes `ci-timings`. Failed or cancelled proofs and empty plans never publish.
 Report names include OS and selection group; the slower measurement wins for a file seen on
 both platforms. Omitted suites retain their prior measurements. Unmeasured files use the positive

@@ -66,13 +66,21 @@ function accountNotice({ accountAvailable, accountAction, accountRetry, accountN
 const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) =>
   <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
 
-export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSpreadsheet, onOpenSettings,
-  onClose, onChats, onNewChat, onRename, title, headerProps, onSendMessage, draft, served, onAutomaticTitle, historyNotice, loading = false, modelPreference, initialText = '', onOpenTarget }: AssistantPorts & {
-  historyNotice?: string; loading?: boolean; modelPreference?: AssistantModelPreferenceView['preference'];
-  onAutomaticTitle?: (title: string) => void; served: ReturnType<typeof useAssistantController>; conversationPort: AssistantConversationPort; onClose?: () => void; onChats?: () => void;
-  onNewChat?: () => void; onRename?: () => void; title?: string; headerProps?: HTMLAttributes<HTMLElement>; onOpenSettings?: (section?: string, target?: string) => void; onSendMessage?: () => void; initialText?: string; draft?: ComposerDraftPort;
-  onOpenTarget?: (target: AssistantDataTarget) => void;
+type AssistantPanelHistory = { loading?: boolean; notice?: string; modelPreference?: AssistantModelPreferenceView['preference'] };
+type AssistantPanelControls = {
+  title?: string; headerProps?: HTMLAttributes<HTMLElement>; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
+  onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: OpenTarget; onAutomaticTitle?: (title: string) => void;
+};
+const NO_HISTORY: AssistantPanelHistory = {};
+const NO_CONTROLS: AssistantPanelControls = {};
+
+export function AssistantPanel({ served, conversationPort, draft, onAttachFile, onRegisterSpreadsheet, onSendMessage, initialText,
+  history: { loading: historyLoading, notice: historyNotice, modelPreference } = NO_HISTORY,
+  controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle } = NO_CONTROLS }: AssistantPorts & {
+  served: Served; conversationPort: AssistantConversationPort; draft?: ComposerDraftPort; onSendMessage?: () => void; initialText?: string;
+  history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
+  const loading = historyLoading === true;
   const model = useAssistantPanel({ conversationPort, served, ports: { onAttachFile, onRegisterSpreadsheet } });
   const { conversation, transcript, busy } = model;
   const { state, queue } = served;
@@ -127,12 +135,10 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
       {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
-  const composer = () => <ComposerInput key={conversation.id} modelLoading={loading} modelPreference={modelPreference} draft={draft}
-    settlementKey={messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id}
-    autoFocus initialText={initialText} onEdit={value => served.onAction({ type: 'edit', value })} preview={false} onSend={onSend}
-    onStop={crossCheck === undefined ? stopTurn : undefined}
-    onAttachFile={onAttachFile && model.attachFile} disabled={turn.state === 'unknown' || !served.canCompose}
-    sendDisabled={busy || turn.state === 'waiting'} />;
+  const composer = () => <ComposerInput key={conversation.id} autoFocus preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
+    model={{ loading, preference: modelPreference }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
+    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sendDisabled: busy || turn.state === 'waiting',
+      settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }} />;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">
