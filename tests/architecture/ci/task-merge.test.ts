@@ -14,6 +14,11 @@ function mergeStep() {
   return step;
 }
 
+it("installs the merged task dependencies from the npm cache before planning", () => {
+  assert.deepEqual(changes.match(/run: npm ci.*/gu), ["run: npm ci --prefer-offline --no-audit --fund=false"]);
+  assert.ok(changes.indexOf("run: npm ci") < changes.indexOf("scripts/test/ci-plan.ts"));
+});
+
 it("merges the same development revision before each fast task proof", () => {
   assert.ok(changes.includes("DEVELOPMENT: ${{ inputs.development }}"));
   assert.ok(changes.includes("run: bash scripts/ci/task-merge.sh"));

@@ -103,8 +103,9 @@ sync runs the portable plan.
 Production runs its five macOS native shards on staging, hotfix and manual releases, selected native unit and
 integration proofs, and isolated single-worker serial and storage groups. Native integration
 first verifies full Chromium through `scripts/test/chromium-preflight.ts`; setup has no retries.
-The [local actions](../../.github/actions/) install Node from `.node-version` and cache npm
-(`setup-node`), prepare Chromium, dashboard assets and test storage (`browser-environment`),
+The [local actions](../../.github/actions/) install Node from `.node-version` and run
+`npm ci --prefer-offline --no-audit --fund=false` with the npm cache (`setup-node`),
+prepare Chromium, dashboard assets and test storage (`browser-environment`),
 and run the selected Ubuntu and macOS groups (`test-shard`). The workflows own the matrices,
 timeouts, RAM and time-scale budgets. The [check rules](../../AGENTS.md#testing-instructions) own placement and release authorization.
 CodeQL runs on pull requests into `main` and on pushes to `main`; `npm audit
