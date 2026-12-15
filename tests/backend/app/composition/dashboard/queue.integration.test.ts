@@ -55,7 +55,7 @@ it("serves a seeded copy's Queue day and sample Sessions cards from the model wi
   assert.ok(model);
   const key = `queue-day:${day}` as const;
   assert.equal(wire.queueSurfaces[0]?.status, "running");
-  const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-model-peer" }, f.clock);
+  const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-model-peer" }, { clock: f.clock });
   cleanups.push(() => peer.close());
   terminalizeFixtureFailure({ ...f, db: peer }, f.run, failure());
   const seq = peer.changes.capturedChangeKey().changeLogSeq;
