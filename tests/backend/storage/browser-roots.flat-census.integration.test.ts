@@ -42,8 +42,7 @@ it("rechecks the operation's flat browser census on both sides of the native pro
           },
         };
         const prepare = prepareStoppedBackupClosure(observed, admission, operation, { clock: systemClock, processLockRoot: f.processLockRoot });
-        if (replace) await assert.rejects(prepare, BrowserRootUnavailableError);
-        else await prepare;
+        await (replace ? assert.rejects(prepare, BrowserRootUnavailableError) : prepare);
         assert.deepEqual(nativeProbe.mock.calls, [[join(f.stateRoot, "browsers"), join(f.stateRoot, "browsers", "w1", "ucpath")]]);
         assert.equal(snapshots.length, 2);
         assert.equal(snapshots[0] !== snapshots[1], replace);
