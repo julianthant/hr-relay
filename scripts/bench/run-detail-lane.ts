@@ -144,10 +144,11 @@ export function summarizePanels(trials: readonly Pick<z.infer<typeof RunDetailTr
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export async function withClose<T>(work: () => Promise<T>, close: () => unknown): Promise<T> {
+export async function withClose<T>(work: () => Promise<T>, close: () => unknown, report?: (result: T) => void): Promise<T> {
   let result: T;
   try {
     result = await work();
+    report?.(result);
   } catch (cause) {
     try { await close(); }
     catch (closing) {
@@ -212,7 +213,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
         { results, notificationBacklog });
       return { profile, node: process.version, commit: benchGit(),
         host: { cpus: availableParallelism(), loadavg: loadavg() }, notificationBacklog, panels: summarizePanels(results), results };
-    }, () => runtime.stop());
+    }, () => runtime.stop(), report => { process.stdout.write(`${JSON.stringify(report, null, 2)}\n`); });
   }
 }
 
@@ -225,7 +226,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const repetitions = z.coerce.number().int().min(1).max(20).parse(values.runs);
   process.env[RUNTIME_PROFILE_ENV] = profile;
   await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
-    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace, values.seeded === true), null, 2)}\n`);
+    await benchmark(profile, repetitions, workspace, values.seeded === true);
   } });
 }
 
