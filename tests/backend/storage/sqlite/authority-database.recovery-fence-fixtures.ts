@@ -13,14 +13,14 @@ import {
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
-export function writeGuardBindingProof(runId: string, proofId = UUID_7, leaseId = UUID_6) {
+function writeGuardBindingProof(runId: string) {
   return {
     kind: "subject-match",
     version: 1,
-    proofId,
+    proofId: UUID_7,
     runId,
     attempt: 1,
-    leaseId,
+    leaseId: UUID_6,
     taskId: "ucpath/submit-write-fixture",
     observationId: WRITE_FIXTURE_OBSERVATION,
     pageStateId: WRITE_FIXTURE_STAGED_STATE,
@@ -32,15 +32,19 @@ export function writeGuardBindingProof(runId: string, proofId = UUID_7, leaseId 
   };
 }
 
-/** A same-key attempting fence input owned by a DIFFERENT run. */
 export function foreignAttemptingIntent(runId: string, attemptId: string) {
-  const bindingProof = writeGuardBindingProof(runId, UUID_7, UUID_6);
+  return attemptingWrite({ runId, itemId: runId, intentId: UUID_7, attemptId, now: "2026-08-03T09:00:00.000Z" });
+}
+
+function attemptingWrite({ runId, itemId, intentId, attemptId, now }: {
+  runId: string; itemId: string; intentId: string; attemptId: string; now: string;
+}) {
+  const bindingProof = writeGuardBindingProof(runId);
   const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
-  const now = "2026-08-03T09:00:00.000Z";
   const intent = {
-    writeIntentId: UUID_7,
+    writeIntentId: intentId,
     workflowId: WRITE_FIXTURE_WORKFLOW_ID,
-    itemId: runId,
+    itemId,
     taskId: "ucpath/submit-write-fixture",
     system: "ucpath",
     idempotencyKey: WRITE_FIXTURE_KEY,
@@ -59,7 +63,7 @@ export function foreignAttemptingIntent(runId: string, attemptId: string) {
   };
   const attempt = {
     writeAttemptId: attemptId,
-    writeIntentId: UUID_7,
+    writeIntentId: intentId,
     generation: 1,
     runId,
     runAttempt: 1,
@@ -72,7 +76,6 @@ export function foreignAttemptingIntent(runId: string, attemptId: string) {
   };
   return { intent, attempt };
 }
-
 
 export function parkedAttemptingWriteFixture(
   database: AuthorityDatabase,
@@ -97,41 +100,9 @@ export function parkedAttemptingWriteFixture(
     lifecycle: { state: "running", ...base, currentNodeId: WRITE_FIXTURE_NODE_ID }, now,
   }).state, "applied");
 
-  const bindingProof = writeGuardBindingProof(WRITE_FIXTURE_RUN_ID);
-  const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
-  const intent = {
-    writeIntentId: UUID_8,
-    workflowId: WRITE_FIXTURE_WORKFLOW_ID,
-    itemId: WRITE_FIXTURE_ITEM_ID,
-    taskId: "ucpath/submit-write-fixture",
-    system: "ucpath",
-    idempotencyKey: WRITE_FIXTURE_KEY,
-    idempotencyKeyDigest: WRITE_FIXTURE_KEY_DIGEST,
-    currentAttemptId: UUID_5,
-    generation: 1,
-    runId: WRITE_FIXTURE_RUN_ID,
-    runAttempt: 1,
-    bindingProof,
-    bindingProofDigest,
-    fencedAt: now,
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-    status: "attempting",
-  };
-  const attempt = {
-    writeAttemptId: UUID_5,
-    writeIntentId: UUID_8,
-    generation: 1,
-    runId: WRITE_FIXTURE_RUN_ID,
-    runAttempt: 1,
-    leaseId: UUID_6,
-    bindingProof,
-    bindingProofDigest,
-    fencedAt: now,
-    outcome: { state: "attempting" },
-    recordedAt: now,
-  };
+  const { intent, attempt } = attemptingWrite({
+    runId: WRITE_FIXTURE_RUN_ID, itemId: WRITE_FIXTURE_ITEM_ID, intentId: UUID_8, attemptId: UUID_5, now,
+  });
   assert.equal(fenceWriteFixture(database, { intent, attempt }).state, "fenced");
 
   const parked = database.authority.runs.transition({

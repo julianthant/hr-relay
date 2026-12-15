@@ -2387,6 +2387,9 @@
       "private": ["src/models/dashboard/run-detail/*.ts"],
       "privateImporters": [
         "src/models/dashboard/run-detail.ts",
+        "src/models/dashboard/run-context.ts",
+        "src/models/dashboard/run-failure.ts",
+        "src/models/dashboard/run-workbook-writes.ts",
         "src/models/dashboard/run-detail/identity-gate.ts",
         "src/models/dashboard/run-detail/logs.ts",
         "src/models/dashboard/run-detail/parked-write.ts"

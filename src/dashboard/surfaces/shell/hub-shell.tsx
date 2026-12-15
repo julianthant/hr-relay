@@ -92,10 +92,10 @@ function HubShellBody({ shell, history, everOpened }: { shell: HubShellProps; hi
         <div className="hub-assistant-slot" data-hub-assistant-slot="" hidden={list} inert={list}>
           {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Couldn't open the assistant.">
             <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
-            <AssistantPanel key={current.id} loading={history.pending} historyNotice={history.notice || model.error} modelPreference={history.preference} served={served}
-            onAutomaticTitle={title => currentSession.autoTitle(title)} conversationPort={currentSession.conversationPort} draft={currentSession.draft}
-            {...assistant.ports(current.id)} title={current.title} onOpenSettings={onOpenSettings} onOpenTarget={onOpenTarget}
-            onClose={closePanel} onChats={() => { setList(true); }} onNewChat={newChat} onRename={historyPending ? undefined : () => edit("rename", current.id)} ></AssistantPanel></Suspense></PanelBoundary>}
+            <AssistantPanel key={current.id} served={served} conversationPort={currentSession.conversationPort} draft={currentSession.draft} {...assistant.ports(current.id)}
+              history={{ loading: history.pending, notice: history.notice || model.error, modelPreference: history.preference }}
+              controls={{ title: current.title, onOpenSettings, onOpenTarget, onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
+                onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: title => currentSession.autoTitle(title) }} /></Suspense></PanelBoundary>}
         </div>
       </section>
     <span role="status" className="sr-only">{announcement}</span>

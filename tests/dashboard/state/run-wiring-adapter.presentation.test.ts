@@ -4,7 +4,7 @@ import type { RunLogSnapshot } from "../../../src/dashboard/state/run-log-adapte
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { NativeRunEventWireSchema, NotePageSchema, RunDetailWireSchema, RunDetailSectionResponseSchema } from "../../../src/models/dashboard/run-detail.js";
-import { browserActionMessage } from "../../../src/models/events/types.js";
+import { browserActionMessage } from "../../../src/models/events/span-wire.js";
 import { PERSON_LOOKUP_LOG_SCENARIOS, personLookupLogSnapshot } from "../../support/fixtures/person-lookup-log-snapshots.js";
 
 const RUN = "00000000-0000-4000-8000-000000000080", TRACE = "pl-100000-0080", AT = "2026-08-03T17:00:00.000Z";

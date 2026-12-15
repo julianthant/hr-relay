@@ -69,17 +69,29 @@ before timing, so an empty scan cannot pass as fast. Native failures and receipt
 A seeded G2 report records `freshCopy: false`, so the standalone G4 command refuses it as G2
 evidence. Both data modes use the same per-lane first-read gate.
 
+## Timing window
+
+On the main Mac, take `timing-window` custody before measuring. When Fleet grants the window,
+it pauses new automatic coder and reviewer starts on that Mac. Running sessions continue.
+The pause ends when you mark the measurement started, release the window or reach 20 minutes
+from the grant, whichever comes first.
+
+Before each timing command, run `uptime` and check the first load average (one minute).
+Wait until it is below 11 and record that load with the result. Just before the first command,
+mark the measurement started with `fleet custody started timing-window`. The operator speed
+profile marks its own start. Release the window when done.
+
 ## Operator speed profile
 
 Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
 profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
 
-On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command runs
-`fleet custody started timing-window-mac2 --operator` before the build and again before measuring.
+On the main Mac, obtain Fleet custody of `timing-window` before starting. The command runs
+`fleet custody started timing-window --operator` before the build and again before measuring.
 Fleet verifies the operator session against the held window and records the start once. Missing
-or unverifiable custody stops it with `speed-profile-custody-required: timing-window-mac2`.
-The operator runs `fleet custody take timing-window-mac2 --operator --reason "Dashboard speed profile"`
-and waits for the grant before measuring. Run `fleet custody release timing-window-mac2 --operator`
+or unverifiable custody stops it with `speed-profile-custody-required: timing-window`.
+The operator runs `fleet custody take timing-window --operator --reason "Dashboard speed profile"`
+and waits for the grant before measuring. Run `fleet custody release timing-window --operator`
 afterward. Use an operator shell with `FLEET_OPERATOR_TOKEN` configured and no worker role
 or issue. For real data use the private snapshot
 described above. The command builds the dashboard itself.
@@ -231,7 +243,7 @@ schema, serves it on its own ports, ignores any exported copy snapshot and reads
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
 When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
-The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
+The operator holds `timing-window` on the main Mac. Seeded runs need no Development-copy custody.
 
 ```sh
 node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3
@@ -429,3 +441,12 @@ node --import tsx scripts/bench/notification-scan.ts --bench-snapshot "$snapshot
 Footprint prints the three-trial report. Queue Day writes a private JSON report to the current
 directory. Search, Run Detail, Settings and the notification scan print their JSON report to
 standard output.
+
+With `--seeded`, the Run Detail lane waits before its first trial until every seeded run parked at a gate has a
+published notification. It reports that wait as `notificationBacklog`, separate from the timings, and fails with
+`run-detail-bench-backlog-undrained` and the count reached after 60 s plus 100 ms for each expected notification.
+The lane does not cover opening Run Detail during a notification backlog; #3290 tracks that case. `streamResets`
+counts how often a trial reopened its stream after a reset or a retryable snapshot refusal, and `panelMs` includes
+that time. The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
+and `trialsWithRetries` counts the rest. The lane does not complete at 18,260 seeded runs yet; #3296 tracks that failure.
+If a trial and the shutdown both fail, the error reports both, trial first.

@@ -15,7 +15,7 @@ export function notificationKey(key: ViewKey): key is NotificationKey {
 
 function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities, reads: RunReads | undefined): boolean {
   const { tables } = changed;
-  if (key === "lifecycle") return changed.changed.size > 0 || tables.has("auth_leases") || tables.has("worker_pools") || tables.has("worker_slots") || tables.has("run_batches");
+  if (key === "lifecycle") return changed.lifecycleChanged;
   if (key.startsWith("startup:")) return changed.changed.size > 0;
   const id = runKey(key);
   if (id !== undefined) return runChanged(reads, changed);

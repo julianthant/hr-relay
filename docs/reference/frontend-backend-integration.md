@@ -449,6 +449,9 @@ Every `snapshot` and `change` also carries `rows`: whole read-model values for t
 topics, never patched. A Settings or notification list read still pending when the first day
 snapshot is framed follows it in a rows-only `change`. A refused Settings read still delivers
 an unavailable row and retries while the connection is owed the value.
+Between snapshots, the outbox keeps only the newest queued change that carries notification
+status alone. It keeps that change at its own cursor and preserves every live publication in
+order. A full queue still resets the connection if the next entry cannot replace a queued status.
 A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
