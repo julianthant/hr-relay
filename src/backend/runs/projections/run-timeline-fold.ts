@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SpanEventWireSchema, type RunQueuedWire, type SpanEventWire } from "../../../models/events/types.js";
+import { SpanEventWireSchema, type RunQueuedWire, type SpanEventWire } from "../../../models/events/span-wire.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import {
