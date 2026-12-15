@@ -38,9 +38,9 @@ async function draw(state: NotificationsState, show: "all" | "unread" = "all", c
       },
     });
     return createElement(NotificationsPopover, {
-      state: rail.state, open: true, onOpenChange: rail.changeOpen, show: tab, onShow: setTab, onReadAll: rail.onReadAll,
-      onClearAll: () => rail.onClearAll(tab), onClear: rail.onClear, onOpen: rail.onOpenItem, onControl: rail.onControl,
-      canAct: rail.canAct, canClear: rail.canClear,
+      state: rail.state, view: { open: true, onOpenChange: rail.changeOpen, show: tab, onShow: setTab },
+      actions: { onReadAll: rail.onReadAll, onClearAll: () => rail.onClearAll(tab), onClear: rail.onClear, onOpen: rail.onOpenItem, onControl: rail.onControl,
+        canAct: rail.canAct, canClear: rail.canClear },
     });
   }
   const rerender = (next: NotificationsState, acts = current) => act(async () => root?.render(createElement(TooltipProvider, null,
