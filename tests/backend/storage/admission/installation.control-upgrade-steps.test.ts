@@ -45,7 +45,9 @@ const VerifiedReceiptSchema = ReceiptSchema.extend({ backups: z.tuple([z.looseOb
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function stopAfterReceipt(workspace: string, lifetime: RuntimeLifetimeLock, intent: string, phase: ControlUpgradePhase, createProbe: BrowserProfileProbeFactory) {
+async function stopAfterReceipt(target: Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; intent: string }>,
+  phase: ControlUpgradePhase, createProbe: BrowserProfileProbeFactory) {
+  const { workspace, lifetime, intent } = target;
   const rename = fs.renameSync;
   let fired = false;
   const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
@@ -80,7 +82,7 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   if (!existsSync(join(state, "machine", "profile-pepper"))) writeFileSync(join(state, "machine", "profile-pepper"), randomBytes(32), { mode: 0o600 });
   const retained = options.retained === true ? join(archives, `${randomUUID()}.receipt.json`) : undefined;
   if (retained !== undefined) { mkdirSync(archives, { mode: 0o700 }); writeFileSync(retained, "retained historical receipt", { mode: 0o600 }); }
-  await stopAfterReceipt(workspace, held.lifetime, intent, phase, probe);
+  await stopAfterReceipt({ workspace, lifetime: held.lifetime, intent }, phase, probe);
   await held.lifetime.close(); held.lifetime = await RuntimeLifetimeLock.acquire(0);
   const receipt = ReceiptSchema.parse(read(intent));
   assert.equal(receipt.phase, phase);
@@ -99,7 +101,7 @@ async function profileStoppedAtPublishing() {
     return [file, stat === undefined ? null : [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":")] as const;
   })));
   const before = logFiles();
-  await stopAfterReceipt(f.workspace, f.lifetime, intent, "publishing", createNativeBrowserProbe);
+  await stopAfterReceipt({ workspace: f.workspace, lifetime: f.lifetime, intent }, "publishing", createNativeBrowserProbe);
   assert.deepEqual(logFiles(), before, "stopped backup preserves original log files and SQLite companions");
   const receipt = VerifiedReceiptSchema.parse(read(intent)), [backup] = receipt.backups;
   assert.equal(backup.profileId, f.profileId);
@@ -323,7 +325,7 @@ describe("stopped control-upgrade receipt refusals", () => {
     writeStoppedProfileControlPredecessor(f, 1);
     new FakeKeyringEntry("Relay", f.nativeKeyAccount).deletePassword();
     const intent = join(f.workspace, ".tracker", "control", "profile-control-upgrade.json");
-    await stopAfterReceipt(f.workspace, f.lifetime, intent, "backing-up", createNativeBrowserProbe);
+    await stopAfterReceipt({ workspace: f.workspace, lifetime: f.lifetime, intent }, "backing-up", createNativeBrowserProbe);
     const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       const control = stopped.machine.beginStoppedMachineControlUpgrade(stopped.machine.maintenanceOperation());
@@ -379,10 +381,10 @@ describe("stopped control-upgrade receipt refusals", () => {
   });
 
   it.each([
-    ["whose closure is unproved", "registered", "receipt", "probing", "profile-control-upgrade-browser-closure-unproved"],
-    ["recorded by another operation", "registered", "other", "observed", "profile-control-upgrade-browser-membership"],
-    ["for an unregistered person", "unregistered", "receipt", "observed", "profile-control-upgrade-browser-membership"],
-  ] as const)("refuses a planned browser root %s", async (_case, person, operation, phase, code) => {
+    ["whose closure is unproved", { person: "registered", operation: "receipt", phase: "probing", code: "profile-control-upgrade-browser-closure-unproved" }],
+    ["recorded by another operation", { person: "registered", operation: "other", phase: "observed", code: "profile-control-upgrade-browser-membership" }],
+    ["for an unregistered person", { person: "unregistered", operation: "receipt", phase: "observed", code: "profile-control-upgrade-browser-membership" }],
+  ] as const)("refuses a planned browser root %s", async (_case, { person, operation, phase, code }) => {
     const stopped = await profileStoppedAtPublishing(), profileId = person === "registered" ? stopped.backup.profileId : randomUUID();
     const browsers = z.looseObject({ nextHandle: z.number(), nextGeneration: z.number(), roots: z.array(z.unknown()) }).parse(stopped.receipt.browsers);
     const root = { handle: browsers.nextHandle, profileId, profileRoot: `profiles/${profileId}/browser`, directory: `profiles/${profileId}/browser/commands/sharepoint`,

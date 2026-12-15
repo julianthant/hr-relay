@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import * as backendEntry from "../../../../../src/backend/app/host/backend-entry.js";
 import { createApplicationLifecycle } from "../../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
@@ -11,6 +12,7 @@ import type { AuthorityDatabase as Database } from "../../../../../src/backend/s
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { testProcessImport } from "../../../../support/compiled-process.js";
 import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
@@ -40,6 +42,9 @@ async function start() {
   f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "read-model-peer", busyTimeoutMs: 250 });
   cleanups.push(() => peer.close());
+  const argv = backendEntry.workerExecArgv().map((arg, index, args) => args[index - 1] === "--import" ? testProcessImport() : arg);
+  const loader = vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue(argv);
+  cleanups.push(() => { loader.mockRestore(); });
   const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: systemClock, lanes: ["navigation", "model"], start: "parallel" });
   cleanups.push(() => lanes.close());
   const model = lanes.model;
@@ -47,6 +52,7 @@ async function start() {
   const ready = AbortSignal.timeout(5_000);
   await waitForStartup(lanes.ready, model.whenAt(0, ready), ready);
   expect(model.position().state).toBe("live");
+  expect(lanes.status().restarts).toBe(0);
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
 
