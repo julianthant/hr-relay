@@ -58,8 +58,14 @@ describe("the composed worker pool through the kernel", () => {
         assert.equal(view(dashboard).state, "stopping");
         port.exit(0, null);
         requireStoppedPool(await stopping);
-      } finally { h.stop.abort(); await looping; }
-    } finally { port.exit(0, null); await world.cleanup(); }
+      } finally {
+        h.stop.abort();
+        await looping;
+      }
+    } finally {
+      port.exit(0, null);
+      await world.cleanup();
+    }
   });
 
   it("delivers an active control reply before waking the worker for shutdown", async () => {
