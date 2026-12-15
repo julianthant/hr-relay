@@ -81,9 +81,11 @@ it("summarises every trial and the trials without stream retries separately", ()
   expect(summarizePanels(trials)).toEqual({
     allTrials: { trials: 5, minMs: 26, medianMs: 298, maxMs: 1_385 },
     withoutRetries: { trials: 3, minMs: 26, medianMs: 38, maxMs: 298 },
+    trialsWithRetries: 2,
   });
   expect(summarizePanels([{ panelMs: 404, streamResets: 1 }, { panelMs: 10, streamResets: 2 }])).toEqual({
     allTrials: { trials: 2, minMs: 10, medianMs: 207, maxMs: 404 },
     withoutRetries: { trials: 0 },
+    trialsWithRetries: 2,
   });
 });
