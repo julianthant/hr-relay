@@ -190,7 +190,8 @@ describe("development pull requests", () => {
 describe("separate event and admitted proof workflows", () => {
   it("keeps the workflow allowlist and promotion triggers", () => {
     expect(readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter(name => /\.ya?ml$/u.test(name)).sort()).toEqual([
-      "checks.yml", "codeql.yml", "development.yml", "pr.yml", "production.yml", "release.yml", "staging.yml",
+      "checks.yml", "codeql.yml", "dependency-audit.yml", "development.yml", "perf.yml", "pr.yml",
+      "production.yml", "release.yml", "spike.yml", "staging.yml",
     ]);
     const stagingTrigger = staging.split("\npermissions:\n")[0];
     const productionTrigger = production.split("\npermissions:\n")[0];

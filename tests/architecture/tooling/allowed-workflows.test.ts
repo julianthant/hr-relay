@@ -24,7 +24,10 @@ describe("allowed workflows check", () => {
       const base = git("rev-parse", "HEAD");
       const check = (labels: string[]) => spawnSync(process.execPath, [script, base, JSON.stringify(labels)], { cwd, encoding: "utf8" });
 
-      for (const file of ["checks.yml", "codeql.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml"]) writeWorkflow(file);
+      for (const file of [
+        "checks.yml", "codeql.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml",
+        "dependency-audit.yml", "perf.yml", "spike.yml",
+      ]) writeWorkflow(file);
       commit();
       expect(check([]).status).toBe(0);
 

@@ -22,6 +22,12 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { createHash } from "node:crypto";
 
+function applyMigrationsThrough(raw: DatabaseSync, version: number) {
+  for (const migration of SQLITE_MIGRATIONS.filter(row => row.version <= version)) {
+    for (const statement of migration.statements) raw.exec(statement);
+  }
+}
+
 it.each([6, 7])("keeps pending setup database-only until canonical binding, then upgrades disposable schema%s and scans its retained backup before explicit v4 initialization", async version => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "profile-stopped-upgrade-")));
   const lifetime = await runtimeLifetimeLock();
@@ -50,7 +56,7 @@ it.each([6, 7])("keeps pending setup database-only until canonical binding, then
     assertUninitialized("missing");
     const raw = new DatabaseSync(path);
     try {
-      for (const migration of SQLITE_MIGRATIONS.filter(row => row.version <= version)) for (const statement of migration.statements) raw.exec(statement);
+      applyMigrationsThrough(raw, version);
       if (version === 7) raw.prepare("INSERT INTO database_states(id,schema_version,authority_generation,updated_at,search_generation,search_state,installation_id,profile_id) VALUES(1,7,7,?,NULL,'unbuilt',?,?)")
         .run(operation.createdAt, setup.profileBinding.installationId, setup.profileBinding.profileId);
       else raw.prepare("INSERT INTO database_states(id,schema_version,authority_generation,updated_at,search_generation,search_state) VALUES(1,6,7,?,NULL,'unbuilt')").run(operation.createdAt);

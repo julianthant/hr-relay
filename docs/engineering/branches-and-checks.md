@@ -45,6 +45,14 @@ fix, chore and Dependabot heads. `Staging`
 (`production.yml`) runs the `release` plan on pull requests into `main` and operator manual starts.
 `CodeQL` ([`codeql.yml`](../../.github/workflows/codeql.yml)) runs independently on pull requests into `main` and is the only workflow on branch pushes to `main`.
 
+Three push workflows add checks for their branch prefix and call no shared plan.
+`Dependency audit` (`dependency-audit.yml`) runs `npm audit --omit=dev --audit-level=high` in its
+`dependencies` job on `deps/**` pushes. `Perf` (`perf.yml`) runs `npm run test:perf` in its `perf`
+job on `perf/**` pushes. `Spike` (`spike.yml`) runs lint, typecheck and the privacy check in its
+`checks` job on `spike/**` pushes. Spike has no `development` job and no gate, because a spike
+branch never opens a pull request. A `docs/` branch needs no workflow: a Markdown-only change
+selects no test suites.
+
 `Mac Release` ([`release.yml`](../../.github/workflows/release.yml)) builds Mac packages on `v*` tag
 pushes. Its publish job waits for approval in the `production` environment before signing the
 release manifest and uploading the release assets. The environment requires the operator as its
