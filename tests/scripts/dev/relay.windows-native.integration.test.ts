@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -19,6 +19,55 @@ import { scaledMs } from "../../support/time-scale.js";
 
 function systemPath(name: string): string {
   const root = windowsSystemRoot(); assert.ok(root); return join(root, "System32", name);
+}
+
+const edgeCleanupScript = `
+$ErrorActionPreference='Stop'
+$request=[Console]::In.ReadToEnd() | ConvertFrom-Json
+Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$request.profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {
+  & $request.taskkill /PID $_.ProcessId /T /F
+  if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}
+}
+`;
+
+async function cleanUpOwnedEdge(request: { readonly profile: string; readonly taskkill: string; readonly limitMs: number }) {
+  const child = spawn(systemPath("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", edgeCleanupScript],
+    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  child.stdout.on("data", chunk => { stdout += String(chunk); });
+  child.stderr.on("data", chunk => { stderr += String(chunk); });
+  const closed = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
+  child.stdin.end(JSON.stringify(request));
+  return { status: await closed, stdout, stderr };
+}
+
+async function withEdgeStandIns(run: (root: string, start: (profile: string) => Promise<{ browser: number; child: number }>) => Promise<void>) {
+  const root = mkdtempSync(join(tmpdir(), "relay-edge-stand-in-"));
+  const executable = join(root, "msedge.exe"), script = join(root, "stand-in.cjs"), release = join(root, "release");
+  copyFileSync(process.execPath, executable);
+  writeFileSync(script, [
+    'const { spawn } = require("node:child_process");',
+    'if (process.argv[2] !== "child") {',
+    '  const child = spawn(process.execPath, [__filename, "child"], { detached: true, windowsHide: true, stdio: "ignore" });',
+    '  child.once("spawn", () => { process.stdout.write(String(child.pid)); });',
+    "}",
+    `setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(release)})) process.exit(); }, 50);`,
+    ""].join("\n"));
+  const started: number[] = [];
+  const start = async (profile: string) => {
+    const standIn = spawn(executable, [script, `--user-data-dir=${profile}`, "--app=http://127.0.0.1/"],
+      { env: { ...process.env, NODE_OPTIONS: "" }, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    const child = z.coerce.number().int().positive().parse(String((await once(standIn.stdout, "data"))[0]));
+    const browser = z.number().int().positive().parse(standIn.pid);
+    started.push(browser, child);
+    return { browser, child };
+  };
+  try { await run(root, start); }
+  finally {
+    writeFileSync(release, "release");
+    await vi.waitFor(() => { for (const pid of started) assert.equal(observePid(pid).state, "gone"); }, { timeout: scaledMs(5000) });
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => {
@@ -198,12 +247,41 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally {
       clearInterval(watchProfile);
       phase("process cleanup");
-      const cleanup = spawnSync(systemPath("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command",
-        "$ErrorActionPreference='Stop'; $profile=[Console]::In.ReadToEnd() | ConvertFrom-Json; Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'msedge.exe' -and $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine.Contains('--app=')} | ForEach-Object {& ($env:SystemRoot+'\\System32\\taskkill.exe') /PID $_.ProcessId /T /F; if($LASTEXITCODE -ne 0){throw 'owned-edge-cleanup-failed'}}"],
-      { input: JSON.stringify(join(directory, "edge")), encoding: "utf8", windowsHide: true });
+      const cleanup = await cleanUpOwnedEdge({ profile: join(directory, "edge"), taskkill: systemPath("taskkill.exe"), limitMs: scaledMs(5000) });
+      phase(`cleanup result ${cleanup.stdout.trim()}`);
       assert.equal(cleanup.status, 0, cleanup.stderr);
       phase("profile removal");
       await rm(root, { recursive: true, force: true, maxRetries: 3 });
     }
+  });
+
+  it("accepts a failed cleanup command once every owned Edge process is gone and leaves another profile running", async () => {
+    await withEdgeStandIns(async (root, start) => {
+      const profile = join(root, "owned"), taskkill = join(root, "taskkill-fails.cmd");
+      writeFileSync(taskkill, '@"%SystemRoot%\\System32\\taskkill.exe" %*\r\n@exit 128\r\n');
+      const owned = await start(profile);
+      const unrelated = await start(join(root, "unrelated"));
+      const cleanup = await cleanUpOwnedEdge({ profile, taskkill, limitMs: scaledMs(5000) });
+      assert.equal(cleanup.status, 0, cleanup.stderr);
+      assert.ok(cleanup.stdout.includes(`taskkill ${owned.browser} exit 128`), cleanup.stdout);
+      assert.deepEqual([owned.browser, owned.child].map(pid => observePid(pid).state), ["gone", "gone"]);
+      assert.deepEqual([unrelated.browser, unrelated.child].map(pid => observePid(pid).state), ["alive", "alive"]);
+    });
+  });
+
+  it.each([
+    { survivor: "browser", command: "@exit 0\r\n" },
+    { survivor: "child", command: '@"%SystemRoot%\\System32\\taskkill.exe" /PID %2 /F\r\n@exit 0\r\n' },
+  ] as const)("rejects a successful cleanup command that leaves the owned Edge $survivor running", async ({ survivor, command }) => {
+    await withEdgeStandIns(async (root, start) => {
+      const profile = join(root, "owned"), taskkill = join(root, "taskkill-succeeds.cmd");
+      writeFileSync(taskkill, command);
+      const owned = await start(profile);
+      const cleanup = await cleanUpOwnedEdge({ profile, taskkill, limitMs: scaledMs(1000) });
+      assert.equal(observePid(owned[survivor]).state, "alive");
+      assert.equal(cleanup.status, 1, cleanup.stdout);
+      assert.match(cleanup.stderr, new RegExp(`owned-edge-cleanup-failed: .*survivors [^;]*\\b${owned[survivor]}\\b`, "u"));
+      assert.ok(cleanup.stderr.includes(`taskkill ${owned.browser} exit 0`), cleanup.stderr);
+    });
   });
 });
