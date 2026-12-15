@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chmodSync, copyFileSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { afterEach, it, vi } from "vitest";
@@ -21,6 +23,7 @@ import { createDashboardReadHost, ReadLaneClosedError, ReadLaneReadError } from 
 import { prepareReadLaneStart } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
+import { buildBackend } from "../../../../scripts/build/backend.js";
 import { importProfileLibrary } from "../../../../scripts/profiles/profile-copy.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
@@ -28,12 +31,15 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 
-const probe = vi.hoisted(() => ({ protocol: undefined as string | undefined, exits: [] as number[], workers: [] as Worker[] }));
+const probe = vi.hoisted(() => ({ preload: "", protocol: undefined as string | undefined, exits: [] as number[], workers: [] as Worker[] }));
 vi.mock("node:worker_threads", async importOriginal => {
   const actual = await importOriginal<typeof import("node:worker_threads")>();
   class Worker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(...args);
+      const [entry, options] = args;
+      super(entry, probe.preload !== "" && options?.name?.startsWith("relay-dashboard-read-") === true
+        ? { ...options, execArgv: [...(String(entry).endsWith(".ts") ? options.execArgv ?? [] : []), "--import", probe.preload] }
+        : options);
       if (args[1]?.name?.startsWith("relay-dashboard-read-") === true) {
         probe.workers.push(this);
         this.once("exit", code => { probe.exits.push(code); });
@@ -50,6 +56,7 @@ vi.mock("../../../../src/backend/storage/sqlite/read-lane-admission.js", async i
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
+  probe.preload = "";
   probe.protocol = undefined;
   probe.exits.length = 0;
   probe.workers.length = 0;
@@ -247,4 +254,47 @@ it.each(ENTRIES)("reads a profile copy's history archive through %s below the ho
   assert.ok(served.records.some(record => record.cursor <= offset));
   assert.ok(served.records.some(record => record.cursor > offset));
   assert.deepEqual((await reader.read(page(offset))).records.map(record => record.cursor), expected.filter(record => record.cursor > offset).map(record => record.cursor));
+});
+
+const bootProbe = `
+  import { workerData } from "node:worker_threads";
+  import { writeFileSync } from "node:fs";
+  const { activity, start } = workerData;
+  const store = Atomics.store;
+  Atomics.store = (array, index, value) => {
+    const result = store(array, index, value);
+    if (array.buffer === activity.buffer) {
+      const first = performance.now();
+      Atomics.store = store;
+      const loaded = performance.getEntriesByName("lane-modules-loaded")[0].startTime;
+      writeFileSync(start.path + "." + start.lane + ".boot", JSON.stringify({
+        moduleMs: loaded - entered, restMs: first - loaded, totalMs: first - entered
+      }));
+    }
+    return result;
+  };
+  const entered = performance.now();
+`;
+
+it.each(["source", "bundle"])("records the first activity of both parallel read lanes from %s", async mode => {
+  const fixture = await openBoundDatabaseFixture("read-lane-worker-protocol");
+  cleanups.push(() => fixture.close());
+  fixture.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const output = join("node_modules", ".cache", "relay", randomUUID());
+  cleanups.push(() => { rmSync(output, { recursive: true, force: true }); });
+  const entry = mode === "bundle" ? pathToFileURL(join(output, await buildBackend(output), "dashboard-read-lane.js")) : undefined;
+  probe.preload = "data:text/javascript," + encodeURIComponent(bootProbe);
+  const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database,
+    clock: systemClock, lanes: ["navigation", "model"], start: "parallel", ...(entry === undefined ? {} : { entry }) });
+  cleanups.push(() => lanes.close());
+  await lanes.ready;
+  assert.deepEqual((await createDashboardBackgroundReader(lanes).read(page())).records, []);
+  await lanes.close();
+  assert.equal(lanes.status().restarts, 0);
+  for (const lane of ["navigation", "model"]) {
+    const path = fixture.path + "." + lane + ".boot";
+    cleanups.push(() => { rmSync(path, { force: true }); });
+    const sample = z.strictObject({ moduleMs: z.number(), restMs: z.number(), totalMs: z.number() }).parse(JSON.parse(readFileSync(path, "utf8")));
+    process.stdout.write(`lane-boot ${mode} ${lane} ${JSON.stringify(sample)}\n`);
+  }
 });
