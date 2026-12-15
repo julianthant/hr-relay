@@ -224,7 +224,9 @@ function validateAuthorityChangeClosure(database: DatabaseSync, closure: ReturnT
   return withoutNativeRecordReadMemo(() => validateStoredChanges(database, closure, check));
 }
 
-function closureUnits(database: DatabaseSync, closure: ReturnType<typeof authorityChangeClosure>, keys: ReadonlySet<DependencyKey>,
+type ChangedRow = Readonly<{ table: AuthorityTableName; row: StoredRow }>;
+
+function closureUnits(database: DatabaseSync, changed: readonly ChangedRow[], keys: ReadonlySet<DependencyKey>,
   interrupt: () => void): ReadonlyMap<AuthorityTableName, ReadonlyMap<string, StoredRow>> {
   const units = new Map<AuthorityTableName, Map<string, StoredRow>>();
   const addUnit = (table: AuthorityTableName, row: StoredRow) => {
@@ -234,10 +236,7 @@ function closureUnits(database: DatabaseSync, closure: ReturnType<typeof authori
   const singleton = database.prepare("SELECT * FROM database_states WHERE id=1").get();
   if (singleton === undefined) throw new Error("authority-singleton-missing");
   addUnit("database_states", singleton);
-  for (const { table, rowKey } of closure.rows.values()) {
-    const current = database.prepare(`SELECT * FROM ${table} WHERE ${currentRowKey(table).map(column => `${column}=?`).join(" AND ")}`).get(...rowKey);
-    if (current !== undefined) addUnit(table, current);
-  }
+  for (const { table, row } of changed) addUnit(table, row);
   for (const key of keys) {
     interrupt();
     for (const table of AuthorityTableNameSchema.options) {
@@ -270,7 +269,12 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
   withAncestorRuns(database, runs);
   interrupt();
   for (const run of runs) keys.add(`run:${run}`);
-  for (const [table, rows] of closureUnits(database, closure, keys, interrupt)) {
+  const changed: ChangedRow[] = [];
+  for (const { table, rowKey } of closure.rows.values()) {
+    const current = database.prepare(`SELECT * FROM ${table} WHERE ${currentRowKey(table).map(column => `${column}=?`).join(" AND ")}`).get(...rowKey);
+    if (current !== undefined) changed.push({ table, row: current });
+  }
+  for (const [table, rows] of closureUnits(database, changed, keys, interrupt)) {
     if (table === "run_search" && (search !== "all" || !searchReady)) continue;
     for (const row of rows.values()) {
       interrupt();
