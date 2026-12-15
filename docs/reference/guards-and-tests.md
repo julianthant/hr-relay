@@ -236,8 +236,7 @@ Other native files count half because two workers share them.
 | smoke | Ubuntu | 1 | `npm run test:smoke` on the built dashboard on ready Staging/Production pull requests |
 | native | macOS on ready staging release, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
-Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The workflow FIFO
-admission and draft policy are described in [branches and checks](../engineering/branches-and-checks.md).
+Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. [Branches and checks](../engineering/branches-and-checks.md) describes the Staging queue and draft policy.
 Each shard downloads the same `ci-balancing` input and uploads Vitest JSON reports as `durations-*`.
 Report basenames include the runner OS and selection group, so merged artifacts preserve both platforms.
 For a file reported by both platforms, the shared timing map retains the slower observation regardless
@@ -428,9 +427,9 @@ integration and architecture with the union of the exact CI selections.
 further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
-admission, caller gates, local action calls and sparse checkout paths.
-`tests/scripts/test/ci-files.shared-workflow.test.ts` reads the steps inside those actions and checks shared
+`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, Production supersession, the Staging FIFO,
+gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.shared-workflow.test.ts` reads composite steps and checks portable and release
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
 A ready staging-to-main release merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
