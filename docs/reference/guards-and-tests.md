@@ -325,7 +325,7 @@ unless the workflow is cancelled, preserving failure visibility, and any shard f
 Lint, static checks and privacy run on all three plans. Ready Staging and Production pull requests also run perf and smoke in separate
 Ubuntu jobs, including Markdown-only changes. Both jobs install Chromium,
 build the dashboard and use tmpfs for test temp, like an Ubuntu integration shard. Drafts and
-manual releases select neither job. Draft PRs select only affected unit files;
+manual releases select neither job. Draft Staging and Production PRs select only affected unit files;
 `ready_for_review` triggers all applicable suites. Only operator-started manual full-release
 dispatches bypass the draft limit.
 

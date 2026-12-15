@@ -48,8 +48,8 @@ Three push workflows add checks for their branch prefix and call no shared plan.
 `dependencies` job on `deps/**` pushes. `Perf` (`perf.yml`) runs `npm run test:perf` in its `perf`
 job on `perf/**` pushes. `Spike` (`spike.yml`) runs lint, typecheck and the privacy check in its
 `checks` job on `spike/**` pushes. Spike has no `development` job and no gate, because a spike
-branch never opens a pull request. A `docs/` branch needs no workflow: a Markdown-only change
-selects no test suites.
+branch never opens a pull request. A `docs/` push uses Development. Ordinary Markdown changes
+select no test shards.
 
 `Mac Release` ([`release.yml`](../../.github/workflows/release.yml)) builds Mac packages on `v*` tag
 pushes. Its publish job waits for approval in the `production` environment before signing the
@@ -66,9 +66,8 @@ with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
 The fast plan combines lint, static checks (typecheck and build) and privacy in one `checks` job.
-It selects three unit shards, two
-architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
-eight five-minute shards). Working branches run all four smoke lanes when changes match the dashboard,
+It selects three unit shards, two architecture shards and up to eight five-minute integration
+shards from `scripts/test/affected-tests.ts`. Working branches run all four smoke lanes when changes match the dashboard,
 selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
 Ready Staging and Production pull requests always select all four lanes. On working branches, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
 Other Markdown-only changes skip the test suites. The `development` result verifies successful

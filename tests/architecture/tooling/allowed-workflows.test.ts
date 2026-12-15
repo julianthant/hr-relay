@@ -32,10 +32,12 @@ describe("allowed workflows check", () => {
       expect(check([]).status).toBe(0);
 
       writeWorkflow("extra.yaml");
+      writeWorkflow("checks.yml");
       commit();
       const blocked = check(["reviewed"]);
       expect(blocked.status).toBe(1);
       expect(blocked.stderr).toContain(".github/workflows/extra.yaml");
+      expect(blocked.stderr).toContain(".github/workflows/checks.yml");
       expect(check(["needs-human"]).status).toBe(0);
     } finally {
       rmSync(cwd, { recursive: true, force: true });

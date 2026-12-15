@@ -100,8 +100,8 @@ describe("development task push", () => {
         if (plan.smoke) expect(run({ smoke: { result } })).toBe("failure");
       }
       expect(run({ "red-on-base": plan.redOnBase ? skipped : success })).toBe("failure");
-      const { checks, ...missing } = positive;
-      expect(checks).toEqual(success);
+      const missing: Record<string, { result: string }> = { ...positive };
+      delete missing.checks;
       expect(summary(development, "development", plan, { outcomes: missing })).toBe("failure");
     }
   });

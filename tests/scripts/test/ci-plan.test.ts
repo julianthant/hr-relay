@@ -252,7 +252,7 @@ describe("flat CI failure fences", () => {
 
   it("refuses malformed selectors, matrices and timing counts", () => {
     const plan = createCiPlan(context());
-    for (const field of ["unit", "integration", "architecture", "fullRelease", "coverage", "lint", "perf", "smoke"]) {
+    for (const field of ["unit", "integration", "architecture", "fullRelease", "coverage", "redOnBase", "lint", "perf", "smoke"]) {
       for (const value of [undefined, "false", 1, {}]) {
         expect(() => verifyCiResults({ ...plan, [field]: value }, portableResults)).toThrow();
       }
