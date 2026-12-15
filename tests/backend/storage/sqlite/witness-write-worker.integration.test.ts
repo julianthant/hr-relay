@@ -46,3 +46,15 @@ it("rejects an invalid health batch without publishing its first record or advan
     assert.deepEqual(requireStoreWitness(store, f.path), prior);
   } finally { await f.close(); }
 });
+
+it("closes a worker refused by exclusive custody before submitting any health record", async () => {
+  const f = await openBoundDatabaseFixture("health-exclusive");
+  try {
+    const at = systemClock.now().toISOString();
+    const key = f.database.changeKey();
+    await assert.rejects(f.database.writeNotificationHealth([
+      { concern: "disk-space", active: false, occurrence: 0, observedAt: at, createdAt: at, samples: [] },
+    ]), /runtime-lifetime-exclusive-lease-held/u);
+    assert.deepEqual(f.database.changeKey(), key);
+  } finally { await f.close(); }
+});
