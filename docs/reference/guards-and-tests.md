@@ -342,7 +342,7 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture. It also follows `new URL("<relative>", import.meta.url)` literals and segmented `join`/`resolve(process.cwd(), "scripts", ...)` paths from any file to a script under `scripts/`, and `new URL("<relative>", import.meta.url)` literals a module in `src/` or `scripts/` uses to start a worker or child entry, so a test that starts a script is selected when any module that script imports or starts changes. The planner follows literal `"scripts/..."` entries passed to `fork`, `spawn`, `spawnSync`, `execFile` or `execFileSync`, including the script after Node or tsx options in an inline argument array. It ignores script names used as fixture data or as arguments after the entry. A path literal that names no tracked fixture or script fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
 Staging, hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
 root check rules. Protected branch pushes do not repeat CI.
@@ -406,7 +406,8 @@ same key. Development has no shared admission lane. Staging admits one complete 
 through the `ci-runners` FIFO; Production uses `release-runners`. Both use `queue: max` and
 `cancel-in-progress: false`; no callee reacquires admission.
 
-`checks.yml` defines test jobs once. Development runs its `development` gate in the caller using
+`checks.yml` defines the test jobs and passes the selected suites and shard numbers to
+[local composite actions](../../.github/actions/). Development runs its `development` gate in the caller using
 the shared plan and job results.
 Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
 into the caller gate. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
@@ -427,7 +428,8 @@ further Vitest sharding. It verifies that Windows selects both native and serial
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
-admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
+admission, caller gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.shared-workflow.test.ts` reads the steps inside those actions and checks shared
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
 A ready staging-to-main release merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.

@@ -85,12 +85,7 @@
     "tests/backend/storage/admission/bootstrap-admission.flat-start-clean.integration.test.ts": 1,
     "tests/backend/storage/admission/installation.file-identities.integration.test.ts": 1,
     "tests/backend/storage/browser-roots.flat-census.integration.test.ts": 1,
-    "tests/backend/storage/configuration/duo-credential-store.reenrol.integration.test.ts": 1,
-    "tests/backend/storage/maintenance/clean-shutdown-backups.test.ts": 1,
-    "tests/backend/storage/maintenance/evidence-schema-upgrade.integration.test.ts": 5,
-    "tests/backend/storage/maintenance/evidence-schema-upgrade.retired-generation.integration.test.ts": 2,
     "tests/backend/storage/maintenance/upgrade.ready-bound.custody.integration.test.ts": 2,
-    "tests/backend/storage/maintenance/upgrade.ready-bound.schema-matrix.integration.test.ts": 2,
     "tests/backend/storage/sqlite/authority-database.certificate-upgrade.integration.test.ts": 3
   },
   "eslint/max-lines-per-function": {
