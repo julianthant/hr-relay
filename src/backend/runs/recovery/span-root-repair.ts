@@ -7,7 +7,7 @@ import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type Clock, systemClock, localDatePart } from "../../../rules/time/clock.js";
 import { FingerprintSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { SpanEventWireSchema } from "../../../models/events/types.js";
+import { SpanEventWireSchema } from "../../../models/events/span-wire.js";
 import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";

@@ -7,7 +7,7 @@ import type { CrossDateSearchQuery } from "../../../../models/dashboard/search.j
 import type { DebugEventEmitter } from "../../../logs/debug-events.js";
 
 export interface ShellRouteDeps {
-  readonly applicationLifecycle?: { snapshot(): import("../../../../models/dashboard/application-lifecycle.js").ApplicationLifecycle };
+  readonly applicationLifecycle?: { snapshot(signal?: AbortSignal): Promise<import("../../../../models/dashboard/application-lifecycle.js").ApplicationLifecycle> };
   readonly debugEvents?: DebugEventEmitter;
   readonly calendar?: { read(query: CalendarQuery, signal?: AbortSignal): CalendarWire | Promise<string> };
   readonly bootstrap: BootstrapQueryDeps;
