@@ -59,12 +59,14 @@ it.each([[0, 60_000], [893, 149_300], [18_240, 1_884_000]])("bounds a backlog of
   expect(backlogLimitMs(expected)).toBe(limitMs);
 });
 
+const GAP_ID = "00000000-0000-4000-8000-000000000222";
+
 function seededDatabase() {
   const database = new DatabaseSync(":memory:");
   database.exec("CREATE TABLE notifications (run_id TEXT, publications_json TEXT, id TEXT, version INTEGER)");
   const insert = database.prepare("INSERT INTO notifications VALUES (?, ?, ?, 1)");
   for (const [run, letter] of [["z", "b"], ["a", "a"], ["other", "c"]] as const) {
-    insert.run(run, JSON.stringify([{ sourceId: letter.repeat(64) }]), letter === "a" ? PUBLISHED_ROW.notificationId : letter);
+    insert.run(run, JSON.stringify([{ sourceId: letter.repeat(64) }]), letter === "a" ? PUBLISHED_ROW.notificationId : run === "other" ? GAP_ID : letter);
   }
   return database;
 }
@@ -145,7 +147,7 @@ it("replays inside retention when pc:1 is evicted and advances after a fresh sna
 
 function gapPublication(cursor: number) {
   const notification = { kind: "backfill-gap", channel: "ping", count: 1, publicationId: "d".repeat(64), actorId: "local-operator",
-    notificationId: "00000000-0000-4000-8000-000000000222", severity: "error", title: "Notification history is incomplete",
+    notificationId: GAP_ID, severity: "error", title: "Notification history is incomplete",
     state: "pinned", occurredAt: PUBLISHED_ROW.occurredAt };
   return publicationEnvelope({ cursor: `pc:${String(cursor)}`, listed: notification,
     publication: { sourceId: "c".repeat(64), actorId: notification.actorId, durable: "created", notification } });
@@ -153,11 +155,11 @@ function gapPublication(cursor: number) {
 
 function retainedStream(boundary: number, options: { live?: boolean; includeInbox?: boolean; gapNotice?: boolean } = {}) {
   const requests: number[] = [];
-  const log = [
+  const log = options.live ? [] : [
     { cursor: boundary, kind: "snapshot" },
     { cursor: 11, kind: "publication" },
   ];
-  let head = 12;
+  let head = 16;
   function open(_signal: AbortSignal, headers?: HeadersInit) {
     const cursor = Number(new Headers(headers).get("Last-Event-ID")?.slice(3) ?? 0);
     requests.push(cursor);
@@ -186,6 +188,7 @@ it("searches back to the snapshot boundary immediately before the final publicat
   using database = seededDatabase();
   const stream = retainedStream(10);
   await drainSeededRuns(database, ["a"], stream.open, 4_000);
+  expect(stream.requests.slice(0, stream.requests.indexOf(10)).some(cursor => cursor > 10)).toBe(true);
   expect(stream.requests).toContain(10);
   expect(stream.requests.length).toBeLessThanOrEqual(10);
 });
