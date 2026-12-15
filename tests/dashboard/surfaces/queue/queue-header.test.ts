@@ -3,12 +3,17 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { QueueHeader, type QueueHeaderDays, type QueueHeaderOptions } from "../../../../src/dashboard/surfaces/queue/queue-header.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); document.body.replaceChildren(); root = undefined; });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  root = undefined;
+});
 
 const TODAY = "2026-10-30";
 
@@ -23,7 +28,7 @@ function setup({ days: dayInput = {}, options: optionInput = {} }: { days?: Part
 async function render(element: ReturnType<typeof setup>["element"]) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root?.render(element));
+  await act(async () => root?.render(createElement(TooltipProvider, { children: element })));
 }
 
 const optionsTrigger = () => {
