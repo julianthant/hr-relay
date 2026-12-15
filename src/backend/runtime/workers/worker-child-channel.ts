@@ -151,7 +151,9 @@ function controlTurn(input: ChannelInput, wake: () => void) {
     };
     void runControl(input, message.request).then(result => settle({ state: "done", result }), error => settle(outcomeOf(error)));
   };
-  return { control, removing: () => typeof turn === "object",
+  return { control,
+    shouldWakeOnStop: (reason: WorkerStopReason) =>
+      reason === "idle" || typeof turn === "object" || (reason === "shutdown" && turn !== "control"),
     beginRun: (): boolean => {
       if (turn !== "free") return false;
       turn = "run";
@@ -181,7 +183,7 @@ export function createWorkerChildChannel(input: Readonly<{
       const message = parseMessage(raw);
       if (message.kind === "worker-stop") {
         input.onStop(message.reason);
-        if (message.reason === "idle" || turns.removing()) workAvailable.abort();
+        if (turns.shouldWakeOnStop(message.reason)) workAvailable.abort();
         return;
       }
       if (message.kind === "worker-work-available") { workAvailable.abort(); return; }
