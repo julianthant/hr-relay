@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Clock } from "../../../rules/time/clock.js";
 import { localDatePart } from "../../../rules/time/clock.js";
 import { ClassifiedDiagnosticValueSchema, maskSsnText, sanitizeDebugText } from "../../../rules/redaction/redaction.js";
-import { NoteLevelSchema, NoteWireSchema, browserActionMessage, type NoteFieldWire, type NoteWire, RunActionKindSchema } from "../../../models/events/types.js";
+import { NoteLevelSchema, NoteWireSchema, browserActionMessage, type NoteFieldWire, type NoteWire, RunActionKindSchema } from "../../../models/events/span-wire.js";
 import type { BrowserAction } from "../../systems/browser-shared/action-notes.js";
 import { assertNoteWithinRunScope } from "../../../models/run/note-scope.js";
 import type { RecoveryActivity } from "../../../models/run/recovery-activity.js";

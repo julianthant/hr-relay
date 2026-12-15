@@ -16,7 +16,7 @@ import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflo
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createRunQueueProjection, RunQueueProjection, type RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";

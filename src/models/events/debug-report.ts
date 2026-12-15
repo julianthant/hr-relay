@@ -37,6 +37,10 @@ export function debugFailureOutcome(value: unknown, status = 200, readRoute?: st
     if (data.code === "PREFLIGHT_EVIDENCE_EXPIRED" && data.lastCompleted === undefined) return { code: data.code, reason: "readiness-report-missing" };
     if (EXPECTED_READINESS_CODES.has(data.code)) return undefined;
   }
+  return requestFailure(value, status);
+}
+
+function requestFailure(value: unknown, status: number) {
   if (z.object({ state: z.literal("signed-out"), remoteRevocation: z.literal("unconfirmed") }).safeParse(value).success) {
     return { code: "CHATGPT_AUTH_UNAVAILABLE", reason: "remote-revocation-unconfirmed" };
   }
@@ -45,8 +49,12 @@ export function debugFailureOutcome(value: unknown, status = 200, readRoute?: st
   const state = parsed.success ? parsed.data.state : "error";
   const own = parsed.success ? parsed.data.code : undefined;
   const known = own !== undefined && (Object.hasOwn(ERROR_CATALOG, own) || TRANSPORT_CODES.has(own) || CommandRejectionCodeSchema.safeParse(own).success);
-  const code = known ? own : state === "conflict" ? "COMMAND_CONFLICT" : state === "rejected" || state === "refused" ? "COMMAND_REFUSED" : "DASHBOARD_READ_FAILED";
-  if (!known && code === "DASHBOARD_READ_FAILED" && status >= 400 && !WireErrorSchema.safeParse(value).success) return { code, reason: "response-contract-invalid" };
+  return failureReason(value, status, state, known ? own : undefined);
+}
+
+function failureReason(value: unknown, status: number, state: string, knownCode: string | undefined) {
+  const code = knownCode !== undefined ? knownCode : state === "conflict" ? "COMMAND_CONFLICT" : state === "rejected" || state === "refused" ? "COMMAND_REFUSED" : "DASHBOARD_READ_FAILED";
+  if (knownCode === undefined && code === "DASHBOARD_READ_FAILED" && status >= 400 && !WireErrorSchema.safeParse(value).success) return { code, reason: "response-contract-invalid" };
   const uncertain = state === "unknown" || state === "uncertain";
   return { code, reason: uncertain ? "outcome-unknown" : state === "refused" || state === "rejected" || state === "conflict" ? "operation-refused" : "operation-failed" };
 }
