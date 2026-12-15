@@ -37,7 +37,7 @@ export async function waitForNotificationBacklog(input: Readonly<{ expected: num
   }
 }
 
-type OpenStream = (signal: AbortSignal) => Promise<Response>;
+type OpenStream = (signal: AbortSignal, headers?: HeadersInit) => Promise<Response>;
 
 function lastSource(database: DatabaseSync, runIds: readonly string[]) {
   const row = database.prepare(`
@@ -48,10 +48,21 @@ function lastSource(database: DatabaseSync, runIds: readonly string[]) {
 }
 
 async function observePublications(open: OpenStream, signal: AbortSignal, state: { delivered: Set<string>; source?: string }) {
+  let generation: number | undefined;
+  let resume: HeadersInit | undefined;
   for (;;) {
     signal.throwIfAborted();
-    const result = await readBenchStream(await open(signal), event => {
-      if (event.type === "reset-required") return "reset";
+    const response = await open(signal, resume);
+    const result = await readBenchStream(response, event => {
+      if (event.type === "hello" && event.projectionGeneration !== generation) {
+        generation = event.projectionGeneration;
+        resume = { "Last-Event-ID": "pc:1", "Dashboard-Projection-Generation": String(generation) };
+        return "replay";
+      }
+      if (event.type === "reset-required") {
+        resume = undefined;
+        return "reset";
+      }
       if (event.type === "notification-publication") {
         state.delivered.add(event.publication.sourceId);
         if (state.source === event.publication.sourceId) return "delivered";
@@ -72,7 +83,10 @@ export async function drainSeededRuns(database: DatabaseSync, runIds: readonly s
   });
   try {
     const backlog = await waitForNotificationBacklog({ expected, limitMs, pollMs: POLL_MS,
-      published: () => { controller.signal.throwIfAborted(); return publishedRunCount(database, runIds); } });
+      published: () => {
+        controller.signal.throwIfAborted();
+        return publishedRunCount(database, runIds);
+      } });
     if (expected > 0) state.source = lastSource(database, runIds);
     for (;;) {
       controller.signal.throwIfAborted();
@@ -92,7 +106,7 @@ export function seededNotificationDrain(statePath: string) {
   const runIds = IdRows.parse(before.prepare("SELECT id FROM runs WHERE state='parked-gate'").all().map(row => ({ ...row }))).map(({ id }) => id);
   return async (origin: string, day: string) => {
     using database = benchDatabase(statePath, { readOnly: true });
-    const backlog = await drainSeededRuns(database, runIds, signal => fetch(`${origin}/events/v1?topics=dashboard-day:${day}`, { signal }));
+    const backlog = await drainSeededRuns(database, runIds, (signal, headers) => fetch(`${origin}/events/v1?topics=dashboard-day:${day}`, { signal, headers }));
     process.stderr.write(`Notification backlog: ${String(backlog.published)} published in ${backlog.waitedMs.toFixed(0)} ms, stream delivery in another ${backlog.streamWaitMs.toFixed(0)} ms before the first trial\n`);
     return backlog;
   };
