@@ -25,7 +25,7 @@ import { happySessionHarness, healthyCrmDriver, healthyUcpathDriver, ManualSched
 import { personLookupDescriptor } from "../registered-workflows.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { readFixtureTimeline } from "../storage/captured-logs.js";
-import { NoteWireSchema } from "../../../../src/models/events/types.js";
+import { NoteWireSchema } from "../../../../src/models/events/span-wire.js";
 import { recordBrowserAction } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 
 interface ExecutorHarness<Profile extends BoundProfileStorageFixture> {

@@ -24,7 +24,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { withAuthorityDatabaseReadOnly } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT,NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";

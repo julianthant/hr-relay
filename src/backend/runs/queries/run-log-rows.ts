@@ -4,7 +4,7 @@ import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/ref
 import { z } from "zod";
 import type { ObservedLogRowWireSchema } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import type { ObservedDataPointWire, SpanEventWire } from "../../../models/events/types.js";
+import type { ObservedDataPointWire, SpanEventWire } from "../../../models/events/span-wire.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import { resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
 import type { RunDetailQueryDeps, RunDetailDataOriginView } from "./run-detail-types.js";

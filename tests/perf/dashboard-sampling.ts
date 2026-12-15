@@ -2,7 +2,7 @@ import {
   DashboardDayWireSchema,
   type DashboardDayWire,
 } from "../../src/models/dashboard/projection.js";
-import { SpanEventWireSchema } from "../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../src/models/events/span-wire.js";
 import { readTimelineRecords } from "../../src/backend/storage/events/timeline-reader.js";
 import type { PerfFixture } from "./dashboard-fixture.js";
 

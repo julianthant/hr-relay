@@ -1,3 +1,4 @@
+import { lifecycleModel } from "../../backend/lifecycle-model.js";
 import { createTestTrustNotifications as createTrustNotifications } from "../../backend/notification-composition-world.js";
 import { resolveWriteCommandTarget } from "../../../../../src/backend/runs/commands/write-command-target.js";
 import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
@@ -123,7 +124,7 @@ function appRoutes(input: ServiceInput, product: Product): Omit<DashboardAppDeps
         work({ get: repositories.commands.getBulk, insert: repositories.commands.acceptBulk })),
     },
     preflight: { ...healthyDashboardPreflightExecutor(clock), read: () => ({ state: "present" as const, report: healthyDashboardPreflightReport(clock) }) },
-    applicationLifecycle: createApplicationLifecycle({ database,
+    applicationLifecycle: createApplicationLifecycle({ database, model: lifecycleModel(database),
       requestQuit: () => { throw new Error("seeded fixture cannot quit the process"); },
       onFailure: error => { throw error; },
     }),

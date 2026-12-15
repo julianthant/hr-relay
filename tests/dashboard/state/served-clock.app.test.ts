@@ -24,14 +24,12 @@ import { createRowStore } from "../../../src/dashboard/client/index.js";
 import { serveNotificationList, serveReadyNotificationStatus } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
 
-// LoadedApp resolves the date selection once per render, so this counts its renders.
 const appRenders = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../../../src/dashboard/app/navigation/date-state-model.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../src/dashboard/app/navigation/date-state-model.js")>();
   return { ...actual, resolveDateSelection: (...args: Parameters<typeof actual.resolveDateSelection>) => { appRenders.count += 1; return actual.resolveDateSelection(...args); } };
 });
 
-// The Sessions bar and each worker card count their own renders; the elapsed text inside a card is its own leaf.
 const sessionRenders = vi.hoisted(() => ({ view: 0, card: 0 }));
 vi.mock("../../../src/dashboard/surfaces/sessions/sessions-view.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../src/dashboard/surfaces/sessions/sessions-view.js")>();
@@ -138,14 +136,13 @@ it("an updated notification shows its new age at once, even when the label it ha
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const draw = (occurredAt: string) => act(async () => root?.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null,
-    createElement(NotificationsPopover, { state: { state: "ready", items: [item(occurredAt)], pinned: [] }, open: true, onOpenChange() {}, show: "all", onShow() {},
-      onControl() {}, canAct: () => true, canClear: () => true, onReadAll() {}, onClear() {}, onClearAll() {}, onOpen() {} })))));
+    createElement(NotificationsPopover, { state: { state: "ready", items: [item(occurredAt)], pinned: [] }, view: { open: true, onOpenChange() {}, show: "all", onShow() {} },
+      actions: { onControl() {}, canAct: () => true, canClear: () => true, onReadAll() {}, onClear() {}, onClearAll() {}, onOpen() {} } })))));
   const age = () => document.querySelector(".notice-age")?.textContent;
   await draw(at(-70));
   assert.equal(age(), "1 min ago");
   await tick(40_000);
   assert.equal(age(), "1 min ago");
-  // The same notice recurs: 70 s old at the current instant, so its label equals the one already shown.
   await draw(at(-30));
   assert.equal(age(), "1 min ago");
   await tick(10_000);

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isRunEvidence } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";

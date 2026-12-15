@@ -7,7 +7,7 @@ import { LogPageCursorSchema, ObservedLogRowWireSchema, LogRowWireSchema, NotePa
 import type { RunRecord } from "../../../models/run/record.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import { NoteWireSchema as NoteAtRestSchema, type NoteWire as NoteAtRest, type SpanEventWire } from "../../../models/events/types.js";
+import { NoteWireSchema as NoteAtRestSchema, type NoteWire as NoteAtRest, type SpanEventWire } from "../../../models/events/span-wire.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";

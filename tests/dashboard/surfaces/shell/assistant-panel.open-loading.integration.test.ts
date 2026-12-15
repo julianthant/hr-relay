@@ -21,7 +21,6 @@ const CHAT = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date().toISOString(), LATER = new Date(Date.now() + 86_400_000).toISOString();
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 const usage = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
-/** One served chat holding an answered turn whose reply is `parts`, read back through the served history routes. */
 async function served(parts: AssistantReplyPart[]) {
   const server = assistantHistoryServer();
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Filed forms" });
@@ -37,7 +36,6 @@ async function served(parts: AssistantReplyPart[]) {
 beforeEach(() => { vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver); sessionStorage.clear(); });
 afterEach(() => { assistantOpen.set(false); vi.unstubAllGlobals(); });
 
-/** Serves the assistant history reads from `reads`; every other request goes to the fixture BFF. `gate` holds the history read until released. */
 function servedShell(reads: { history: unknown; conversation?: unknown }, gate?: Promise<void>) {
   const { app } = createFixtureBff();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
@@ -109,7 +107,7 @@ it("keeps the composer editable while showing the typing row", async () => {
   try {
     await act(async () => root.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(AssistantPanel, {
       conversationPort: { initial: () => ({ id: "chat", title: "New chat", files: [] }) }, served: served as never,
-      modelPreference: { slug: "gpt-6.1-sol", effort: "medium" },
+      history: { modelPreference: { slug: "gpt-6.1-sol", effort: "medium" } },
     })))));
     const row = host.querySelector(".hub-typing"); assert.ok(row, "typing row");
     assert.equal(row.getAttribute("role"), "status");
