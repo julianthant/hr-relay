@@ -234,7 +234,9 @@ describe('grouped composer controls', () => {
   it('reads and retains the draft port, reports edits and stops the reply through the submission group', async () => {
     const retained: string[] = [], edits: string[] = [], onStop = vi.fn();
     const port = { read: () => ({ text: 'Saved draft', files: [] }), retain: (draft: { text: string }) => { retained.push(draft.text); } };
-    const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
+    const host = document.createElement('div');
+    document.body.append(host);
+    mounted = createRoot(host);
     await act(async () => mounted?.render(createElement(ComposerInput, { preview: false, onSend: async () => true,
       draft: { port, onEdit: value => { edits.push(value); } }, submission: { onStop } })));
     const textarea = host.querySelector('textarea')!;
@@ -242,7 +244,10 @@ describe('grouped composer controls', () => {
     expect(retained).toEqual(['Saved draft']);
     expect(button(host, 'Stop reply')).toBeNull();
 
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, ''); textarea.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, '');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     expect(edits).toEqual(['']);
     expect(retained.at(-1)).toBe('');
     await act(async () => { button(host, 'Stop reply')!.click(); });
