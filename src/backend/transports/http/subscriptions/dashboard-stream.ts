@@ -19,7 +19,7 @@ import {
 } from "./stream-outbox.js";
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
 import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
-import { StreamSyncRows, type StreamSyncRowSources } from "./stream-sync-rows.js";
+import { StreamSyncRows, type InboxPosition, type StreamSyncRowSources } from "./stream-sync-rows.js";
 import { dayStreamReader } from "./stream-month-counts.js";
 export { framedEnvelopeText } from "./stream-snapshot-envelope.js";
 export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
@@ -42,10 +42,10 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly projection: DashboardStreamProjection;
   readonly notificationPublications?: {
     readonly subscribe: NotificationInbox["onPublication"];
-    readonly resolve: (publication: NotificationPublication, signal: AbortSignal) => Promise<NotificationArrival>;
+    readonly resolve: (publication: NotificationPublication, signal: AbortSignal) => Promise<NotificationArrival & { position?: InboxPosition }>;
   } | {
     readonly subscribe: NotificationInbox["onPublication"];
-    readonly project: (publication: NotificationPublication) => { readonly publication: NotificationPublicationWire; readonly listed: NotificationWire };
+    readonly project: (publication: NotificationPublication) => { readonly publication: NotificationPublicationWire; readonly listed: NotificationWire; readonly position?: InboxPosition };
     readonly target: (publication: NotificationPublication) => NotificationTarget;
   };
   readonly backfillGaps: Pick<BackfillGapNotifier, "detected">;
@@ -96,6 +96,7 @@ export class DashboardStreamHub {
     this.#syncRows = new StreamSyncRows(rows);
     this.#snapshots = new StreamSnapshots(this.#projection, {
       readRows: (owners, inboxOwners) => ({ panelReads: this.#runPanels.readsFor(owners), ...this.#syncRows.readFor(owners, inboxOwners) }),
+      handoffInbox: signal => this.#syncRows.handoffInbox(signal),
       unstamped: unstampedChange,
       change: () => rows.change(),
     });
