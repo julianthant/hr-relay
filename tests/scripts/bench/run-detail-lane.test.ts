@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, it } from "vitest";
-import { measureRunDetailReads } from "../../../scripts/bench/run-detail-lane.js";
+import { measureRunDetailReads, summarizePanels, withClose } from "../../../scripts/bench/run-detail-lane.js";
 
 const RUN_ID = "run-stalled";
 const DAY = "2026-12-14";
@@ -57,3 +57,33 @@ it("reopens the run panel stream after reset-required within the same deadline a
   expect(streams).toHaveLength(2);
   expect(new Set(streams).size).toBe(1);
 }, 30_000);
+
+it("reports the trial failure and the shutdown failure when both fail", async () => {
+  const trial = new Error("trial-timeout"), shutdown = new Error("stop-deadline");
+  const failure = await withClose(() => Promise.reject(trial), () => Promise.reject(shutdown))
+    .then(() => undefined, (error: unknown) => error);
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect(failure).toMatchObject({ message: "trial-timeout; shutdown also failed: stop-deadline", errors: [trial, shutdown], cause: trial });
+});
+
+it("passes a lone trial or shutdown failure through unchanged and closes once", async () => {
+  const trial = new Error("trial-timeout"), shutdown = new Error("stop-deadline");
+  let closed = 0;
+  const close = () => { closed += 1; };
+  await expect(withClose(() => Promise.reject(trial), close)).rejects.toBe(trial);
+  await expect(withClose(() => Promise.resolve("done"), close)).resolves.toBe("done");
+  expect(closed).toBe(2);
+  await expect(withClose(() => Promise.resolve("done"), () => Promise.reject(shutdown))).rejects.toBe(shutdown);
+});
+
+it("summarises every trial and the trials without stream retries separately", () => {
+  const trials = [[298, 0], [404, 1], [38, 0], [1_385, 3], [26, 0]].map(([panelMs, streamResets]) => ({ panelMs, streamResets }));
+  expect(summarizePanels(trials)).toEqual({
+    allTrials: { trials: 5, minMs: 26, medianMs: 298, maxMs: 1_385 },
+    withoutRetries: { trials: 3, minMs: 26, medianMs: 38, maxMs: 298 },
+  });
+  expect(summarizePanels([{ panelMs: 404, streamResets: 1 }, { panelMs: 10, streamResets: 2 }])).toEqual({
+    allTrials: { trials: 2, minMs: 10, medianMs: 207, maxMs: 404 },
+    withoutRetries: { trials: 0 },
+  });
+});
