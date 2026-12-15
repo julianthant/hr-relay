@@ -5,7 +5,7 @@ import { ContextDataSectionSchema, ObservedLogRowWireSchema, RunDetailWireSchema
 import { QueueSurfaceWireSchema } from "../../../models/dashboard/projection.js";
 import { NotificationDisplayContextSchema } from "../../../models/dashboard/notification-wire.js";
 import { CrossDateSearchResultSchema } from "../../../models/dashboard/search.js";
-import { NoteFieldWireSchema } from "../../../models/events/types.js";
+import { NoteFieldWireSchema } from "../../../models/events/span-wire.js";
 import { isOnboardingI9LookupDelegation, ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../models/workflows/i9-lookup/input.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";

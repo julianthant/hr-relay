@@ -50,156 +50,42 @@ export const ASSISTANT_ERRORS = Object.freeze({
   ASSISTANT_ROW_POLICY_REFUSED: catalogEntry("Relay’s rules refused this. Nothing was changed.", EmptyParametersSchema),
   ASSISTANT_ROW_STORAGE_UNAVAILABLE: catalogEntry("Storage could not take this right now. Nothing was changed.", EmptyParametersSchema),
   ASSISTANT_ROW_UNAVAILABLE: catalogEntry("This action is not available yet. Nothing was changed.", EmptyParametersSchema),
-  CHATGPT_CONNECT_FAILED: catalogEntry(
-    "ChatGPT did not connect. Try again.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_DISCONNECT_FAILED: catalogEntry(
-    "ChatGPT did not disconnect. Try again.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_AUTH_BUSY: catalogEntry(
-    "A ChatGPT sign-in is already in progress.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_AUTH_CANCELLED: catalogEntry(
-    "ChatGPT sign-in was cancelled.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_AUTH_EXPIRED: catalogEntry(
-    "ChatGPT sign-in expired. Start a new sign-in.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_AUTH_INVALID: catalogEntry(
-    "The ChatGPT sign-in response could not be verified.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_AUTH_UNAVAILABLE: catalogEntry(
-    "ChatGPT sign-in is unavailable. Try again later.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_ACCOUNT_EXPIRED: catalogEntry(
-    "The ChatGPT session expired. Sign in again.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_RENEWAL_REFUSED: catalogEntry(
-    "ChatGPT reconnect is not allowed on this copy.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_PLAN_DISABLED: catalogEntry(
-    "Your ChatGPT plan can't be used here.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_USAGE_LIMIT: catalogEntry(
-    "ChatGPT usage limit reached. Try again later.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_USAGE_UNAVAILABLE: catalogEntry(
-    "ChatGPT usage could not be checked. Keep the connection and try later.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_MODEL_UNAVAILABLE: catalogEntry(
-    "That model is unavailable for this ChatGPT connection. Pick another.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_MODELS_UNAVAILABLE: catalogEntry(
-    "The ChatGPT models could not be read. Try again.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_CONNECTION_FAILED: catalogEntry(
-    "The ChatGPT connection could not be verified. Try again.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_CONNECTION_CANCELLED: catalogEntry(
-    "The ChatGPT connection check was cancelled. Check again later.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_REQUEST_REJECTED: catalogEntry(
-    "ChatGPT rejected Relay’s request. Check the details before retrying.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_RATE_LIMITED: catalogEntry(
-    "ChatGPT is limiting requests. Keep the connection and wait before trying again.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_DIAGNOSTICS_UNAVAILABLE: catalogEntry(
-    "The ChatGPT request failed and its details could not be saved.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_OCR_INVALID: catalogEntry(
-    "The OCR request is invalid.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_OCR_FAILED: catalogEntry(
-    "ChatGPT could not complete the OCR request.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_OCR_INCOMPLETE: catalogEntry(
-    "ChatGPT returned an incomplete OCR response.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_OCR_CANCELLED: catalogEntry(
-    "The OCR request was cancelled.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_RESOURCE_CLOSURE_UNPROVED: catalogEntry(
-    "ChatGPT resources may not have closed. Keep this profile stopped.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_SERVICE_CLOSED: catalogEntry(
-    "The ChatGPT account service is closed.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_CREDENTIAL_UNAVAILABLE: catalogEntry(
-    "ChatGPT credentials could not be read or saved safely.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_CREDENTIAL_BUSY: catalogEntry(
-    "ChatGPT credentials are in use by another operation.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_CREDENTIAL_CONFLICT: catalogEntry(
-    "The ChatGPT account changed. Reload its state and try again.",
-    EmptyParametersSchema,
-  ),
-  CHATGPT_CREDENTIAL_UNCERTAIN: catalogEntry(
-    "The ChatGPT credential change could not be confirmed. Reload and try again.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_AUTHORITY_INVALID: catalogEntry(
-    "The assistant’s permission could not be read. Nothing was done.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_MODEL_PROPOSAL_REFUSED: catalogEntry(
-    "The proposal was refused. Nothing was done.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_PROPOSAL_MISMATCH: catalogEntry(
-    "The proposal does not match this action. Nothing was done.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_UNCLASSIFIED: catalogEntry(
-    "The assistant cannot do this action. Nothing was done.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_OPTIONS_UNBOUND: catalogEntry(
-    "This action’s options cannot be matched exactly. Nothing was done.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_SUBJECT_MISMATCH: catalogEntry(
-    "This action’s person does not match. Nothing was done.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_BINDING_STALE: catalogEntry(
-    "The approval no longer matches this action. Nothing was done.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_UNKNOWN_NOT_REPLAYABLE: catalogEntry(
-    "An unclear result cannot be repeated. Check it before doing more.",
-    EmptyParametersSchema,
-  ),
-  ASSISTANT_EFFECT_UNDERSTATED: catalogEntry(
-    "This does more than the assistant described. Nothing was done.",
-    EmptyParametersSchema,
-  ),
+  CHATGPT_CONNECT_FAILED: catalogEntry("ChatGPT did not connect. Try again.", EmptyParametersSchema),
+  CHATGPT_DISCONNECT_FAILED: catalogEntry("ChatGPT did not disconnect. Try again.", EmptyParametersSchema),
+  CHATGPT_AUTH_BUSY: catalogEntry("A ChatGPT sign-in is already in progress.", EmptyParametersSchema),
+  CHATGPT_AUTH_CANCELLED: catalogEntry("ChatGPT sign-in was cancelled.", EmptyParametersSchema),
+  CHATGPT_AUTH_EXPIRED: catalogEntry("ChatGPT sign-in expired. Start a new sign-in.", EmptyParametersSchema),
+  CHATGPT_AUTH_INVALID: catalogEntry("The ChatGPT sign-in response could not be verified.", EmptyParametersSchema),
+  CHATGPT_AUTH_UNAVAILABLE: catalogEntry("ChatGPT sign-in is unavailable. Try again later.", EmptyParametersSchema),
+  CHATGPT_ACCOUNT_EXPIRED: catalogEntry("The ChatGPT session expired. Sign in again.", EmptyParametersSchema),
+  CHATGPT_RENEWAL_REFUSED: catalogEntry("ChatGPT reconnect is not allowed on this copy.", EmptyParametersSchema),
+  CHATGPT_PLAN_DISABLED: catalogEntry("Your ChatGPT plan can't be used here.", EmptyParametersSchema),
+  CHATGPT_USAGE_LIMIT: catalogEntry("ChatGPT usage limit reached. Try again later.", EmptyParametersSchema),
+  CHATGPT_USAGE_UNAVAILABLE: catalogEntry("ChatGPT usage could not be checked. Keep the connection and try later.", EmptyParametersSchema),
+  CHATGPT_MODEL_UNAVAILABLE: catalogEntry("That model is unavailable for this ChatGPT connection. Pick another.", EmptyParametersSchema),
+  CHATGPT_MODELS_UNAVAILABLE: catalogEntry("The ChatGPT models could not be read. Try again.", EmptyParametersSchema),
+  CHATGPT_CONNECTION_FAILED: catalogEntry("The ChatGPT connection could not be verified. Try again.", EmptyParametersSchema),
+  CHATGPT_CONNECTION_CANCELLED: catalogEntry("The ChatGPT connection check was cancelled. Check again later.", EmptyParametersSchema),
+  CHATGPT_REQUEST_REJECTED: catalogEntry("ChatGPT rejected Relay’s request. Check the details before retrying.", EmptyParametersSchema),
+  CHATGPT_RATE_LIMITED: catalogEntry("ChatGPT is limiting requests. Keep the connection and wait before trying again.", EmptyParametersSchema),
+  CHATGPT_DIAGNOSTICS_UNAVAILABLE: catalogEntry("The ChatGPT request failed and its details could not be saved.", EmptyParametersSchema),
+  CHATGPT_OCR_INVALID: catalogEntry("The OCR request is invalid.", EmptyParametersSchema),
+  CHATGPT_OCR_FAILED: catalogEntry("ChatGPT could not complete the OCR request.", EmptyParametersSchema),
+  CHATGPT_OCR_INCOMPLETE: catalogEntry("ChatGPT returned an incomplete OCR response.", EmptyParametersSchema),
+  CHATGPT_OCR_CANCELLED: catalogEntry("The OCR request was cancelled.", EmptyParametersSchema),
+  CHATGPT_RESOURCE_CLOSURE_UNPROVED: catalogEntry("ChatGPT resources may not have closed. Keep this profile stopped.", EmptyParametersSchema),
+  CHATGPT_SERVICE_CLOSED: catalogEntry("The ChatGPT account service is closed.", EmptyParametersSchema),
+  CHATGPT_CREDENTIAL_UNAVAILABLE: catalogEntry("ChatGPT credentials could not be read or saved safely.", EmptyParametersSchema),
+  CHATGPT_CREDENTIAL_BUSY: catalogEntry("ChatGPT credentials are in use by another operation.", EmptyParametersSchema),
+  CHATGPT_CREDENTIAL_CONFLICT: catalogEntry("The ChatGPT account changed. Reload its state and try again.", EmptyParametersSchema),
+  CHATGPT_CREDENTIAL_UNCERTAIN: catalogEntry("The ChatGPT credential change could not be confirmed. Reload and try again.", EmptyParametersSchema),
+  ASSISTANT_AUTHORITY_INVALID: catalogEntry("The assistant’s permission could not be read. Nothing was done.", EmptyParametersSchema),
+  ASSISTANT_MODEL_PROPOSAL_REFUSED: catalogEntry("The proposal was refused. Nothing was done.", EmptyParametersSchema),
+  ASSISTANT_PROPOSAL_MISMATCH: catalogEntry("The proposal does not match this action. Nothing was done.", EmptyParametersSchema),
+  ASSISTANT_UNCLASSIFIED: catalogEntry("The assistant cannot do this action. Nothing was done.", EmptyParametersSchema),
+  ASSISTANT_OPTIONS_UNBOUND: catalogEntry("This action’s options cannot be matched exactly. Nothing was done.", EmptyParametersSchema),
+  ASSISTANT_SUBJECT_MISMATCH: catalogEntry("This action’s person does not match. Nothing was done.", EmptyParametersSchema),
+  ASSISTANT_BINDING_STALE: catalogEntry("The approval no longer matches this action. Nothing was done.", EmptyParametersSchema),
+  ASSISTANT_UNKNOWN_NOT_REPLAYABLE: catalogEntry("An unclear result cannot be repeated. Check it before doing more.", EmptyParametersSchema),
+  ASSISTANT_EFFECT_UNDERSTATED: catalogEntry("This does more than the assistant described. Nothing was done.", EmptyParametersSchema),
 });

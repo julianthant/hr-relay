@@ -6,7 +6,7 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 
 import type { DataPoint, RecordedDataPoint } from "../../../../src/rules/workflow/task-provenance.js";
 import { resolveObservationOrigin, observationLeafPaths } from "../../../../src/models/events/data-observation-origin.js";
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { ReadResolvedIdentity } from "../../../../src/models/workflows/person-lookup/read-resolved-identity.js";

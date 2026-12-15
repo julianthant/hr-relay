@@ -3,7 +3,7 @@ import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflo
 import { localDatePart } from "../../../../src/rules/time/clock.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { RunLifecycleSchema, RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
-import { SpanEventWireSchema, type RunQueuedWire, type SpanOutcomeWire } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema, type RunQueuedWire, type SpanOutcomeWire } from "../../../../src/models/events/span-wire.js";
 import { CONFIG_SNAPSHOT, HASH_A, HASH_B } from "../../fixtures/phase1c-contract-fixtures.js";
 
 import type { DashboardWorld } from "./dashboard-harness.js";

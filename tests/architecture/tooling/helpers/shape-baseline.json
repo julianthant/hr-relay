@@ -44,16 +44,6 @@
     "src/backend/storage/sqlite/worker-custody-migration.ts": 3,
     "src/backend/storage/sqlite/write-commit-contracts.ts": 1,
     "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1,
-    "src/models/dashboard/run-detail.ts": 5,
-    "src/models/dashboard/settings-editor.ts": 2,
-    "src/models/dashboard/workbook-library.ts": 1,
-    "src/models/dashboard/workbooks.ts": 1,
-    "src/models/events/confirmed-action.ts": 1,
-    "src/models/events/confirmed-operation.ts": 2,
-    "src/models/events/debug-report.ts": 1,
-    "src/models/events/timeline.ts": 1,
-    "src/models/events/types.ts": 1,
-    "src/models/intake/imported-artifact.ts": 2,
     "src/models/run/record.ts": 1,
     "src/models/run/result.ts": 3,
     "src/models/runtime/runtime-dependencies.ts": 1,
@@ -87,8 +77,6 @@
     "src/backend/storage/sqlite/run-search-index.ts": 3,
     "src/backend/storage/sqlite/run-summaries.ts": 3,
     "src/backend/storage/sqlite/storage-recovery-status.ts": 3,
-    "src/models/dashboard/workbook-library.ts": 1,
-    "src/models/dashboard/workbooks.ts": 1,
     "src/models/runtime/runtime-dependencies.ts": 2,
     "tests/backend/storage/admission/admission.assistant-populated-schema7.integration.test.ts": 1,
     "tests/backend/storage/admission/admission.profile-storage.integration.test.ts": 2,
@@ -142,9 +130,6 @@
     "src/backend/storage/sqlite/transaction-history.ts": 1,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 4,
     "src/backend/storage/sqlite/worker-slots.ts": 1,
-    "src/models/events/confirmed-operation.ts": 1,
-    "src/models/events/timeline.ts": 1,
-    "src/models/fields/field-definition.ts": 1,
     "src/models/run/result.ts": 1,
     "src/models/run/start-plan.ts": 1,
     "src/models/runtime/runtime-dependencies.ts": 1,
@@ -153,8 +138,7 @@
     "src/models/validation/canonical-input-schema.ts": 2
   },
   "eslint/max-nested-callbacks": {
-    "src/backend/storage/sqlite/workbook-library-repository.ts": 3,
-    "src/models/dashboard/workbook-library.ts": 3
+    "src/backend/storage/sqlite/workbook-library-repository.ts": 3
   },
   "eslint/max-params": {
     "src/backend/storage/sqlite/assistant-attachments.ts": 1,
@@ -179,7 +163,6 @@
     "src/backend/storage/sqlite/settings-record-conversion.ts": 1,
     "src/backend/storage/sqlite/storage-doctor.ts": 4,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 1,
-    "src/models/fields/workbook-fields.ts": 1,
     "src/models/run/start-plan.ts": 1,
     "tests/backend/storage/admission/installation.control-upgrade-steps.test.ts": 2
   },
@@ -197,7 +180,6 @@
     "src/backend/storage/sqlite/run-search-index.ts": 1,
     "src/backend/storage/sqlite/storage-doctor.ts": 1,
     "src/backend/storage/sqlite/storage-records.ts": 1,
-    "src/models/dashboard/run-detail.ts": 1,
     "src/models/trust/evidence-classification.ts": 1
   },
   "react/jsx-max-depth": {},
@@ -205,7 +187,6 @@
   "shape/component-hooks": {},
   "shape/component-props": {
     "src/dashboard/surfaces/activity/activity-view.tsx": 1,
-    "src/dashboard/surfaces/notifications/notifications-popover.tsx": 1,
     "src/dashboard/surfaces/queue/queue-header.tsx": 1,
     "src/dashboard/surfaces/settings/settings.tsx": 1,
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 1,
@@ -309,9 +290,7 @@
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-library-model.ts": 1,
     "src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.tsx": 1
   },
-  "shape/generic-file-name": {
-    "src/models/events/types.ts": 1
-  },
+  "shape/generic-file-name": {},
   "shape/rest-tuple-params": {
     "src/backend/storage/sqlite/authority-database.ts#open": 1,
     "src/backend/storage/sqlite/authority-database.ts#openObserved": 1,
