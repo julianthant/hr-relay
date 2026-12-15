@@ -268,7 +268,8 @@ it("refuses the claim as blocked when the protected store stays unreadable and r
 });
 
 function writerLockPath(admission: RuntimeAdmission): string {
-  const context = admission.readInstallationContext(); assert.ok(context);
+  const context = admission.readInstallationContext();
+  assert.ok(context);
   return join(context.locator.stateRoot, "machine", "credential-keys", `.${admission.profileBinding.profileId}.writer.lock`);
 }
 
@@ -290,7 +291,10 @@ function readAcrossPeerDuoCheck<T>(admission: RuntimeAdmission, read: () => T): 
   });
   syncBuiltinESMExports();
   try { return read(); }
-  finally { vi.restoreAllMocks(); syncBuiltinESMExports(); }
+  finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
 }
 
 it("claims the run when a peer's Duo readiness check releases the credential lock during the protected read", async () => {
@@ -304,7 +308,10 @@ it("claims the run when a peer's Duo readiness check releases the credential loc
       if (contended) return store.read();
       contended = true;
       try { return readAcrossPeerDuoCheck(h.admission, () => store.read()); }
-      catch (error) { refusals.push(error instanceof Error && "code" in error ? error.code : error); throw error; }
+      catch (error) {
+        refusals.push(error instanceof Error && "code" in error ? error.code : error);
+        throw error;
+      }
     });
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.freshPreflight(), signal: signal(),
       onPreparationRefused: blockedClaimCause({ emit: event => { events.push(event); } }, undefined),
@@ -326,7 +333,10 @@ it("refuses the claim as blocked when the credential lock never settles", async 
     h.readProtectedWith(() => store.read());
     fs.writeFileSync(lock, "", { mode: 0o600 });
     const result = await claimWithPreflight({ candidateCurrent: () => true, preflight: h.freshPreflight(), signal: signal(),
-      onPreparationRefused: blockedClaimCause({ emit: event => { assert.ok(typeof event === "object" && event !== null && "code" in event); codes.push(event.code); } }, undefined),
+      onPreparationRefused: blockedClaimCause({ emit: event => {
+        assert.ok(typeof event === "object" && event !== null && "code" in event);
+        codes.push(event.code);
+      } }, undefined),
       claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: unexpectedPreparation }).finally(() => { fs.rmSync(lock); });
     assert.deepEqual(result, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId: original.envelope.runId, reason: "unavailable" });
     assert.deepEqual(codes, ["CREDENTIAL_BUSY"]);
