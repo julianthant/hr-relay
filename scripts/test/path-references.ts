@@ -23,6 +23,27 @@ function segmentedPath(call: ts.CallExpression): string | undefined {
   return parts.map(part => part.text).join("/");
 }
 
+function nodeEntry(args: ts.ArrayLiteralExpression): string | undefined {
+  for (let index = 0; index < args.elements.length; index++) {
+    const arg = args.elements[index];
+    if (!arg || !ts.isStringLiteralLike(arg)) return undefined;
+    if (!arg.text.startsWith("-")) return arg.text;
+    if (["-e", "--eval", "-p", "--print"].includes(arg.text)) return undefined;
+    if (["--import", "--require", "-r", "--loader", "--conditions", "-C"].includes(arg.text)) index++;
+  }
+  return undefined;
+}
+
+function childEntry(call: ts.CallExpression): string | undefined {
+  const name = ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression;
+  if (!ts.isIdentifier(name) || !["spawn", "spawnSync", "execFile", "execFileSync", "fork"].includes(name.text)) return undefined;
+  const [command, args] = call.arguments;
+  if (!command) return undefined;
+  const executable = ts.isStringLiteralLike(command) ? command.text : command.getText();
+  if (name.text === "fork" || !["process.execPath", "node", "tsx"].includes(executable)) return executable;
+  return args && ts.isArrayLiteralExpression(args) ? nodeEntry(args) : undefined;
+}
+
 export function pathReferenceLiterals(content: string): string[] {
   if (!mayReference.test(content)) return [];
   const source = ts.createSourceFile("reference.ts", content, ts.ScriptTarget.Latest, true);
@@ -33,6 +54,8 @@ export function pathReferenceLiterals(content: string): string[] {
       const url = urlReference(node);
       if (url !== undefined) literals.add(url);
     } else if (ts.isCallExpression(node)) {
+      const entry = childEntry(node);
+      if (entry !== undefined && scriptLiteral.test(entry)) literals.add(entry);
       const joined = segmentedPath(node);
       if (joined !== undefined && (fixtureLiteral.test(joined) || scriptLiteral.test(joined))) literals.add(joined);
     }
