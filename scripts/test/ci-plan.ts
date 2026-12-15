@@ -207,5 +207,3 @@ if (isDirectExecution(import.meta.url)) {
   } else throw new Error(`Unknown CI plan command: ${command}`);
   process.stdout.write(JSON.stringify(result) + "\n");
 }
-
-debugger;
