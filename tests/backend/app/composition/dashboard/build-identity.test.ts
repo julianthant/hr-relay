@@ -43,10 +43,11 @@ it("stamps the checkout's branch and short commit, the forwarded ref on a detach
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: root, encoding: "utf8" }).trim();
   try {
     assert.deepEqual(readDashboardBuildStamp(root, undefined), {});
-    git("init", "--quiet", "--initial-branch=feature/label");
+    git("init", "--quiet", "--initial-branch=task/shape/authority-open-options");
     git("commit", "--quiet", "--allow-empty", "-m", "fixture");
     const commit = git("rev-parse", "--short", "HEAD");
-    assert.deepEqual(readDashboardBuildStamp(root, undefined), { branch: "feature/label", commit });
+    assert.deepEqual(readDashboardBuildStamp(root, undefined), { branch: "task/shape/authority-open-options", commit });
+    assert.deepEqual(readDashboardBuildStamp(root, "smoke"), { branch: "smoke", commit });
     git("checkout", "--quiet", "--detach");
     assert.deepEqual(readDashboardBuildStamp(root, undefined), { commit });
     assert.deepEqual(readDashboardBuildStamp(root, "origin/review"), { branch: "origin/review", commit });

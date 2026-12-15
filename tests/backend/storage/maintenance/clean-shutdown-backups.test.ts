@@ -117,16 +117,18 @@ for (const invalid of [false, true]) it(`retires only verified old shutdown pair
   const failure = new Error("mock native verification refused");
   if (invalid) vi.mocked(verifyBackupBytesAtPath).mockRejectedValueOnce(failure);
   try {
-    if (invalid) { await assert.rejects(f.retain(), error => error === failure); assert.deepEqual(new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))])), before); }
-    else {
-      await f.retain();
-      const remaining = readdirSync(directory); assert.equal(remaining.length, 8);
-      for (const [path, proof] of proofs) {
-        const present = remaining.includes(proof.manifest.backupFileName);
-        assert.equal(present, proof.manifest.authorityGeneration >= 2);
-        assert.equal(remaining.includes(path.slice(directory.length + 1)), present);
-        if (present) { assert.deepEqual(readFileSync(proof.backupPath), before.get(proof.manifest.backupFileName)); assert.deepEqual(readFileSync(path), before.get(path.slice(directory.length + 1))); }
-      }
+    if (invalid) {
+      await assert.rejects(f.retain(), error => error === failure);
+      assert.deepEqual(new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))])), before);
+      return;
+    }
+    await f.retain();
+    const remaining = readdirSync(directory); assert.equal(remaining.length, 8);
+    for (const [path, proof] of proofs) {
+      const present = remaining.includes(proof.manifest.backupFileName);
+      assert.equal(present, proof.manifest.authorityGeneration >= 2);
+      assert.equal(remaining.includes(path.slice(directory.length + 1)), present);
+      if (present) { assert.deepEqual(readFileSync(proof.backupPath), before.get(proof.manifest.backupFileName)); assert.deepEqual(readFileSync(path), before.get(path.slice(directory.length + 1))); }
     }
   } finally { f.close(); }
 });

@@ -5,7 +5,7 @@ import type { AuthorityRepositories } from "../../../../src/backend/storage/sqli
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
 import { observationLeafPaths, readObservationPath, resolveObservationOrigin } from "../../../../src/models/events/data-observation-origin.js";
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { ExtractPdfPages } from "../../../../src/models/processing/extraction/extract-pdf-pages.js";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import type { TimelineEventRecord } from "../../../../src/models/events/timeline.js";
