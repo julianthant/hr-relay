@@ -30,7 +30,10 @@ function failRun(f: Awaited<ReturnType<typeof fixture>>, seed: number) {
 it("answers the composed host's first model read without loading task stores", async () => {
   const f = await fixture();
   try {
-    for (const seed of [1, 2, 3]) { f.clock.advanceWall(1000); failRun(f, seed); }
+    for (const seed of [1, 2, 3]) {
+      f.clock.advanceWall(1000);
+      failRun(f, seed);
+    }
     const lanes = createDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock,
       lanes: ["navigation", "model"], entry: MODEL_LANE_LOADS_ENTRY });
     try {
