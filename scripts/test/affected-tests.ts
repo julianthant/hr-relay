@@ -6,7 +6,7 @@ import { ImportGraph } from "./import-graph.js";
 import { isDirectExecution } from "./scope-files.js";
 
 const shardSeconds = 300;
-const shardLimit = 8;
+const shardLimit = 2;
 const durationsSchema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
 const globalInputs = [
   "vitest.config.ts",
@@ -182,7 +182,10 @@ export function createAffectedTestsPlanner(root: string, excludedTests: Readonly
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [base, head, ...extra] = process.argv.slice(2);
-  if (!base || !head || extra.length > 0) throw new Error("Usage: affected-tests <base-ref> <head-ref>");
-  process.stdout.write(JSON.stringify(createAffectedTestsPlanner(process.cwd())(base, head)) + "\n");
+  const [base, head, cap, ...extra] = process.argv.slice(2);
+  if (!base || !head || (cap !== "2" && cap !== "6") || extra.length > 0) {
+    throw new Error("Usage: affected-tests <base-ref> <head-ref> <2|6>");
+  }
+  const plan = createAffectedTestsPlanner(process.cwd())(base, head, Number(cap));
+  process.stdout.write(JSON.stringify({ ...plan, landing: cap === "6" }) + "\n");
 }
