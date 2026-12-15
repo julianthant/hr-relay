@@ -60,22 +60,19 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Couldn't open Settings." className="m-4" failed={passThrough}>
     <Suspense fallback={<>{passThrough}{loading}</>}>
       <SettingsPage
+        navigation={{
+          section: route.settings ?? section ?? "",
+          searchTarget: route.settingsTarget,
+          backToRun: route.settingsFrom === "run",
+          onSection: (next, settingsTarget) => setRoute(sectionRoute(workspace, next, settingsTarget)),
+          onClose: () => route.settingsFrom === "run" ? setRoute(routeWithoutTakeovers(route)) : closeTakeoverTo(SETTINGS_GEAR_ID, routeWithoutTakeovers(route)),
+          onExitGuardChange: onSettingsExitGuardChange,
+        }}
+        profile={{ actorId: boot.actor.id, profileName: boot.actor.label, descriptorFingerprint: boot.descriptorHash, accountPage: profile.accountPage, deleteAccount: profile.deleteAccount }}
+        save={{ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) }}
         onOpenRun={selectRun}
         appearance={<AppearanceSettings {...appearance} />}
-        deleteAccount={profile.deleteAccount}
-        accountPage={profile.accountPage}
-        section={route.settings ?? section ?? ""}
-        searchTarget={route.settingsTarget}
         dataContent={dataContent === undefined ? undefined : <Suspense fallback={loading}>{dataContent}</Suspense>}
-        actorId={boot.actor.id}
-        profileName={boot.actor.label}
-        descriptorFingerprint={boot.descriptorHash}
-        onSection={(next, settingsTarget) => setRoute(sectionRoute(workspace, next, settingsTarget))}
-        onClose={() => route.settingsFrom === "run" ? setRoute(routeWithoutTakeovers(route)) : closeTakeoverTo(SETTINGS_GEAR_ID, routeWithoutTakeovers(route))}
-        backToRun={route.settingsFrom === "run"}
-        onExitGuardChange={onSettingsExitGuardChange}
-        onSaved={notice => toast({ tone: "success", ...notice })}
-        onSaveProblem={problem => toast(problem)}
       />
     </Suspense>
   </PanelBoundary>;

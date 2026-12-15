@@ -2,10 +2,14 @@ import { StreamRowSchema, type StreamRow } from "../../../../models/dashboard/su
 import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
+import { DashboardSnapshotOvertakenError } from "../../../runs/commands/refusals.js";
 import type { NotificationObservationStatus } from "../../../runs/notifications/observation.js";
 import type { RowsOf, RunPanelRow, StreamOutbox as Subscriber, SyncRead, SyncRowModel } from "./stream-outbox.js";
 import { ROW_READ_DEADLINE_MS, ROW_RETRY_MS, type StreamRowContext } from "./stream-run-panel.js";
 import { readFailed, recordReadFailure, type ReadFailureCause } from "./stream-read-diagnostics.js";
+
+export type InboxPosition = Readonly<{ generation: number; seq: number }>;
+type PositionedList = { rows: NotificationWire[]; position: InboxPosition | undefined };
 
 export interface StreamSyncRowSources {
   readonly notificationStatus?: {
@@ -15,6 +19,7 @@ export interface StreamSyncRowSources {
   readonly notificationList?: {
     readonly read: () => NotificationWire[] | Promise<NotificationWire[]>;
     readonly onChange: (listener: () => void) => () => void;
+    readonly readPositioned?: (signal?: AbortSignal) => Promise<PositionedList>;
     readonly notePublication?: (row: NotificationWire) => void;
   };
   readonly settings?: {
@@ -47,6 +52,7 @@ function rowOf<Value>(value: Value | Promise<Value>, row: (value: Value) => Stre
 export class StreamSyncRows {
   readonly #context: StreamRowContext;
   readonly #schedule: NonNullable<StreamRowContext["schedule"]>;
+  #readInbox?: NonNullable<StreamSyncRowSources["notificationList"]>["readPositioned"];
   readonly #syncRows: SyncRowSource[] = [];
 
   constructor(context: StreamRowContext) {
@@ -60,6 +66,7 @@ export class StreamSyncRows {
       () => rowOf(status.read(), value => ({ model: "notification-status", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "available", value } })),
       () => ({ model: "notification-status", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "unavailable", error: readFailed() } }));
     const list = sources.notificationList;
+    this.#readInbox = list?.readPositioned;
     if (list !== undefined) this.#addSyncRow("notification-list", list.onChange,
       () => rowOf(list.read(), value => ({ model: "notification-list", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "available", value } })),
       () => ({ model: "notification-list", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "unavailable", error: readFailed() } }));
@@ -67,6 +74,33 @@ export class StreamSyncRows {
     if (settings !== undefined) this.#addSyncRow("settings", settings.onChange,
       () => rowOf(settings.read(), value => ({ model: "settings", key: "editable", value: { state: "available", value } })),
       () => ({ model: "settings", key: "editable", value: { state: "unavailable", error: readFailed() } }));
+  }
+
+  async handoffInbox(signal: AbortSignal) {
+    if (this.#readInbox === undefined) return undefined;
+    const owner = new AbortController();
+    const read = AbortSignal.any([signal, owner.signal]);
+    const expired = Promise.withResolvers<undefined>();
+    read.addEventListener("abort", () => expired.resolve(undefined), { once: true });
+    const start = this.#context.clock.monotonicMs();
+    const cancel = this.#schedule(ROW_READ_DEADLINE_MS, () => owner.abort());
+    try {
+      const result = await Promise.race([this.#readInbox(read), expired.promise]);
+      if (signal.aborted) return undefined;
+      if (result === undefined || this.#context.clock.monotonicMs() - start >= ROW_READ_DEADLINE_MS) {
+        recordReadFailure(this.#context.readDiagnostics, { area: "notification-list", fallback: "ROW_READ_DEADLINE_EXCEEDED" });
+        return undefined;
+      }
+      const row = StreamRowSchema.parse({ model: "notification-list", key: LOCAL_OPERATOR_ACTOR_ID,
+        value: { state: "available", value: result.rows } });
+      return { row, position: result.position };
+    } catch (error) {
+      recordReadFailure(this.#context.readDiagnostics, { area: "notification-list", fallback: "ROW_REFUSAL_UNDESCRIBED", error });
+      throw new DashboardSnapshotOvertakenError();
+    } finally {
+      cancel();
+      owner.abort();
+    }
   }
 
   close(): void {

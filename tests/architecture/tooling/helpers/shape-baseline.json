@@ -167,9 +167,7 @@
   "react/jsx-max-depth": {},
   "react/no-unstable-nested-components": {},
   "shape/component-hooks": {},
-  "shape/component-props": {
-    "src/dashboard/surfaces/settings/settings.tsx": 1
-  },
+  "shape/component-props": {},
   "shape/effect-hooks": {
     "src/dashboard/app/confirm-close-during-run.ts": 1,
     "src/dashboard/app/dashboard-session-model.ts": 2,
