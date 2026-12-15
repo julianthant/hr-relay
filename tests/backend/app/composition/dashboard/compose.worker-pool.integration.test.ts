@@ -1,3 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { createWorkerDirectiveTestWorld } from "../../../../support/helpers/backend/worker-directive-world.js";
+import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
+import { runWorkerLoop } from "../../../../../src/backend/runtime/workers/worker-loop.js";
+import { createWorkerChildChannel } from "../../../../../src/backend/runtime/workers/worker-child-channel.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDashboardPoolTestWorld } from "../../../../support/helpers/backend/dashboard-pool-world.js";
@@ -9,6 +14,72 @@ const { WORKFLOW, WORKER_1, openControlHarness, envelope, settleMicrotasks, view
 
 describe("the composed worker pool through the kernel", () => {
   afterEach(cleanup);
+
+  it("wakes the finished worker on dashboard shutdown before its idle repoll", async () => {
+    const dashboard = await openControlHarness({ exitOnStop: false });
+    await planWorkers(dashboard, 1);
+    await settleMicrotasks();
+    const [port] = dashboard.children;
+    assert.ok(port);
+    const world = createWorkerDirectiveTestWorld();
+    try {
+      const h = await world.loopHarness({ exitWhenIdle: false });
+      assert.equal(port.workerId, h.deps.workerId);
+      h.authority.database.authority.runs.enqueue(personLookupQueuedRun());
+      const empty = Promise.withResolvers<void>();
+      const unexpected = (): never => { throw new Error("unexpected worker control"); };
+      let stopped = false;
+      const child = createWorkerChildChannel({ clock: h.deps.clock, send: unexpected, onStop: () => { stopped = true; },
+        handlers: { refreshBrowser: unexpected, reopenBrowser: unexpected, checkParkedWrite: unexpected,
+          closeForRemoval: unexpected, pause: unexpected, resume: unexpected } });
+      const looping = runWorkerLoop({ ...h.deps, idleRepollMs: 30_000, watchForWork: child.watchForWork,
+        claimTurn: { begin: child.beginRun, end: child.endRun }, controlPoll: () => stopped ? "stop" : "run",
+        claimNext: async (request, sessions) => {
+          const result = await h.deps.claimNext(request, sessions);
+          if (result.state === "refused" && result.refusal.reason === "none-eligible") empty.resolve();
+          return result;
+        } });
+      try {
+        await Promise.race([empty.promise, looping]);
+        await settleMicrotasks();
+        const lifecycle = h.authority.database.authority.runs.listByWorkflow(WORKFLOW)[0]?.lifecycle;
+        assert.ok(lifecycle?.state === "terminal" && lifecycle.outcome === "done");
+        const [idle] = h.scheduler.pending();
+        assert.ok(idle);
+        assert.equal(idle.deadlineMonotonicMs - h.deps.clock.monotonicMs(), 30_000);
+        const stopping = dashboard.workers.pool.stopAll("shutdown");
+        await settleMicrotasks();
+        const message = port.sent.at(-1);
+        assert.deepEqual(message, { kind: "worker-stop", reason: "shutdown", mode: "after-run" });
+        child.receive(message);
+        assert.ok(stopped);
+        assert.ok(idle.cancelled(), "terminal run, empty claim, 30000 ms repoll armed, dashboard shutdown received but idle wait still pending");
+        assert.equal((await looping).stopped, "stop-directive");
+        assert.equal(view(dashboard).state, "stopping");
+        port.exit(0, null);
+        requireStoppedPool(await stopping);
+      } finally { h.stop.abort(); await looping; }
+    } finally { port.exit(0, null); await world.cleanup(); }
+  });
+
+  it("delivers an active control reply before waking the worker for shutdown", async () => {
+    const h = await openControlHarness();
+    const control = Promise.withResolvers<null>();
+    const events: string[] = [];
+    const unexpected = (): never => { throw new Error("unexpected worker control"); };
+    const child = createWorkerChildChannel({ clock: h.clock, send: message => { events.push(message.kind); },
+      onStop: reason => { events.push(reason); },
+      handlers: { refreshBrowser: () => control.promise, reopenBrowser: unexpected, checkParkedWrite: unexpected,
+        closeForRemoval: unexpected, pause: unexpected, resume: unexpected } });
+    child.watchForWork().addEventListener("abort", () => { events.push("wake"); });
+    child.receive({ kind: "worker-request", requestId: randomUUID(), sequence: 1, sentAt: h.clock.now().toISOString(),
+      deadlineMs: 10_000, request: { type: "refresh-browser", browserSessionId: randomUUID() } });
+    child.receive({ kind: "worker-stop", reason: "shutdown", mode: "after-run" });
+    assert.deepEqual(events, ["shutdown"]);
+    control.resolve(null);
+    await settleMicrotasks();
+    assert.deepEqual(events, ["shutdown", "worker-reply", "wake"]);
+  });
 
   it("plans one worker and spawns the worker CLI bound to this person, sign-in and slot", async () => {
     const h = await openControlHarness();
