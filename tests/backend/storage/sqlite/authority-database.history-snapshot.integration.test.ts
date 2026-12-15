@@ -40,7 +40,7 @@ async function importedCopy() {
   await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath,
     binding: source.admission.profileBinding }, destination: copy.admission.profileBinding }, clock);
   const peer = AuthorityDatabase.open(copy.admission, { path: copy.authorityPath, busyTimeoutMs: 250, migrationOwner: "history-peer" },
-    clock, undefined, undefined, undefined, copy.credentials);
+    { clock, credentials: copy.credentials });
   cleanups.push(() => { peer.close(); });
   let seed = 885;
   const commit = () => { peer.authority.runs.enqueue(runRecordOf({ seed: seed++, enqueuedAt: clock.now().toISOString() })); };
@@ -125,7 +125,7 @@ type ImportedCopy = Awaited<ReturnType<typeof importedCopy>>;
 
 function openOwner(copy: ImportedCopy["copy"]): AuthorityDatabase {
   const owner = AuthorityDatabase.open(copy.admission, { path: copy.authorityPath, busyTimeoutMs: 250, migrationOwner: "history-reuse-owner" },
-    clock, undefined, undefined, undefined, copy.credentials);
+    { clock, credentials: copy.credentials });
   cleanups.push(() => { owner.close(); });
   return owner;
 }

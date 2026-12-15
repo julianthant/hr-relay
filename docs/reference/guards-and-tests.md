@@ -204,9 +204,9 @@ scenario into a fresh temporary store and reads it through the dashboard backend
 stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
 `staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It defines the `portable` jobs. The gate requires `names` and the final `unit` proof to succeed.
-`production.yml` (`Production`) keeps main pull requests, CodeQL on main pushes and operator
-manual starts with a required title. It calls `checks.yml` with kind `release`. A ready staging release selects every suite and collects coverage. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
-The callers share the same test job definitions and typed selection/result/timing policy in
+`production.yml` (`Production`) runs its own release jobs on pull requests into `main` and operator
+manual starts with a required title. `codeql.yml` supplies the separate required `codeql` check on pull requests into `main` and scans pushes to `main`. A ready staging release selects every suite and collects coverage. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
+The workflows share local actions and the typed selection, result and timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
 `scripts/test/ci-files.ts` names the native
@@ -401,12 +401,12 @@ that match no planned case fail the job and name the commit.
 
 Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks.
 New pushes supersede older runs for the same key. Development has no shared admission lane.
-Staging queues complete runs through the `ci-runners` FIFO, including updates to the same PR.
-Production cancels superseded runs for the same PR or manual branch and queues its reusable call
-through `release-runners`. Both queues use `queue: max` and `cancel-in-progress: false`.
+CodeQL cancels superseded runs for the same pull request.
+Staging queues complete runs in `ci-runners` and Production queues complete runs in `release-runners`.
+Both queues use `queue: max` and `cancel-in-progress: false`, including updates to the same PR.
 
-`staging.yml` defines portable test jobs. `checks.yml` defines fast and release test jobs.
-Both workflows pass the selected suites and shard numbers to
+`checks.yml`, `staging.yml` and `production.yml` define fast, portable and release jobs respectively.
+All three pass the selected suites and shard numbers to
 [local composite actions](../../.github/actions/). Development runs its `development` gate in the caller using
 the shared plan and job results.
 Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
@@ -427,8 +427,10 @@ integration and architecture with the union of the exact CI selections.
 further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, Production supersession, the Staging FIFO,
+`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, CodeQL supersession, the Staging and Production queues,
 gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.prefix.workflow.test.ts` checks that the `deps/`, `perf/` and `spike/`
+push workflows start only on their prefix, list only their own jobs and that Spike has no gate.
 `tests/scripts/test/ci-files.shared-workflow.test.ts` reads composite steps and checks portable and release
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
@@ -750,10 +752,11 @@ job. On development PRs, the independent `PR metadata` job runs it and requires 
 `Closes #<issue>` line for Task heads. Title and body edits at the same head rerun the check.
 `--all` lists off-pattern local branches and linked worktrees without deleting them.
 
-`allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in
+`allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in the
 `PR metadata` job and in the static jobs for portable and release pull requests.
-The approved paths under `.github/workflows/` are `checks.yml`, `development.yml`, `pr.yml`,
-`staging.yml`, `production.yml` and `release.yml`. Adding another workflow requires `needs-human` on
+The approved paths under `.github/workflows/` are `checks.yml`, `codeql.yml`,
+`dependency-audit.yml`, `development.yml`, `perf.yml`, `pr.yml`, `production.yml`,
+`release.yml`, `spike.yml` and `staging.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
 

@@ -61,7 +61,7 @@ describe("dashboard launcher with actual child processes", () => {
     let run: Awaited<ReturnType<typeof start>> | undefined;
     try {
       writeFileSync(join(workspace, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
-      vi.stubEnv(RUNTIME_PROFILE_ENV, undefined);
+      vi.stubEnv(RUNTIME_PROFILE_ENV, "staging");
       vi.stubEnv(DISPOSABLE_PROFILE_WORKSPACE_ENV, workspace);
       run = await start("process.exit(0);", { profile: "development", mode: "backend" });
       assert.equal(await run.done, 0);

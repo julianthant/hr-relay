@@ -152,8 +152,8 @@ function bindWorkerSlot(binding: SlotBinding) {
 function openWorkerAuthority(binding: SlotBinding): AuthorityDatabase {
   const { clock, build, admission, protectedAuthority, slowOperations, stateRoot } = binding;
   try {
-    return (binding.request.injected.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options, openClock,
-      undefined, undefined, undefined, protectedAuthority, slowOperations.hook)))(
+    return (binding.request.injected.openDatabase ?? ((options, openClock) => AuthorityDatabase.open(admission, options,
+      { clock: openClock, credentials: protectedAuthority, slowOperation: slowOperations.hook })))(
       { path: binding.authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock, slowOperations.hook);
   } catch (error) {
     appendEmergencyFault({ stateRoot, build, area: "worker-startup", reason: "database-unavailable",

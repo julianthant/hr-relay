@@ -14,7 +14,7 @@ export async function openCorpus(migrationOwner: string, instant = "2026-08-28T1
   const profile = await profileFixtures.create();
   const path = profile.path;
   const clock = manualClock(new Date(instant));
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 1_000, migrationOwner }, clock);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 1_000, migrationOwner }, { clock });
   return { profile, path, clock, database };
 }
 

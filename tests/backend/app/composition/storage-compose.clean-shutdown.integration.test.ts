@@ -24,8 +24,8 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
   const files = join(f.stateRoot, "files"), retainedFile = join(files, "retained-output.txt");
   mkdirSync(files, { mode: 0o700 }); writeFileSync(retainedFile, "synthetic retained workflow output", { mode: 0o600 });
   const retainedBytes = readFileSync(retainedFile);
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-retention-fixture" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(f.admission));
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-retention-fixture" },
+    { clock, credentials: boundProfileCredentials(f.admission) });
   try {
     const protectedBackup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
     database.close(); const source = readFileSync(f.path), credentials = readFileSync(credentialsPath);
@@ -53,7 +53,7 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
 
 for (const failed of [false, true]) it(`owns one backup through actual application stop (backup failure: ${failed})`, async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
-  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-stop-fixture" }, clock);
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-stop-fixture" }, { clock });
   const generation = database.getMeta().authorityGeneration; database.close();
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, preflightRunnerFactory: healthyRuntimePreflightRunners });

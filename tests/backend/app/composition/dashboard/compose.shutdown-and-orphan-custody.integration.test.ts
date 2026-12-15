@@ -70,14 +70,11 @@ describe("real runtime: dashboard shutdown drains children before parent kernel 
         });
         return { status: response.status, state: ((await response.json()) as { state: string }).state };
       };
-
-      // Two REAL children, two workflows, spawned concurrently over the real
-      // ingress; each proves its own birth by writing its durable lease.
       for (const workflowId of [PL, SEP]) {
         assert.deepEqual(await post({ ...envelope(systemClock), type: "plan-worker-count",
           target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } }), { status: 200, state: "applied" });
       }
-      const roster = AuthorityDatabase.open(context.admission, { path: dbPath, busyTimeoutMs: 5_000, migrationOwner: "unit-test" }, systemClock, undefined, undefined, undefined, context.credentials);
+      const roster = AuthorityDatabase.open(context.admission, { path: dbPath, busyTimeoutMs: 5_000, migrationOwner: "unit-test" }, { clock: systemClock, credentials: context.credentials });
       let PL_1: WorkerPoolMember; let SEP_1: WorkerPoolMember;
       try {
         PL_1 = workerPoolMember(required(roster.authority.workerSlots.list(PL).find(slot => slot.retiredAt === null), "PL slot"));
@@ -89,12 +86,9 @@ describe("real runtime: dashboard shutdown drains children before parent kernel 
       const plPid = required(plRecord.pid, "PL pid");
       const sepPid = required(sepRecord.pid, "SEP pid");
       assert.equal(pidAlive(plPid) && pidAlive(sepPid), true, childOutput());
-
-      // A member that crashed earlier never blocks shutdown; its peer is stopped over IPC.
       assert.equal(plRecord.child.kill("SIGTERM"), true);
       await waitFor(() => !pidAlive(plPid), "the stopped child's pid to die", childOutput);
-
-      // Composition drains children while its caller retains the kernel listener.
+      assert.equal(sepRecord.child.connected, true);
       await assertRuntimeLifetimeHeld(profile.lifetime);
       for (const stop of stops.splice(0)) await stop();
       await assertRuntimeLifetimeHeld(profile.lifetime);

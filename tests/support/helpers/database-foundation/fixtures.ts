@@ -23,7 +23,7 @@ import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 export async function foundationFixture<Profile extends BoundProfileStorageFixture = Awaited<ReturnType<typeof createBoundProfileFixture>>>(options:{input?:RunRecord["input"];sharedMachine?:true;profileFixture?:()=>Promise<Profile>}={}){
  const profile=await (options.profileFixture ?? (() => createBoundProfileFixture(options.sharedMachine===true?{sharedMachine:true}:{})))();
  const root=profile.stateRoot,path=profile.path;const clock=manualClock(new Date(NOW));
- const db=AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"foundation-proof"},clock);
+ const db=AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"foundation-proof"},{ clock });
  const resolved=resolveConfigWithProvenance(initialSettingsFileRecord().settings,hostConfigFacts({}),clock,
   {stateRoot:root,artifactRoot:join(root,"artifacts")});
  const snapshot=ConfigSnapshotRecordSchema.parse({ ...PREFERENCES_SNAPSHOT,configSnapshotId:id(90),revision:1,fingerprint:resolved.fingerprint,capturedAt:NOW,capturedBy:"local-operator",config:resolved.config,provenance:resolved.provenance});

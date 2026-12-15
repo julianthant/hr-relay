@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
 import type { SettingsSearchResult } from "./navigation/settings-search-model.js";
 import { useSettingsSearchArrival } from "./navigation/settings-search-target-model.js";
-import type { SettingsPageProps } from "./settings.js";
+import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 
-export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsPageProps["onExitGuardChange"]) {
+export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
   const [pendingExit, setPendingExit] = useState<(() => void) | undefined>(undefined);
   const exitFocusTarget = useRef<HTMLElement | null>(null);
   const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;

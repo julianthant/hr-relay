@@ -59,8 +59,7 @@ async function fixture(descriptor: AnyWorkflowDescriptor = fixtureDescriptor, dr
   cleanup.push(async () => await profile.close());
   const clock = manualClock(new Date(NOW));
   const database = AuthorityDatabase.open(profile.admission,
-    { path: profile.path, busyTimeoutMs: 500, migrationOwner: "delegation-root-test" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    { path: profile.path, busyTimeoutMs: 500, migrationOwner: "delegation-root-test" }, { clock, credentials: boundProfileCredentials(profile.admission) });
   cleanup.push(() => database.close());
   bindFixtureLogQueue(database);
   seedInitialSettingsRuntimeConfig(database, clock);

@@ -194,7 +194,7 @@ export async function makeWorld(input?: WorldInput): Promise<DashboardWorld> {
     const fixture = await (input?.profileFixture ?? createBoundProfileFixture)(); held.fixture = fixture;
     const stateRoot = fixture.stateRoot;
     const clock = manualClock(AT);
-    const database = AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: input?.busyTimeoutMs ?? 500, migrationOwner: "history-dashboard-fixture" }, clock);
+    const database = AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: input?.busyTimeoutMs ?? 500, migrationOwner: "history-dashboard-fixture" }, { clock });
     const authority = authorityFake(input?.runStateFacts ?? database.authority.runStateFacts);
     held.database = database;
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

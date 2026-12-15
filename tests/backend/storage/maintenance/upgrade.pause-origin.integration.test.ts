@@ -127,7 +127,7 @@ it.each([
   }
 
   const upgraded = AuthorityDatabase.open(world.admission, { path: world.authorityPath, busyTimeoutMs: 250,
-    migrationOwner: "backup-test" }, clock, undefined, undefined, undefined, world.credentials);
+    migrationOwner: "backup-test" }, { clock, credentials: world.credentials });
   try {
     resumeSystemPausedRuns(upgraded, runService(upgraded));
     assert.deepEqual(upgraded.authority.runs.get(runId), paused);

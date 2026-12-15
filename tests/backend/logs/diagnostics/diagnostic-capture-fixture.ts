@@ -57,7 +57,7 @@ export async function openDatabase(now = NOW): Promise<AuthorityDatabase> {
   let database: AuthorityDatabase;
   try {
     database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "diagnostic-capture-test" },
-      manualClock(new Date(now)), undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      { clock: manualClock(new Date(now)), credentials: boundProfileCredentials(profile.admission) });
   } catch (error) {
     const failures: unknown[] = [error];
     try { await profile.close(); } catch (cleanupError) { failures.push(cleanupError); }

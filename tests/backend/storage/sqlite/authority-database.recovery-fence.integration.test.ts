@@ -17,7 +17,7 @@ describe("crash recovery routes probe-first with evidence-qualified settlement",
     const profile = await createBoundProfileFixture();
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-safety-guard" },
-      clock,
+      { clock },
     );
     testWorkerPorts(database, clock, { path: profile.path, descriptor: writeFixtureDescriptor, poolIndex: 1 });
     return {

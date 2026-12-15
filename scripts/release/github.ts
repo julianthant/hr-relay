@@ -88,9 +88,13 @@ function verify(promotion: Promotion, pr: Pull) {
   const checks = z.array(z.object({ name: z.string(), bucket: z.string() })).parse(JSON.parse(
     gh(promotion, "pr", "checks", promotion.number, "--repo", repository, "--required", "--json", "name,bucket"),
   ));
-  if (!checks.some(check => check.name === "production" && check.bucket === "pass")
-    || checks.some(check => check.bucket !== "pass" && check.bucket !== "skipping")) {
-    throw new Error("The production check and all other required checks must pass.");
+  for (const name of ["production", "codeql"]) {
+    if (!checks.some(check => check.name === name && check.bucket === "pass")) {
+      throw new Error(`The ${name} check must pass.`);
+    }
+  }
+  if (checks.some(check => check.bucket !== "pass" && check.bucket !== "skipping")) {
+    throw new Error("All other required checks must pass.");
   }
 }
 
