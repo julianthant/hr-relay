@@ -111,8 +111,7 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
   profileFixtures.push(fixture);
   const clock = manualClock(new Date(NOW));
   const database = AuthorityDatabase.open(fixture.admission,
-    { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "command-guard" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
+    { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "command-guard" }, { clock, credentials: boundProfileCredentials(fixture.admission) });
 
   seedSyntheticRuntimeConfig(database);
   openDatabases.push(database);

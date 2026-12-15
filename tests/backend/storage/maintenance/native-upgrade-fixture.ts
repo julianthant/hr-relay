@@ -45,7 +45,10 @@ export async function liveFixture(){
  return {get admission(){return profile.admission;},root,path,input,run:(plan=false)=>withOfflineMaintenance(profile.admission,
    operation => upgradeStorage(profileBrowserClosure, profile.admission, {...input,plan}, { clock, restore: operation }))};
 }
-export function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"admission-fixture"},clock);database.close();}
+export function initialize(f: Awaited<ReturnType<typeof liveFixture>>) {
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "admission-fixture" }, { clock });
+  database.close();
+}
 export async function baselineFixture(version=1){
   const f=await fixture();rmSync(f.path,{force:true});
   const raw=new DatabaseSync(f.path,{enableForeignKeyConstraints:true});

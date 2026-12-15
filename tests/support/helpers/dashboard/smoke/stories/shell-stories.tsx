@@ -76,8 +76,8 @@ const RAIL = {
 type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
 const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop} day={changed ? "2026-10-29" : "2026-10-30"} today="2026-10-30" onDay={noop}
-    sort={changed ? "oldest" : "attention"} order={changed ? "oldest" : "newest"} onSort={noop} active={changed ? ["failed"] : ["all"]} counts={[]} onFilter={noop} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
+  render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop} days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
+    options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
   await page.getByRole("button", { name: /^Options/ }).press("Enter");
   await page.getByRole("menu", { name: "Queue options" }).waitFor();

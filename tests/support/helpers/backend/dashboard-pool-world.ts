@@ -96,8 +96,7 @@ async function openControlHarness(cleanups: (() => Promise<void> | void)[], beha
     intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors"> }> = {}): Promise<ControlHarness> {
   const profile = await createBoundProfileFixture(real === undefined ? {} : { sharedMachine: true }), root = profile.stateRoot;
   const clock = manualClock(new Date(NOW));
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials: boundProfileCredentials(profile.admission) });
   cleanups.push(async () => { database.close(); await profile.close(); });
   seedSyntheticRuntimeConfig(database);
   const scheduler = new ManualScheduler(clock, 0);

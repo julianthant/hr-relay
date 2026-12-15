@@ -64,7 +64,7 @@ describe("composition-reads-no-environment-leaf", () => {
         if (profile !== undefined && active?.state === "active" && active.token !== undefined) dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, ...common, admission: f.machine, profile: { runtime: profile, token: active.token }, preflightRunnerFactory: healthyRuntimePreflightRunners, backendPortOverride: 0, frontendPortOverride: 0 });
         const path = join(f.stateRoot, "state.db");
         const readConfig = () => {
-          const database = AuthorityDatabase.open(context.admission, { path, busyTimeoutMs: 100, migrationOwner: "unit-test" }, profileClock, undefined, undefined, undefined, context.credentials);
+          const database = AuthorityDatabase.open(context.admission, { path, busyTimeoutMs: 100, migrationOwner: "unit-test" }, { clock: profileClock, credentials: context.credentials });
           try {
             const stored = database.authority.runtimeConfig.get(); assert.ok(stored);
             const snapshot = database.authority.configSnapshots.get(stored.configSnapshotId); assert.ok(snapshot);
@@ -72,7 +72,7 @@ describe("composition-reads-no-environment-leaf", () => {
           } finally { database.close(); }
         };
         const before = readConfig();
-        const database = AuthorityDatabase.open(context.admission, { path, busyTimeoutMs: 100, migrationOwner: "noise-resolution-proof" }, profileClock, undefined, undefined, undefined, context.credentials);
+        const database = AuthorityDatabase.open(context.admission, { path, busyTimeoutMs: 100, migrationOwner: "noise-resolution-proof" }, { clock: profileClock, credentials: context.credentials });
         try {
           const ordinary = readSettings(database.authority).settings;
           const pair = { stateRoot: f.stateRoot, artifactRoot: join(f.stateRoot, "artifacts") };
@@ -85,8 +85,7 @@ describe("composition-reads-no-environment-leaf", () => {
         if (role === "worker") {
           const worker = await composeWorkerRuntime({ lifetimeLock: f.lifetime, ...common, admission: f.machine, preflightRunnerFactory: healthyRuntimePreflightRunners, args: ["person-lookup", "--pool-index", "1", "--drain"],
             openDatabase(options, clock, slowOperation) {
-              const workerDatabase = AuthorityDatabase.open(context.admission, options, clock, undefined, undefined, undefined,
-                context.credentials, slowOperation);
+              const workerDatabase = AuthorityDatabase.open(context.admission, options, { clock, credentials: context.credentials, slowOperation });
               bindFixtureLogQueue(workerDatabase);
               return workerDatabase;
             },

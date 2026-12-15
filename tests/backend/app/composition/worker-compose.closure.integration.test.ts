@@ -182,7 +182,7 @@ for (const { mode: failure, name } of [
       stopSignal: new AbortController().signal, write: () => undefined,
       openDatabase: (options, openClock, slowOperation) => {
         assert.ok(issued); assert.ok(workerCredentials);
-        const database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, workerCredentials, slowOperation);
+        const database = AuthorityDatabase.open(issued, options, { clock: openClock, credentials: workerCredentials, slowOperation });
         bindFixtureLogQueue(database);
         return database;
       },
@@ -276,7 +276,7 @@ it("retains database, child and process custody when its actual OCR account cann
       stopSignal: new AbortController().signal, write: () => undefined,
       openDatabase: (options, openClock) => {
         assert.ok(issued); assert.ok(credentials);
-        workerDatabase = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, credentials);
+        workerDatabase = AuthorityDatabase.open(issued, options, { clock: openClock, credentials });
         bindFixtureLogQueue(workerDatabase);
         return workerDatabase;
       },

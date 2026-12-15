@@ -54,7 +54,7 @@ export async function settingsFixture(isolateBrowser = false) {
   const path = profile.path;
   const clock = manualClock(new Date("2026-09-09T12:00:00.000Z"));
   const { host, resolveSettings } = settingsResolver(root, clock, isolateBrowser);
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 10, migrationOwner: "settings-proof" }, clock);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 10, migrationOwner: "settings-proof" }, { clock });
   const resolved = resolveSettings({});
   const snapshot = { ...resolved, configSnapshotId: randomUUID(), revision: 1,
     capturedAt: clock.now().toISOString(), capturedBy: "local-operator" };

@@ -70,7 +70,7 @@ it.each([24, 25, 26, 27, 28])("ordinary open refuses unpublished assistant schem
   const f = await createBoundProfileFixture();
   const credentials = boundProfileCredentials(f.admission);
   const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "assistant-numbering-fixture" };
-  const open = () => AuthorityDatabase.open(f.admission, options, systemClock, undefined, undefined, undefined, credentials);
+  const open = () => AuthorityDatabase.open(f.admission, options, { clock: systemClock, credentials });
   try {
     open().close();
     const native = new DatabaseSync(f.path);
@@ -91,7 +91,7 @@ it("ordinary open still requires the current schema for a canonical predecessor"
   const f = await createBoundProfileFixture();
   const credentials = boundProfileCredentials(f.admission);
   const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "assistant-numbering-current-only" };
-  const open = () => AuthorityDatabase.open(f.admission, options, systemClock, undefined, undefined, undefined, credentials);
+  const open = () => AuthorityDatabase.open(f.admission, options, { clock: systemClock, credentials });
   try {
     open().close();
     const native = new DatabaseSync(f.path);

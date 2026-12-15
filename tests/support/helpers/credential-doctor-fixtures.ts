@@ -30,7 +30,7 @@ async function fixture() {
       sharepointOnboardingRosterUrl: { clear: true } } }));
   assert.equal(cleared.state, "applied");
   const authorityPath = join(root,"state.db");
-  const database = AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"credential-doctor-fixture"}, undefined, undefined, undefined, undefined, credentialStore);
+  const database = AuthorityDatabase.open(admission,{path:authorityPath,busyTimeoutMs:100,migrationOwner:"credential-doctor-fixture"}, { credentials: credentialStore });
   cleanups.push(() => database.close());
   const credentialDirectory = join(root,"credentials");
   const credentialPath = join(credentialDirectory,"protected.json");
