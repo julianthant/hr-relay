@@ -47,9 +47,11 @@ describe("development task push", () => {
     const paths = ["exception-growth", "touched-file-comments", "child-process-imports", "module-interface-lock"]
       .map(name => `tests/architecture/tooling/${name}.test.ts`);
     expect(checks.match(/tests\/architecture\/tooling\/[\w-]+\.test\.ts/gu)).toEqual(paths);
+    expect(checks).toContain("if: fromJSON(needs.changes.outputs.plan).architecture");
     expect(checks).toContain("SOURCE_GUARDS: &source-guards >-");
     expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
     const ubuntu = job(development, "ubuntu", false);
+    expect(ubuntu).toContain("if: matrix.suite == 'architecture'");
     expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
     expect(ubuntu).toContain("if: matrix.suite != 'architecture'");
     expect(ubuntu).toContain('scripts/test/ci-run.sh architecture ubuntu "$SLICE" --maxWorkers=3 "${guards[@]/#/--exclude=}"');
