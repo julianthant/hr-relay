@@ -181,7 +181,6 @@
   "react/no-unstable-nested-components": {},
   "shape/component-hooks": {},
   "shape/component-props": {
-    "src/dashboard/surfaces/activity/activity-view.tsx": 1,
     "src/dashboard/surfaces/queue/queue-header.tsx": 1,
     "src/dashboard/surfaces/settings/settings.tsx": 1
   },
