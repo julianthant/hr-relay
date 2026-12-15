@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { commitWithStoreWitness, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
-import * as darwin from "../../../../src/backend/storage/darwin-witness.js";
+import { darwinWitness } from "../../../../src/backend/storage/private-path.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -58,13 +58,13 @@ it.skipIf(process.platform === "win32").each([
     const device = lstatSync(store.control, { bigint: true }).dev;
     const events: string[] = [];
     vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-    vi.spyOn(darwin, "volume").mockImplementation(file => {
+    vi.spyOn(darwinWitness, "volume").mockImplementation(file => {
       if (otherMachine && file.startsWith(machine)) return device + 1n;
       if (scenario === "WAL mismatch" && file === path + "-wal") return device + 3n;
       if (otherDatabase && (file === path || file === path + "-wal")) return device + 2n;
       return lstatSync(file, { bigint: true }).dev;
     });
-    vi.spyOn(darwin, "fcntl").mockImplementation((fd, command) => {
+    vi.spyOn(darwinWitness, "fcntl").mockImplementation((fd, command) => {
       const stat = fstatSync(fd);
       const target = stat.ino === lstatSync(store.control).ino ? "control"
         : stat.ino === lstatSync(machine).ino ? "machine"

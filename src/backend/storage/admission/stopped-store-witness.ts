@@ -5,8 +5,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authori
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { noSymlinkAncestry, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
-import { volume } from "../darwin-witness.js";
-import { fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
+import { darwinWitness, fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { readIntPragma, readMetaRow, readTextPragma } from "../sqlite/authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
@@ -249,6 +248,7 @@ function witnessVolumes(input: Commit, paths: Files) {
   if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) {
     throw new StoreWitnessRefused("wal-sync");
   }
+  const { volume } = darwinWitness;
   const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path);
   const wal = path + "-wal";
   if (volume(wal) !== db) throw new StoreWitnessRefused("wal-volume");

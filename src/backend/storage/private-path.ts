@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openS
 import { dirname } from "node:path";
 import { createRequire } from "node:module";
 import { NATIVE_BRIDGE_VERSION, assertWindowsNoReparse, assertWindowsPrivateParent, createWindowsPrivateDirectory, flushWindowsPath, windowsPrivatePathRejects } from "./windows-private-path.js";
-import { fcntl } from "./darwin-witness.js";
+import { isNativeKoffi } from "./windows-path-security.js";
 import { retainAuthoritySourceClosure } from "./source-closure.js";
 
 export type PrivacyRule = "owner" | "ancestor" | "group-write" | "directory-0700" | "file-0600" | "file-0400" | "private" | "private-read-write" | "owner-write-only";
@@ -37,14 +37,33 @@ export function posixPrivatePathRejects(_path: string, stat: PathStat, rule: Pri
   return exact === undefined ? (mode & 0o222) !== 0o200 : (mode & 0o7777) !== exact;
 }
 
+function loadFcntl() {
+  const native: unknown = createRequire(import.meta.url)("koffi");
+  if (!isNativeKoffi(native)) throw new Error("witness-native-bridge-unavailable");
+  return native.load("/usr/lib/libSystem.B.dylib").func("int fcntl(int fd, int command, ...)");
+}
+
+let nativeFcntl: ReturnType<typeof loadFcntl> | undefined;
+export const darwinWitness = {
+  volume(path: string): bigint {
+    const stat = lstatSync(path, { bigint: true });
+    if (!stat.isFile() && !stat.isDirectory()) throw new Error("witness-volume-unverified");
+    return stat.dev;
+  },
+  fcntl(fd: number, command: 51 | 85): unknown {
+    nativeFcntl ??= loadFcntl();
+    return nativeFcntl(fd, command, "int", 0);
+  },
+};
+
 type WitnessSync = "barrier" | "full";
 const F_BARRIERFSYNC = 85;
 const F_FULLFSYNC = 51;
 
 export function syncPrivateDescriptor(fd: number, mode?: WitnessSync): void {
   if (mode === undefined || process.platform !== "darwin") return fsyncSync(fd);
-  if (mode === "barrier" && fcntl(fd, F_BARRIERFSYNC) === 0) return;
-  if (fcntl(fd, F_FULLFSYNC) !== 0) throw new Error("witness-full-flush-refused");
+  if (mode === "barrier" && darwinWitness.fcntl(fd, F_BARRIERFSYNC) === 0) return;
+  if (darwinWitness.fcntl(fd, F_FULLFSYNC) !== 0) throw new Error("witness-full-flush-refused");
 }
 
 export function fsyncPath(path: string, mode?: WitnessSync): void {
