@@ -55,8 +55,8 @@ describe("development task push", () => {
     const ubuntu = job(development, "ubuntu", false);
     expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
     const runner = readFileSync("scripts/test/ci-run.sh", "utf8");
-    expect(runner).toContain('read -ra checked <<< "${SOURCE_GUARDS:-}"');
-    expect(runner).toContain('"$slice" "${checked[@]}" > "$paths"');
+    expect(runner).toContain('read -ra checked <<< "$SOURCE_GUARDS"');
+    expect(runner).toContain('selection+=("${checked[@]}")');
     const dir = mkdtempSync(join(tmpdir(), "architecture-selection-"));
     try {
       const listing = join(dir, "files.json");

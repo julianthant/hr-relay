@@ -7,11 +7,12 @@ runner_temp="${RUNNER_TEMP//\\//}"
 listing="$runner_temp/$project-$runner-files.json"
 paths="$runner_temp/$project-$runner-paths"
 npx vitest list --project "$project" --filesOnly --json="$listing"
-checked=()
-if [[ "$project" == architecture && "$runner" == ubuntu ]]; then
-  read -ra checked <<< "${SOURCE_GUARDS:-}"
+selection=("$project" "$runner" "$listing" "$slice")
+if [[ "$project" == architecture && "$runner" == ubuntu && -n "${SOURCE_GUARDS:-}" ]]; then
+  read -ra checked <<< "$SOURCE_GUARDS"
+  selection+=("${checked[@]}")
 fi
-npx tsx scripts/test/ci-files.ts select "$project" "$runner" "$listing" "$slice" "${checked[@]}" > "$paths"
+npx tsx scripts/test/ci-files.ts select "${selection[@]}" > "$paths"
 files=()
 while IFS= read -r -d '' file; do files+=("$file"); done < "$paths"
 if [ ${#files[@]} -eq 0 ]; then
