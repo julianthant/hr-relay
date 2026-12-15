@@ -434,8 +434,8 @@ integration and architecture with the union of the exact CI selections.
 further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, CodeQL supersession, the Staging and Production queues,
-gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.fifo.workflow.test.ts` checks CodeQL supersession and the Staging and Production queues.
 `tests/scripts/test/ci-files.prefix.workflow.test.ts` checks that the `deps/`, `perf/` and `spike/`
 push workflows start only on their prefix, list only their own jobs and that Spike has no gate.
 `tests/scripts/test/ci-files.shared-workflow.test.ts` reads composite steps and checks portable and release
