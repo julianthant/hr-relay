@@ -69,6 +69,18 @@ before timing, so an empty scan cannot pass as fast. Native failures and receipt
 A seeded G2 report records `freshCopy: false`, so the standalone G4 command refuses it as G2
 evidence. Both data modes use the same per-lane first-read gate.
 
+## Timing window
+
+On the main Mac, take `timing-window` custody before measuring. When Fleet grants the window,
+it pauses new automatic coder and reviewer starts on that Mac. Running sessions continue.
+The pause ends when you mark the measurement started, release the window or reach 20 minutes
+from the grant, whichever comes first.
+
+Before each timing command, run `uptime` and check the first load average (one minute).
+Wait until it is below 11 and record that load with the result. Just before the first command,
+mark the measurement started with `fleet custody started timing-window`. The operator speed
+profile marks its own start. Release the window when done.
+
 ## Operator speed profile
 
 Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
@@ -429,3 +441,12 @@ node --import tsx scripts/bench/notification-scan.ts --bench-snapshot "$snapshot
 Footprint prints the three-trial report. Queue Day writes a private JSON report to the current
 directory. Search, Run Detail, Settings and the notification scan print their JSON report to
 standard output.
+
+With `--seeded`, the Run Detail lane waits before its first trial until every seeded run parked at a gate has a
+published notification. It reports that wait as `notificationBacklog`, separate from the timings, and fails with
+`run-detail-bench-backlog-undrained` and the count reached after 60 s plus 100 ms for each expected notification.
+The lane does not cover opening Run Detail during a notification backlog; #3290 tracks that case. `streamResets`
+counts how often a trial reopened its stream after a reset or a retryable snapshot refusal, and `panelMs` includes
+that time. The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
+and `trialsWithRetries` counts the rest. The lane does not complete at 18,260 seeded runs yet; #3296 tracks that failure.
+If a trial and the shutdown both fail, the error reports both, trial first.
