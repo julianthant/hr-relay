@@ -4,7 +4,8 @@ import { availableParallelism, loadavg } from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { runReadBench } from "./seeded-store.js";
+import { NotificationBacklog, seededNotificationDrain } from "./seeded-notification-drain.js";
+import { nativeStatePath, runReadBench } from "./seeded-store.js";
 import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
@@ -125,7 +126,16 @@ export async function measureRunDetailReads(origin: string, runId: string, day: 
 const route = (name: string) => z.strictObject({ route: z.literal(name), ms: z.number(), bytes: z.int() });
 const RunDetailTrial = z.strictObject({ panelMs: z.number(), streamResets: z.int().nonnegative(), routes: z.tuple([route("/"), route("/logs"), route("/attempt-history")]) });
 
-async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string) {
+function refuseWorkers() {
+  const controller = new AbortController();
+  return { signal: controller.signal, spawn(): never {
+    const error = new Error("run-detail-bench-workflow-start-refused");
+    controller.abort(error);
+    throw error;
+  } };
+}
+
+async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string, seeded: boolean) {
   const [{ rebuildRuntimeIsolation }, { composeProfileRuntime },
     { benchAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
@@ -133,6 +143,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     import("./bench-store.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
+  const drain = seeded ? seededNotificationDrain(nativeStatePath(workspace)) : undefined;
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
     const admission = benchAdmission(workspace, "exclusive", lock);
@@ -154,23 +165,21 @@ async function benchmark(profile: "staging" | "development", repetitions: number
           after: 0, limit: 1, runId: candidate.envelope.runId,
         }).length > 0);
       if (run === undefined) throw new Error("run-detail-bench-copy-run-required");
-      const unexpectedWorker = new AbortController();
+      const unexpectedWorker = refuseWorkers();
       const runtime = await startBenchRuntime({ admission, lifetimeLock: lock, repoRoot: process.cwd(),
         profile: { runtime: owner, token: selected.token }, isolation: rebuildRuntimeIsolation,
-        workerProcess: { spawn() {
-          const error = new Error("run-detail-bench-workflow-start-refused");
-          unexpectedWorker.abort(error);
-          throw error;
-        } },
+        workerProcess: { spawn: unexpectedWorker.spawn },
       });
       try {
         const origin = `http://127.0.0.1:${runtime.port}`;
         const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
+        const notificationBacklog = await drain?.();
         const results = await sampleReads(origin, run.envelope.runId, day, repetitions);
         unexpectedWorker.signal.throwIfAborted();
-        runBench("run detail", { results: z.array(RunDetailTrial).length(repetitions) }, { results });
+        runBench("run detail", { results: z.array(RunDetailTrial).length(repetitions), notificationBacklog: NotificationBacklog.optional() },
+          { results, notificationBacklog });
         return { profile, node: process.version, commit: benchGit(),
-          host: { cpus: availableParallelism(), loadavg: loadavg() }, results };
+          host: { cpus: availableParallelism(), loadavg: loadavg() }, notificationBacklog, results };
       } finally { await runtime.stop(); }
     } finally { await owner.logout.close(); }
   }
@@ -185,7 +194,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const repetitions = z.coerce.number().int().min(1).max(20).parse(values.runs);
   process.env[RUNTIME_PROFILE_ENV] = profile;
   await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
-    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace), null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace, values.seeded === true), null, 2)}\n`);
   } });
 }
 

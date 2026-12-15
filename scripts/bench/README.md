@@ -429,3 +429,10 @@ node --import tsx scripts/bench/notification-scan.ts --bench-snapshot "$snapshot
 Footprint prints the three-trial report. Queue Day writes a private JSON report to the current
 directory. Search, Run Detail, Settings and the notification scan print their JSON report to
 standard output.
+
+With `--seeded`, the Run Detail lane waits before its first trial until every seeded run parked at a gate has a
+published notification. It reports that wait as `notificationBacklog`, separate from the timings, and fails with
+`run-detail-bench-backlog-undrained` and the count reached after 60 s plus 100 ms for each expected notification.
+The lane does not cover opening Run Detail during a notification backlog; #3290 tracks that case. `streamResets`
+counts how often a trial reopened its stream after a reset or a retryable snapshot refusal, and `panelMs` includes
+that time.
