@@ -8,6 +8,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
 import { readIntPragma } from "./authority-connection.js";
 import { assertNativeSchema } from "./authority-inspection.js";
+import { isAdmissionInterruption, noteInterruption, refusalOf } from "./authority-change-interruption.js";
 import { type StoredRow, validatedRowByRow, storedRowContext, validateStoredRow, validateAuthorityFamilies, invariantViolations, validateAuthorityRecordSchemas, assertRunReferences } from "./authority-stored-rows.js";
 
 type Dependents = (database: DatabaseSync, key: DependencyKey) => readonly StoredRow[];
@@ -137,31 +138,6 @@ export function changeLogBaseline(database: DatabaseSync): ChangeLogReader {
 
 type AdmissionCheck = Readonly<{ singletonKeys: readonly DependencyKey[]; search: "all" | "progress" | "none"; interrupt: () => void }>;
 type Admission = Readonly<{ search: AdmissionCheck["search"]; observed: number; observe?: (entry: ChangeEntry) => void; interrupt: () => void }>;
-
-const interruptions = new WeakSet<object>();
-
-export function isAdmissionInterruption(error: unknown): boolean {
-  return typeof error === "object" && error !== null && interruptions.has(error);
-}
-
-function noteInterruption(interrupt: () => void): () => void {
-  return () => {
-    try { interrupt(); }
-    catch (error) {
-      if (typeof error === "object" && error !== null) interruptions.add(error);
-      throw error;
-    }
-  };
-}
-
-function refusalOf(check: () => void): unknown {
-  try {
-    check();
-    return undefined;
-  } catch (refusal) {
-    return refusal;
-  }
-}
 
 export function admitChanges(database: DatabaseSync, reader: ChangeLogReader, search: "all" | "progress" | "none", observed: number,
   observe?: (entry: ChangeEntry) => void) {

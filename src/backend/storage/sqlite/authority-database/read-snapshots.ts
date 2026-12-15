@@ -5,9 +5,10 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
-import { admitChangesInterruptibly, changeLogHighWater, isAdmissionInterruption, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
+import { admitChangesInterruptibly, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
   readSingletonImage, validateAuthorityStore, type ChangeLogReader } from "../authority-change-admission.js";
 import { readIntPragma } from "../authority-connection.js";
+import { isAdmissionInterruption } from "../authority-change-interruption.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { validateHistoryRead } from "../isolated-history-store.js";
