@@ -1,0 +1,29 @@
+name: Spike
+
+run-name: ${{ github.ref_name }}
+
+on:
+  push:
+    branches: ['spike/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Lint root with Oxlint
+        run: npm run lint
+      - run: npm run typecheck
+      - run: npm run privacy:check
