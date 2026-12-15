@@ -17,6 +17,19 @@ it("names the count reached when the backlog does not drain within its limit", a
     .rejects.toThrow(/^run-detail-bench-backlog-undrained: 2 of 3 notifications published after \d+ ms of 20 ms$/u);
 });
 
+it("fails when the full count is first seen after the limit, without sleeping past it", async () => {
+  let reads = 0;
+  const published = () => {
+    reads += 1;
+    if (reads === 1) return 2;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    return 3;
+  };
+  await expect(waitForNotificationBacklog({ expected: 3, limitMs: 20, pollMs: 60_000, published }))
+    .rejects.toThrow(/^run-detail-bench-backlog-undrained: 3 of 3 notifications published after \d+ ms of 20 ms$/u);
+  expect(reads).toBe(2);
+});
+
 it("counts each seeded run once and ignores notifications for other runs", () => {
   using database = new DatabaseSync(":memory:");
   database.exec("CREATE TABLE notifications (id TEXT, run_id TEXT)");

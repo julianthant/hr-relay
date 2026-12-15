@@ -17,13 +17,17 @@ afterEach(async () => {
   close = undefined;
 });
 
-async function serve(stalled: string) {
+async function serve(stalled: string, refusal?: object) {
   const server = createServer((request, response) => {
     const path = request.url ?? "";
     if (path.startsWith(stalled)) {
       held.push(response);
       if (path.startsWith("/events/v1")) {
         streams.push(path);
+        if (refusal !== undefined && streams.length === 1) {
+          response.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify(refusal));
+          return;
+        }
         response.writeHead(200, { "content-type": "text/event-stream" });
         if (streams.length === 1) response.write(RESET_FRAME);
       }
@@ -56,6 +60,27 @@ it("reopens the run panel stream after reset-required within the same deadline a
   await expect(measureRunDetailReads(origin, RUN_ID, DAY, 150)).rejects.toThrow(/ of 150 ms; resets: 1; envelopes: reset-required:cursor-expired$/u);
   expect(streams).toHaveLength(2);
   expect(new Set(streams).size).toBe(1);
+}, 30_000);
+
+const REFUSAL = { state: "error", code: "DASHBOARD_SNAPSHOT_OVERTAKEN", message: "The dashboard is catching up. Trying again.", retryable: true };
+
+it("reopens the stream after a valid retryable snapshot refusal", async () => {
+  const origin = await serve("/events/v1", REFUSAL);
+  await expect(measureRunDetailReads(origin, RUN_ID, DAY, 150)).rejects
+    .toThrow(/ of 150 ms; resets: 1; envelopes: 503:DASHBOARD_SNAPSHOT_OVERTAKEN$/u);
+  expect(streams).toHaveLength(2);
+}, 30_000);
+
+it.each([
+  ["only a code and flag", { code: REFUSAL.code, retryable: true }],
+  ["an unknown field", { ...REFUSAL, detail: "unexpected" }],
+  ["another code", { ...REFUSAL, code: "DASHBOARD_READ_FAILED" }],
+  ["a refusal that is not retryable", { ...REFUSAL, retryable: false }],
+])("fails on the first request for a 503 with %s", async (_name, refusal) => {
+  const origin = await serve("/events/v1", refusal);
+  const failure = await measureRunDetailReads(origin, RUN_ID, DAY, 150).then(() => undefined, (error: unknown) => error);
+  expect(failure).toMatchObject({ message: "run-detail-bench-stream-status: 503", cause: refusal });
+  expect(streams).toHaveLength(1);
 }, 30_000);
 
 it("reports the trial failure and the shutdown failure when both fail", async () => {
