@@ -1,6 +1,6 @@
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import type { NoteWire } from "../../../models/events/types.js";
+import type { NoteWire } from "../../../models/events/span-wire.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { DeclaredActionOccurrence } from "../../../rules/workflow/task-provenance.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
+import type { RunQueuedWire, SpanEventWire } from "../../../models/events/span-wire.js";
 import { RunResultRecordSchema, terminalEvidenceResult } from "../../../models/run/result.js";
 import { AuthorityCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";

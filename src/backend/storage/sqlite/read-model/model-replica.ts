@@ -5,7 +5,7 @@ import { CHANGE_LOG_PAGE_ENTRIES } from "../authority-change-admission.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
-import { readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
+import { lifecycleFacts, readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
 
 const STARTUP_PAGE_SIZE = 25;
@@ -68,8 +68,8 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
     return replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica,
       () => view.render(entities, replica.database, replica.history, read)));
   }
-  if (key === "lifecycle") return { ...entities.globals, notices: undefined, health: undefined,
-    runs: [...entities.runs.values()].filter(({ run }) => run.lifecycle.state !== "terminal").map(({ run }) => run.envelope.runId) };
+  if (key === "lifecycle") return replica.database.withAuthorityReadSnapshot(() =>
+    sourcePosition(replica.database).seq === replica.cursor?.seq ? lifecycleFacts(entities, replica.database.authority) : HISTORY_MOVED);
   if (key.startsWith("startup:")) {
     const offset = Number(key.slice("startup:".length));
     const runs = replica.database === replica.history
@@ -102,7 +102,7 @@ export interface NotificationView {
 
 function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities): boolean {
   const { tables } = changed;
-  if (key === "lifecycle") return changed.changed.size > 0 || tables.has("auth_leases") || tables.has("worker_pools") || tables.has("worker_slots") || tables.has("run_batches");
+  if (key === "lifecycle") return changed.lifecycleChanged;
   if (key.startsWith("startup:")) return changed.changed.size > 0;
   const id = runKey(key);
   if (id !== undefined) return changed.changed.has(id);

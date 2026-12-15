@@ -69,6 +69,18 @@ before timing, so an empty scan cannot pass as fast. Native failures and receipt
 A seeded G2 report records `freshCopy: false`, so the standalone G4 command refuses it as G2
 evidence. Both data modes use the same per-lane first-read gate.
 
+## Timing window
+
+On the main Mac, take `timing-window` custody before measuring. When Fleet grants the window,
+it pauses new automatic coder and reviewer starts on that Mac. Running sessions continue.
+The pause ends when you mark the measurement started, release the window or reach 20 minutes
+from the grant, whichever comes first.
+
+Before each timing command, run `uptime` and check the first load average (one minute).
+Wait until it is below 11 and record that load with the result. Just before the first command,
+mark the measurement started with `fleet custody started timing-window`. The operator speed
+profile marks its own start. Release the window when done.
+
 ## Operator speed profile
 
 Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
