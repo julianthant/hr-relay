@@ -406,7 +406,8 @@ same key. Development has no shared admission lane. Staging admits one complete 
 through the `ci-runners` FIFO; Production uses `release-runners`. Both use `queue: max` and
 `cancel-in-progress: false`; no callee reacquires admission.
 
-`checks.yml` defines test jobs once. Development runs its `development` gate in the caller using
+`checks.yml` defines the test jobs and passes the selected suites and shard numbers to
+[local composite actions](../../.github/actions/). Development runs its `development` gate in the caller using
 the shared plan and job results.
 Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
 into the caller gate. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
@@ -427,7 +428,8 @@ further Vitest sharding. It verifies that Windows selects both native and serial
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
-admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
+admission, caller gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.shared-workflow.test.ts` reads the steps inside those actions and checks shared
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
 A ready staging-to-main release merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.

@@ -41,11 +41,7 @@ jobs:
         env:
           DEVELOPMENT: ${{ inputs.development }}
         run: bash scripts/ci/task-merge.sh
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - id: smoke-matrix
         run: |
           matrix=$(python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py matrix)
@@ -189,11 +185,7 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Lint root with Oxlint
         run: npm run lint
       - run: npm ci
@@ -211,11 +203,7 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || github.event_name == 'push' && '0' || '1' }}
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - &test-settings
         name: Load the test settings
         shell: bash
@@ -244,11 +232,7 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - run: npm run privacy:check
 
   red-on-base:
@@ -263,11 +247,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - *test-settings
       - name: Prove the changed cases fail on the base
         run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
@@ -293,51 +273,20 @@ jobs:
       - name: Select the source-size baseline
         if: matrix.suite == 'architecture'
         run: git config --local relay.sizeCeilingsBase "$SIZE_CEILINGS_BASE"
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
           path: scripts/test/
-      - uses: actions/cache@v6
-        if: matrix.suite == 'integration'
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
-      - name: Install Chromium
-        if: matrix.suite == 'integration'
-        run: npx playwright install chromium
-      - run: npm run web:build
-        if: matrix.suite == 'integration'
-      - name: Set test temp directory
+      - uses: ./.github/actions/browser-environment
         env:
           SUITE: ${{ matrix.suite }}
-        run: |
-          parent=/dev/shm
-          if [[ "$SUITE" == unit ]]; then
-            parent="$RUNNER_TEMP"
-          fi
-          dir=$(mktemp -d "$parent/relay-tmp.XXXXXX")
-          printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"
-      - name: Tests
-        if: matrix.files == null
+      - uses: ./.github/actions/test-shard
         env:
           SUITE: ${{ matrix.suite }}
           SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        run: |
-          read -ra coverage <<< "$COVERAGE_FLAGS"
-          scripts/test/ci-run.sh "$SUITE" ubuntu "$SLICE" --maxWorkers=3 "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/ubuntu"}
-      - name: Affected integration tests
-        if: matrix.files != null
-        env:
           FILES: ${{ toJSON(matrix.files) }}
-        run: |
-          mapfile -t files < <(node -e 'for (const file of JSON.parse(process.env.FILES)) console.log(file)')
-          npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -374,78 +323,27 @@ jobs:
         continue-on-error: true
         run: sudo mdutil -a -i off
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - *test-settings
       - uses: actions/download-artifact@v8
         with:
           name: ci-balancing
           path: scripts/test/
-      - uses: actions/cache@v6
-        id: browsers
-        if: fromJSON(needs.changes.outputs.plan).integration
-        with:
-          path: ~/Library/Caches/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-macos-15-playwright-chromium-${{ hashFiles('package-lock.json') }}
-      - name: Install browsers on cache miss
-        if: steps.browsers.outcome == 'success' && steps.browsers.outputs.cache-hit != 'true'
-        run: npx playwright install chromium
-      - run: npm run web:build
-        if: matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).integration
-      - name: Mount test temp on a RAM disk
-        run: |
-          dir=$(scripts/test/ram-tmp.sh "$RELAY_TEST_RAM_MB")
-          vol=$(dirname "$dir")
-          case "$(mount | grep -F " on ${vol} " || true)" in
-            *noowners*) echo "RAM disk is still mounted noowners" >&2; exit 1 ;;
-          esac
-          sudo mdutil -i off "$vol"
-          printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: ${{ matrix.suite }}
+          INTEGRATION: ${{ fromJSON(needs.changes.outputs.plan).integration }}
       - name: Verify full Chromium installation before timed native proofs
         if: matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).integration
         timeout-minutes: 1
         run: npx tsx scripts/test/chromium-preflight.ts
-      - name: Check native browser process proofs without competing files
-        if: ${{ !cancelled() && matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).integration }}
+      - uses: ./.github/actions/test-shard
+        if: ${{ !cancelled() }}
         env:
+          SUITE: ${{ matrix.suite }}
           SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        run: |
-          ( while true; do
-              echo "[machine] $(date -u +%T) load=$(sysctl -n vm.loadavg) $(memory_pressure | tail -1) tmp-free=$(df -m "$TMPDIR" | awk 'NR==2{print $4}')MB"
-              ps -Ao pcpu=,rss=,comm= | sort -rn | head -4 | awk '{printf "[machine]   %s%% cpu %d MB %s\n", $1, $2/1024, $3}'
-              sleep 5
-            done ) &
-          sampler=$!
-          read -ra coverage <<< "$COVERAGE_FLAGS"
-          set +e
-          scripts/test/ci-run.sh integration serial "$SLICE" --maxWorkers=1 --no-file-parallelism "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/integration-serial"}
-          status=$?
-          kill "$sampler"
-          exit "$status"
-      - name: Storage upgrade files without competing files
-        if: ${{ !cancelled() && matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).integration }}
-        env:
-          SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        run: |
-          read -ra coverage <<< "$COVERAGE_FLAGS"
-          scripts/test/ci-run.sh integration storage "$SLICE" --maxWorkers=1 --no-file-parallelism "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/integration-storage"}
-      - name: Native unit files
-        if: ${{ !cancelled() && matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).unit }}
-        env:
-          SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        run: |
-          read -ra coverage <<< "$COVERAGE_FLAGS"
-          scripts/test/ci-run.sh unit native "$SLICE" --maxWorkers=2 "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/unit-native"}
-      - name: Native integration files
-        if: ${{ !cancelled() && matrix.suite == 'native' && fromJSON(needs.changes.outputs.plan).integration }}
-        env:
-          SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
-        run: |
-          read -ra coverage <<< "$COVERAGE_FLAGS"
-          scripts/test/ci-run.sh integration native "$SLICE" --maxWorkers=2 "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/integration-native"}
+          INTEGRATION: ${{ fromJSON(needs.changes.outputs.plan).integration }}
+          UNIT: ${{ fromJSON(needs.changes.outputs.plan).unit }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && matrix.suite == 'native' }}
         with:
@@ -481,11 +379,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - uses: actions/download-artifact@v8
         with:
           pattern: coverage-*
@@ -503,11 +397,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - env:
           PLAN: ${{ needs.changes.outputs.plan }}
           RESULTS: ${{ toJSON(needs) }}
@@ -567,23 +457,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - *test-settings
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
-      - name: Install Chromium
-        run: npx playwright install chromium
-      - run: npm run web:build
-      - name: Put test temp on tmpfs
-        run: |
-          dir=$(mktemp -d /dev/shm/relay-tmp.XXXXXX)
-          printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: integration
       - run: npm run test:perf
 
   smoke:
@@ -600,24 +478,12 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - *test-settings
       - run: npm run build:observer-policy
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
-      - name: Install Chromium
-        run: npx playwright install chromium
-      - run: npm run web:build
-      - name: Put test temp on tmpfs
-        run: |
-          dir=$(mktemp -d /dev/shm/relay-tmp.XXXXXX)
-          printf 'TMPDIR=%s\nTEMP=%s\nTMP=%s\n' "$dir" "$dir" "$dir" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: integration
       - name: List all smoke and gallery cases
         run: npm run --silent test:smoke -- --list --reporter=json > "$RUNNER_TEMP/smoke-list.json"
       - name: Select this lane from the complete listing
@@ -652,11 +518,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Require every proof
         env:
           PLAN: ${{ needs.changes.outputs.plan }}

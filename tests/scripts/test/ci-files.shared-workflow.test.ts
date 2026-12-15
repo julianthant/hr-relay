@@ -9,7 +9,7 @@ import { readTestSettings } from "../../../scripts/test/test-settings.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import { dialogsShareShape } from "../../support/helpers/dashboard/smoke/state-rules.js";
 import {
-  expression, filters, githubScript, job, jobNames, planFor, portableResults,
+  expandActions, expression, filters, githubScript, job, jobNames, planFor, portableResults,
   publication, releaseResults, selectUsingAdapter, summary, uploadGate, workflowSources,
 } from "../../support/helpers/scripts/workflow-steps.js";
 
@@ -91,7 +91,7 @@ describe("separate event and admitted proof workflows", () => {
     for (const name of readdirSync(new URL("../../../.github/workflows/", import.meta.url))) {
       if (!name.endsWith(".yml")) continue;
       const body = readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
-      expectNodeVersionPins(body, name);
+      expectNodeVersionPins(expandActions(body), name);
     }
   });
 
@@ -165,7 +165,7 @@ describe("separate event and admitted proof workflows", () => {
     const directory = new URL("../../../.github/workflows/", import.meta.url);
     for (const file of readdirSync(directory, { withFileTypes: true })) {
       if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
-      const workflow = readFileSync(new URL(file.name, directory), "utf8");
+      const workflow = expandActions(readFileSync(new URL(file.name, directory), "utf8"));
       expect(workflow).not.toContain("test:coverage");
       if (file.name !== "checks.yml") expect(workflow).not.toContain("--coverage");
     }
@@ -259,7 +259,10 @@ describe("separate event and admitted proof workflows", () => {
     expect(body).toContain("timeout-minutes: 30");
     expect(body).toContain("fail-fast: false");
     expect(body).toContain("scripts/test/chromium-preflight.ts");
-    const steps = body.split(/\n {6}- /u).filter(step => step.includes("scripts/test/ci-run.sh"));
+    expect(body).toContain("if: ${{ !cancelled() }}");
+    expect(body).toContain("INTEGRATION: ${{ fromJSON(needs.changes.outputs.plan).integration }}");
+    expect(body).toContain("UNIT: ${{ fromJSON(needs.changes.outputs.plan).unit }}");
+    const steps = body.split(/\n {6}- /u).filter(step => step.includes("scripts/test/ci-run.sh") && !step.includes("ubuntu"));
     expect(steps).toHaveLength(4);
     for (const step of steps) expect(step).toContain("!cancelled()");
     expect(steps.map(step => step.match(/scripts\/test\/ci-run\.sh (\S+ \S+) "\$SLICE"/u)?.[1]))
