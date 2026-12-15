@@ -364,7 +364,7 @@
     "tests/support/helpers/dashboard/mock-world/run-rerun-server.ts": 1,
     "tests/support/helpers/dashboard/mock-world/seeded-bff.ts": 5,
     "tests/support/helpers/dashboard/picked-dashboard.ts": 2,
-    "tests/support/helpers/dashboard/served-fixtures/bundle.ts": 12,
+    "tests/support/helpers/dashboard/served-fixtures/bundle.ts": 11,
     "tests/support/helpers/dashboard/served-fixtures/date-navigation-server.ts": 3,
     "tests/support/helpers/dashboard/served-fixtures/fixture-bff.ts": 3,
     "tests/support/helpers/dashboard/served-fixtures/seeded-bff.ts": 3,
