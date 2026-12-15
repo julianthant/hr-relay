@@ -58,7 +58,7 @@ it("combines failure codes across workflows for the global most common failure",
   assert.deepEqual(selected.report.failures.map(row => [row.workflowId, row.code, row.runs]), [["one", "A", 3], ["two", "A", 2], ["three", "B", 4]]);
   const host = document.createElement("div"); const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(ActivityView, { data: { state: "loaded", report: projected }, range: projected.range, today: selected.report.to, onRange: () => {} })));
+    await act(async () => root.render(createElement(ActivityView, { data: { state: "loaded", report: projected }, period: { range: projected.range, today: selected.report.to, onRange: () => {} } })));
     assert.equal(projected.analytics.typicalSeconds, selected.report.typicalMedian.medianMs.state === "present" ? selected.report.typicalMedian.medianMs.value / 1000 : null);
     assert.deepEqual(projected.analytics.assistant.messages, selected.report.assistantMessages.days.map(row => ({ date: row.day, count: row.count })));
     assert.deepEqual(projected.analytics.assistant.actions, selected.report.assistantActions.days.map(row => ({ date: row.day, proposed: row.proposed })));
@@ -88,7 +88,10 @@ it("retains search focus and stale rows while superseding browse requests, guard
   function Scene() {
     const [browse, setBrowse] = useState<import("../../../src/dashboard/surfaces/activity/activity-drilldown-model.js").ActivityBrowse | null>({ metric: "completed", page: 0 });
     state = useActivityWiring(client, selected.report, browse, { sources, enabled: true });
-    return createElement(ActivityView, { data: state.data, browse: state.browse, pending: state.pending, notice: state.notice, selection: browse, onSelection: setBrowse, range: selected.report, today: selected.report.to, onRange: () => {} });
+    return createElement(ActivityView, {
+      data: state.data, pending: state.pending, notice: state.notice, browsing: { selection: browse, onSelection: setBrowse, browse: state.browse },
+      period: { range: selected.report, today: selected.report.to, onRange: () => {} },
+    });
   }
   try {
     await act(async () => root.render(createElement(Scene)));

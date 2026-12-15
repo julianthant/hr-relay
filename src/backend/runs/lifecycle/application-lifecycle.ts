@@ -1,93 +1,108 @@
 import { randomUUID } from "node:crypto";
-import { AuthorityTableNameSchema } from "../../../models/config/authority.js";
 import { ApplicationLifecycleSchema } from "../../../models/dashboard/application-lifecycle.js";
-import { runClaim } from "../../../models/run/record.js";
 import { applicationStateOf } from "../../../rules/runs/run-interrupt.js";
 import { ApplicationAdmissionRefusedError } from "../../storage/sqlite/run-store-contracts.js";
-import { readApplicationLifecycleFacts, type ApplicationLifecycleFacts } from "./application-lifecycle-facts.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-
-const FACT_TABLES = Object.freeze(AuthorityTableNameSchema.options.filter(table => table !== "notification_states"));
-
-type ChangeKey = ReturnType<AuthorityDatabase["changeKey"]>;
-type CachedFacts = Readonly<{ key: ChangeKey; position: ReturnType<AuthorityDatabase["changes"]["capturedChangeKey"]>; facts: ApplicationLifecycleFacts }>;
-
-const sameKey = (a: ChangeKey, b: ChangeKey) =>
-  a.authorityGeneration === b.authorityGeneration && a.dataVersion === b.dataVersion && a.totalChanges === b.totalChanges;
-
-function onlyHealthWritten(database: AuthorityDatabase, cached: CachedFacts): boolean {
-  const position = database.changes.capturedChangeKey();
-  return cached.position.schemaCookie === position.schemaCookie
-    && position.changeLogSeq > cached.position.changeLogSeq && database.changes.readChangeInterval(cached.position.changeLogSeq, FACT_TABLES).clear;
-}
+import type { ReadModel } from "../../storage/sqlite/read-model/read-model.js";
+import { readLifecycleView } from "../projections/read-model/lifecycle-view.js";
 
 export interface ApplicationUpdateHost {
   pending(): boolean;
   install(): Promise<void>;
 }
 
-function lifecycleFacts(database: AuthorityDatabase, cached: CachedFacts | undefined): CachedFacts {
-  const key = database.changeKey();
-  if (cached !== undefined) {
-    if (sameKey(cached.key, key)) return cached;
-    if (onlyHealthWritten(database, cached)) {
-      return { key, position: database.changes.capturedChangeKey(), facts: cached.facts };
-    }
-  }
-  const facts = readApplicationLifecycleFacts(database);
-  return { key, position: database.changes.capturedChangeKey(), facts };
-}
-
-type LifecycleInput = Readonly<{
+interface LifecycleInput {
   database: AuthorityDatabase;
+  model: ReadModel | undefined;
   workflowRegistered?: (workflowId: string) => boolean;
   requestQuit(): void;
   updateHost?: ApplicationUpdateHost;
   onFailure(error: unknown): void;
-}>;
+}
 
-export function createApplicationLifecycle(input: LifecycleInput) {
+type View = Awaited<ReturnType<typeof readLifecycleView>>;
+
+const SnapshotHeaderSchema = ApplicationLifecycleSchema.omit({ targets: true });
+
+function snapshotOf(input: LifecycleInput, facts: View["facts"], quitting: boolean) {
+  const header = SnapshotHeaderSchema.parse({ runtimeGeneration: facts.runtimeGeneration,
+    state: applicationStateOf({ quitting, admission: facts.admission }), pause: facts.pause,
+    update: input.updateHost === undefined ? "installer-unavailable" : facts.busy ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
+    ...(facts.quitUnavailable ? { quitUnavailable: true } : {}),
+  });
+  return { ...header, targets: facts.targets };
+}
+
+function readDeadline(signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(10_000);
+  return signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+}
+
+async function readQuitView(read: (signal: AbortSignal) => Promise<View>, lifetime: AbortSignal, input: Readonly<LifecycleInput>) {
+  for (;;) {
+    const signal = readDeadline(lifetime);
+    try { return await read(signal); }
+    catch (error) {
+      if (lifetime.aborted || !signal.aborted || !(error instanceof Error) || error.cause !== signal.reason) throw error;
+      input.onFailure(error);
+    }
+  }
+}
+
+function lifecycleReader(input: Readonly<LifecycleInput>) {
+  const { database, model } = input;
+  if (model === undefined) throw new Error("dashboard-lifecycle-model-missing");
+  const sequence = () => database.changes.capturedChangeKey().changeLogSeq;
+  const read = (signal: AbortSignal, registered?: LifecycleInput["workflowRegistered"]) => readLifecycleView(model, sequence(), signal, registered);
+  const current = (view: View) => model.position().state === "live" && model.position().generation === view.generation && view.seq === sequence();
+  return { read, current };
+}
+
+export function createApplicationLifecycle(input: Readonly<LifecycleInput>) {
+  const { read, current } = lifecycleReader(input);
+  const { database } = input;
   let quitting = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
-  let cached: CachedFacts | undefined;
-  const snapshotOf = (reuse: boolean) => input.database.withAuthorityReadSnapshot(() => {
-    cached = lifecycleFacts(input.database, reuse ? cached : undefined);
-    const { facts } = cached;
-    const registered = (workflow: string) => input.workflowRegistered?.(workflow) !== false;
-    return ApplicationLifecycleSchema.parse({ runtimeGeneration: facts.runtimeGeneration,
-      state: applicationStateOf({ quitting, admission: facts.admission }), pause: facts.pause,
-      targets: facts.runs.map(run => ({ runId: run.runId, expectedVersion: run.expectedVersion,
-        ...(run.pause === undefined ? {} : { pause: run.pause, resumeUnavailable: run.resumeUnavailable }),
-        pauseUnavailable: !registered(run.workflow) || run.pauseRefused })),
-      update: input.updateHost === undefined ? "installer-unavailable" : facts.busy ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
-      ...(facts.runs.some(run => !run.parkedWrite && !registered(run.workflow)) ? { quitUnavailable: true } : {}),
-    });
-  });
-  const snapshot = () => snapshotOf(true);
-  const observeQuit = () => {
+  const clearScheduledQuit = () => {
+    clearTimeout(scheduled);
     scheduled = undefined;
-    try {
-      snapshotOf(false);
-      if (input.database.authority.runs.quitAdmission() === undefined) return;
-      const ready = input.database.dashboard.readApplicationActivity("non-terminal-runs")
-        .every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused");
-      if (!ready) { scheduled = setTimeout(observeQuit, 50); return; }
+  };
+  const lifetime = new AbortController();
+  const observeQuit = () => {
+    void readQuitView(read, lifetime.signal, input).then(view => {
+      clearScheduledQuit();
+      if (lifetime.signal.aborted) return;
+      const fresh = current(view);
+      if (fresh && !view.facts.quitHeld) return;
+      if (!fresh || !view.facts.quitReady) { scheduled = setTimeout(observeQuit, 50); return; }
       quitting = true;
       input.requestQuit();
-    } catch (error) { input.onFailure(error); }
+    }).catch((error: unknown) => {
+      clearScheduledQuit();
+      if (!lifetime.signal.aborted) input.onFailure(error);
+    });
   };
-  return Object.freeze({ snapshot,
+  return Object.freeze({
+    async snapshot(signal?: AbortSignal) {
+      const view = await read(readDeadline(signal), input.workflowRegistered ?? (() => true));
+      return snapshotOf(input, view.facts, quitting);
+    },
     quitAccepted() { if (!quitting && scheduled === undefined) scheduled = setTimeout(observeQuit, 0); },
     async installIdleUpdate() {
       if (input.updateHost === undefined) throw new ApplicationAdmissionRefusedError("application-update-installer-unavailable");
-      input.database.withAuthorityTransaction(repositories => {
-        const current = snapshotOf(false);
-        if (current.update !== "pending" || repositories.runs.admission().state !== "open") throw new ApplicationAdmissionRefusedError("application-update-work-active");
-        repositories.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: current.runtimeGeneration, reason: "update" });
+      const view = await read(readDeadline());
+      database.withAuthorityTransaction(repositories => {
+        if (!current(view) || view.facts.admission !== "open" || view.facts.busy || !input.updateHost?.pending()) {
+          throw new ApplicationAdmissionRefusedError("application-update-work-active");
+        }
+        repositories.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: view.facts.runtimeGeneration, reason: "update" });
       });
       try { await input.updateHost.install(); }
       catch (error) { throw new ApplicationAdmissionRefusedError("application-update-install-failed", { cause: error }); }
     },
-    dispose() { if (scheduled !== undefined) clearTimeout(scheduled); scheduled = undefined; },
+    dispose() {
+      lifetime.abort();
+      clearScheduledQuit();
+    },
   });
 }
