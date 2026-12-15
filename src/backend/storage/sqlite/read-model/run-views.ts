@@ -28,6 +28,12 @@ export function loadRunView() {
   return load?.();
 }
 
+export function retainRunView(factory: Factory | undefined, sources: Pick<LaneReadContext, "start" | "native" | "history">) {
+  const retained: { close(): void }[] = [];
+  const view = factory?.({ ...sources, retain: resource => { retained.push(resource); } });
+  return { view, close() { for (const resource of retained.reverse()) resource.close(); } };
+}
+
 export interface RunReads {
   readonly tables: Set<string>;
   readonly runs: Set<string>;

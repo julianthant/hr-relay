@@ -5,7 +5,7 @@ import { modelCloseRequested, noteLaneActivity } from "../dashboard-read-lane-cl
 import { admitReadLane, openReadLane } from "../read-lane-admission.js";
 import { ModelRequestSchema, type ModelFrame, type ModelRequest } from "./model-protocol.js";
 import { createModelReplica, type NotificationView } from "./model-replica.js";
-import { loadRunView } from "./run-views.js";
+import { loadRunView, retainRunView } from "./run-views.js";
 
 const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema]);
 
@@ -32,11 +32,10 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
-  const retained: { close(): void }[] = [];
-  const runView = factory?.({ native, history, start: lane.start, retain: resource => { retained.push(resource); } });
+  const runs = retainRunView(factory, { native, history, start: lane.start });
   const model = createModelReplica({ closing: () => modelCloseRequested(activity),
     activity: phase => noteLaneActivity(activity, `read model ${phase}`),
-    runView, database: native, history, notifications, emit: frame => { outbox.push(frame); } });
+    runView: runs.view, database: native, history, notifications, emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
@@ -63,7 +62,7 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
     if (request.kind === "close") {
       closed = true;
       clearImmediate(work);
-      for (const resource of retained.reverse()) resource.close();
+      runs.close();
       native.close();
       port.close();
       noteLaneActivity(activity, "closed");

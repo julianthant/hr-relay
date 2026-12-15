@@ -1,5 +1,3 @@
-import { openRunBodies } from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
-import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { z } from "zod";
@@ -7,20 +5,22 @@ import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/no
 import { SectionUnavailableError, TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { readCommittedRunNotes } from "../../../../../src/backend/runs/queries/run-detail.js";
-import { createDashboardStreamHub, type DashboardStreamConnection, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { openRunBodies } from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { createDashboardStreamHub, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { CatalogedError } from "../../../../../src/models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { dashboardEventStreamBody } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
 import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
-import type { DashboardStreamEnvelope, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
 import { claimRunOf, DAY, queuedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
-import { expectReadDiagnostic, heldReader, manualTimers, panelOf } from "./dashboard-stream.panel-reader.js";
+import { changeOf, expectReadDiagnostic, heldReader, manualTimers, panelOf, panelRevisions, settledWithin, snapshotOf, take } from "./dashboard-stream.panel-reader.js";
+
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const worlds: DashboardWorld[] = [];
@@ -65,6 +65,7 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
 }
 const Q = RunIdSchema.parse(uuidOf(1));
 const R = RunIdSchema.parse(uuidOf(2));
+
 function seedTwoRuns(w: DashboardWorld): void {
   queuedEventOf(w, { seed: 1 });
   queuedEventOf(w, { seed: 2 });
@@ -74,32 +75,11 @@ function seedTwoRuns(w: DashboardWorld): void {
 function cursorNumberOf(cursor: string): number {
   return Number(cursor.slice(3));
 }
-function changeOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "change" }> {
-  if (envelope?.type !== "change") assert.fail(`expected a change, got ${String(envelope?.type)}`);
-  return envelope;
-}
-function snapshotOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "snapshot" }> {
-  if (envelope?.type !== "snapshot") assert.fail(`expected a snapshot, got ${String(envelope?.type)}`);
-  return envelope;
-}
-function panelRevisions(rows: readonly StreamRow[]): (number | string)[] {
-  return rows.flatMap(row => row.model !== "run-panel" ? [] : [row.value.state === "available" ? row.value.detail.rowRevision : row.value.error.code]);
-}
-async function settledWithin(promise: Promise<DashboardStreamEnvelope | undefined>): Promise<DashboardStreamEnvelope | "waiting" | undefined> {
-  return Promise.race([promise, new Promise<"waiting">(resolve => setTimeout(() => resolve("waiting"), 20))]);
-}
-async function take(connection: DashboardStreamConnection, count: number): Promise<DashboardStreamEnvelope[]> {
-  const out: DashboardStreamEnvelope[] = [];
-  while (out.length < count) {
-    const envelope = await connection.next();
-    if (envelope === undefined) assert.fail(`the connection closed after ${String(out.length)} of ${String(count)} envelopes`);
-    out.push(envelope);
-  }
-  return out;
-}
+
 function rowOf(day: DashboardDayWire | undefined, runId: string) {
   return day?.queueSurfaces.find(row => row.runId === runId);
 }
+
 describe("dashboard stream run panel rows", () => {
   it.each([false, true])("delivers registered fields and handles a retained note (owner deleted: %s)", async deleted => {
     const { w, hub, reader, commitNotes } = await harness();
@@ -110,6 +90,7 @@ describe("dashboard stream run panel rows", () => {
     for (const read of reader.reads) read.resolve(3);
     await take(registered, 2);
     await take(retained, 2);
+
     const writer = createNoteTimelineWriter({ repository: w.timeline, clock: w.clock });
     const message = "Synthetic employee status note";
     const field = { key: "employmentStatus", classification: "sensitive-hr", transform: "allow", value: "Synthetic employment status" };
@@ -135,12 +116,14 @@ describe("dashboard stream run panel rows", () => {
     assert.ok(typeof neutral === "object" && neutral.type === "run-notes");
     assert.deepEqual(neutral.notes.map(({ message, fields }) => ({ message, fields })), [{ message: "Unavailable workflow", fields: undefined }]);
   });
+
   it("delivers a committed note past an unfinished panel read on the open run", async () => {
     const { w, hub, reader, commitNotes } = await harness();
     seedTwoRuns(w);
     const open = await hub.connect({ day: DAY, run: R });
     reader.reads[0]?.resolve(3);
     const [initial] = await take(open, 2);
+
     taskEventsOf(w, 2, "a");
     await vi.waitFor(() => assert.equal(reader.reads.length, 2), { timeout: 500 });
     const other = await hub.connect({ day: DAY });
@@ -157,11 +140,13 @@ describe("dashboard stream run panel rows", () => {
     assert.ok(typeof update === "object" && update.type === "run-notes");
     assert.deepEqual(update.notes.map(row => row.message), ["Committed while the panel is reading"]);
     assert.equal(await settledWithin(unrelated), "waiting");
+
     reader.reads[1]?.resolve(4);
     const [after] = await take(open, 1);
     assert.equal(changeOf(after).after, snapshotOf(initial).cursor);
     assert.deepEqual(panelRevisions(changeOf(after).rows), [4]);
   });
+
   it("holds a fresh connection's snapshot for its panel and carries the panel in it", async () => {
     const { w, hub, reader } = await harness();
     seedTwoRuns(w);
@@ -169,12 +154,14 @@ describe("dashboard stream run panel rows", () => {
     assert.deepEqual(connection.initial.map(({ type }) => type), ["hello"], "the snapshot waits for its rows");
     assert.equal(connection.pending, 2);
     assert.deepEqual(reader.reads.map(read => read.runId), [R]);
+
     reader.reads[0]?.resolve(7);
     const [snapshot, health] = await take(connection, 2);
     assert.deepEqual(panelRevisions(snapshotOf(snapshot).rows), [7]);
     assert.equal(rowOf(snapshotOf(snapshot).payload, R)?.runId, R);
     assert.deepEqual(health, { type: "health", state: "live" });
   });
+
   it("serves a connection without a run topic at once, with no rows and no read", async () => {
     const { w, hub, reader } = await harness();
     seedTwoRuns(w);
@@ -186,6 +173,7 @@ describe("dashboard stream run panel rows", () => {
     assert.deepEqual(changeOf(change).rows, []);
     assert.equal(reader.reads.length, 0);
   });
+
   it("resumes with the retained day change first, then the handoff rows, then the live change (section 5 example)", async () => {
     const { w, hub, gaps, reader } = await harness();
     seedTwoRuns(w);
@@ -193,6 +181,7 @@ describe("dashboard stream run panel rows", () => {
     const held = snapshotOf(first.initial[1]).cursor;
     first.close();
     taskEventsOf(w, 1, "searching");
+
     const resumed = await hub.connect({ day: DAY, run: R, lastEventId: held, lastProjectionGeneration: w.projection.generation() });
     assert.deepEqual(resumed.initial.map(({ type }) => type), ["hello", "health", "change"], "a resume is live before its replay");
     assert.deepEqual(resumed.initial[1], { type: "health", state: "live" });
@@ -200,6 +189,7 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(replayed.day?.target.runId, Q);
     assert.equal(replayed.after, held);
     assert.deepEqual(replayed.rows, [], "row values are never replayed");
+
     taskEventsOf(w, 2, "searching");
     assert.equal(reader.reads.length, 1, "R's live reads wait behind its handoff read");
     reader.reads[0]?.resolve(3);

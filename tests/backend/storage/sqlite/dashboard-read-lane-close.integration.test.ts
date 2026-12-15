@@ -228,7 +228,7 @@ async function closeDuringRender(phase: string, stopAt: number) {
     if (frames.length === 1) port1.postMessage({ kind: "model-open", key: "notification-list", request: 1 });
     else if (!closing) port1.postMessage({ kind: "close" });
   });
-  runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
+  await runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
     ...notificationView,
     render(entities, native, history, read) {
       if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
