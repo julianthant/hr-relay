@@ -15,7 +15,7 @@ import { ocrHostRun } from "../../../runs/queries/ocr-record-members.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
-import { READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { readableWorkflowDescriptor } from "../../registries/workflow-descriptors.js";
 import type { createDashboardApp } from "../../../transports/http/routes/api.js";
 import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
@@ -197,7 +197,7 @@ function createNotificationListProjector(input: NotificationProjectionInput, lis
   return { project, position, retained, within };
 }
 
-export const notificationDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
+export const notificationDescriptors = { resolve: readableWorkflowDescriptor };
 
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
