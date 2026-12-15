@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 
 const approved = new Set([
-  "checks.yml", "codeql.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml",
+  "codeql.yml", "development.yml", "pr.yml", "staging.yml", "production.yml", "release.yml",
   "dependency-audit.yml", "perf.yml", "spike.yml",
 ]);
 const directory = ".github/workflows/";

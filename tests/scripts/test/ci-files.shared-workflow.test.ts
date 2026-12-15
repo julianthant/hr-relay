@@ -13,7 +13,7 @@ import {
   publication, releaseResults, selectUsingAdapter, summary, uploadGate, workflowSources,
 } from "../../support/helpers/scripts/workflow-steps.js";
 
-const { development, pr, staging, production, checks } = workflowSources;
+const { development, pr, staging, production } = workflowSources;
 
 const taskBranch = "task/ci/demo";
 function expectNodeVersionPins(body: string, name: string): void {
@@ -42,14 +42,14 @@ describe("development task push", () => {
   });
 
   it("runs the shared smoke command for browser inputs on task pushes", () => {
-    const filter = job(checks, "changes").match(/^ {12}smoke:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
+    const filter = job(development, "changes").match(/^ {12}smoke:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
     assert.ok(filter);
-    expect(job(checks, "changes")).toContain("predicate-quantifier: every");
+    for (const checks of [development, staging, production]) expect(job(checks, "changes")).toContain("predicate-quantifier: every");
     const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
     const matches = (file: string) => patterns.every(pattern => pattern.startsWith("!")
       ? !matchesGlob(file, pattern.slice(1)) : matchesGlob(file, pattern));
     for (const file of ["tests/smoke/dashboard.smoke.ts", "tests/smoke/dashboard-states.gallery.ts", "tests/smoke/gallery/index.html",
-      "playwright.smoke.config.ts", ".github/workflows/checks.yml", "tests/support/helpers/dashboard/smoke/stories/catalogue.ts",
+      "playwright.smoke.config.ts", ".github/workflows/development.yml", "tests/support/helpers/dashboard/smoke/stories/catalogue.ts",
       "tests/support/helpers/dashboard/served-fixtures/seeded-bff.ts", "tests/support/fixtures/dashboard/fixture-day.ts",
       "tests/support/fixtures/operator-command-fixtures.ts", "tests/support/helpers/synthetic-storage-admission.ts",
       "tsconfig.json", ".node-version", "scripts/build/windows-observer-policy.ts", "vite.dashboard.config.ts", "src/dashboard/index.html",
@@ -60,8 +60,8 @@ describe("development task push", () => {
       expect(matches(file), file).toBe(false);
     }
 
-    const body = job(checks, "smoke");
-    const changes = job(checks, "changes");
+    const body = job(development, "smoke");
+    const changes = job(development, "changes");
     expect(changes).toContain("smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}");
     expect(changes).toContain("python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py matrix");
     expect(body).toContain("matrix: ${{ fromJSON(needs.changes.outputs.smoke-matrix) }}");
@@ -128,13 +128,13 @@ describe("separate event and admitted proof workflows", () => {
 
   it("uses small runners for selection, metadata, and workflow results", () => {
     for (const [workflow, name] of [
-      [checks, "changes"], [development, "development"], [pr, "metadata"], [pr, "non-task-result"],
+      [development, "changes"], [development, "development"], [pr, "metadata"],
       [staging, "changes"], [staging, "staging"], [production, "production"],
     ]) expect(job(workflow, name)).toContain("runs-on: ubuntu-slim");
   });
 
   it.each(["perf", "smoke"])("runs %s separately on Ubuntu with the integration-shard setup", name => {
-    const body = job(checks, name);
+    const body = job(name === "perf" ? staging : development, name);
     expect(body).toContain(`name: ${name}`);
     expect(body).toContain("runs-on: ubuntu-latest");
     expect(body).toContain("needs: changes");
@@ -166,8 +166,8 @@ describe("separate event and admitted proof workflows", () => {
       if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
       const workflow = expandActions(readFileSync(new URL(file.name, directory), "utf8"));
       expect(workflow).not.toContain("test:coverage");
-      if (file.name === "staging.yml") expect(workflow).not.toMatch(/(?<!\$\{COVERAGE_FLAGS:\+)--coverage/u);
-      else if (!["checks.yml", "production.yml"].includes(file.name)) expect(workflow).not.toContain("--coverage");
+      if (["staging.yml", "development.yml"].includes(file.name)) expect(workflow).not.toMatch(/(?<!\$\{COVERAGE_FLAGS:\+)--coverage/u);
+      else if (file.name !== "production.yml") expect(workflow).not.toContain("--coverage");
       if (file.name === "staging.yml") expect(staging).not.toMatch(/--coverage|COVERAGE_FLAGS:|coverage-ubuntu/u);
     }
     const coverage = job(production, "coverage");
@@ -230,11 +230,12 @@ describe("separate event and admitted proof workflows", () => {
     const loader = 'node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"';
     expect(readTestSettings(fileURLToPath(new URL("../../..", import.meta.url)))).toEqual({ RELAY_TEST_RAM_MB: "2048", RELAY_TEST_TIME_SCALE: "2.5" });
     for (const [name, workflow] of Object.entries(workflowSources)) expect(workflow, name).not.toMatch(/RELAY_TEST_(?:RAM_MB|TIME_SCALE):/u);
-    expect(checks.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);
+    for (const checks of [development, staging, production]) expect(checks.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);
     expect(job(staging, "static")).toContain(loader);
     const loads = [
-      ...["static", "red-on-base", "ubuntu", "macos", "perf", "smoke"].map(name => [name, job(checks, name), "test-settings"] as const),
+      ...["checks", "red-on-base", "ubuntu", "smoke"].map(name => [name, job(development, name), "test-settings"] as const),
       ...["static", "ubuntu", "perf", "smoke"].map(name => [name, job(staging, name), "test-settings"] as const),
+      ...["static", "ubuntu", "macos", "perf", "smoke"].map(name => [name, job(production, name), "test-settings"] as const),
       ["windows", job(development, "windows"), loader] as const,
     ];
     for (const [name, body, step] of loads) {
@@ -247,8 +248,8 @@ describe("separate event and admitted proof workflows", () => {
     }
   });
 
-  it("checks the proof graph and timing publication in both shared and inline jobs", () => {
-    for (const workflow of [checks, staging, production]) {
+  it("checks the proof graph and timing publication in the inline jobs", () => {
+    for (const workflow of [staging, production]) {
       if (workflow !== staging) expect(job(workflow, "unit")).toContain("needs: [changes, lint, static, privacy, ubuntu, integration, architecture, macos, coverage, unit-proofs, perf, smoke]");
       expect(workflow === staging ? workflow.split("\njobs:\n")[1] : workflow).not.toContain("group: ci-runners");
       expect(job(workflow, "changes")).toContain("scripts/test/ci-plan.ts', 'plan'");
@@ -262,7 +263,7 @@ describe("separate event and admitted proof workflows", () => {
       expect(job(workflow, "unit").match(/actions\/checkout@v7/gu)).toHaveLength(1);
       expect(job(workflow, "unit").match(/run: npm ci/gu)).toHaveLength(1);
     }
-    expect(job(checks, "unit")).not.toMatch(/^ {4}needs:.*\btimings\b/mu);
+    expect(job(development, "development")).not.toMatch(/^ {4}needs:.*\btimings\b/mu);
     expect(job(staging, "staging")).toContain("needs: [names, unit]");
     expect(job(production, "production")).toContain("needs: [unit, dependencies]");
   });
