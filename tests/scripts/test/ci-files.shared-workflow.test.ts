@@ -137,7 +137,7 @@ describe("separate event and admitted proof workflows", () => {
     const body = job(name === "perf" ? staging : development, name);
     expect(body).toContain(`name: ${name}`);
     expect(body).toContain("runs-on: ubuntu-latest");
-    expect(body).toContain("needs: changes");
+    expect(body).toContain(name === "perf" ? "needs: changes" : "needs: [changes, checks]");
     expect(body).toContain("timeout-minutes: 20");
     for (const setup of ["actions/checkout@v7", "actions/setup-node@v7", "node-version-file: .node-version",
       "cache: npm", "run: npm ci", "actions/cache@v6",

@@ -317,6 +317,13 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
+On working branches, `checks` runs lint and typecheck first. When the plan selects architecture,
+the same job runs the formatting and exception-growth checks, touched-file comments and
+deleted-comment obligations, child-process imports and private-module imports. It runs the
+original Vitest files with their planted cases. The architecture shards exclude those four files.
+All test shards and platform proofs wait for `checks` to pass. The docs job can run alongside it.
+Staging and Production keep the four files in their architecture shards.
+
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
 Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
 storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from

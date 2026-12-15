@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { metadataHistory } from "../ci/names-check-metadata.js";
@@ -35,6 +37,39 @@ describe("development task push", () => {
     }
     expect(checks.match(/working-directory: fast-duo/gu)).toHaveLength(3);
     expect(job(development, "docs")).toContain("run: npm run docs:check");
+  });
+
+  it("runs the source guards once before Development starts any test or package proof", () => {
+    for (const name of ["red-on-base", "ubuntu", "smoke", "windows", "mac-package", "mac-update-pair"]) {
+      const body = job(development, name);
+      expect(body).toContain("needs: [changes, checks]");
+      expect(body.match(/^ {4}if: (.+)$/mu)?.[1]).not.toMatch(/always\(|cancelled\(|failure\(/u);
+    }
+    const checks = job(development, "checks");
+    const paths = ["exception-growth", "touched-file-comments", "child-process-imports", "module-interface-lock"]
+      .map(name => `tests/architecture/tooling/${name}.test.ts`);
+    expect(checks.match(/tests\/architecture\/tooling\/[\w-]+\.test\.ts/gu)).toEqual(paths);
+    expect(checks).toContain("if: fromJSON(needs.changes.outputs.plan).architecture");
+    expect(checks).toContain("SOURCE_GUARDS: &source-guards >-");
+    expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
+    const ubuntu = job(development, "ubuntu", false);
+    expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
+    const runner = readFileSync("scripts/test/ci-run.sh", "utf8");
+    expect(runner).toContain('read -ra checked <<< "$SOURCE_GUARDS"');
+    expect(runner).toContain('selection+=("${checked[@]}")');
+    const dir = mkdtempSync(join(tmpdir(), "architecture-selection-"));
+    try {
+      const listing = join(dir, "files.json");
+      const other = "tests/architecture/tooling/guard-manifest.test.ts";
+      writeFileSync(listing, JSON.stringify([...paths, other].map(file => ({ file: resolve(file) }))));
+      const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/test/ci-files.ts", "select", "architecture", "ubuntu", listing, "1/1", ...paths], {
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(other + "\0");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("scopes cancellation to newer pushes to the same task branch", () => {

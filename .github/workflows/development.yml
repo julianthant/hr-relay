@@ -253,13 +253,25 @@ jobs:
       - name: Print typecheck compiler version
         run: npm run typecheck -- --version
       - run: npm run typecheck
+      - name: Run source guards
+        if: fromJSON(needs.changes.outputs.plan).architecture
+        env:
+          SOURCE_GUARDS: &source-guards >-
+            tests/architecture/tooling/exception-growth.test.ts
+            tests/architecture/tooling/touched-file-comments.test.ts
+            tests/architecture/tooling/child-process-imports.test.ts
+            tests/architecture/tooling/module-interface-lock.test.ts
+        run: |
+          read -ra guards <<< "$SOURCE_GUARDS"
+          for guard in "${guards[@]}"; do test -f "$guard"; done
+          npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3
       - run: npm test
         working-directory: fast-duo
       - run: npm run build:backend
       - run: npm run privacy:check
 
   red-on-base:
-    needs: changes
+    needs: [changes, checks]
     name: red-on-base
     if: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-latest
@@ -276,7 +288,7 @@ jobs:
         run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
 
   ubuntu:
-    needs: changes
+    needs: [changes, checks]
     name: ubuntu ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }}
     if: ${{ fromJSON(needs.changes.outputs.plan).ubuntu.include[0] != null }}
     runs-on: ubuntu-latest
@@ -306,6 +318,7 @@ jobs:
           SUITE: ${{ matrix.suite }}
       - uses: ./.github/actions/test-shard
         env:
+          SOURCE_GUARDS: *source-guards
           SUITE: ${{ matrix.suite }}
           SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
           FILES: ${{ toJSON(matrix.files) }}
@@ -322,7 +335,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.smoke-matrix) }}
-    needs: changes
+    needs: [changes, checks]
     if: ${{ fromJSON(needs.changes.outputs.plan).smoke }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -367,7 +380,7 @@ jobs:
 
   mac-package:
     name: macOS package proof (${{ matrix.arch }})
-    needs: changes
+    needs: [changes, checks]
     if: needs.changes.outputs.changed == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -407,7 +420,7 @@ jobs:
 
   mac-update-pair:
     name: macOS update pair (arm64)
-    needs: changes
+    needs: [changes, checks]
     if: needs.changes.outputs.changed == 'true'
     runs-on: macos-26
     timeout-minutes: 60
@@ -431,7 +444,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: changes
+    needs: [changes, checks]
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30

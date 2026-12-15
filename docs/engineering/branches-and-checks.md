@@ -65,7 +65,9 @@ trust a key generated in that run and carry the loopback feed marker, and build 
 with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
-The fast plan combines lint, static checks (typecheck and build) and privacy in one `checks` job.
+The fast plan runs lint, typecheck, [source guards](../reference/guards-and-tests.md#ci-scheduling),
+Fast Duo tests, the backend build and privacy in one `checks` job. Only after it passes can
+the test shards, smoke lanes, red-on-base, Windows and macOS package proofs start.
 A coder push selects two unit shards, one architecture shard and at most one affected integration
 shard. The integration shard keeps all mandatory tests even above the five-minute packing target.
 Other affected tests run only if they fit within that target. The job deadline stays at 20 minutes.

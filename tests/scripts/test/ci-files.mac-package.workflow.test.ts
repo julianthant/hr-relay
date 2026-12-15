@@ -26,7 +26,7 @@ it("selects the macOS package proof only for packaging paths on task pushes", ()
     "electron/**", "scripts/build/**", "package.json", "package-lock.json", "tests/electron/**",
   ]);
   for (const job of [mac, pair]) {
-    expect(job).toContain("needs: changes");
+    expect(job).toContain("needs: [changes, checks]");
     expect(job).toContain("if: needs.changes.outputs.changed == 'true'");
   }
 });
@@ -38,7 +38,7 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
   assert.ok(filter);
   const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
   const windows = job(workflow, "windows");
-  expect(windows).toContain("needs: changes");
+  expect(windows).toContain("needs: [changes, checks]");
   expect(windows).toContain("runs-on: windows-latest");
   expect(windows).not.toContain("${{ runner.temp }}");
   expect(windows).toContain(`temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")`);

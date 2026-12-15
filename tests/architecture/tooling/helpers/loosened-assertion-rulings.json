@@ -204,18 +204,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
   },
   {
-    "path": "tests/scripts/test/ci-files.mac-package.workflow.test.ts",
-    "title": "rejects the red-on-base gate result %s",
-    "line": "expect(execution.error).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.mac-package.workflow.test.ts",
-    "title": "rejects the red-on-base gate result %s",
-    "line": "expect(execution.status, execution.stderr).toBe(1);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
-  },
-  {
     "path": "tests/scripts/test/red-on-base.test.ts",
     "title": "red-on-base workflow proof > runs the red-on-base proof only on fast task pushes on Ubuntu",
     "line": "expect(expression(condition, {}, taskPush, kind)).toBe(false);",
