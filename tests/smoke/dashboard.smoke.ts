@@ -21,3 +21,18 @@ test("every Settings section opens from its navigation link", async ({ dashboard
     if (label === "Account") await expect(page.getByRole("group", { name: "Security", exact: true }).getByText("Smoke security key", { exact: true })).toBeVisible();
   }
 });
+
+test("the smoke build label keeps a checkout branch with a banned term out of the page", async ({ dashboard, page }) => {
+  await page.route(url => url.pathname === "/", async route => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const stamp = /<meta\s+name="relay-build-stamp"[^>]*>/u;
+    expect(html).toMatch(stamp);
+    const branch = "task/shape/authority-open-options";
+    const body = html.replace(stamp, `<meta name="relay-build-stamp" content='{"branch":"${branch}","commit":"abcdef0"}'>`);
+    await route.fulfill({ response, body });
+  });
+  await dashboard.open();
+  await expect(page.getByLabel("Runtime profile")).toHaveText(/^smoke · [0-9a-f]{7,40}$/u);
+  await dashboard.expectNoToast();
+});

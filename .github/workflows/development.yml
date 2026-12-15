@@ -40,11 +40,7 @@ jobs:
         env:
           DEVELOPMENT: ${{ needs.package-paths.outputs.development }}
         run: bash scripts/ci/task-merge.sh
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Lint README.md and docs, and check their links
         run: npm run docs:check
 
@@ -127,11 +123,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Build the macOS package
         run: npm run app:package:mac -- "$PACKAGE_ARCH" ${{ matrix.arch == 'x64' && '--store' || '' }}
       - name: Verify the DMG and run native probes from the ZIP
@@ -161,11 +153,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Build two arm64 packages signed for one update
         run: npm run app:package:mac:update-pair
       - uses: actions/upload-artifact@v7
@@ -181,8 +169,6 @@ jobs:
     if: needs.package-paths.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      RELAY_TEST_TIME_SCALE: "2.5"
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
@@ -190,11 +176,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
+      - name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Run Windows native and serial proofs
         shell: bash
         run: |
@@ -217,11 +202,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - *task-merge
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Require the Windows proof
         env:
           WINDOWS_CHANGED: ${{ needs.package-paths.outputs.windows }}

@@ -13,6 +13,16 @@ import { composeNotificationReads, createHistoryNotificationTarget, createProjec
 
 type RenderRead = Pick<Parameters<NotificationView["render"]>[3], "phase" | "checkClosing">;
 
+function nextSnoozeExpiry(notices: readonly ServedNotificationRecord[], now: number) {
+  let until = Infinity;
+  for (const record of notices) {
+    if (record.snooze.state !== "snoozed") continue;
+    const expiry = Date.parse(record.snooze.until);
+    if (expiry > now) until = Math.min(until, expiry);
+  }
+  return until;
+}
+
 function renderNotifications(native: AuthorityDatabase, history: AuthorityDatabase, notices: readonly ServedNotificationRecord[],
   { now, read }: { now: number; read: RenderRead | undefined }) {
   const reader = createRunReadLaneReader(history), actor = LOCAL_OPERATOR_ACTOR_ID;
@@ -24,14 +34,16 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
     read?.checkClosing();
     return [notificationId, NotificationTargetSchema.parse(target(notificationId, actor))] as const;
   }));
-  read?.phase("collections");
-  const collections = new Map(NotificationCollectionOperationSchema.options.map(op => [op, notificationCollectionTarget(notices, actor, op)]));
-  let until = Infinity;
-  for (const record of notices) {
-    if (record.snooze.state !== "snoozed") continue;
-    const expiry = Date.parse(record.snooze.until);
-    if (expiry > now) until = Math.min(until, expiry);
-  }
+  const collections = new Map(NotificationCollectionOperationSchema.options.map(op => {
+    read?.phase(`collections ${op}`);
+    read?.checkClosing();
+    return [op, notificationCollectionTarget(notices, actor, op)] as const;
+  }));
+  read?.phase("snooze expiry");
+  read?.checkClosing();
+  const until = nextSnoozeExpiry(notices, now);
+  read?.phase("row preparation");
+  read?.checkClosing();
   const standing = new Set<string>();
   const list = notificationListProjection(records, now, deps(), (record, at, dependencies) => {
     read?.phase("rows");

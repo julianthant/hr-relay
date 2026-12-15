@@ -1,3 +1,4 @@
+import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createCommandKernelTestWorld } from "../../../../support/helpers/backend/command-kernel-harness.js";
 import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-database-admission.js";
@@ -214,6 +215,54 @@ it("read recorder migration #2835 — limits a peer journal rename to its day bu
   writer.database.authority.runs.holdAdmission({ commandId: world.nextCommandId(), runtimeGeneration: runtime.generation, reason: "shutdown" });
   settle();
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([...keys].sort());
+  owner.abort();
+  settle();
+});
+
+it("rejects only the unreadable Queue day and removes its previously published body", async () => {
+  const database = await databaseFor("read-model-day-failure");
+  let broken = false;
+  const bad = "queue-day:2026-09-08", good = "queue-day:2026-09-09";
+  const { host: { readModel }, settle, frames } = lane(database, { queueView: ({ key }) => {
+    if (broken && key === bad) throw new Error("unreadable enrichment");
+    return { value: key };
+  } });
+  const owner = new AbortController();
+  const first = readModel.open(bad, owner.signal);
+  settle();
+  expect(await first).toBe(JSON.stringify(bad));
+  const before = readModel.position();
+  broken = true;
+  const failed = expect(readModel.open(bad, owner.signal)).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+  const healthy = readModel.open(good, owner.signal);
+  const live = readModel.open("lifecycle", owner.signal);
+  settle();
+  await failed;
+  expect(await healthy).toBe(JSON.stringify(good));
+  expect(await live).toBe(readModel.body("lifecycle")?.body);
+  expect(readModel.body(bad)).toBeUndefined();
+  expect(readModel.position()).toEqual(before);
+  expect(frames.every(frame => frame.state === "live")).toBe(true);
+  broken = false;
+  const retry = readModel.open(bad, owner.signal);
+  settle();
+  expect(await retry).toBe(JSON.stringify(bad));
+  owner.abort();
+  settle();
+});
+
+it("retries a changed authority snapshot before publishing the Queue view", async () => {
+  const database = await databaseFor("read-model-queue-snapshot");
+  let attempts = 0;
+  const { host: { readModel }, settle } = lane(database, { queueView: () => {
+    if (++attempts === 1) throw new AuthoritySnapshotChangedError();
+    return { value: "current" };
+  } });
+  const owner = new AbortController();
+  const result = readModel.open("queue-day:2026-09-09", owner.signal);
+  settle();
+  expect(await result).toBe(JSON.stringify("current"));
+  expect(attempts).toBe(2);
   owner.abort();
   settle();
 });

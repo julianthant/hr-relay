@@ -12,12 +12,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7643584426"
   },
   {
-    "path": "tests/scripts/test/ci-files.shared-workflow.test.ts",
-    "title": "separate event and admitted proof workflows > retains native/bootstrap budgets, post-failure groups and exact file membership",
-    "line": "expect(selectCiFiles(listed, project, \"ubuntu\", 1, 1, {})).toEqual([listed[0], ...pinned.filter(file => LINUX_NATIVE_FILES.includes(file))].sort());",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7643584426"
-  },
-  {
     "path": "tests/scripts/test/ci-files.test.ts",
     "title": "CI file selection > refuses a Windows-only proof with no eligible native or serial runner",
     "line": ".toThrow(`No eligible Windows runner for ${orphan}`);",
@@ -93,36 +87,6 @@
     "path": "tests/backend/storage/sqlite/authority-inspection.integration.test.ts",
     "title": "scans and refuses a tampered run while inspecting its predecessor for startup upgrade",
     "line": ".rejects.toThrow(/run lifecycle JSON must contain exactly the non-envelope record/u);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/backup-service.test.ts",
-    "title": "native authority backup > refuses every old-build process record before stopped maintenance",
-    "line": "await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, f.clock, processLockRoot, operation, \"schema-migration\"))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/backup-service.test.ts",
-    "title": "native authority backup > refuses every old-build process record before stopped maintenance",
-    "line": "await expect(upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.root, processLockRoot, plan: false }, f.clock, operation)).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/backup-service.test.ts",
-    "title": "native authority backup > refuses every old-build process record before stopped maintenance",
-    "line": "await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, oldOperation, f.clock, processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, f.clock, processLockRoot, oldOperation, \"schema-migration\"))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/backup-service.test.ts",
-    "title": "native authority backup > refuses every old-build process record before stopped maintenance",
-    "line": "await expect(upgradeStorage(profileBrowserClosure, clean.admission, { stateRoot: clean.root, processLockRoot: cleanRoot, plan: false }, clean.clock, upgrade)).resolves.toMatchObject({ state: \"already-upgraded\" });",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/backup-service.test.ts",
-    "title": "native authority backup > refuses every old-build process record before stopped maintenance",
-    "line": "await expect(prepareStoppedBackupClosure(profileBrowserClosure, clean.admission, backup, clean.clock, cleanRoot).then(closure => backupStoppedAuthority(closure, clean.admission, clean.root, clean.clock, cleanRoot, backup, \"schema-migration\"))).resolves.toMatchObject({ state: \"verified\" });",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
   },
   {

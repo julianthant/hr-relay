@@ -99,23 +99,30 @@ it("rejected async bodies release exclusion without writing", async () => {
     assert.deepEqual(f.repository.read(), f.record);
   } finally { await f.cleanup(); }
 });
-for (const unsafe of ["malformed", "oversized", "permission", "hardlink", "symlink", "foreign-file", "tampered", "missing"] as const)
+const UNSAFE_AUTHORITIES = ["malformed", "oversized", "permission", "hardlink", "symlink", "foreign-file", "tampered", "missing"] as const;
+function damageCredentialAuthority(f: Awaited<ReturnType<typeof fixture>>, unsafe: typeof UNSAFE_AUTHORITIES[number]) {
+  if (unsafe === "malformed") writeFileSync(f.path, '{"private_token":"synthetic-sensitive"');
+  if (unsafe === "oversized") writeFileSync(f.path, "x".repeat(64_001));
+  if (unsafe === "permission") chmodSync(f.path, 0o644);
+  if (unsafe === "hardlink") linkSync(f.path, join(f.root, "copy"));
+  if (unsafe === "symlink") {
+    rmSync(f.path);
+    symlinkSync(join(f.root, "target"), f.path);
+  }
+  if (unsafe === "foreign-file") writeFileSync(join(f.directory, "unexpected"), "synthetic");
+  if (unsafe === "tampered") {
+    const frame = z.object({ ciphertext: z.string().min(4) }).passthrough().parse(JSON.parse(readFileSync(f.path, "utf8")));
+    frame.ciphertext = `${frame.ciphertext[0] === "A" ? "B" : "A"}${frame.ciphertext.slice(1)}`;
+    writeFileSync(f.path, JSON.stringify(frame));
+  }
+  if (unsafe === "missing") rmSync(f.path);
+}
+for (const unsafe of UNSAFE_AUTHORITIES)
   it(`refuses ${unsafe} established credential authority with safe fixed text`, async () => {
     const f = await fixture();
     try {
       await f.repository.withLock(async tx => { tx.replace(f.record, null); });
-      if (unsafe === "malformed") writeFileSync(f.path, '{"private_token":"synthetic-sensitive"');
-      if (unsafe === "oversized") writeFileSync(f.path, "x".repeat(64_001));
-      if (unsafe === "permission") chmodSync(f.path, 0o644);
-      if (unsafe === "hardlink") linkSync(f.path, join(f.root, "copy"));
-      if (unsafe === "symlink") { rmSync(f.path); symlinkSync(join(f.root, "target"), f.path); }
-      if (unsafe === "foreign-file") writeFileSync(join(f.directory, "unexpected"), "synthetic");
-      if (unsafe === "tampered") {
-        const frame = z.object({ ciphertext: z.string().min(4) }).passthrough().parse(JSON.parse(readFileSync(f.path, "utf8")));
-        frame.ciphertext = `${frame.ciphertext[0] === "A" ? "B" : "A"}${frame.ciphertext.slice(1)}`;
-        writeFileSync(f.path, JSON.stringify(frame));
-      }
-      if (unsafe === "missing") rmSync(f.path);
+      damageCredentialAuthority(f, unsafe);
       const observed = lstatSync(f.path, { throwIfNoEntry: false }), names = readdirSync(f.directory).sort();
       const before = observed?.isFile() ? readFileSync(f.path) : undefined;
       const target = observed?.isSymbolicLink() ? readlinkSync(f.path) : undefined;

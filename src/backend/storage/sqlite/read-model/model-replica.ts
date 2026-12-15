@@ -27,8 +27,7 @@ function pageAfter(database: AuthorityDatabase, cursor: SourcePosition) {
 }
 
 function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, keys: Set<string>, replica: Replica): boolean {
-  const { tables } = changed;
-  if (key === "lifecycle") return changed.changed.size > 0 || tables.has("auth_leases") || tables.has("worker_pools") || tables.has("worker_slots") || tables.has("run_batches");
+  if (key === "lifecycle") return changed.lifecycleChanged;
   if (key.startsWith("startup:")) return changed.changed.size > 0;
   const id = runKey(key);
   if (id !== undefined) return changed.changed.has(id);
@@ -162,7 +161,6 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
       if (runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
     }
     model.globals = changed.globals;
-    model.admission = changed.admission;
   }
   const seq = entries.at(-1)?.seq ?? after.seq;
   replica.cursor = { ...current, seq };

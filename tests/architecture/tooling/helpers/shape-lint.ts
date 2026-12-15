@@ -14,6 +14,7 @@ import {
   restTupleFindings,
   SHAPE_ARM_RULES,
   SHAPE_RULE_FIXES,
+  type SourceFileCache,
   valueExportExcess,
 } from "./shape-arms.js";
 
@@ -79,6 +80,7 @@ export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Basel
   const genericFileNames: Record<string, number> = {};
   const defaults: Record<string, number> = {};
   const valueExports: Record<string, number> = {};
+  const sources: SourceFileCache = new Map();
   for (const file of files) {
     if (/^(src|tests|scripts|electron)\/.*\.[cm]?tsx?$/u.test(file) && TYPED_REST_CANDIDATE.test(readFileSync(join(cwd, file), "utf8"))) {
       restCandidates.push(file);
@@ -94,8 +96,8 @@ export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Basel
   }
   return {
     ...measured,
-    [SHAPE_ARM_RULES.restTupleParams]: restTupleFindings(cwd, restCandidates),
-    ...reactComponentFindings(cwd, files),
+    [SHAPE_ARM_RULES.restTupleParams]: restTupleFindings(cwd, restCandidates, sources),
+    ...reactComponentFindings(cwd, files, sources),
     ...effectAndTimerFindings(cwd, files, (path) => readFileSync(path, "utf8")),
     [SHAPE_ARM_RULES.failureDefault]: defaults,
     [SHAPE_ARM_RULES.genericFileName]: genericFileNames,

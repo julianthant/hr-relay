@@ -1,6 +1,6 @@
 import { startOperatorTiming } from "./profile-launch.js";
 
-const resource = "timing-window-mac2";
+const resource = "timing-window";
 const refusal = `speed-profile-custody-required: ${resource}`;
 
 export function verifySpeedCustody(platform = process.platform): void {

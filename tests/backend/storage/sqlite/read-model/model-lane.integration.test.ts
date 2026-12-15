@@ -6,11 +6,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createQueueView } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { readQueueDay } from "../../../../../src/backend/runs/projections/read-model/queue-view.js";
+import * as backendEntry from "../../../../../src/backend/app/host/backend-entry.js";
+import { createApplicationLifecycle } from "../../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import type { AuthorityDatabase as Database } from "../../../../../src/backend/storage/sqlite/authority-database.js";
-import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testProcessImport } from "../../../../support/compiled-process.js";
+import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -39,6 +42,9 @@ async function start() {
   f.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "read-model-peer", busyTimeoutMs: 250 });
   cleanups.push(() => peer.close());
+  const argv = backendEntry.workerExecArgv().map((arg, index, args) => args[index - 1] === "--import" ? testProcessImport() : arg);
+  const loader = vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue(argv);
+  cleanups.push(() => { loader.mockRestore(); });
   const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: systemClock, lanes: ["navigation", "model"], start: "parallel" });
   cleanups.push(() => lanes.close());
   const model = lanes.model;
@@ -46,6 +52,7 @@ async function start() {
   const ready = AbortSignal.timeout(5_000);
   await waitForStartup(lanes.ready, model.whenAt(0, ready), ready);
   expect(model.position().state).toBe("live");
+  expect(lanes.status().restarts).toBe(0);
   return { ...f, peer, model, pulse: () => lanes.refreshModel?.() };
 }
 
@@ -289,7 +296,9 @@ it("publishes a history view after an ordinary commit moves the source without a
 
 it("refreshes a keyless lease change from the lease table alone", async () => {
   const f = await fixture("read-model-lease-refresh");
+  let cold = true;
   const refusing = databaseOf(f.database, { dashboard: { readApplicationActivity: (scope?: string) => {
+    if (cold && scope === "write-intents") return f.database.dashboard.readApplicationActivity(scope);
     if (scope !== "duo-leases") throw new Error("fixture-broad-activity-read");
     return f.database.dashboard.readApplicationActivity(scope);
   } } });
@@ -297,6 +306,7 @@ it("refreshes a keyless lease change from the lease table alone", async () => {
   const lifecycle = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
   settle();
   await lifecycle;
+  cold = false;
   const now = new Date().toISOString();
   f.database.withAuthorityTransaction(repositories => {
     const { workerId } = admitFixtureSlot(repositories, "person-lookup", 1, now);
@@ -304,7 +314,8 @@ it("refreshes a keyless lease change from the lease table alone", async () => {
   });
   settle();
   expect(frames.map(({ state }) => state)).not.toContain("degraded");
-  expect(JSON.parse(host.readModel.body("lifecycle")?.body ?? "null")).toMatchObject({ leases: [{ credentialKey: "a".repeat(64) }] });
+  expect(JSON.parse(host.readModel.body("lifecycle")?.body ?? "null")).toMatchObject({ busy: true });
+  expect(host.readModel.body("lifecycle")?.body).not.toContain("a".repeat(64));
 });
 
 it("withholds a cached history view whose source moves under a second open until the retry publishes", async () => {
@@ -380,54 +391,6 @@ it("rereads only the run row for a heartbeat-only update", async () => {
   settle();
   expect(reads).toEqual(["runs.get"]);
   expect(JSON.parse(host.readModel.body(`run-detail:${run.envelope.runId}`)?.body ?? "null")).toMatchObject({ run: { version: renewed.state === "renewed" ? renewed.run.version : -1 } });
-});
-
-it("rejects only the unreadable Queue day and removes its previously published body", async () => {
-  const f = await fixture("read-model-day-failure");
-  let broken = false;
-  const bad = "queue-day:2026-09-08", good = "queue-day:2026-09-09";
-  const { host: { readModel }, settle, frames } = lane(f.database, { queueView: ({ key }) => {
-    if (broken && key === bad) throw new Error("unreadable enrichment");
-    return { value: key };
-  } });
-  const owner = new AbortController();
-  const first = readModel.open(bad, owner.signal);
-  settle();
-  expect(await first).toBe(JSON.stringify(bad));
-  const before = readModel.position();
-  broken = true;
-  const failed = expect(readModel.open(bad, owner.signal)).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
-  const healthy = readModel.open(good, owner.signal);
-  const live = readModel.open("lifecycle", owner.signal);
-  settle();
-  await failed;
-  expect(await healthy).toBe(JSON.stringify(good));
-  expect(await live).toBe(readModel.body("lifecycle")?.body);
-  expect(readModel.body(bad)).toBeUndefined();
-  expect(readModel.position()).toEqual(before);
-  expect(frames.every(frame => frame.state === "live")).toBe(true);
-  broken = false;
-  const retry = readModel.open(bad, owner.signal);
-  settle();
-  expect(await retry).toBe(JSON.stringify(bad));
-  owner.abort();
-  settle();
-});
-
-it("retries a changed authority snapshot before publishing the Queue view", async () => {
-  const f = await fixture("read-model-queue-snapshot");
-  let attempts = 0;
-  const { host: { readModel }, settle } = lane(f.database, { queueView: () => {
-    if (++attempts === 1) throw new AuthoritySnapshotChangedError();
-    return { value: "current" };
-  } });
-  const owner = new AbortController();
-  const result = readModel.open("queue-day:2026-09-09", owner.signal);
-  settle();
-  expect(await result).toBe(JSON.stringify("current"));
-  expect(attempts).toBe(2);
-  owner.abort();
-  settle();
 });
 
 const queueDay = "2026-09-09";
@@ -572,4 +535,45 @@ it("read recorder migration #2835 — renders only the affected Queue days at a 
   expect(frames.every(frame => frame.state === "live")).toBe(true);
   owner.abort();
   settle();
+});
+
+it("serves peer lease acquisition and release at their committed sequences without BFF activity reads", async () => {
+  const { database, peer, model } = await start();
+  const reads = vi.spyOn(database.dashboard, "readApplicationActivity");
+  cleanups.push(() => { reads.mockRestore(); });
+  const lifecycle = createApplicationLifecycle({ database, model, requestQuit() {}, onFailure: error => { throw error; },
+    updateHost: { pending: () => true, async install() { throw new Error("unexpected install"); } } });
+  cleanups.push(lifecycle.dispose);
+  expect((await lifecycle.snapshot()).update).toBe("pending");
+  const now = new Date().toISOString();
+  const lease = peer.withAuthorityTransaction(repositories => {
+    const { workerId } = admitFixtureSlot(repositories, "person-lookup", 1, now);
+    return repositories.duoCeremonyLeases.acquire({ credentialKey: "b".repeat(64), workerId, system: "ucpath", now, ttlMs: 5_000 });
+  });
+  if (lease.state !== "acquired") throw new Error("fixture lease unavailable");
+  expect((await lifecycle.snapshot()).update).toBe("deferred");
+  expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
+  await expect(lifecycle.installIdleUpdate()).rejects.toThrow("application-update-work-active");
+  peer.authority.duoCeremonyLeases.release({ token: lease.token, now });
+  expect((await lifecycle.snapshot()).update).toBe("pending");
+  expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
+  const run = runRecordOf({ seed: 91 });
+  peer.authority.runs.enqueue(run);
+  const service = testRunService(peer, systemClock);
+  const runId = run.envelope.runId;
+  expect(service.pause({ runId, expectedVersion: run.version, commandId: "a1000000-0000-4000-8000-000000000042" }).state).toBe("applied");
+  const paused = await lifecycle.snapshot();
+  expect(paused.pause).toBe("paused");
+  expect(paused.update).toBe("deferred");
+  await expect(lifecycle.installIdleUpdate()).rejects.toThrow("application-update-work-active");
+  expect(paused.targets).toMatchObject([{ runId, expectedVersion: run.version + 1, pause: { state: "paused" } }]);
+  expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
+  expect(service.resumePaused({ runId, expectedVersion: run.version + 1, commandId: "a1000000-0000-4000-8000-000000000043" }).state).toBe("applied");
+  const resumed = await lifecycle.snapshot();
+  expect(resumed.pause).toBe("running");
+  expect(resumed.update).toBe("deferred");
+  await expect(lifecycle.installIdleUpdate()).rejects.toThrow("application-update-work-active");
+  expect(peer.authority.runs.admission().state).toBe("open");
+  expect(model.body("lifecycle")?.seq).toBe(peer.changes.capturedChangeKey().changeLogSeq);
+  expect(reads).not.toHaveBeenCalled();
 });

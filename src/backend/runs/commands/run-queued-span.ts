@@ -2,7 +2,7 @@ import { protectedSubjectDisplay, ProtectedSubjectDisplayRefusedError } from "..
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { ActorId } from "../../../rules/identity/ids.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import type { SpanEventWire } from "../../../models/events/types.js";
+import type { SpanEventWire } from "../../../models/events/span-wire.js";
 import { runSpanPath } from "../../logs/span-emitter.js";
 
 type RunQueuedSpanEvent = Omit<Extract<SpanEventWire, { readonly t: "run.queued" }>, "pid">;

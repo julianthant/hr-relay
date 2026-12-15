@@ -1,5 +1,7 @@
-import type { RunRecord } from "../../../../models/run/record.js";
+import { applicationPauseOf, interruptTransition } from "../../../../rules/runs/run-interrupt.js";
+import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
+import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { ChangeEntry } from "../authority-change-log.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { StorageHealthConcernSchema } from "../../../../rules/notifications/notification-triggers.js";
@@ -71,8 +73,31 @@ export function readKeylessRows(database: AuthorityDatabase, table: typeof KEYLE
   return keylessReads[table](database);
 }
 
+function admissionFacts(authority: AuthorityRepositories) {
+  return { admission: authority.runs.admission().state, quitHeld: authority.runs.quitAdmission() !== undefined,
+    runtimeGeneration: authority.runtimeConfig.get()?.generation ?? null };
+}
+
+function unsettled(intent: WriteIntentRecord) {
+  return intent.status !== "committed" && intent.status !== "observed-present";
+}
+
+function refreshUnsettledWrites(authority: AuthorityRepositories, current: Set<string>, ids: ReadonlySet<string>) {
+  if (ids.size === 0) return current;
+  const next = new Set(current);
+  for (const id of ids) {
+    const intent = authority.writeIntents.get(id);
+    if (intent !== undefined && unsettled(intent)) next.add(id);
+    else next.delete(id);
+  }
+  return next;
+}
+
 function readGlobals(database: AuthorityDatabase) {
   return {
+    application: admissionFacts(database.authority),
+    unsettledWrites: new Set<string>(database.dashboard.readApplicationActivity("write-intents").filter(unsettled).map(intent => intent.writeIntentId)),
+    pendingArtifacts: database.authority.artifactOutbox.listPending().length > 0,
     notices: keylessReads.notifications(database),
     health: keylessReads.notification_states(database),
     pools: keylessReads.worker_pools(database),
@@ -86,11 +111,10 @@ export interface ModelEntities {
   readonly runs: Map<string, RunEntity>;
   readonly archived: Map<string, Pick<RunRecord, "version"> & { readonly enqueuedAt: string; readonly parentId?: string | undefined }>;
   globals: ReturnType<typeof readGlobals>;
-  admission: ReturnType<AuthorityRepositories["runs"]["admission"]>["state"];
 }
 
 export function startColdModel(database: AuthorityDatabase): ModelEntities {
-  return { runs: new Map(), archived: new Map(), globals: readGlobals(database), admission: database.authority.runs.admission().state };
+  return { runs: new Map(), archived: new Map(), globals: readGlobals(database) };
 }
 
 export function readColdModelPage(database: AuthorityDatabase, history: AuthorityDatabase, offset: number) {
@@ -128,8 +152,14 @@ function addFamilies(target: Map<string, Set<Family>>, id: string, families: rea
 function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntities, authority: AuthorityRepositories) {
   const runs = new Map<string, Set<Family>>(), items = new Map<string, Set<Family>>();
   const tables = new Set<ChangeEntry["table"]>();
+  const intents = new Set<string>();
   for (const entry of entries) {
     tables.add(entry.table);
+    if (entry.table === "write_intents") {
+      const [id] = entry.rowKey;
+      if (typeof id !== "string") throw new Error("dashboard-model-intent-key-invalid");
+      intents.add(id);
+    }
     const families = runFamilies[entry.table];
     if (families === undefined) continue;
     for (const key of entry.keys) {
@@ -143,12 +173,12 @@ function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntit
     const families = items.get(JSON.stringify([envelope.workflow, envelope.itemId]));
     if (families !== undefined) addFamilies(runs, id, [...families]);
   }
-  return { runs, tables };
+  return { runs, tables, intents };
 }
 
 export function readModelChanges(database: AuthorityDatabase, entities: ModelEntities, entries: readonly ChangeEntry[]) {
   const { authority } = database;
-  const { runs, tables } = modelDependencies(entries, entities, authority);
+  const { runs, tables, intents } = modelDependencies(entries, entities, authority);
   const changed = new Map<string, RunEntity | undefined>();
   for (const [id, families] of runs) changed.set(id, refreshRun(authority, id, entities.runs.get(id), families));
   const globals = { ...entities.globals };
@@ -158,6 +188,33 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
   if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
   if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
-  const admission = tables.has("commands") || tables.has("settings") ? authority.runs.admission().state : entities.admission;
-  return { changed, globals, tables, familiesByRun: runs, admission };
+  if (tables.has("commands") || tables.has("settings")) globals.application = admissionFacts(authority);
+  if (tables.has("artifacts")) globals.pendingArtifacts = authority.artifactOutbox.listPending().length > 0;
+  globals.unsettledWrites = refreshUnsettledWrites(authority, entities.globals.unsettledWrites, intents);
+  const lifecycleChanged = changed.size > 0 || globals.unsettledWrites !== entities.globals.unsettledWrites
+    || globals.application !== entities.globals.application || globals.leases !== entities.globals.leases
+    || globals.pendingArtifacts !== entities.globals.pendingArtifacts;
+  return { changed, globals, tables, lifecycleChanged, familiesByRun: runs };
+}
+
+function resumeAwaitsRetry(authority: AuthorityRepositories, runId: string) {
+  return authority.dependencies.groups(runId).some(({ manifest, group }) =>
+    manifest.join !== "none" && manifest.policy.afterChildRetry === "manual-parent-resume"
+    && group.children.some(member => member.attempt === "retry"
+      && (member.dependency.state === "active" || member.terminal === undefined)));
+}
+
+export function lifecycleFacts(entities: ModelEntities, authority: AuthorityRepositories) {
+  const { application, leases, pendingArtifacts, unsettledWrites } = entities.globals;
+  const active: RunRecord[] = [];
+  const busy = unsettledWrites.size > 0 || pendingArtifacts || leases.some(lease => lease.state === "held");
+  for (const { run } of entities.runs.values()) {
+    if (run.lifecycle.state !== "terminal") active.push(run);
+  }
+  return { ...application, busy: busy || active.length > 0, pause: applicationPauseOf(active),
+    quitReady: active.every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused"),
+    runs: active.map(run => ({ runId: run.envelope.runId, expectedVersion: run.version, workflow: run.envelope.workflow,
+      parkedWrite: run.lifecycle.state === "parked-write", pause: run.pause,
+      resumeUnavailable: run.pause !== undefined && resumeAwaitsRetry(authority, run.envelope.runId),
+      pauseRefused: interruptTransition(run, { kind: "pause" }).state === "refused" })) };
 }

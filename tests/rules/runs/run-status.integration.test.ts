@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { deriveRunStatus, taskStateOf } from "../../../src/rules/runs/run-status.js";
 import type { RunDetailDescriptorView } from "../../../src/backend/runs/queries/run-detail.js";
 import { buildRunDetail } from "../../../src/backend/runs/queries/run-detail.js";
-import type { SpanOutcomeWire } from "../../../src/models/events/types.js";
+import type { SpanOutcomeWire } from "../../../src/models/events/span-wire.js";
 import { claimEventOf, instantOffsetOf, queuedEventOf, runEndedEventOf, runRecordOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../support/helpers/backend/dashboard-harness.js";
 import { HASH_A } from "../../support/fixtures/phase1c-contract-fixtures.js";
 

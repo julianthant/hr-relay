@@ -2,7 +2,7 @@ import { runClaim } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import type { createModelBodyCache } from "./body-cache.js";
-import { runEvidence, type ModelEntities, type readModelChanges } from "./model-entities.js";
+import { lifecycleFacts, runEvidence, type ModelEntities, type readModelChanges } from "./model-entities.js";
 import { ModelReadCancelled, publication, renderPublication, type Publication } from "./model-publication.js";
 import type { NotificationKey, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
 
@@ -66,8 +66,7 @@ function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey) {
     const read = notificationRead(replica, entities, key);
     return view.render(entities, replica.database, replica.history, read);
   }
-  if (key === "lifecycle") return { ...entities.globals, notices: undefined, health: undefined,
-    runs: [...entities.runs.values()].filter(({ run }) => run.lifecycle.state !== "terminal").map(({ run }) => run.envelope.runId) };
+  if (key === "lifecycle") return lifecycleFacts(entities, replica.database.authority);
   if (key.startsWith("startup:")) {
     const offset = Number(key.slice("startup:".length));
     const runs = replica.database === replica.history
@@ -133,6 +132,8 @@ export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey
   const render = () => renderPublication(key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }));
   const id = runKey(key);
   const history = id === undefined ? key.startsWith("startup:") && replica.database !== replica.history : model.archived.has(id);
+  if (key === "lifecycle") return replica.database.withAuthorityReadSnapshot(() =>
+    sourcePosition(replica.database).seq === replica.cursor?.seq ? render() : undefined);
   if (notificationKey(key)) return historyResult(replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica, render)));
   return historyResult(history ? currentHistoryView(replica, render) : render());
 }

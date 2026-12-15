@@ -49,7 +49,11 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
   if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel sign-up") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
-  if (pressedInDialog) await page.waitForFunction(() => document.activeElement !== null && document.activeElement !== document.body);
+  if (pressedInDialog) {
+    const trigger = page.getByRole("button", { name: /^(Cancel sign-up|Cancelling…)$/u });
+    const target = await trigger.isDisabled() ? page.getByRole("heading", { name: "Set up Duo", exact: true }) : trigger;
+    await target.and(page.locator(":focus")).waitFor();
+  }
   await page.evaluate(() => {
     const { body } = document;
     body.tabIndex = -1; body.focus({ preventScroll: true }); body.removeAttribute("tabindex");

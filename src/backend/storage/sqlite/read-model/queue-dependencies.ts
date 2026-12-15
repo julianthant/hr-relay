@@ -51,7 +51,7 @@ function markEnrichment(keys: Set<string>, entry: ChangeEntry) {
 
 export function queueChanges(model: ModelEntities, changes: ReturnType<typeof readModelChanges>, entries: readonly ChangeEntry[]) {
   const keys = new Set<string>();
-  if (changes.admission !== model.admission) keys.add("shared");
+  if (changes.globals.application.admission !== model.globals.application.admission) keys.add("shared");
   for (const entry of entries) markEnrichment(keys, entry);
   for (const [id, entity] of changes.changed) {
     const before = model.runs.get(id)?.run, after = entity?.run;
