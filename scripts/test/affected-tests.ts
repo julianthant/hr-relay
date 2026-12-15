@@ -125,11 +125,6 @@ function readDurations(root: string): Readonly<Record<string, number>> {
 }
 
 function includeRelated(changed: string[], files: FileTree, distances: Map<string, number>) {
-  if (changed.includes("tests/backend/storage/sqlite/read-model/model-lane.integration.test.ts")) {
-    for (const name of ["compose.ctrl-c-mid-run", "compose.worker-pool.crash-respawn", "notification-sources", "notifications"]) {
-      distances.set(`tests/backend/app/composition/dashboard/${name}.integration.test.ts`, 0);
-    }
-  }
   if (changed.some(file => runStateSources.has(file))) {
     for (const file of runStateProjectionTests) if (files.has(file)) distances.set(file, 0);
   }
