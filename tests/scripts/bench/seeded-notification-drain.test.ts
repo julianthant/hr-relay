@@ -12,6 +12,22 @@ it("waits until every seeded run has a published notification and reports the wa
   expect(backlog.waitedMs).toBeGreaterThan(0);
 });
 
+it.each([
+  [0, [0], 1],
+  [1, [0, 1], 2],
+])("drains a store that expects %i startup notifications", async (expected, reads, expectedPolls) => {
+  let polls = 0;
+  const backlog = await waitForNotificationBacklog({ expected, limitMs: 5_000, pollMs: 1, published: () => reads[polls++] ?? expected });
+  expect(polls).toBe(expectedPolls);
+  expect(backlog).toMatchObject({ expected, published: expected });
+});
+
+it("counts nothing for a store without waiting runs", () => {
+  using database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE notifications (id TEXT, run_id TEXT); INSERT INTO notifications VALUES ('1', 'other')");
+  expect(publishedRunCount(database, [])).toBe(0);
+});
+
 it("names the count reached when the backlog does not drain within its limit", async () => {
   await expect(waitForNotificationBacklog({ expected: 3, limitMs: 20, pollMs: 1, published: () => 2 }))
     .rejects.toThrow(/^run-detail-bench-backlog-undrained: 2 of 3 notifications published after \d+ ms of 20 ms$/u);

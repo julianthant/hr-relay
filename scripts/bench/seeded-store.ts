@@ -1,31 +1,24 @@
-import { benchDatabase } from "./bench-sqlite.js";
 import { inBenchWorkspace } from "./bench-workspace.js";
 import { buildBenchStore, spawnSeededBench } from "./profile-launch.js";
 import assert from "node:assert/strict";
+import type { z } from "zod";
 import { readdirSync } from "node:fs";
-import type { DatabaseSync } from "node:sqlite";
-import { basename, join } from "node:path";
-import { z } from "zod";
+import { join } from "node:path";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
 import { artifactReferencesIn } from "../../src/backend/storage/sqlite/artifact-references.js";
-import { readMetaRow } from "../../src/backend/storage/sqlite/authority-connection.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { SpanEventWireSchema } from "../../src/models/events/span-wire.js";
 import { NotificationRecordSchema } from "../../src/models/notifications/notifications.js";
-import { CommandIdSchema, ConfigSnapshotIdSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../src/rules/identity/ids.js";
-import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identifiers.js";
-import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
+import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
+import { systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
-import { appendRunStateFact } from "../../src/backend/storage/sqlite/run-state-facts.js";
-import { createRunSearchIndex } from "../../src/backend/storage/sqlite/run-search-index.js";
-import { runRecordColumns } from "../../src/backend/storage/sqlite/run-record-row.js";
-import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { isDirectExecution } from "../test/scope-files.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
 import { runReadBenchOnClone, withBenchClone } from "./profile-clone.js";
 import { bindSeededWorkspace } from "./seeded-store-binding.js";
 import { SeededStoreSizeSchema, seededSizeFromOptions, type SeededStoreSize, type SeededValues } from "./seeded-store-options.js";
+import { insertNativeRuns, nativeRunCounts } from "./seeded-store-native.js";
 import { setSeededSignin } from "./seeded-store-signin.js";
 
 const DAY_MS = 86_400_000;
@@ -70,7 +63,7 @@ function seedableRow(row: Row, timelineEntries: number, restState: Row["state"] 
   return (row.state === "paused" || row.state === restState) && artifactReferencesIn(row.run).length === 0;
 }
 
-export function seededRunRows(size: SeededStoreSize, input: Parameters<typeof planCopySeed>[0], restState?: Row["state"], plan: typeof planCopySeed = planCopySeed) {
+export function seededRunRows(size: Omit<SeededStoreSize, "mix">, input: Parameters<typeof planCopySeed>[0], restState?: Row["state"], plan: typeof planCopySeed = planCopySeed) {
   const paused: Row[] = [], rest: Row[] = [];
   const wanted = (pool: Row[], count: number) => pool.length >= count;
   const restWanted = size.runs - size.pausedRuns;
@@ -109,64 +102,6 @@ export function nativeStatePath(directory: string): string {
   const [path, ...others] = readdirSync(directory, { recursive: true, encoding: "utf8" }).filter(entry => /(^|\/)profiles\/[^/]+\/state\.db$/u.test(entry));
   if (path === undefined || others.length > 0) throw new Error("seeded-store-state-database-not-unique");
   return join(directory, path);
-}
-
-export function nativeTemplates(now: Date, profileId: string, size: SeededStoreSize, logPush = false) {
-  const { runs } = planCopySeed({ now, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities,
-    profileId, buildId: COPY_HISTORY_SEED_BUILD });
-  const eligible = runs.filter(row => !("live" in row) && artifactReferencesIn(row.run).length === 0);
-  const paused = eligible.filter(row => row.state === "paused"), waiting = eligible.filter(row => row.state === "waiting");
-  const templates: Row[] = Array.from({ length: size.runs }, (_, index) => {
-    const pool = index < size.pausedRuns ? paused : waiting;
-    const row = pool[index % pool.length];
-    if (row === undefined) throw new Error(`seeded-store-native-template-missing: ${index < size.pausedRuns ? "paused" : "waiting"}`);
-    return row;
-  });
-  if (logPush) {
-    const target = eligible.find(({ run }) => run.envelope.dryRun && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted");
-    if (target === undefined) throw new Error("speed-profile-log-template-missing");
-    templates.push(target);
-  }
-  return templates;
-}
-
-function nativeRun(row: Row, key: string, configSnapshotId: z.infer<typeof ConfigSnapshotIdSchema>) {
-  const id = (kind: string) => deriveStableUuid("relay-bench-native", `${key}/${kind}`);
-  const runId = RunIdSchema.parse(id("run"));
-  const { run } = row;
-  return { ...run, envelope: { ...run.envelope, configSnapshotId, runId, itemId: ItemIdSchema.parse(id("item")),
-    traceId: deriveTraceId(row.workflow.code, runId, capturedInstantClock(run.envelope.enqueuedAt)) },
-    ...(run.pause?.state === "paused" ? { pause: { ...run.pause, commandId: CommandIdSchema.parse(id("pause")) } } : {}) };
-}
-
-function rebuildNativeSearch(database: DatabaseSync, now: string): void {
-  const { authority_generation: generation } = readMetaRow(database);
-  const search = createRunSearchIndex(database);
-  search.installTracking();
-  let result = search.rebuild({ restart: true, limit: 500 }, generation, now);
-  while (result.state === "building") result = search.rebuild({ limit: 500 }, generation, now);
-}
-
-function insertNativeRuns(statePath: string, size: SeededStoreSize, now: Date, logPush: boolean): void {
-  const profileId = basename(join(statePath, ".."));
-  const templates = nativeTemplates(now, profileId, size, logPush);
-  const database = benchDatabase(statePath);
-  try {
-    database.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
-    const snapshot = z.strictObject({ id: ConfigSnapshotIdSchema }).parse(database.prepare("SELECT id FROM settings_snapshots ORDER BY id LIMIT 1").get());
-    let insert: ReturnType<DatabaseSync["prepare"]> | undefined;
-    for (const [index, row] of templates.entries()) {
-      const run = nativeRun(row, `${profileId}/${String(index)}`, snapshot.id);
-      const admission = { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: run.displayName ?? null, subtitle: null } as const;
-      const columns = runRecordColumns(run);
-      const keys = Object.keys(columns);
-      insert ??= database.prepare(`INSERT INTO runs (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`);
-      insert.run(...Object.values(columns));
-      appendRunStateFact(database, run.envelope.runId, admission);
-    }
-    rebuildNativeSearch(database, now.toISOString());
-    database.exec("COMMIT");
-  } finally { database.close(); }
 }
 
 type ComposeProfileRuntime = typeof import("../../src/backend/app/composition/profile-runtime.js").composeProfileRuntime;
@@ -209,10 +144,14 @@ async function buildSeededStore(directory: string, size: SeededStoreSize, signin
   insertNativeRuns(nativeStatePath(directory), size, now, logPush);
 }
 
-export function assertSeededNativeCounts(database: AuthorityDatabase, size: SeededStoreSize): void {
+type NativeCounts = Readonly<{ authority: Readonly<{ runs: Readonly<{
+  countByTerminal(): Readonly<{ finished: number; active: number }>; listByPauseState(state: "paused"): readonly unknown[] }> }> }>;
+
+export function assertSeededNativeCounts(database: NativeCounts, size: SeededStoreSize): void {
+  const expected = nativeRunCounts(size);
   const { finished, active } = database.authority.runs.countByTerminal();
   const paused = database.authority.runs.listByPauseState("paused").length;
-  if (finished + active !== size.runs || paused !== size.pausedRuns) throw new Error("seeded-store-native-counts-mismatch");
+  if (finished + active !== size.runs || active !== expected.paused + expected.waiting || paused !== expected.paused) throw new Error("seeded-store-native-counts-mismatch");
 }
 
 export async function bindSeededStore(values: SeededValues): Promise<string | undefined> {
@@ -250,7 +189,9 @@ export function seededStoreBuilderArgs(directory: string, size: SeededStoreSize,
   return ["--import", "tsx", builder, directory, JSON.stringify(size), ...flags];
 }
 
-export async function withSeededStore<T>(size: SeededStoreSize, run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
+export async function withSeededStore<T>(input: z.input<typeof SeededStoreSizeSchema>,
+  run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
+  const size = SeededStoreSizeSchema.parse(input);
   return withBenchClone({ source: "seed", run: async (directory, retain) => {
     buildBenchStore(seededStoreBuilderArgs(directory, size, build), build.checkout);
     return run(directory, retain);

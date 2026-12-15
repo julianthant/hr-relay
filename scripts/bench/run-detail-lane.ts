@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { NotificationBacklog, seededNotificationDrain } from "./seeded-notification-drain.js";
 import { nativeStatePath, runReadBench } from "./seeded-store.js";
-import { SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
+import { reportedSeedMix, SEEDED_OPTIONS, seededProfile, type SeedMix } from "./seeded-store-options.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { WireErrorSchema } from "../../src/models/dashboard/primitives.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
@@ -168,7 +168,7 @@ function refuseWorkers() {
   } };
 }
 
-async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string, seeded: boolean) {
+async function benchmark(profile: "staging" | "development", repetitions: number, workspace: string, seedMix: SeedMix | undefined) {
   const [{ rebuildRuntimeIsolation }, { composeProfileRuntime },
     { benchAdmission }, { acquireRuntimeLifetimeLock }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
@@ -176,7 +176,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
     import("./bench-store.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
   ]);
-  const drain = seeded ? seededNotificationDrain(nativeStatePath(workspace)) : undefined;
+  const drain = seedMix !== undefined ? seededNotificationDrain(nativeStatePath(workspace)) : undefined;
   const lock = await acquireRuntimeLifetimeLock(0);
   return withClose(async () => {
     const admission = benchAdmission(workspace, "exclusive", lock);
@@ -210,7 +210,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
       unexpectedWorker.signal.throwIfAborted();
       runBench("run detail", { results: z.array(RunDetailTrial).length(repetitions), notificationBacklog: NotificationBacklog.optional() },
         { results, notificationBacklog });
-      return { profile, node: process.version, commit: benchGit(),
+      return { profile, seedMix, node: process.version, commit: benchGit(),
         host: { cpus: availableParallelism(), loadavg: loadavg() }, notificationBacklog, panels: summarizePanels(results), results };
     }, () => runtime.stop());
   }
@@ -225,7 +225,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const repetitions = z.coerce.number().int().min(1).max(20).parse(values.runs);
   process.env[RUNTIME_PROFILE_ENV] = profile;
   await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
-    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace, values.seeded === true), null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(await benchmark(profile, repetitions, workspace, reportedSeedMix(values)), null, 2)}\n`);
   } });
 }
 
