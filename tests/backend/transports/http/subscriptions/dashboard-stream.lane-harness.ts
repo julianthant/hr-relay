@@ -87,6 +87,7 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
   const changes: RunQueueProjectionChange[] = [];
   main.onChange(change => changes.push(change));
   const inbox = createNotificationInbox({ authority: w.database, clock: w.clock, ids: sequentialIdFactory("f"), runReader: w.runReader, actorId: "local-operator" });
+  let listChanged: () => void = () => assert.fail("missing list listener");
   const hub = createDashboardStreamHub({ projection: main, maxPending: options.maxPending ?? 64,
     backfillGaps: { detected: input => Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) }) },
     notificationPublications: { subscribe: callback => inbox.onPublication(callback), project: publication => {
@@ -96,7 +97,7 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
       return { publication: wire, listed: wire.notification };
     }, target: () => STORAGE_TARGET },
     notificationList: { read: () => w.database.authority.notifications.listByActor("local-operator").map(record => notificationWireOf(record, w.clock.nowMs())),
-      onChange: () => () => undefined },
+      onChange: listener => { listChanged = listener; return () => { listChanged = () => assert.fail("closed list listener"); }; } },
     ...options.status === undefined ? {} : dependencies,
   });
   hubs.push(hub);
@@ -105,7 +106,7 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
     await inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
     main.ingestAuthority();
   };
-  return { w, main, hub, reads, state, changes, fold, publish, status };
+  return { w, main, hub, reads, state, changes, fold, publish, status, listChanged };
 }
 
 export function lastRead(reads: readonly LaneRead[]): LaneRead {

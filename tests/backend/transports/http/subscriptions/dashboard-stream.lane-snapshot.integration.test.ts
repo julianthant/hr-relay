@@ -316,10 +316,10 @@ describe("a stream snapshot read on the navigation lane", () => {
   });
 
   it("bounds the outbox while the read is pending and resets a connection that overflows it", async () => {
-    const { hub, reads, status } = await laneHarness({ maxPending: 4, status: true });
+    const { hub, reads, listChanged } = await laneHarness({ maxPending: 4 });
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
-    for (let move = 0; move < 3; move++) status.move();
+    for (let move = 0; move < 3; move++) listChanged();
     assert.equal(read.signal?.aborted, true, "the overflowed connection gives up its place");
     read.answer(read.capture());
     const connection = await connecting;
@@ -413,9 +413,8 @@ describe("a stream snapshot read on the navigation lane", () => {
     const { hub, reads, publish, status } = await laneHarness({ maxPending: 4, status: true });
     const connecting = hub.connect({ day: DAY });
     await publish("a");
-    status.move();
-    status.move();
-    assert.equal(lastRead(reads).signal?.aborted, false, "the place, health and two row changes are four");
+    for (let move = 0; move < 100; move++) status.move();
+    assert.equal(lastRead(reads).signal?.aborted, false, "the place, health and latest status fit the bound");
     await answerAll(reads);
     const connection = await connecting;
     for (const read of [...status.reads]) await status.settle(read, READY_STATUS);
