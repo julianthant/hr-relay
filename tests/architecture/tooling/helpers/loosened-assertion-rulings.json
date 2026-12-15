@@ -204,30 +204,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
   },
   {
-    "path": "tests/scripts/test/ci-files.mac-package.workflow.test.ts",
-    "title": "rejects the red-on-base gate result %s",
-    "line": "expect(execution.error).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.mac-package.workflow.test.ts",
-    "title": "rejects the red-on-base gate result %s",
-    "line": "expect(execution.status, execution.stderr).toBe(1);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.workflow.test.ts",
-    "title": "separate event and admitted proof workflows > runs portable and release jobs inline in Staging and Production",
-    "line": "expect(checks.split(\"\\njobs:\\n\")[0]).toContain(\"value: ${{ toJSON(jobs) }}\");",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.workflow.test.ts",
-    "title": "separate event and admitted proof workflows > runs portable and release jobs inline in Staging and Production",
-    "line": "expect(jobNames(checks)).toEqual([\"changes\", \"lint\", \"static\", \"privacy\", \"red-on-base\", \"ubuntu\", \"macos\", \"coverage\", \"unit-proofs\", \"integration\", \"architecture\", \"perf\", \"smoke\", \"unit\"]);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
-  },
-  {
     "path": "tests/scripts/test/ci-plan.test.ts",
     "title": "flat CI plan > selects smoke for matching task pushes and requires it in their proof",
     "line": "expect(createCiPlan({ ...matched, event: \"pull_request\", head: \"task/ci/x\" }).smoke).toBe(false);",
