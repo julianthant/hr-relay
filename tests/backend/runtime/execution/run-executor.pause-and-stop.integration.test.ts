@@ -1,3 +1,4 @@
+import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
@@ -28,9 +29,9 @@ it("settles a run that is both pausing and stopping as the stop the served toolb
   assert.equal(stopping.cancelRequested, true);
   assert.equal(pendingInterruptOf(stopping), "stop-requested");
 
-  const application = createApplicationLifecycle({ database, requestQuit() {}, onFailure: error => { throw error; } });
+  const application = createApplicationLifecycle({ database, model: lifecycleModel(database), requestQuit() {}, onFailure: error => { throw error; } });
   try {
-    assert.deepEqual(application.snapshot().targets, [{ runId: RUN_ID, expectedVersion: stopping.version, pause: stopping.pause, resumeUnavailable: false, pauseUnavailable: true }]);
+    assert.deepEqual((await application.snapshot()).targets, [{ runId: RUN_ID, expectedVersion: stopping.version, pause: stopping.pause, resumeUnavailable: false, pauseUnavailable: true }]);
   } finally { application.dispose(); }
 
   const outcome = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
