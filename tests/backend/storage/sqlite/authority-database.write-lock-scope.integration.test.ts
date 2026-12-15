@@ -17,7 +17,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
 const WHOLE_STORE = /\b(?:settings_snapshots|command_audits|workbook_\w+)\b/u;
-const AUDIT_BY_RUN = /\bFROM run_references AS reference CROSS JOIN command_audits AS \w+ ON [^\n]+ WHERE reference\.run_id\s*=\s*\?/u;
+const AUDIT_BY_RUN = /\bFROM run_references AS reference (?:JOIN command_audits AS source|CROSS JOIN command_audits AS audit) ON [^\n]+ WHERE reference\.run_id\s*=\s*\?/u;
 const AUDIT_BY_CHANGED_RUNS = /\bFROM runs AS run\s+WHERE run\.id IN \(SELECT value FROM json_each\(\?\)\)[\s\S]+FROM run_references AS reference CROSS JOIN command_audits AS audit[^\n]+\s+WHERE reference\.run_id = run\.id\b/u;
 const scopedAudit = (sql: string) => AUDIT_BY_RUN.test(sql) || AUDIT_BY_CHANGED_RUNS.test(sql);
 const wholeStore = (sql: string) => WHOLE_STORE.test(sql) && !scopedAudit(sql);
