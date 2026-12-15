@@ -33,9 +33,6 @@ function validateFast(context: Context, fast: boolean) {
   if (fast !== (context.event === "push") || (fast && (context.base !== "development" || context.draft || !workingBranch.test(context.head)))) {
     throw new Error("Fast CI requires a working branch push.");
   }
-  if (fast !== (context.affected !== undefined)) {
-    throw new Error("Only fast CI takes the affected integration plan.");
-  }
 }
 
 function validateRelease(context: Context, manual: boolean, release: boolean) {
@@ -52,11 +49,17 @@ function validateRelease(context: Context, manual: boolean, release: boolean) {
   }
 }
 
+function affectedShards(context: Context, fast: boolean) {
+  if (!fast && context.affected === undefined) return [];
+  if (fast && context.affected !== undefined) return context.affected.shards;
+  throw new Error("Only fast CI takes the affected integration plan.");
+}
+
 function selectSuites(context: Context, manual: boolean, fast: boolean, coverage: boolean) {
   const enabled = (suite: typeof suiteNames[number]) =>
     manual || coverage || context.filters.shared === "true" || context.filters[suite] === "true";
   const selected = { unit: enabled("unit"), integration: enabled("integration"), architecture: enabled("architecture") };
-  const affected = context.affected?.shards ?? [];
+  const affected = affectedShards(context, fast);
   if (fast) selected.integration = affected.length > 0;
   if (!manual && context.draft) {
     selected.integration = false;
