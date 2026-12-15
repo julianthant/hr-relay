@@ -4,7 +4,7 @@ import { ERROR_CATALOG } from "../failures/error-catalog.js";
 import { PreflightReadinessWireSchema } from "../preflight/preflight-contract.js";
 import { WireErrorSchema } from "../dashboard/primitives.js";
 import { clientCauseRowAccepted } from "../failures/error-origins.js";
-import { BulkRunCommandResponseSchema, CommandRejectionCodeSchema, CommandResultSchema } from "../../rules/commands/commands.js";
+import { BulkRunCommandResponseSchema, CommandRejectionCodeSchema, CommandResultSchema, type RunWorkerStartupFailure } from "../../rules/commands/commands.js";
 export const DashboardErrorReportSchema = z.strictObject({
   reportId: z.uuid(), clientId: z.string().min(1).max(128), release: z.string().min(1).max(128),
   route: z.string().min(1).max(512), surface: z.string().min(1).max(128), code: z.string().min(1).max(128),
@@ -59,6 +59,11 @@ function failureReason(value: unknown, status: number, state: string, knownCode:
   return { code, reason: uncertain ? "outcome-unknown" : state === "refused" || state === "rejected" || state === "conflict" ? "operation-refused" : "operation-failed" };
 }
 
+function startupFailure(startup: RunWorkerStartupFailure, commandId: string) {
+  return { code: startup.code, reason: startup.state === "unknown" ? "outcome-unknown" : "operation-refused",
+    correlationId: startup.commandId ?? commandId };
+}
+
 export function debugFailureOutcomes(value: unknown, status = 200, readRoute?: string): (NonNullable<ReturnType<typeof debugFailureOutcome>> & { correlationId?: string })[] {
   if (status === 200 && readRoute === "/api/v1/preflight") {
     const failure = debugFailureOutcome(value, status, readRoute);
@@ -66,13 +71,13 @@ export function debugFailureOutcomes(value: unknown, status = 200, readRoute?: s
   }
   const command = CommandResultSchema.safeParse(value);
   if (command.success && (command.data.state === "applied" || command.data.state === "already-applied") && command.data.workerStartup !== undefined) {
-    const startup = command.data.workerStartup;
-    return [{ code: startup.code, reason: startup.state === "unknown" ? "outcome-unknown" : "operation-refused",
-      correlationId: startup.commandId ?? command.data.commandId }];
+    return [startupFailure(command.data.workerStartup, command.data.commandId)];
   }
   const bulk = BulkRunCommandResponseSchema.safeParse(value);
   if (bulk.success && bulk.data.state === "vector") return bulk.data.results.flatMap(result => {
-    if (result.outcome === "applied") return [];
+    if (result.outcome === "applied") {
+      return result.workerStartup === undefined ? [] : [startupFailure(result.workerStartup, result.commandId)];
+    }
     const failure = debugFailureOutcome({ state: result.outcome === "errored" ? "error" : result.outcome,
       code: "code" in result ? result.code : undefined });
     return failure === undefined ? [] : [{ ...failure, correlationId: result.commandId }];
