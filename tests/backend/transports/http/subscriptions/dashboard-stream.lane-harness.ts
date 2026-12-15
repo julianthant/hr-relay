@@ -97,7 +97,10 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
       return { publication: wire, listed: wire.notification };
     }, target: () => STORAGE_TARGET },
     notificationList: { read: () => w.database.authority.notifications.listByActor("local-operator").map(record => notificationWireOf(record, w.clock.nowMs())),
-      onChange: listener => { listChanged = listener; return () => { listChanged = () => assert.fail("closed list listener"); }; } },
+      onChange: listener => {
+        listChanged = listener;
+        return () => { listChanged = () => assert.fail("closed list listener"); };
+      } },
     ...options.status === undefined ? {} : dependencies,
   });
   hubs.push(hub);

@@ -24,7 +24,10 @@ async function setup(options: Readonly<{ retention?: number; maxPending?: number
   const hub = createDashboardStreamHub({ projection: world.projection, maxPending: options.maxPending ?? 2, retention: options.retention ?? 1,
     notificationStatus: options.status && {
       read: () => ({ state: "ready", pending }),
-      onChange: listener => { changed = listener; return () => { changed = () => assert.fail("closed status listener"); }; },
+      onChange: listener => {
+        changed = listener;
+        return () => { changed = () => assert.fail("closed status listener"); };
+      },
     },
     backfillGaps: { detected: async input => { await inbox.publish(event); return { published: false, gap: BackfillGapObservationSchema.parse(input) }; } },
     notificationPublications: { subscribe: callback => { listener = callback; const close = inbox.onPublication(callback); return () => { listener = undefined; close(); }; }, project: publication => {
@@ -40,7 +43,10 @@ async function setup(options: Readonly<{ retention?: number; maxPending?: number
     }, target: () => STORAGE_TARGET },
   });
   hubs.push(hub);
-  return { world, inbox, hub, projected, move: (count: number) => { pending = count; changed(); },
+  return { world, inbox, hub, projected, move: (count: number) => {
+      pending = count;
+      changed();
+    },
     broadcast: (publication: NotificationPublication) => listener?.(publication) };
 }
 it("delivers committed publications at their own cursor with their target; a baseline or a resume at the head replays none", async () => {
