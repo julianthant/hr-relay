@@ -16,12 +16,18 @@ function publishingWorld() {
     entries.push({ seq: entries.length + 1, table, op: "update", keys, rowKey: ["fixture"] });
   };
   const withAuthorityReadSnapshot = <T>(read: () => T): T => {
-    if (live.moves > 0) { live.moves--; commit(); }
+    if (live.moves > 0) {
+      live.moves--;
+      commit();
+    }
     return read();
   };
   const history: AuthorityDatabase = Object.assign({}, database, { withAuthorityReadSnapshot });
   const host = createReadModel(message => replica.request(message));
-  const replica = createModelReplica({ database, history, emit: frame => { frames.push(frame); host.publish(frame); },
+  const replica = createModelReplica({ database, history, emit: frame => {
+      frames.push(frame);
+      host.publish(frame);
+    },
     notifications: { update: () => true, render(_entities, _native, _history, { key }) {
       rendered.push(key);
       if (live.publishing) commit();
