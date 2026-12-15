@@ -77,7 +77,9 @@ async function cleanUpOwnedEdge(request: { readonly profile: string; readonly ta
   return { status: await closed, stdout, stderr };
 }
 
-async function withEdgeStandIns(run: (root: string, start: (profile: string) => Promise<{ browser: number; child: number }>) => Promise<void>) {
+type StartStandIn = (profileArgument: string, appArgument?: string) => Promise<{ browser: number; child: number }>;
+
+async function withEdgeStandIns(run: (root: string, start: StartStandIn) => Promise<void>) {
   const root = mkdtempSync(join(tmpdir(), "relay-edge-stand-in-"));
   const executable = join(root, "msedge.exe"), script = join(root, "stand-in.cjs"), release = join(root, "release");
   copyFileSync(process.execPath, executable);
@@ -90,9 +92,11 @@ async function withEdgeStandIns(run: (root: string, start: (profile: string) => 
     `setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(release)})) process.exit(); }, 50);`,
     ""].join("\n"));
   const started: number[] = [];
-  const start = async (profile: string) => {
-    const standIn = spawn(executable, [script, `--user-data-dir=${profile}`, "--app=http://127.0.0.1/"],
-      { env: { ...process.env, NODE_OPTIONS: "" }, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  const start: StartStandIn = async (profileArgument, appArgument = "--app=http://127.0.0.1/") => {
+    const standIn = spawn(executable, [`"${script}"`, profileArgument, appArgument], {
+      argv0: `"${executable}"`, windowsVerbatimArguments: true,
+      env: { ...process.env, NODE_OPTIONS: "" }, windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
+    });
     const child = z.coerce.number().int().positive().parse(String((await once(standIn.stdout, "data"))[0]));
     const browser = z.number().int().positive().parse(standIn.pid);
     started.push(browser, child);
@@ -291,12 +295,15 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     }
   });
 
-  it("accepts a failed cleanup command once every owned Edge process is gone and leaves another profile running", async () => {
+  it.each([
+    { quoted: "argument", profileArgument: (profile: string) => `"--user-data-dir=${profile}"` },
+    { quoted: "path", profileArgument: (profile: string) => `--user-data-dir="${profile}"` },
+  ])("accepts a failed cleanup command once every owned Edge process is gone and leaves a sibling profile running with a quoted $quoted", async ({ profileArgument }) => {
     await withEdgeStandIns(async (root, start) => {
-      const profile = join(root, "owned"), taskkill = join(root, "taskkill-fails.cmd");
+      const profile = join(root, "owned profile"), taskkill = join(root, "taskkill-fails.cmd");
       writeFileSync(taskkill, '@"%SystemRoot%\\System32\\taskkill.exe" %*\r\n@exit 128\r\n');
-      const owned = await start(profile);
-      const unrelated = await start(join(root, "unrelated"));
+      const owned = await start(profileArgument(profile));
+      const unrelated = await start(profileArgument(`${profile}-other`));
       const cleanup = await cleanUpOwnedEdge({ profile, taskkill, limitMs: scaledMs(5000) });
       assert.equal(cleanup.status, 0, cleanup.stderr);
       assert.ok(cleanup.stdout.includes(`taskkill ${owned.browser} exit 128`), cleanup.stdout);
@@ -312,12 +319,23 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     await withEdgeStandIns(async (root, start) => {
       const profile = join(root, "owned"), taskkill = join(root, "taskkill-succeeds.cmd");
       writeFileSync(taskkill, command);
-      const owned = await start(profile);
+      const owned = await start(`"--user-data-dir=${profile}"`);
       const cleanup = await cleanUpOwnedEdge({ profile, taskkill, limitMs: scaledMs(1000) });
       assert.equal(observePid(owned[survivor]).state, "alive");
       assert.equal(cleanup.status, 1, cleanup.stdout);
       assert.match(cleanup.stderr, new RegExp(`owned-edge-cleanup-failed: .*survivors [^;]*\\b${owned[survivor]}\\b`, "u"));
       assert.ok(cleanup.stderr.includes(`taskkill ${owned.browser} exit 0`), cleanup.stderr);
+    });
+  });
+
+  it("reports an Edge process on the owned profile without killing it when its app switch is only text in another argument", async () => {
+    await withEdgeStandIns(async (root, start) => {
+      const profile = join(root, "owned");
+      const owned = await start(`"--user-data-dir=${profile}"`, '"--note=text --app=http://127.0.0.1/"');
+      const cleanup = await cleanUpOwnedEdge({ profile, taskkill: systemPath("taskkill.exe"), limitMs: scaledMs(1000) });
+      assert.deepEqual([owned.browser, owned.child].map(pid => observePid(pid).state), ["alive", "alive"]);
+      assert.equal(cleanup.status, 1, cleanup.stdout);
+      assert.match(cleanup.stderr, new RegExp(`owned-edge-cleanup-failed: .*survivors [^;]*\\b${owned.browser}\\b`, "u"));
     });
   });
 });
