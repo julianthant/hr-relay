@@ -29,10 +29,19 @@ export const portableResults = { changes: { result: "success" }, lint: { result:
 export const releaseResults = { ...portableResults, macos: { result: "success" },
   "unit-proofs": { result: "success" } };
 
-export function job(workflow: string, name: string): string {
+export function expandActions(source: string): string {
+  return source.replace(/^ {6}- uses: \.\/\.github\/actions\/([\w-]+)((?:\n {8}[^\n]+)*)$/gmu, (call: string, name: string, options: string) => {
+    const action = readFileSync(new URL(`../../../../.github/actions/${name}/action.yml`, import.meta.url), "utf8");
+    const steps = action.split("\n  steps:\n")[1];
+    assert.ok(steps, `Missing composite steps for ${name}`);
+    return (options ? `${call}\n` : "") + steps.trimEnd().replace(/^/gmu, "  ");
+  });
+}
+
+export function job(workflow: string, name: string, expand = true): string {
   const body = workflow.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[\w-]+:\n/u)[0];
   assert.ok(body, `Missing workflow job ${name}`);
-  return body;
+  return expand ? expandActions(body) : body;
 }
 export const jobNames = (workflow: string) => [...(workflow.split("\njobs:\n")[1] ?? "").matchAll(/^ {2}([\w-]+):$/gmu)].map(match => match[1]);
 
