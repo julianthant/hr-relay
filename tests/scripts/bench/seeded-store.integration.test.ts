@@ -121,12 +121,12 @@ it("sizes 20x archive and native pools with 25 paused runs", () => {
 }, 120_000);
 
 it.each([
-  ["run-detail-lane.ts", ["--runs", "1"], '"results"'],
-  ["notification-scan.ts", ["--runs", "1"], '"passed": true'],
-])("completes %s in seeded mode and removes the store", async (script, args, marker) => {
+  ["run-detail-lane.ts", ["--runs", "1"], ['"results"', '"expected": 10,\n    "published": 10']],
+  ["notification-scan.ts", ["--runs", "1"], ['"passed": true']],
+])("completes %s in seeded mode and removes the store", async (script, args, markers) => {
   const before = seededStores();
   const { stdout } = await bench(script, [...args, ...SIZE_ARGS]);
-  expect(stdout).toContain(marker);
+  for (const marker of markers) expect(stdout).toContain(marker);
   expect(seededStores()).toEqual(before);
 }, 180_000);
 

@@ -1,0 +1,30 @@
+import { DatabaseSync } from "node:sqlite";
+import { expect, it } from "vitest";
+import { backlogLimitMs, publishedRunCount, waitForNotificationBacklog } from "../../../scripts/bench/seeded-notification-drain.js";
+
+it("waits until every seeded run has a published notification and reports the wait", async () => {
+  const reads = [0, 2, 2, 3];
+  let polls = 0;
+  const backlog = await waitForNotificationBacklog({ expected: 3, limitMs: 5_000, pollMs: 1,
+    published: () => reads[polls++] ?? 3 });
+  expect(polls).toBe(4);
+  expect(backlog).toMatchObject({ expected: 3, published: 3 });
+  expect(backlog.waitedMs).toBeGreaterThan(0);
+});
+
+it("names the count reached when the backlog does not drain within its limit", async () => {
+  await expect(waitForNotificationBacklog({ expected: 3, limitMs: 20, pollMs: 1, published: () => 2 }))
+    .rejects.toThrow(/^run-detail-bench-backlog-undrained: 2 of 3 notifications published after \d+ ms of 20 ms$/u);
+});
+
+it("counts each seeded run once and ignores notifications for other runs", () => {
+  using database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE notifications (id TEXT, run_id TEXT)");
+  const insert = database.prepare("INSERT INTO notifications VALUES (?, ?)");
+  for (const [id, runId] of [["1", "seeded-a"], ["2", "seeded-a"], ["3", "other"], ["4", null]] as const) insert.run(id, runId);
+  expect(publishedRunCount(database, ["seeded-a", "seeded-b"])).toBe(1);
+});
+
+it.each([[0, 60_000], [893, 149_300], [18_240, 1_884_000]])("bounds a backlog of %i at %i ms", (expected, limitMs) => {
+  expect(backlogLimitMs(expected)).toBe(limitMs);
+});
