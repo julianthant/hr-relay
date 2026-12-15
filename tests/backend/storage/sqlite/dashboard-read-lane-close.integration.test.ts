@@ -284,13 +284,15 @@ async function closeDuringRender(phase: string, stopAt: number) {
   assert.equal(readLaneActivity(activity), "closed");
 }
 
-function closingOnRunEvidence(database: AuthorityDatabase, onRead: () => void, onReturn: () => void): AuthorityDatabase {
+function closingDuringRunEvidence(database: AuthorityDatabase, onCheckPassed: () => void, onReturn: () => void): AuthorityDatabase {
   const { changes } = database;
   const tracked: AuthorityDatabase["changes"] = { ...changes, trackAuthorityRuns: tables => {
     const track = changes.trackAuthorityRuns(tables);
-    return (...input: Parameters<typeof track>) => {
-      onRead();
-      const revision = track(...input);
+    return (interrupt: Parameters<typeof track>[0]) => {
+      const revision = track(interrupt && (() => {
+        interrupt();
+        onCheckPassed();
+      }));
       onReturn();
       return revision;
     };
@@ -303,7 +305,7 @@ function closingOnRunEvidence(database: AuthorityDatabase, onRead: () => void, o
   } });
 }
 
-it("closes inside the run-evidence read of notification-list row preparation while a change backlog is admitted", async () => {
+it("closes at a later admission check when the close arrives after the run-evidence read has started on a change backlog", async () => {
   const fixture = await openBoundDatabaseFixture("model-close-run-evidence");
   cleanups.push(() => fixture.close());
   fixture.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
@@ -344,12 +346,16 @@ it("closes inside the run-evidence read of notification-list row preparation whi
     ...notificationView,
     render(entities, native, history, read) {
       if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
-      const watched = closingOnRunEvidence(history, () => {
+      const requestClose = () => {
         if (closing) return;
         interrupted = readLaneActivity(activity);
         started = performance.now();
         closing = closeReadLane({ name: "model", worker, ready: true, exited, activity }, error => { forced.push(error); });
-      }, () => { evidenceReturned = true; });
+      };
+      const watched = closingDuringRunEvidence(history, requestClose, () => {
+        evidenceReturned = true;
+        requestClose();
+      });
       return notificationView.render(entities, native === history ? watched : native, watched, {
         ...read,
         phase(name) {
