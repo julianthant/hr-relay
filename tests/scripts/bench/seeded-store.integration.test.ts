@@ -7,14 +7,16 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { nativeStatePath, nativeTemplates, seededHistory, withSeededStore } from "../../../scripts/bench/seeded-store.js";
+import { nativeStatePath, seededHistory, withSeededStore } from "../../../scripts/bench/seeded-store.js";
+import { nativeTemplates } from "../../../scripts/bench/seeded-store-native.js";
 import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
 import { inspectNativeAuthority } from "../../../src/backend/storage/sqlite/authority-inspection.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 
 const run = promisify(execFile);
 const STORE_PREFIX = "relay-bench-seeded-";
-const SIZE = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 };
+const SIZE = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5, mix: "development" } as const;
+const STATE_COUNTS = { development: { done: 6, cancelled: 2, failed: 1, waiting: 1 }, unfinished: { done: 0, cancelled: 0, failed: 0, waiting: 10 } };
 const SIZE_ARGS = ["--seed-runs", "12", "--seed-paused", "2", "--seed-timeline", "8", "--seed-notifications", "5"];
 const CountSchema = z.strictObject({ count: z.number() });
 
@@ -35,9 +37,10 @@ beforeEach(() => {
 it("removes the seeded log probe store while preserving a concurrent peer", async () => {
   const peer = mkdtempSync(join(workerRoot, STORE_PREFIX));
   try {
-    await withSeededStore(SIZE, async owned => {
+    await withSeededStore({ ...SIZE, mix: "unfinished" }, async owned => {
       expect(seededStores()).toEqual([basename(owned)]);
       expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE state='terminal' AND dry_run=1")).toBe(1);
+      expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE outcome='interrupted' AND dry_run=1")).toBe(1);
     }, { signin: true, logPush: true });
     expect(seededStores()).toEqual([]);
     expect(existsSync(peer)).toBe(true);
@@ -91,6 +94,7 @@ it("adds one finished OCR review and its page only to the checkpoint's native st
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs + 2);
     for (const workflow of ["ocr", "ocr-page"]) {
       expect(count(state, `SELECT count(*) AS count FROM runs WHERE workflow='${workflow}' AND state='terminal' AND outcome='done'`)).toBe(1);
+      expect(count(state, `SELECT count(*) AS count FROM runs WHERE workflow='${workflow}' AND state='terminal' AND outcome='done' AND dry_run=0`)).toBe(1);
     }
     expect(count(findFile(directory, "imported-history.sqlite"), "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs);
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -101,14 +105,14 @@ it("keeps the native store valid for startup after adding the log probe dry run"
     const database = new DatabaseSync(nativeStatePath(directory), { readOnly: true });
     try {
       expect(inspectNativeAuthority(database).profileId).toBeTruthy();
-      const targets = database.prepare("SELECT outcome FROM runs WHERE state='terminal' AND dry_run=1").all();
+      const targets = database.prepare("SELECT outcome FROM runs WHERE outcome='interrupted' AND dry_run=1").all();
       expect(targets).toEqual([{ outcome: "interrupted" }]);
     } finally { database.close(); }
   }, { signin: true, logPush: true });
 }, 180_000);
 
 it("sizes 20x archive and native pools with 25 paused runs", () => {
-  const size = seededSizeFromOptions({ seeded: true, "seed-runs": "18260", "seed-paused": "25" });
+  const size = seededSizeFromOptions({ seeded: true, "seed-runs": "18260", "seed-paused": "25", "seed-mix": "unfinished" });
   const now = new Date("2026-12-11T18:00:00.000Z");
   const history = seededHistory(size, now, "bench-sizing").build([]).runs;
   expect(history).toHaveLength(18_260);
@@ -127,7 +131,34 @@ it.each([
   const before = seededStores();
   const { stdout } = await bench(script, [...args, ...SIZE_ARGS]);
   expect(stdout).toContain(marker);
+  expect(stdout).toContain('"seedMix": "development"');
   expect(seededStores()).toEqual(before);
+}, 180_000);
+
+async function checkNotificationDrain(mix: string, expected: number) {
+  const { stdout, stderr } = await bench("run-detail-lane.ts", ["--runs", "1", "--seed-mix", mix, ...SIZE_ARGS]);
+  expect(stdout).toContain(`"seedMix": "${mix}"`);
+  expect(stdout).toContain(`"expected": ${String(expected)},\n    "published": ${String(expected)}`);
+  expect(stderr).toMatch(new RegExp(`Notification backlog: ${String(expected)} published in \\d+ ms, stream delivery in another \\d+ ms before the first trial`, "u"));
+}
+
+it("drains the development mix's startup notifications before the Run Detail trials", () => checkNotificationDrain("development", 1), 180_000);
+
+it("drains the seeded notification backlog before the Run Detail trials", () => checkNotificationDrain("unfinished", 10), 180_000);
+
+it.each(["development", "unfinished"] as const)("builds a valid %s store whose failed runs are already published", async mix => {
+  await withSeededStore({ ...SIZE, mix }, async directory => {
+    const state = nativeStatePath(directory), { done, cancelled, failed, waiting } = STATE_COUNTS[mix];
+    for (const [outcome, expected] of Object.entries({ done, cancelled, failed })) {
+      expect(count(state, `SELECT count(*) AS count FROM runs WHERE outcome='${outcome}'`)).toBe(expected);
+    }
+    expect(count(state, "SELECT count(*) AS count FROM runs WHERE state='parked-gate'")).toBe(waiting);
+    expect(count(state, "SELECT count(*) AS count FROM run_results")).toBe(done + cancelled + failed);
+    expect(count(state, `SELECT count(*) AS count FROM run_failures failure WHERE EXISTS (SELECT 1 FROM notifications, json_each(publications_json) publication
+      WHERE json_extract(publication.value,'$.event.failureId')=failure.id)`)).toBe(failed);
+    const database = new DatabaseSync(state, { readOnly: true });
+    try { expect(inspectNativeAuthority(database).profileId).toBeTruthy(); } finally { database.close(); }
+  });
 }, 180_000);
 
 it("writes the seeded G2 report outside the checkout and removes the store", async () => {
@@ -139,6 +170,7 @@ it("writes the seeded G2 report outside the checkout and removes the store", asy
     expect(stdout).toContain('"verdict"');
     const [report, ...others] = readdirSync(directory);
     expect(report).toMatch(/^read-lanes-g2-.*\.json$/u);
+    expect(stdout).toContain('"seedMix": "development"');
     expect(others).toEqual([]);
     expect(seededStores()).toEqual(before.stores);
     expect(reports()).toEqual(before.reports);

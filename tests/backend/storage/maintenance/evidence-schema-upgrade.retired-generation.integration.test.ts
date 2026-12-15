@@ -138,8 +138,8 @@ async function readBackUnder(f: RetiredStore | PredecessorStore, lifetime: Runti
     const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retired-evidence-sign-in-refused");
     const admission = machine.profiles.admitProfile(active.profileId);
-    const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
-      undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
+    const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 },
+      { clock: CLOCK, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }) });
     try { await check(database, admission); } finally { database.close(); admission.release(); }
   } finally { await runtime.logout.close(); machine.release(); }
 }

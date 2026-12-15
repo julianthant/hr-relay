@@ -107,7 +107,7 @@ async function fixture(options:{dynamicVolumeSeries?:boolean;rangeAware?:boolean
   const profile=await createBoundProfileFixture();
   const scratch=mkdtempSync(join(tmpdir(),"activity-selection-proof-"));
   const clock=manualClock(new Date("2026-09-21T17:00:00Z"));
-  const database=AuthorityDatabase.open({path:profile.path,busyTimeoutMs:500,migrationOwner:"activity-selection-proof"},clock);
+  const database=AuthorityDatabase.open({path:profile.path,busyTimeoutMs:500,migrationOwner:"activity-selection-proof"},{ clock });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   cleanup.push(async ()=>{database.close();await profile.close();rmSync(scratch,{recursive:true,force:true});});
   const activityDays: readonly string[] = options.rangeAware ? RANGE_AWARE_ACTIVITY_DAYS : ["2026-09-20", "2026-09-20", "2026-09-20"];

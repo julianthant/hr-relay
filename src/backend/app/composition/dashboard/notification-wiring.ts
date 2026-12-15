@@ -3,7 +3,7 @@ import { readStoredNotificationSummary } from "../../../runs/queries/stored-noti
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
 import { isDeepStrictEqual } from "node:util";
 import { notificationStream } from "./notification-stream.js";
-import { notificationReadsOnModel, openNotificationBody, openNotificationList } from "./notification-sources.js";
+import { notificationReadsOnModel, openNotificationView, openPositionedNotificationList } from "./notification-sources.js";
 import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
 import { notificationSourceEventOf, notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
@@ -15,7 +15,7 @@ import { ocrHostRun } from "../../../runs/queries/ocr-record-members.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
-import { READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { readableWorkflowDescriptor } from "../../registries/workflow-descriptors.js";
 import type { createDashboardApp } from "../../../transports/http/routes/api.js";
 import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
@@ -68,7 +68,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       command: commandById,
       checkpoints: { listByAttempt: (workflowId, itemId, nodeId, attempt) => database.authority.runCheckpoints.listByAttempt(workflowId, itemId, nodeId, attempt) },
   });
-  return () => {
+  return (interrupt?: () => void) => {
     const sources = new Map<string, ReturnType<typeof database.authority.notificationPublications.latest>>();
     const runs = new Map<string, ReturnType<typeof lifecycle.read>>();
     const commands = new Map<string, ReturnType<typeof commandById>>();
@@ -87,7 +87,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       if (!commands.has(id)) commands.set(id, commandById(id));
       return commands.get(id);
     };
-    const revision = runEvidence() ?? (() => undefined);
+    const revision = runEvidence(interrupt) ?? (() => undefined);
     return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
       runs: { get: id => database.authority.runs.get(id) },
@@ -109,7 +109,7 @@ export function composeModelPublications(input: Pick<DashboardRuntimeResources, 
   return { subscribe: input.notificationInbox.onPublication, resolve: async (arrival, signal) => {
     const { notification: record, event, durable, sourceId } = arrival;
     const { actorId, notificationId } = record;
-    const body = await openNotificationBody(model, `notification-publication:${notificationId}`, signal);
+    const { body, position } = await openNotificationView(model, `notification-publication:${notificationId}`, signal);
     const result: unknown = JSON.parse(body);
     if (result === null) throw new Error(`NOTIFICATION_PUBLICATION_NOT_LISTED: ${notificationId}`);
     const { listed, target, standing } = PublicationViewSchema.parse(result);
@@ -118,7 +118,7 @@ export function composeModelPublications(input: Pick<DashboardRuntimeResources, 
     const summary = readStoredNotificationSummary(record.summary, notificationDescriptors.resolve, workflowId, context);
     const source = notificationSourceEventOf(record, { actorId, notificationId, adopted: false, event });
     const notification = notificationWireOf({ ...record, summary }, input.clock.nowMs(), { context, sourceEvent: source, standing });
-    return { publication: { sourceId: FingerprintSchema.parse(sourceId), actorId, durable, notification }, listed, target };
+    return { publication: { sourceId: FingerprintSchema.parse(sourceId), actorId, durable, notification }, listed, target, position };
   } };
 }
 
@@ -197,7 +197,7 @@ function createNotificationListProjector(input: NotificationProjectionInput, lis
   return { project, position, retained, within };
 }
 
-export const notificationDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
+export const notificationDescriptors = { resolve: readableWorkflowDescriptor };
 
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
@@ -231,7 +231,7 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
     ...(model === undefined ? {} : { lane: notificationReadsOnModel(model, assertCurrent) }),
     ...notificationStream({
       snapshot, reportListReadFailure: input.reportListReadFailure,
-      readLaneList: model === undefined ? undefined : () => openNotificationList(model),
+      readLaneList: model === undefined ? undefined : signal => openPositionedNotificationList(model, signal),
       current: rows => {
         const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
         return prior?.rows === rows && prior.position === position() && within(prior, clock.nowMs());

@@ -33,7 +33,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     const admission = machine.profiles.admitProfile(request.profileId);
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
     const database = AuthorityDatabase.open(admission, { path: request.path, busyTimeoutMs: 5000, migrationOwner: "owner-image-heartbeat-peer" },
-      clock, undefined, undefined, undefined, credentials);
+      { clock, credentials });
     bindFixtureLogQueue(database);
     const lifecycle = testRunLifecycle(database, clock);
     const claim = { workerId: request.workerId, claimGeneration: request.claimGeneration };

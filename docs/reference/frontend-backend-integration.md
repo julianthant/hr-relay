@@ -449,6 +449,17 @@ Every `snapshot` and `change` also carries `rows`: whole read-model values for t
 topics, never patched. A Settings or notification list read still pending when the first day
 snapshot is framed follows it in a rows-only `change`. A refused Settings read still delivers
 an unavailable row and retries while the connection is owed the value.
+
+If publications overtake all three opening day reads, the last attempt waits up to five seconds
+for the inbox. The snapshot can advance to the latest publication cursor only if the inbox covers
+the highest publication sequence in the same model generation. The pending subscription tracks
+that sequence even after replay eviction. A fresh status read covers intervening status moves.
+A missing proof, a newer snapshot boundary, or an intervening change the day and rows cannot
+cover leaves the retryable `DASHBOARD_SNAPSHOT_OVERTAKEN` response in place.
+
+Between snapshots, the outbox keeps only the newest queued change that carries notification
+status alone. It keeps that change at its own cursor and preserves every live publication in
+order. A full queue still resets the connection if the next entry cannot replace a queued status.
 A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire

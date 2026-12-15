@@ -39,7 +39,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     const admission = machine.profiles.admitProfile(profileId);
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-close-retention" },
-      systemClock, undefined, undefined, undefined, credentials);
+      { clock: systemClock, credentials });
     const cleanup = new Error("owner-image-reader-close-refused");
     const closeValue: unknown = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).close?.value;
     if (!isDatabaseClose(closeValue)) throw new Error("database-close-missing");

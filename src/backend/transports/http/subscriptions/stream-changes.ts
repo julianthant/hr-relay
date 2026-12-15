@@ -1,14 +1,16 @@
-import { DashboardStreamEnvelopeSchema, type NotificationArrival, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, type NotificationArrival } from "../../../../models/dashboard/subscription.js";
 import { ProjectionGenerationSchema } from "../../../../models/dashboard/primitives.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import type { NotificationTarget } from "../../../../models/notifications/notification-target.js";
-import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import type { NotificationPublication } from "../../../runs/notifications/inbox.js";
 import type { DashboardStreamHubDeps } from "./dashboard-stream.js";
 import type { StreamRunPanels } from "./stream-run-panel.js";
+import type { InboxPosition } from "./stream-sync-rows.js";
 import type { StreamSnapshots } from "./stream-snapshot.js";
 import { cursorNumber, type StreamOutbox, type StreamReplay, type PublicationEnvelope, type UnstampedChange, type UnstampedPublication } from "./stream-outbox.js";
+
+type StreamArrival = NotificationArrival & { position?: InboxPosition };
 
 interface ChangeSources {
   projection: DashboardStreamHubDeps["projection"];
@@ -32,7 +34,7 @@ export function unstampedChange(input: Omit<UnstampedChange, "type" | "topic">):
 }
 
 function subscribeModel(sources: ChangeSources, publications: Extract<DashboardStreamHubDeps["notificationPublications"], { resolve: unknown }>,
-  deliver: (event: NotificationPublication, arrival: NotificationArrival) => void) {
+  deliver: (event: NotificationPublication, arrival: StreamArrival) => void) {
   const owner = new AbortController();
   let pending = Promise.resolve();
   const unsubscribe = publications.subscribe(event => {
@@ -61,11 +63,12 @@ function subscribeModel(sources: ChangeSources, publications: Extract<DashboardS
 export function subscribePublications(deps: DashboardStreamHubDeps, sources: ChangeSources) {
   const publications = deps.notificationPublications;
   if (publications === undefined) return undefined;
-  const deliver = (publication: NotificationPublication, { publication: wire, listed, target }: NotificationArrival) => {
+  const deliver = (publication: NotificationPublication, arrival: StreamArrival) => {
+    const wire = arrival.publication;
     if (wire.sourceId !== publication.sourceId || wire.actorId !== publication.notification.actorId
       || wire.notification.notificationId !== publication.notification.notificationId) throw new Error("NOTIFICATION_PUBLICATION_IDENTITY_MISMATCH");
-    publish(sources, { wire, listed, target });
-    deps.notificationList?.notePublication?.(listed);
+    publish(sources, arrival);
+    deps.notificationList?.notePublication?.(arrival.listed);
   };
   if ("resolve" in publications) return subscribeModel(sources, publications, deliver);
   return publications.subscribe(publication => {
@@ -81,7 +84,7 @@ export function subscribePublications(deps: DashboardStreamHubDeps, sources: Cha
   });
 }
 
-function publish(sources: ChangeSources, { wire, listed, target }: Readonly<{ wire: NotificationPublicationWire; listed: NotificationWire; target: NotificationTarget }>): void {
+function publish(sources: ChangeSources, { publication: wire, listed, target, position }: StreamArrival): void {
   const cursor = sources.projection.takeCursor();
   const cursorValue = cursorNumber(cursor);
   if (cursorValue === undefined) throw new Error(`projection produced a malformed cursor: ${cursor}`);
@@ -92,7 +95,14 @@ function publish(sources: ChangeSources, { wire, listed, target }: Readonly<{ wi
   sources.snapshots.notePublication(cursorValue);
   sources.replay.retain({ cursorNumber: cursorValue, kind: "publication", publication: unstamped });
   for (const subscriber of sources.subscribers) {
-    if (subscriber.entries?.some(entry => entry.kind === "pending-snapshot" && entry.request.origin === "handoff")) continue;
+    const held = subscriber.entries?.find(entry => entry.kind === "pending-snapshot");
+    if (held?.request.origin === "handoff") {
+      const prior = held.request.publications;
+      const covered = prior === undefined ? position : position !== undefined && prior.position?.generation === position.generation
+        ? { generation: position.generation, seq: Math.max(position.seq, prior.position.seq) } : undefined;
+      held.request.publications = { cursor: cursorValue, position: covered };
+      continue;
+    }
     subscriber.push({ kind: "ready", envelope: publicationFor(unstamped, subscriber.day) });
   }
 }

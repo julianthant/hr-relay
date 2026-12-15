@@ -20,7 +20,7 @@ async function databasePath(): Promise<string> {
     const profile = await createBoundProfileFixture();
     const primed = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" },
-      CLOCK,
+      { clock: CLOCK },
     );
     primed.close();
     template = { profile, snapshot: readFileSync(profile.path) };
@@ -36,8 +36,7 @@ async function databasePath(): Promise<string> {
 function open(path: string, hooks?: AuthorityWriteCommitHooks): AuthorityDatabase {
   const database = AuthorityDatabase.open(
     { path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" },
-    CLOCK,
-    hooks,
+    { clock: CLOCK, writeCommitHooks: hooks },
   );
   databases.push(database);
   paths.set(database, path);

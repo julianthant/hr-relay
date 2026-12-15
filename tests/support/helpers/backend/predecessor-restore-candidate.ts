@@ -36,7 +36,7 @@ function fileIdentity(path: string) {
 
 async function backupParkedWrite(f: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "predecessor-restore" },
-    systemClock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    { clock: systemClock, credentials: boundProfileCredentials(f.admission) });
   let manifest: Awaited<ReturnType<AuthorityBackupService["request"]>>["manifests"][number];
   try {
     const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, systemClock,

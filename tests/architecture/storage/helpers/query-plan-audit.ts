@@ -201,7 +201,7 @@ export async function auditStoreQueryPlans(): Promise<PlanAudit> {
   const profile = await createBoundProfileFixture();
   try {
     AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "store-query-plan-audit" },
-      manualClock(new Date("2026-08-12T09:00:00.000Z"))).close();
+      { clock: manualClock(new Date("2026-08-12T09:00:00.000Z")) }).close();
     openLogDatabases(profile.path, profile.stateRoot).close();
     const database = new DatabaseSync(profile.path);
     try {

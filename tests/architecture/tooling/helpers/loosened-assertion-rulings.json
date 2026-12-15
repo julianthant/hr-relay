@@ -1,5 +1,11 @@
 [
   {
+    "path": "tests/backend/storage/sqlite/authority-database.native-admission.test.ts",
+    "title": "native selected configuration proof > refuses contradictory saved settings at inspection and open before credential effects: %s",
+    "line": "expect(()=>AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials)).toThrow(/settings.*failed native record validation/u);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3169#issuecomment-7716914832"
+  },
+  {
     "path": "tests/scripts/bench/dashboard-checkpoint-screens.test.ts",
     "title": "opens every %s screen once per pass and ends on the Queue",
     "line": "expect(checkpointTraceFile(\"Run Detail with Logs\")).toBe(\"trace-run-detail-with-logs.json\");",
@@ -39,36 +45,6 @@
     "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
     "title": "native permanent confirmation publication > refuses ordinary confirmation checkpoint substitution before any mutation: %s",
     "line": "expect(f.db.authority.runCheckpoints.get(checkpoint.workflowId,checkpoint.itemId,checkpoint.nodeId,checkpoint.attempt,checkpoint.claimGeneration)).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/isolated-history-store.restart.integration.test.ts",
-    "title": "reopens both histories after the copy stops mid-run with a checkpoint for an imported item",
-    "line": "expect(history.runCheckpoints.get(workflowId, itemId, nodeId, attempt, claimGeneration, runId)).toEqual(checkpoint);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/isolated-history-store.restart.integration.test.ts",
-    "title": "reopens both histories after the copy stops mid-run with a checkpoint for an imported item",
-    "line": ".toThrow(\"isolated-history-checkpoint-owner-required\");",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/isolated-history-store.restart.integration.test.ts",
-    "title": "reopens both histories after the copy stops mid-run with a checkpoint for an imported item",
-    "line": "expect(history.runCheckpoints.get(local.workflowId, local.itemId, local.nodeId, 1, 1, randomUUID())).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/transaction-history.integration.test.ts",
-    "title": "retained confirmed history and shared retry deletion > preserves permanent write proof through source and last retry deletion",
-    "line": "checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
-    "path": "tests/backend/storage/sqlite/transaction-history.integration.test.ts",
-    "title": "retained confirmed history and shared retry deletion > preserves permanent write proof through source and last retry deletion",
-    "line": "checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
   },
   {
@@ -226,5 +202,23 @@
     "title": "names a required reference with no selection as a plain refusal, not a malformed workbook",
     "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], {}, 1, sources)).toThrow('Add the reference spreadsheet this run looks people up in. One picked only as a check does not count.');",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/scripts/test/ci-plan.test.ts",
+    "title": "flat CI plan > selects smoke for matching task pushes and requires it in their proof",
+    "line": "expect(createCiPlan({ ...matched, event: \"pull_request\", head: \"task/ci/x\" }).smoke).toBe(false);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
+  },
+  {
+    "path": "tests/scripts/test/ci-plan.test.ts",
+    "title": "flat CI failure fences > folds fast proofs into the development gate and rejects unsuccessful or missing results",
+    "line": "architecture: skipped, macos: skipped, \"unit-proofs\": skipped, unit: skipped, perf: skipped, smoke: skipped })).not.toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
+  },
+  {
+    "path": "tests/scripts/test/red-on-base.test.ts",
+    "title": "red-on-base workflow proof > runs the red-on-base proof only on fast task pushes on Ubuntu",
+    "line": "expect(expression(condition, {}, taskPush, kind)).toBe(false);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
   }
 ]

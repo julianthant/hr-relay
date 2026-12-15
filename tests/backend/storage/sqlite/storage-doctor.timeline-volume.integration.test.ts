@@ -50,8 +50,6 @@ function rootEvent(record: RunRecord) {
     configSnapshotId: e.configSnapshotId,
   };
 }
-
-/** A gate span at the run root, which `state.db` keeps as run evidence; task spans live in the timeline log. */
 function gateSpan(record: RunRecord, ts = NOW) {
   const e = record.envelope;
   return {
@@ -68,7 +66,7 @@ const AUTHORITY_RECONSTRUCTION = {
 async function store(runs: readonly RunRecord[], write: (emit: (event: Readonly<Record<string, unknown>>) => void) => void) {
   const profile = await profiles.create(); heldProfiles.push(profile);
   const root = profile.stateRoot, authorityPath = profile.path;
-  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, clock);
+  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, { clock });
   try {
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     database.withAuthorityTransaction(() => {
@@ -108,7 +106,6 @@ describe("storage doctor on a long-lived timeline", () => {
 
   it("reconciles all 10,001 distinct runs in a healthy store", async () => {
     const f = await store([], () => {});
-    // Bulk-load native rows in one fixture transaction. The doctor independently checks their mirrors and identities.
     const raw = new DatabaseSync(f.authorityPath);
     try {
       raw.exec("BEGIN");
@@ -145,7 +142,7 @@ describe("storage doctor on a long-lived timeline", () => {
   it("publishes a queued run as evidence when ordinary diagnostics already occupy 250 MiB of dashboard.db", async () => {
     const record = run(0);
     const f = await store([record], () => {});
-    const database = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, clock);
+    const database = AuthorityDatabase.open({ path: f.authorityPath, busyTimeoutMs: 500, migrationOwner: "timeline-volume-test" }, { clock });
     try {
       const timeline = database.authority.timelineEvents;
       fillDiagnosticBudget(DatabaseSync, f.authorityPath, timeline, clock);
@@ -178,8 +175,6 @@ describe("storage doctor on a long-lived timeline", () => {
     assert.equal(defect.state, "degraded");
     assert.match(JSON.stringify(defect), /precedes the prior run event timestamp/u);
   });
-
-  // Pre-root replay selects by the indexed run_id column; it relies on this refusal.
   it("refuses a span event whose run differs from its run scope", async () => {
     const record = run(0);
     const f = await store([record], (emit) => {

@@ -18,8 +18,6 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { WorkbookLibraryOriginSchema } from "../../../../src/models/dashboard/workbook-library.js";
-
-// Test-only seam: points the production application data at a temporary home instead of the real one.
 const applicationData = vi.hoisted(() => ({ home: undefined as string | undefined }));
 vi.mock("node:os", async original => {
   const os = await original<typeof import("node:os")>();
@@ -29,7 +27,6 @@ vi.mock("node:os", async original => {
   }) as typeof os.userInfo;
   return { ...os, userInfo };
 });
-// Test-only seam: alters the finished private snapshot of one backup and leaves the original file intact.
 const snapshotTamper = vi.hoisted(() => ({ backupPath: undefined as string | undefined, tampered: 0 }));
 vi.mock("node:child_process", async original => {
   const childProcess = await original<typeof import("node:child_process")>();
@@ -68,8 +65,6 @@ const dates = { name: "Dates", themes: [], hasFormulas: false, sheets: [{ id: "s
 const binding = (world: World) => ({ installationId: world.admission.profileBinding.installationId, profileId: world.admission.profileBinding.profileId });
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const service = (database: AuthorityDatabase) => createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: database.authority.workbooks, clock: CLOCK });
-
-/** Row counts of every stored table outside the workbook library; the derived change log is left out. */
 function nonLibraryCounts(world: World): Record<string, number> {
   return withReadonlyAuthoritySnapshot(world.authorityPath, database => Object.fromEntries(database.prepare(
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'workbook%' AND name NOT LIKE 'sqlite_%' AND name<>'authority_changes' ORDER BY name").all()
@@ -110,7 +105,7 @@ it("imports the library under derived IDs, reopens it through the normal entry p
 
   destination.closeDatabase();
   const reopened = AuthorityDatabase.open(destination.admission, { path: destination.authorityPath, busyTimeoutMs: 250, migrationOwner: "import-test" },
-    CLOCK, undefined, undefined, undefined, destination.credentials);
+    { clock: CLOCK, credentials: destination.credentials });
   try {
     assert.deepEqual(reopened.getMeta().installationId, binding(destination).installationId);
     assert.deepEqual(reopened.getMeta().profileId, binding(destination).profileId);
@@ -206,7 +201,6 @@ it("refuses ambiguous identities, unbound stores, the source's own installation 
   await refuses("destination-binding-mismatch", { ...valid, destination: binding(source) });
   await refuses("destination-not-isolated", request(source, backup.manifestPath, source), source);
   await assert.rejects(importIsolatedWorkbookLibrary(destination.admission, destination.database, { ...valid, extra: true }, CLOCK));
-  // Another person's open store, even with matching request identities, is not this admission's store.
   await refuses("destination-store-unbound", valid, destination, source.database);
   const shared = await openCurrentWorld({ sharedMachine: true });
   await refuses("destination-store-unbound", request(source, backup.manifestPath, shared), shared);
@@ -226,11 +220,10 @@ it("refuses ambiguous identities, unbound stores, the source's own installation 
   assert.equal(destination.database.authority.workbooks.catalog().length, 0);
   writeFileSync(backupPath, readFileSync(backupPath).map((byte, index) => index === bytes.length - 1 ? byte ^ 0xff : byte));
   assert.equal(sha256(backupPath), backup.manifest.sha256);
-
-  // A second name for the backup file means its bytes can change behind the verifier; the read-only copy admission refuses it.
   const elsewhere = mkdtempSync(join(tmpdir(), "relay-import-link-"));
   cleanups.push(() => { rmSync(elsewhere, { recursive: true, force: true }); });
   linkSync(backupPath, join(elsewhere, "linked.sqlite"));
+  assert.equal(statSync(backupPath).nlink, 2);
   await assert.rejects(importIsolatedWorkbookLibrary(destination.admission, destination.database, valid, CLOCK), /unsafe shape/u);
   rmSync(join(elsewhere, "linked.sqlite"));
   assert.equal(destination.database.authority.workbooks.catalog().length, 0);
@@ -255,8 +248,6 @@ it("keeps an imported entry with a pending local operation as it is and leaves t
   assert.deepEqual([report.created, report.refreshed, report.unchanged, report.keptLocal], [0, 0, 1, 1]);
   assert.equal(target.hasQueuedOperation(imported.libraryId), true);
   assert.deepEqual(target.read(imported.libraryId), imported);
-
-  // The copy's own intent still applies afterwards, unchanged by the import.
   target.drain(imported.libraryId);
   assert.equal(target.hasQueuedOperation(imported.libraryId), false);
   assert.equal(target.read(imported.libraryId)?.workbook.name, "Pending in copy");
@@ -287,7 +278,7 @@ it("leaves the source's credentials, queued runs and workflow outputs behind whe
 
   destination.closeDatabase();
   const reopened = AuthorityDatabase.open(destination.admission, { path: destination.authorityPath, busyTimeoutMs: 250, migrationOwner: "import-test" },
-    CLOCK, undefined, undefined, undefined, destination.credentials);
+    { clock: CLOCK, credentials: destination.credentials });
   try {
     const catalog = reopened.authority.workbooks.catalog();
     assert.deepEqual(catalog.map(entry => entry.name).sort(), ["Dates saved", "Local dates", "Roster"]);
@@ -320,7 +311,6 @@ it("refuses a copy whose workspace lies inside the production application data w
   cleanups.push(() => { rmSync(home, { recursive: true, force: true }); });
   const production = productionUnder(home);
   realProduction();
-  // A child whose name starts with two dots is still inside the production folder.
   const destinations = [];
   for (const workspace of [production, join(production, "..archive")]) {
     mkdirSync(workspace, { recursive: true, mode: 0o700 });

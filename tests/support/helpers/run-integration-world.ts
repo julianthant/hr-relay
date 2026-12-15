@@ -194,9 +194,7 @@ export function createRunIntegrationTestWorld(CLOCK = manualClock(new Date(LATER
     roots.push(profile.stateRoot);
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      CLOCK,
-      undefined,
-      hooks,
+      { clock: CLOCK, terminalizationHooks: hooks },
     );
     testWorkerPorts(database, CLOCK, { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
     databases.push(database);

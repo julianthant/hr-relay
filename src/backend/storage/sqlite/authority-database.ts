@@ -25,8 +25,14 @@ import type { AuthorityLifecycleHooks, AuthorityRepositories, AuthorityTerminali
 import type { AuthorityConnection } from "./authority-repositories/connection.js";
 import { attachHistoryArchive } from "./isolated-history-store.js";
 
-type OpenHooks = [clock?: Clock, writeCommitHooks?: AuthorityWriteCommitHooks, terminalizationHooks?: AuthorityTerminalizationHooks,
-  lifecycleHooks?: AuthorityLifecycleHooks, credentials?: CredentialStore, slowOperation?: SlowOperationHook];
+type OpenHooks = Readonly<{
+  clock?: Clock;
+  writeCommitHooks?: AuthorityWriteCommitHooks;
+  terminalizationHooks?: AuthorityTerminalizationHooks;
+  lifecycleHooks?: AuthorityLifecycleHooks;
+  credentials?: CredentialStore;
+  slowOperation?: SlowOperationHook;
+}>;
 type Facets = ReturnType<typeof bindAuthorityFacets>;
 type Internals = Readonly<{
   construct(admission: RuntimeAdmission, input: unknown, settings: AuthorityOpenSettings): AuthorityDatabase;
@@ -157,8 +163,8 @@ export class AuthorityDatabase implements Disposable {
     this.authority = finishAuthorityRepositories(access, this.#repositoryConnection);
   }
 
-  static open(admission: RuntimeAdmission, input: unknown, ...hooks: OpenHooks): AuthorityDatabase {
-    const [clock = systemClock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials, slowOperation] = hooks;
+  static open(admission: RuntimeAdmission, input: unknown, hooks: OpenHooks = {}): AuthorityDatabase {
+    const { clock = systemClock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials, slowOperation } = hooks;
     admission.assertProfileRuntime();
     const options = AuthorityDatabaseOptionsSchema.parse(input);
     const database = new AuthorityDatabase(admission, options, { clock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials, slowOperation });
@@ -166,8 +172,8 @@ export class AuthorityDatabase implements Disposable {
     return admitWritableOpen(AuthorityDatabase.#internals, database, options, admission);
   }
 
-  static async openObserved(admission: RuntimeAdmission, input: unknown, ...hooks: OpenHooks): Promise<AuthorityDatabase> {
-    const [clock = systemClock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials, slowOperation] = hooks;
+  static async openObserved(admission: RuntimeAdmission, input: unknown, hooks: OpenHooks = {}): Promise<AuthorityDatabase> {
+    const { clock = systemClock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials, slowOperation } = hooks;
     admission.assertProfileRuntime();
     const options = AuthorityDatabaseOptionsSchema.parse(input);
     if (options.openMode !== "read-write") throw new Error("authority-observed-open-read-write-required");

@@ -31,7 +31,7 @@ export async function syntheticSettingsAuthority(profileFixture: () => Promise<B
   const clock = manualClock(new Date("2026-09-13T12:00:00.000Z"));
   const admission = profile.admission;
   const credentials = boundProfileCredentials(admission);
-  const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock, undefined, undefined, undefined, credentials);
+  const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials });
   const hostFacts = hostConfigFacts({ HRAUTO_HOST_PRIMARY_DISPLAY: "1920x1080" });
   const resolveConfigured = (settings: unknown) => resolveConfigWithProvenance(settings, hostFacts, clock);
   const resolved = resolveConfigured({});

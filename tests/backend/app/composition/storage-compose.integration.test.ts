@@ -64,7 +64,7 @@ describe("SQLite settings authority", () => {
 const admissions = new Map<string, RuntimeAdmission>();
 const openedAuthorities: AuthorityDatabase[] = [];
 function openAuthority(input: z.input<typeof AuthorityDatabaseOptionsSchema>, clock = CLOCK) {
-  const database = AuthorityDatabase_m0.open(input, clock);
+  const database = AuthorityDatabase_m0.open(input, { clock });
   openedAuthorities.push(database);
   return database;
 }

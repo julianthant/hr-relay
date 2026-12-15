@@ -126,7 +126,7 @@ export function createStepOmissionTestWorld(profileFixture: () => Promise<BoundP
     const clock = manualClock(new Date("2026-08-04T00:11:13.500Z"));
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "omission-receipt-test" },
-      clock,
+      { clock },
     );
     testWorkerPorts(database, clock, { path: profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
     databases.push(database);

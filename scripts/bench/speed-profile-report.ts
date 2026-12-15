@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { hostLoadLine, type HostLoad } from "./dashboard-checkpoint-compare.js";
-import { checkpointMode } from "./dashboard-checkpoint-options.js";
+import { checkpointDataMode, checkpointMode } from "./dashboard-checkpoint-options.js";
 import { percentiles } from "./logs-window-samples.js";
 import { SEEDED_OPTIONS } from "./seeded-store-options.js";
 
@@ -71,9 +71,9 @@ export function speedRow(metric: Metric, values: readonly number[] | undefined, 
   return { ...row, p50, p95, observed, samples: values.length, verdict: pass ? "PASS" : "FAIL" };
 }
 
-export function speedReport({ commit, load, rows }: { commit: string; load: HostLoad; rows: ReturnType<typeof speedRow>[] }) {
+export function speedReport({ commit, mode, load, rows }: { commit: string; mode: SpeedOptions["mode"]; load: HostLoad; rows: ReturnType<typeof speedRow>[] }) {
   const cell = (value: number | undefined) => value?.toFixed(2) ?? "—";
-  return [`Dashboard speed at ${commit}`, hostLoadLine(load), "| Metric | Target | p50 | p95 | Samples | Verdict | Observed |",
+  return [`Dashboard speed at ${commit}, ${checkpointDataMode(mode)}`, hostLoadLine(load), "| Metric | Target | p50 | p95 | Samples | Verdict | Observed |",
     "| --- | --- | ---: | ---: | ---: | --- | ---: |", ...rows.map(row =>
       `| ${row.metric}${row.screen === undefined ? "" : " " + row.screen} | ${row.target} | ${cell(row.p50)} | ${cell(row.p95)} | ${String(row.samples)} | ${row.verdict} | ${cell(row.observed)} |`)].join("\n");
 }

@@ -14,12 +14,11 @@ export const workflowSources = {
   pr: load("pr"),
   staging: load("staging"),
   production: load("production"),
-  checks: load("checks"),
 };
 export const filters = { shared: "true", unit: "false", integration: "false", architecture: "false", smoke: "false" };
 const none = { core: false, shardCount: 0, shards: [] as string[][] };
 export const planFor = (workflow: "fast" | "portable" | "release", extra: Record<string, unknown> = {}) => createCiPlan({
-  workflow, event: "pull_request", base: workflow === "fast" ? "development" : workflow === "portable" ? "staging" : "main",
+  workflow, event: workflow === "fast" ? "push" : "pull_request", base: workflow === "fast" ? "development" : workflow === "portable" ? "staging" : "main",
   head: workflow === "fast" ? "task/ci/test" : workflow === "portable" ? "development" : "hotfix/x", draft: false, filters,
   ...(workflow === "fast" ? { affected: none } : {}), ...extra,
 });
@@ -61,7 +60,7 @@ type SummaryInputs = {
 export function summary(workflow: string, name: string, plan: CiPlan, inputs: SummaryInputs): string {
   const { outcomes, context = { event_name: "pull_request", head_ref: "staging" } } = inputs;
   const skipped = { result: "skipped" };
-  const needs = { macos: skipped, "unit-proofs": skipped, ...outcomes, changes: { ...outcomes.changes, outputs: { plan: JSON.stringify(plan) } } };
+  const needs = { macos: skipped, "unit-proofs": skipped, ...outcomes, changes: { ...outcomes.changes, outputs: { ...outcomes.changes?.outputs, plan: JSON.stringify(plan) } } };
   const body = job(workflow, name);
   const condition = body.match(/^ {4}if: (.+)$/mu)?.[1];
   assert.ok(condition);
@@ -87,7 +86,8 @@ type AdapterRefs = { base?: string; head?: string; draft?: boolean; affected?: t
 export function selectUsingAdapter(kind: "fast" | "portable" | "release", event: string, refs: AdapterRefs, selectedFilters: Record<string, string>): CiPlan {
   const { base = "", head = "", draft = false, affected = none } = refs;
   const outputs: Record<string, string> = {};
-  runInNewContext(githubScript("select"), {
+  const source = { fast: workflowSources.development, portable: workflowSources.staging, release: workflowSources.production }[kind];
+  runInNewContext(githubScript("select", source), {
     require: () => ({ execFileSync: (_node: string, args: string[]) => JSON.stringify(createCiPlan(JSON.parse(args[4] ?? ""))) }),
     context: { eventName: event, ref: `refs/heads/${head || "main"}`, payload: event === "pull_request" ? { pull_request: { base: { ref: base }, head: { ref: head }, draft } } : {} },
     process: { env: { FILTERS: JSON.stringify(selectedFilters), KIND: kind, ...(kind === "fast" ? { AFFECTED: JSON.stringify(affected) } : {}) } },
@@ -124,8 +124,8 @@ export function uploadGate(workflow: string, upload: string, succeeded: boolean)
   return Boolean(runInNewContext(code, { success: () => succeeded, steps: { publish: { outputs: { upload } } } }));
 }
 
-export function githubScript(id: "select" | "timings"): string {
-  const source = job(workflowSources.checks, "changes").match(new RegExp(` {8}id: ${id}[\\s\\S]*? {10}script: \\|\\n((?: {12}[^\\n]*\\n|\\n)+)`, "u"))?.[1];
+export function githubScript(id: "select" | "timings", workflow = workflowSources.development): string {
+  const source = job(workflow, "changes").match(new RegExp(` {8}id: ${id}[\\s\\S]*? {10}script: \\|\\n((?: {12}[^\\n]*\\n|\\n)+)`, "u"))?.[1];
   assert.ok(source);
   return source.replace(/^ {12}/gmu, "");
 }

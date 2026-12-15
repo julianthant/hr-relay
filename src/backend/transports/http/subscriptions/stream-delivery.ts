@@ -24,6 +24,12 @@ export function resetNow(cursor: ProjectionCursor): DashboardStreamEnvelope {
   });
 }
 
+export function statusOnly(entry: OutboxEntry): boolean {
+  return entry.kind === "change" && entry.change.day === undefined && entry.change.monthCountResult === undefined
+    && entry.reads.length === 0 && entry.rows.length + entry.sync.length === 1
+    && (entry.rows[0] ?? entry.sync[0])?.model === "notification-status";
+}
+
 export class StreamDelivery {
   cursor: ProjectionCursor;
   held = 0;
@@ -33,6 +39,16 @@ export class StreamDelivery {
 
   constructor(cursor: ProjectionCursor) {
     this.cursor = cursor;
+  }
+
+  supersededStatus(outbox: readonly OutboxEntry[], incoming: OutboxEntry): number {
+    if (!statusOnly(incoming)) return -1;
+    for (let index = outbox.length - 1; index >= this.held; index--) {
+      const queued = outbox[index];
+      if (queued.kind === "snapshot" || queued.kind === "pending-snapshot") break;
+      if (statusOnly(queued)) return index;
+    }
+    return -1;
   }
 
   clearRows(): void {

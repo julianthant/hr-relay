@@ -16,7 +16,7 @@ const matrixSchema = z.object({ include: z.array(z.object({
 })) });
 export const ciPlanSchema = z.object({
   workflow: workflowSchema, fullRelease: z.boolean(), coverage: z.boolean(),
-  lint: z.boolean(), perf: z.boolean(), smoke: z.boolean(),
+  redOnBase: z.boolean(), lint: z.boolean(), perf: z.boolean(), smoke: z.boolean(),
   unit: z.boolean(), integration: z.boolean(), architecture: z.boolean(),
   ubuntu: matrixSchema, macos: matrixSchema,
   testJobs: z.number().int().nonnegative(),
@@ -28,15 +28,10 @@ type Context = z.infer<typeof contextSchema>;
 const jobs = (suite: z.infer<typeof matrixSchema>["include"][number]["suite"], shards: number) =>
   Array.from({ length: shards }, (_, i) => ({ suite, shard: i + 1, shards }));
 
-function validateTask(context: Context, manual: boolean, fast: boolean) {
-  if (context.event === "push" && !(fast && context.head.startsWith("task/"))) {
-    throw new Error("Push CI runs only fast checks on task branches.");
-  }
-  if (fast && (manual || context.base !== "development")) {
-    throw new Error("Fast CI requires a development pull request.");
-  }
-  if (fast !== (context.affected !== undefined)) {
-    throw new Error("Only fast CI takes the affected integration plan.");
+function validateFast(context: Context, fast: boolean) {
+  const workingBranch = /^(?:task|feat|fix|chore|ci|docs|refactor|perf|test|deps|revert|dependabot)\/.+/u;
+  if (fast !== (context.event === "push") || (fast && (context.base !== "development" || context.draft || !workingBranch.test(context.head)))) {
+    throw new Error("Fast CI requires a working branch push.");
   }
 }
 
@@ -47,18 +42,24 @@ function validateRelease(context: Context, manual: boolean, release: boolean) {
   if (release && !manual && context.base !== "main") {
     throw new Error("Release CI requires a main pull request or manual release.");
   }
-  const taskPush = context.event === "push";
-  const requiredFilters = ["shared", ...suiteNames, ...(taskPush ? ["smoke"] : [])];
+  const push = context.event === "push";
+  const requiredFilters = ["shared", ...suiteNames, ...(push ? ["smoke"] : [])];
   if (!manual && requiredFilters.some(name => !["true", "false"].includes(context.filters[name]))) {
     throw new Error("Path-filter outputs are incomplete or invalid.");
   }
+}
+
+function affectedShards(context: Context, fast: boolean) {
+  if (!fast && context.affected === undefined) return [];
+  if (fast && context.affected !== undefined) return context.affected.shards;
+  throw new Error("Only fast CI takes the affected integration plan.");
 }
 
 function selectSuites(context: Context, manual: boolean, fast: boolean, coverage: boolean) {
   const enabled = (suite: typeof suiteNames[number]) =>
     manual || coverage || context.filters.shared === "true" || context.filters[suite] === "true";
   const selected = { unit: enabled("unit"), integration: enabled("integration"), architecture: enabled("architecture") };
-  const affected = context.draft || !context.affected ? [] : context.affected.shards;
+  const affected = affectedShards(context, fast);
   if (fast) selected.integration = affected.length > 0;
   if (!manual && context.draft) {
     selected.integration = false;
@@ -80,7 +81,7 @@ function buildMatrix({ selected, affected }: ReturnType<typeof selectSuites>, fa
 }
 
 function smokeEnabled(context: Context, manual: boolean, fast: boolean) {
-  return !manual && !context.draft && (!fast || (context.event === "push" && context.filters.smoke === "true"));
+  return !manual && !context.draft && (!fast || context.filters.smoke === "true");
 }
 
 export function createCiPlan(input: unknown): CiPlan {
@@ -88,7 +89,7 @@ export function createCiPlan(input: unknown): CiPlan {
   const manual = context.event === "workflow_dispatch";
   const fast = context.workflow === "fast";
   const release = context.workflow === "release";
-  validateTask(context, manual, fast);
+  validateFast(context, fast);
   validateRelease(context, manual, release);
   const stagingCut = release && !manual && context.head === "staging";
   const coverage = stagingCut && !context.draft;
@@ -96,7 +97,7 @@ export function createCiPlan(input: unknown): CiPlan {
   const suites = selectSuites(context, manual, fast, coverage);
   const { ubuntu, macos } = buildMatrix(suites, fast, fullRelease);
   return ciPlanSchema.parse({ ...suites.selected, workflow: context.workflow, fullRelease, coverage,
-    lint: !fast || !context.draft,
+    redOnBase: fast && context.head.startsWith("task/"), lint: true,
     perf: !fast && !manual && !context.draft,
     smoke: smokeEnabled(context, manual, fast),
     ubuntu: { include: ubuntu }, macos: { include: macos },
@@ -123,9 +124,8 @@ export function verifyUnitProof(input: unknown, outcomes: unknown): void {
 }
 
 function verifyTestJobs(plan: CiPlan, results: Results) {
-  for (const job of ["integration", "architecture"]) requireResult(results, job, plan.workflow === "fast" ? "skipped" : "success");
-  if (plan.workflow === "fast") {
-    for (const job of ["macos", "unit-proofs", "unit"]) requireResult(results, job, "skipped");
+  if (plan.workflow !== "fast") {
+    for (const job of ["integration", "architecture"]) requireResult(results, job, "success");
   }
   requireResult(results, "ubuntu", plan.unit || plan.integration || plan.architecture ? "success" : "skipped");
   if (plan.workflow === "release") {
@@ -138,10 +138,15 @@ function verifyTestJobs(plan: CiPlan, results: Results) {
 export function verifyProofs(input: unknown, outcomes: unknown): void {
   const plan = ciPlanSchema.parse(input);
   const results = resultsSchema.parse(outcomes);
-  for (const job of ["changes", "static", "privacy"]) requireResult(results, job, "success");
-  requireResult(results, "lint", plan.lint ? "success" : "skipped");
+  if (plan.workflow === "fast") {
+    for (const job of ["checks", "docs"]) requireResult(results, job, "success");
+    requireResult(results, "red-on-base", plan.redOnBase ? "success" : "skipped");
+  } else {
+    for (const job of ["lint", "static", "privacy"]) requireResult(results, job, "success");
+    requireResult(results, "perf", plan.perf ? "success" : "skipped");
+  }
   verifyTestJobs(plan, results);
-  for (const job of ["perf", "smoke"] as const) requireResult(results, job, plan[job] ? "success" : "skipped");
+  requireResult(results, "smoke", plan.smoke ? "success" : "skipped");
   verifyUnitProof(plan, results);
 }
 

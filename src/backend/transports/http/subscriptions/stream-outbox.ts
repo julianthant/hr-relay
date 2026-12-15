@@ -1,3 +1,4 @@
+import type { InboxPosition } from "./stream-sync-rows.js";
 import type { z } from "zod";
 import type { DashboardStreamEnvelope, StreamRow } from "../../../../models/dashboard/subscription.js";
 import type { ProjectionCursorSchema, RunId } from "../../../../rules/identity/ids.js";
@@ -24,6 +25,7 @@ export interface SnapshotRequest {
   readonly subscribers: Set<StreamOutbox>;
   readonly controller: AbortController;
   attempts: number;
+  publications?: { cursor: number; position: InboxPosition | undefined };
 }
 
 export interface SyncRead {
@@ -185,6 +187,8 @@ export class StreamOutbox {
         if (waitAt !== -1 && waitAt < this.#delivery.held) this.#delivery.held += 1;
         const outbox = waitAt === -1 ? [...phase.outbox, entry]
           : [...phase.outbox.slice(0, waitAt), entry, ...phase.outbox.slice(waitAt)];
+        const superseded = this.#delivery.supersededStatus(phase.outbox, entry);
+        if (superseded !== -1) this.release(outbox.splice(superseded, 1));
         if (outbox.length - this.#delivery.held > this.#deps.maxPending) {
           this.#overflow(phase, outbox);
           return;

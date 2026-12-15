@@ -67,7 +67,7 @@ async function createHarness(): Promise<{
   const clock = manualClock_m0(new Date(NOW_m0));
   const database = AuthorityDatabase_m0.open(
     { path, busyTimeoutMs: 250, migrationOwner: "queue-lifecycle-proof" },
-    clock,
+    { clock },
   );
   cleanup.push(async () => {
     releaseSeededWriteOwners(database, clock.now().toISOString());

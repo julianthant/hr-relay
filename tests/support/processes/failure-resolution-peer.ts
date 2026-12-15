@@ -1,4 +1,3 @@
-/** Disposable independent-process writer used only by D's concurrency/refresh proofs. */
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -17,7 +16,7 @@ const machine = acquireSharedRuntimeAdmission(resolve(dirname(path), "../../../.
 const admission = machine.profiles.admitProfile(basename(dirname(path)));
 const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot,
   });
-const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 5000, migrationOwner: "diagnostics-peer" }, clock, undefined, undefined, undefined, credentials);
+const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 5000, migrationOwner: "diagnostics-peer" }, { clock, credentials });
 let closing: Promise<void> | undefined;
 const close = (): Promise<void> => closing ??= (async () => {
   database.close(); admission.release(); machine.release();
@@ -25,7 +24,6 @@ const close = (): Promise<void> => closing ??= (async () => {
     if (process.disconnect === undefined) throw new Error("diagnostic peer parent channel disappeared");
     process.disconnect();
   }
-  // A worker never closes its lifetime listener; exiting releases it.
   process.exit();
 })();
 parentStop.signal.addEventListener("abort", () => {

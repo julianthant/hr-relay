@@ -101,7 +101,7 @@ export function composeSelectedProfileStorage({ assertProfileBrowserRoot, compos
   const { admission, machine, selected, assertCurrent, stateRoot, resolveSettings } = storageAccess(input, assertProfileBrowserRoot);
   const slowOperations = input.opened?.slowOperations ?? createSlowOperationEvents("http", input.clock);
   const database = input.opened?.database
-    ?? AuthorityDatabase.open(admission, selectedAuthorityOptions(stateRoot), input.clock, undefined, undefined, undefined, input.credentials, slowOperations.hook);
+    ?? AuthorityDatabase.open(admission, selectedAuthorityOptions(stateRoot), { clock: input.clock, credentials: input.credentials, slowOperation: slowOperations.hook });
   if (input.deferSlowOperations !== true) attachStorageSlowOperations(slowOperations, database, input.clock, stateRoot);
   const sessionBackups = createSessionBackups({ admission, database, clock: input.clock, directory: join(stateRoot, "backups", "authority") });
   try {

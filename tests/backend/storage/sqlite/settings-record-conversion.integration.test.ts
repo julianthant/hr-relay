@@ -72,7 +72,7 @@ it("upgrades schema 44, leaves Full access off, and persists an explicit opt-in 
       prior.map(snapshot => ({ ...z.record(z.string(), z.unknown()).parse(snapshot.preferences), assistantFullAccess: false })));
   }
   const open = () => {
-    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, f.clock);
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, { clock: f.clock });
     world.databases.push(database);
     return database;
   };
@@ -83,8 +83,6 @@ it("upgrades schema 44, leaves Full access off, and persists an explicit opt-in 
   const other = await world.fixture();
   assert.equal(other.database.authority.settingsCurrent.get()?.settings.preferences?.assistantFullAccess, undefined);
 });
-
-/** A store an older build wrote at schema 31: one saved settings revision, every settings row at the previous settings schema. */
 async function schema31Store() {
   const f = await world.fixture();
   assert.equal(f.execute(save(1, SAVED_BEFORE)).state, "applied");
@@ -140,7 +138,8 @@ it("upgrades a schema-31 store: every settings value is kept, the later preferen
     assert.deepEqual(f.raw.prepare("PRAGMA foreign_key_check").all(), []);
   } finally { f.raw.close(); }
 
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, f.clock); world.databases.push(reopened);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "settings-test" }, { clock: f.clock });
+  world.databases.push(reopened);
   assert.equal(f.execute(save(2, { "preferences.notifications.sound": { set: "none" }, "preferences.preventSleepWhileRunning": { set: false } }), reopened).state, "applied");
   assert.deepEqual(reopened.authority.settingsCurrent.get()?.settings, { concurrency: { defaultWorkers: 3 },
     preferences: { theme: "light", preventSleepWhileRunning: false, notifications: { sound: "none" } } });
@@ -201,7 +200,6 @@ it("finishes an upgrade that stopped between rows, and converts nothing twice", 
   const f = await schema31Store();
   try {
     const before = tables(f.raw);
-    // The interrupted store has its snapshots and its settings row converted; its commands and audits are still the older build's.
     f.raw.exec("DROP TRIGGER settings_snapshots_immutable");
     for (const table of ["settings_snapshots", "settings"]) for (const raw of f.raw.prepare(`SELECT * FROM ${table}`).all()) {
       f.raw.prepare(`UPDATE ${table} SET payload_json=? WHERE id=?`).run(PayloadSchema.parse(convertSettingsRecordRow(table, raw)).payload_json, z.string().parse(raw.id));

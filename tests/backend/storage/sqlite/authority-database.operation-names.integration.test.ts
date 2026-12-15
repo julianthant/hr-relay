@@ -85,7 +85,7 @@ describe("current operation authority",()=>{
       fault(world.path,["write_attempts_immutable"],raw=>assert.equal(raw.exec("UPDATE write_attempts SET generation=8"),undefined));
       const before=readFileSync(world.path);
       assert.throws(()=>inspectAuthorityBackupReadOnly(world.path),/write-attempt|record|generation/u);
-      assert.throws(()=>AuthorityDatabase.open({path:world.path,busyTimeoutMs:250,migrationOwner:"current-operation-mirror"},historyClock),/write-attempt|record|generation/u);
+      assert.throws(()=>AuthorityDatabase.open({path:world.path,busyTimeoutMs:250,migrationOwner:"current-operation-mirror"},{ clock: historyClock }),/write-attempt|record|generation/u);
       assert.deepEqual(readFileSync(world.path),before);
     }finally{await world.dispose();}
   });
@@ -103,7 +103,7 @@ describe("current operation authority",()=>{
       });
       const bytes=readFileSync(world.path);
       assert.throws(()=>inspectAuthorityBackupReadOnly(world.path),/record|strict|invalid/u);
-      assert.throws(()=>AuthorityDatabase.open({path:world.path,busyTimeoutMs:250,migrationOwner:"current-operation-payload"},historyClock),/record|strict|invalid/u);
+      assert.throws(()=>AuthorityDatabase.open({path:world.path,busyTimeoutMs:250,migrationOwner:"current-operation-payload"},{ clock: historyClock }),/record|strict|invalid/u);
       assert.deepEqual(readFileSync(world.path),bytes);
     }finally{await world.dispose();}
   });

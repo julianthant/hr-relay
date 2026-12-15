@@ -16,7 +16,7 @@ async function sessionBackupFixture() {
   const bound = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-16T09:00:00.000Z"));
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "upgrade-inventory" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { clock, credentials: boundProfileCredentials(bound.admission) });
   const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
   await writer.ready;
   let writerClosed = false;

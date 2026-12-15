@@ -161,7 +161,7 @@ it("holds shutdown admission before stopping workers and rejects a late enqueue"
 it("refuses shutdown when another connection settles a paused run between the custody reads", async () => {
   const f = await fixture();
   const peer = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-custody-peer" },
-    f.input.clock, undefined, undefined, undefined, f.context.credentials);
+    { clock: f.input.clock, credentials: f.context.credentials });
   try {
     enqueueQueuedRun(f);
     const activity = composeProfileActivity({ ...f.input, supervisor: { stopAll: async () => [], snapshot() {
