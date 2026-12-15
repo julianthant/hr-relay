@@ -3,7 +3,7 @@ import { readStoredNotificationSummary } from "../../../runs/queries/stored-noti
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
 import { isDeepStrictEqual } from "node:util";
 import { notificationStream } from "./notification-stream.js";
-import { notificationReadsOnModel, openNotificationView, openNotificationList } from "./notification-sources.js";
+import { notificationReadsOnModel, openNotificationView, openPositionedNotificationList } from "./notification-sources.js";
 import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
 import { notificationSourceEventOf, notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
@@ -231,7 +231,7 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
     ...(model === undefined ? {} : { lane: notificationReadsOnModel(model, assertCurrent) }),
     ...notificationStream({
       snapshot, reportListReadFailure: input.reportListReadFailure,
-      readLaneList: model === undefined ? undefined : signal => openNotificationList(model, signal),
+      readLaneList: model === undefined ? undefined : signal => openPositionedNotificationList(model, signal),
       current: rows => {
         const prior = retained.get(LOCAL_OPERATOR_ACTOR_ID);
         return prior?.rows === rows && prior.position === position() && within(prior, clock.nowMs());

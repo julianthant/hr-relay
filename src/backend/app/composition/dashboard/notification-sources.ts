@@ -46,7 +46,15 @@ async function openNotificationBody(model: ReadModel, key: NotificationKey, sign
 const readNotifications = sectionReader("notifications", NotificationSourceReadSchema);
 const readList = sectionReader("notification-list", z.array(NotificationWireSchema));
 
+export async function openNotifications(model: ReadModel, signal?: AbortSignal) {
+  return (await readNotifications(model, signal)).view;
+}
+
 export async function openNotificationList(model: ReadModel, signal?: AbortSignal) {
+  return (await readList(model, signal)).view;
+}
+
+export async function openPositionedNotificationList(model: ReadModel, signal?: AbortSignal) {
   const { view: rows, position } = await readList(model, signal);
   return { rows, position };
 }
@@ -71,7 +79,7 @@ export function notificationReadsOnModel(model: ReadModel, assertCurrent: () => 
 export function createModelNotificationSourceReader(model: ReadModel, signal?: AbortSignal): () => Promise<NotificationSourceRead> {
   let previous: NotificationSourceRead | undefined;
   return async () => {
-    const { view } = await readNotifications(model, signal);
+    const view = await openNotifications(model, signal);
     if (previous === view) return { observations: [], diagnostics: view.diagnostics };
     previous = view;
     return view;
