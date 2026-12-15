@@ -20,7 +20,7 @@ compilation stays browser-safe, and shared code edits never invalidate Retry, Re
 
 The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
-`composeRegisteredWorkflow` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
+`compileRegisteredWorkflow` in `workflow-descriptors.ts` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
 registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
 
 The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable source under `src/backend`,
@@ -307,6 +307,13 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 `error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
 
 ### CI scheduling
+
+On working branches, `checks` runs lint and typecheck first. When the plan selects architecture,
+the same job runs the formatting and exception-growth checks, touched-file comments and
+deleted-comment obligations, child-process imports and private-module imports. It runs the
+original Vitest files with their planted cases. The architecture shards exclude those four files.
+All test shards and platform proofs wait for `checks` to pass. The docs job can run alongside it.
+Staging and Production keep the four files in their architecture shards.
 
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
 Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
@@ -741,8 +748,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
-`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `landing/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, [`landing/<kebab>`](../engineering/branches-and-checks.md#branch-protection), `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -848,10 +855,11 @@ private is refused, so those lists only shrink.
 ### Branch prefix scope
 
 `branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
-development pull request through `scripts/ci/branch-scope.ts`. A branch prefix promised a kind of change that nothing checked.
+development pull request through `scripts/ci/branch-scope.ts`. The scope check validates the development head before applying path and label rules.
 
 | Prefix | Rule |
 | --- | --- |
+| `landing/` | A Fleet batch may combine paths from several members. Each member keeps its own prefix rules. |
 | `ci/` | The pull request carries the `needs-human` label. |
 | `docs/` | Every changed file is Markdown or sits under `docs/`. |
 | `test/` | No file under `src/` changes. |

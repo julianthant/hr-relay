@@ -18,6 +18,12 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `staging` | `staging` |
 | `main` | `production`, `codeql` |
 
+I reserve `landing/<kebab>` for Fleet batch pull requests into `development`. The batch ID is one
+segment of lowercase ASCII letters and digits, with single hyphens between groups, as in
+`landing/batch-42`. PR metadata checks the name and title. The name grants no authority.
+Before enabling batch routing, I must restrict creation of `landing/**` branches to Fleet.
+A push to this prefix does not run Development.
+
 The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
 
 I keep Fleet on `development` and deploy releases to a separate production worktree. The
@@ -65,7 +71,9 @@ trust a key generated in that run and carry the loopback feed marker, and build 
 with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
-The fast plan combines lint, static checks (typecheck and build) and privacy in one `checks` job.
+The fast plan runs lint, typecheck, [source guards](../reference/guards-and-tests.md#ci-scheduling),
+Fast Duo tests, the backend build and privacy in one `checks` job. Only after it passes can
+the test shards, smoke lanes, red-on-base, Windows and macOS package proofs start.
 It selects three unit shards, two architecture shards and up to eight five-minute integration
 shards from `scripts/test/affected-tests.ts`. Working branches run all four smoke lanes when changes match the dashboard,
 selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
