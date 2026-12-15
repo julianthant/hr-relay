@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { matchesGlob } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { hasTimingArtifact, registeredTimingWorkflows, timingRunIds } from "../../../scripts/test/ci-plan.js";
+import { readTestSettings } from "../../../scripts/test/test-settings.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import { dialogsShareShape } from "../../support/helpers/dashboard/smoke/state-rules.js";
 import {
-  expression, filters, githubScript, job, jobNames, planFor, portableResults,
+  expandActions, expression, filters, githubScript, job, jobNames, planFor, portableResults,
   publication, releaseResults, selectUsingAdapter, summary, uploadGate, workflowSources,
 } from "../../support/helpers/scripts/workflow-steps.js";
 
@@ -89,7 +91,7 @@ describe("separate event and admitted proof workflows", () => {
     for (const name of readdirSync(new URL("../../../.github/workflows/", import.meta.url))) {
       if (!name.endsWith(".yml")) continue;
       const body = readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
-      expectNodeVersionPins(body, name);
+      expectNodeVersionPins(expandActions(body), name);
     }
   });
 
@@ -163,7 +165,7 @@ describe("separate event and admitted proof workflows", () => {
     const directory = new URL("../../../.github/workflows/", import.meta.url);
     for (const file of readdirSync(directory, { withFileTypes: true })) {
       if (!file.isFile() || !/\.ya?ml$/u.test(file.name)) continue;
-      const workflow = readFileSync(new URL(file.name, directory), "utf8");
+      const workflow = expandActions(readFileSync(new URL(file.name, directory), "utf8"));
       expect(workflow).not.toContain("test:coverage");
       if (file.name !== "checks.yml") expect(workflow).not.toContain("--coverage");
     }
@@ -213,11 +215,28 @@ describe("separate event and admitted proof workflows", () => {
     }
   });
 
+  it("loads the memory and time scale from the runner's settings file in every test job", () => {
+    const loader = 'node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"';
+    expect(readTestSettings(fileURLToPath(new URL("../../..", import.meta.url)))).toEqual({ RELAY_TEST_RAM_MB: "2048", RELAY_TEST_TIME_SCALE: "2.5" });
+    for (const [name, workflow] of Object.entries(workflowSources)) expect(workflow, name).not.toMatch(/RELAY_TEST_(?:RAM_MB|TIME_SCALE):/u);
+    expect(checks.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);
+    const loads = [
+      ...["static", "red-on-base", "ubuntu", "macos", "perf", "smoke"].map(name => [name, job(checks, name), "test-settings"] as const),
+      ["windows", job(development, "windows"), loader] as const,
+    ];
+    for (const [name, body, step] of loads) {
+      const at = body.indexOf(step);
+      expect(at, name).toBeGreaterThan(body.indexOf("run: npm ci"));
+      expect(body.indexOf("run: npm ci"), name).toBeGreaterThan(-1);
+      for (const use of ["ram-tmp.sh", "ci-run.sh", "npm test", "npm run test:", "red-on-base.ts --prove"]) {
+        if (body.includes(use)) expect(at, `${name} ${use}`).toBeLessThan(body.indexOf(use));
+      }
+    }
+  });
+
   it("retains explicit budgets and complete inner/outer fences without nested admission", () => {
     for (const workflow of [checks]) {
       expect(workflow).not.toContain("group: ci-runners");
-      expect(workflow).toContain('RELAY_TEST_RAM_MB: "2048"');
-      expect(workflow).toContain('RELAY_TEST_TIME_SCALE: "2.5"');
       expect(job(workflow, "changes")).toContain("scripts/test/ci-plan.ts', 'plan'");
       expect(job(workflow, "unit")).toContain("!cancelled()");
       expect(job(workflow, "unit")).not.toContain("train");
@@ -240,7 +259,10 @@ describe("separate event and admitted proof workflows", () => {
     expect(body).toContain("timeout-minutes: 30");
     expect(body).toContain("fail-fast: false");
     expect(body).toContain("scripts/test/chromium-preflight.ts");
-    const steps = body.split(/\n {6}- /u).filter(step => step.includes("scripts/test/ci-run.sh"));
+    expect(body).toContain("if: ${{ !cancelled() }}");
+    expect(body).toContain("INTEGRATION: ${{ fromJSON(needs.changes.outputs.plan).integration }}");
+    expect(body).toContain("UNIT: ${{ fromJSON(needs.changes.outputs.plan).unit }}");
+    const steps = body.split(/\n {6}- /u).filter(step => step.includes("scripts/test/ci-run.sh") && !step.includes("ubuntu"));
     expect(steps).toHaveLength(4);
     for (const step of steps) expect(step).toContain("!cancelled()");
     expect(steps.map(step => step.match(/scripts\/test\/ci-run\.sh (\S+ \S+) "\$SLICE"/u)?.[1]))

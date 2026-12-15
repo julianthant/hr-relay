@@ -41,16 +41,10 @@
     "src/models/trust/evidence-classification/ocr-and-intake.ts": 230,
     "tests/backend/storage/admission/admission.diagnostic-bundle-readback.integration.test.ts": 747,
     "tests/backend/storage/admission/admission.profile-storage.integration.test.ts": 725,
-    "tests/backend/storage/artifacts/server-verified-artifact-reader.integration.test.ts": 737,
-    "tests/backend/storage/configuration/credential-safe-file.test.ts": 483,
-    "tests/backend/storage/maintenance/custody-availability.integration.test.ts": 680,
     "tests/backend/storage/maintenance/existing-data-backup-files.test.ts": 407,
     "tests/backend/storage/maintenance/isolated-history-import.integration.test.ts": 668,
     "tests/backend/storage/maintenance/upgrade.integration.test.ts": 664,
-    "tests/backend/storage/maintenance/upgrade.machine-control-disposition.integration.test.ts": 716,
-    "tests/backend/storage/sqlite/offline-restore.profile-continuity.integration.test.ts": 654,
-    "tests/backend/storage/sqlite/offline-restore.storage-recovery.integration.test.ts": 694,
-    "tests/backend/storage/sqlite/storage-recovery-fixtures.ts": 474
+    "tests/backend/storage/maintenance/upgrade.machine-control-disposition.integration.test.ts": 716
   },
   "functions": {
     "src/backend/storage/sqlite/assistant-history.ts#createAssistantM1HistoryRepository": 413,

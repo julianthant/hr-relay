@@ -34,7 +34,24 @@ function annotation(file: string, title: string, message: string): string {
   return `::error file=${path}::${escapeCommand(title)}: ${escapeCommand(message)}\n`;
 }
 
-function readExceptions({ before, after, git, run }: ProofPlan): Map<ProofCase, string> {
+type TrailerPlan = Pick<ProofPlan, "before" | "after" | "git" | "run">;
+
+function caseLabel(file: string, test: ProofCase): string {
+  return `${JSON.stringify(file)} · ${JSON.stringify(test.title)}`;
+}
+
+export function printTrailerPlan(plan: TrailerPlan): void {
+  const exceptions = readExceptions(plan);
+  for (const { file, cases } of plan.run) {
+    for (const test of cases) {
+      const reason = exceptions.get(test);
+      const status = reason === undefined ? "needs red on base" : `trailer: ${reason.replaceAll("\r", "\\r").replaceAll("\n", "\\n")}`;
+      process.stdout.write(`${caseLabel(file, test)}: ${status}\n`);
+    }
+  }
+}
+
+function readExceptions({ before, after, git, run }: TrailerPlan): Map<ProofCase, string> {
   const exceptions = new Map<ProofCase, string>();
   const entries = git("log", "--no-merges", "--format=%H%x00%(trailers:key=Red-On-Base-Exception,only,unfold)%x00",
     `${before}..${after}`).trim().split("\0");
@@ -216,7 +233,7 @@ function report(plan: ProofPlan, exceptions: Map<ProofCase, string>, { results, 
     for (const test of cases) {
       const statuses = entriesFor(results, test);
       const exception = exceptions.get(test);
-      const label = `${JSON.stringify(file)} · ${JSON.stringify(test.title)}`;
+      const label = caseLabel(file, test);
       const outcome = statuses.join(", ") || "not run";
       lines.push(`${label}: ${outcome}${exception ? `; exception: ${JSON.stringify(exception)}` : ""}`);
       for (const id of entriesFor(missing, test)) {

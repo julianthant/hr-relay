@@ -33,13 +33,14 @@ it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while
     const reading = donePage(input).output;
     const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "ocr-retention-proof" }, clock,
       undefined, undefined, undefined, boundProfileCredentials(admission));
+    function storeUnbound() {
+      const raw = new DatabaseSync(profile.path);
+      try { return insertUnboundOcrExtraction(raw, reading.extraction); } finally { raw.close(); }
+    }
     let stored;
     try {
       if (binding === "source-bound") stored = database.authority.ocrExtractions.insert(reading).record;
-      else {
-        const raw = new DatabaseSync(profile.path);
-        try { stored = insertUnboundOcrExtraction(raw, reading.extraction); } finally { raw.close(); }
-      }
+      else stored = storeUnbound();
     } finally { database.close(); }
     const path = join(admission.artifactRoot, `${shared.ref.sha256}.artifact`), before = readFileSync(path);
     const databaseBytes = readFileSync(profile.path);
@@ -68,6 +69,29 @@ it("uses the existing stopped upgrade maintenance door without changing authorit
   let primary: { error: unknown } | undefined = undefined;
   const stateRoot = admission.stateRoot, artifactRoot = admission.artifactRoot;
   const input = { stateRoot, processLockRoot: join(root, rebuildRuntimeIsolation.processLockRoot), plan: false };
+  async function checkSharedAdmission() {
+    const sharedMachine = acquireSharedRuntimeAdmission(root, profile.lifetime);
+    const sharedOwners: { machine: typeof sharedMachine; admission?: ReturnType<typeof sharedMachine.profiles.admitProfile>; profile: typeof profile; primary?: unknown } = {
+      machine: sharedMachine, profile,
+    };
+    retainedFixtureOwners.push(sharedOwners);
+    let sharedPrimary: { error: unknown } | undefined;
+    try {
+      const shared = sharedMachine.profiles.admitProfile(profileId);
+      sharedOwners.admission = shared;
+      await assert.rejects(withOfflineMaintenance(shared, operation => upgradeStorage(profileBrowserClosure,
+        shared, input, { clock, restore: operation })), /exclusive installation authority required/u);
+    } catch (error) { sharedPrimary = { error }; sharedOwners.primary = error; }
+    if (!(sharedPrimary?.error instanceof AuthoritySourceClosureUnprovedError)) {
+      try { sharedOwners.admission?.release(); sharedMachine.release(); }
+      catch (cleanup) {
+        throw retainAuthoritySourceClosure(sharedPrimary === undefined ? [cleanup] : [sharedPrimary.error, cleanup], {
+          ...(sharedOwners.admission === undefined ? {} : { admission: sharedOwners.admission }), directory: sharedOwners,
+        });
+      }
+    }
+    if (sharedPrimary !== undefined) throw sharedPrimary.error;
+  }
   try {
     const noWork = await composeStorageCommand(rebuildRuntimeIsolation, ["upgrade"], clock, { admission });
     assert.deepEqual(noWork, { output: `storage upgrade: already-upgraded (v${CURRENT_AUTHORITY_SCHEMA_VERSION} → v${CURRENT_AUTHORITY_SCHEMA_VERSION})
@@ -100,27 +124,7 @@ diagnostic stages: 0 reclaimed, 1 retained; retained evidence remains budget-acc
     assert.equal(after.authorityContentFingerprint, inspection.authorityContentFingerprint);
     try { admission.release(); profile.machine.release(); }
     catch (error) { throw retainAuthoritySourceClosure([error], { admission, directory: { profile } }); }
-    const sharedMachine = acquireSharedRuntimeAdmission(root, profile.lifetime);
-    const sharedOwners: { machine: typeof sharedMachine; admission?: ReturnType<typeof sharedMachine.profiles.admitProfile>; profile: typeof profile; primary?: unknown } = {
-      machine: sharedMachine, profile,
-    };
-    retainedFixtureOwners.push(sharedOwners);
-    let sharedPrimary: { error: unknown } | undefined;
-    try {
-      const shared = sharedMachine.profiles.admitProfile(profileId);
-      sharedOwners.admission = shared;
-      await assert.rejects(withOfflineMaintenance(shared, operation => upgradeStorage(profileBrowserClosure,
-        shared, input, { clock, restore: operation })), /exclusive installation authority required/u);
-    } catch (error) { sharedPrimary = { error }; sharedOwners.primary = error; }
-    if (!(sharedPrimary?.error instanceof AuthoritySourceClosureUnprovedError)) {
-      try { sharedOwners.admission?.release(); sharedMachine.release(); }
-      catch (cleanup) {
-        throw retainAuthoritySourceClosure(sharedPrimary === undefined ? [cleanup] : [sharedPrimary.error, cleanup], {
-          ...(sharedOwners.admission === undefined ? {} : { admission: sharedOwners.admission }), directory: sharedOwners,
-        });
-      }
-    }
-    if (sharedPrimary !== undefined) throw sharedPrimary.error;
+    await checkSharedAdmission();
   } catch (error) { primary = { error }; }
   if (primary?.error instanceof AuthoritySourceClosureUnprovedError) {
     retainedFixtureOwners.push({ profile, primary: primary.error });
