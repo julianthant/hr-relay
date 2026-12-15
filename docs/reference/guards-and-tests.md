@@ -724,6 +724,8 @@ disposition. Both use catalog text and set the retry flag to false. The mapper p
 
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
+Before the dashboard starts, the smoke fixture sets the page’s build stamp to `smoke` and the short
+Git commit. Branch names can contain words the smoke checks reject in operator text.
 
 Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
 preview scenario in a child process and serve the built dashboard from the real backend over that store

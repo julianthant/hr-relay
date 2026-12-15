@@ -38,3 +38,4 @@ timeout_minutes = 120
 
 [custody.timing-window]
 host = "mac"
+quiet_start = true
