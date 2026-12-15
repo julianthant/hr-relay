@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { hello, publicationEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
+import { hello, publicationEnvelope, snapshotEnvelope } from "../../support/helpers/dashboard/day-subscription-harness.js";
 import { drainSeededRuns, backlogLimitMs, publishedRunCount, waitForNotificationBacklog } from "../../../scripts/bench/seeded-notification-drain.js";
 
 it("waits until every seeded run has a published notification and reports the wait", async () => {
@@ -89,4 +89,40 @@ it("recovers the last publication from replay when a fresh connection missed it"
   };
   await drainSeededRuns(database, ["z", "a"], open, 2_000);
   expect(requests).toEqual([undefined, { "Last-Event-ID": "pc:1", "Dashboard-Projection-Generation": "7" }]);
+});
+
+function frames(...events: Record<string, unknown>[]) {
+  return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+}
+
+it("keeps replay through a same-generation reset and a retryable refusal", async () => {
+  using database = seededDatabase();
+  const requests: string[] = [];
+  const open = (_signal: AbortSignal, headers?: HeadersInit) => {
+    requests.push(new Headers(headers).get("Last-Event-ID") ?? "fresh");
+    if (requests.length === 1) return Promise.resolve(frames(hello("pc:6")));
+    if (requests.length === 2) return Promise.resolve(frames(hello("pc:7"),
+      { type: "reset-required", reason: "cursor-expired", cursor: "pc:400" }));
+    if (requests.length === 3) return Promise.resolve(Response.json({
+      state: "error", code: "DASHBOARD_SNAPSHOT_OVERTAKEN", message: "Try again", retryable: true,
+    }, { status: 503 }));
+    if (requests.at(-1) !== "pc:145") throw new Error("missing retained replay");
+    return Promise.resolve(frames(hello("pc:402"), publicationEnvelope({ cursor: "pc:401" })));
+  };
+  await drainSeededRuns(database, ["a"], open, 3_000);
+  expect(requests).toEqual(["fresh", "pc:1", "pc:145", "pc:145"]);
+});
+
+it("replays inside retention when pc:1 is evicted and advances after a fresh snapshot fallback", async () => {
+  using database = seededDatabase();
+  const requests: string[] = [];
+  const open = (_signal: AbortSignal, headers?: HeadersInit) => {
+    requests.push(new Headers(headers).get("Last-Event-ID") ?? "fresh");
+    if (requests.length === 1) return Promise.resolve(frames(hello("pc:500")));
+    if (requests.length === 2) return Promise.resolve(frames(hello("pc:800"), snapshotEnvelope("pc:801", [])));
+    if (requests.at(-1) !== "pc:546") throw new Error("stale replay cursor");
+    return Promise.resolve(frames(hello("pc:802"), publicationEnvelope({ cursor: "pc:799" })));
+  };
+  await drainSeededRuns(database, ["a"], open, 3_000);
+  expect(requests).toEqual(["fresh", "pc:245", "pc:546"]);
 });
