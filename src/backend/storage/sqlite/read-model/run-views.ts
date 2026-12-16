@@ -17,7 +17,7 @@ export interface RunView {
   updateFacts?(facts: string): void;
   readonly warm?: {
     suits(entity: NonNullable<RunViewInput["entity"]>): boolean;
-    small(id: string): boolean;
+    log(id: string): "empty" | "short" | "long";
   };
 }
 

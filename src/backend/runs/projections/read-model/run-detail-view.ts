@@ -44,9 +44,10 @@ function runWarmup({ timeline, canonical }: RunDetailQueryDeps): NonNullable<Run
       const workflow = canonical?.descriptors.resolve(run.envelope.workflow);
       return workflow !== undefined && workflow.capabilities?.review !== true;
     },
-    small(runId) {
+    log(runId) {
       const events = timeline.page({ after: 0, runId, limit: WARMUP_EVENTS + 1 }).length;
-      return events > 0 && events <= WARMUP_EVENTS;
+      if (events === 0) return "empty";
+      return events <= WARMUP_EVENTS ? "short" : "long";
     },
   };
 }

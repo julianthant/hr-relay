@@ -5,7 +5,7 @@ import type { Replica } from "./model-replica.js";
 import { renderRun, type RunView } from "./run-views.js";
 
 export const WARMUP_QUIET_MS = 100;
-const WARMUP_CANDIDATES = 3;
+const WARMUP_LONG_LOGS = 3;
 const WARMUP_STAGE_RUNS = 25;
 const WARMUP_SEARCH_RUNS = 200;
 
@@ -17,12 +17,12 @@ function busy({ offset, dirty, repin, rebuildStartedAt }: Replica) {
 }
 
 export function createRunWarmup(replica: Replica, read: (render: () => unknown) => unknown): () => WarmupStage {
-  let candidates = 0, inspected = 0;
+  let longLogs = 0, inspected = 0;
   let source: ModelEntities | undefined;
   let rows: ReturnType<ModelEntities["runs"]["entries"]> | undefined;
   let remaining: ViewKey[] | undefined;
   const choose = (warm: Warm, entities: ModelEntities): WarmupStage => {
-    if (candidates === WARMUP_CANDIDATES || inspected === WARMUP_SEARCH_RUNS) return "done";
+    if (longLogs === WARMUP_LONG_LOGS || inspected === WARMUP_SEARCH_RUNS) return "done";
     rows ??= entities.runs.entries();
     for (let count = 0; count < WARMUP_STAGE_RUNS; count++) {
       const row = rows.next();
@@ -30,8 +30,9 @@ export function createRunWarmup(replica: Replica, read: (render: () => unknown) 
       inspected++;
       const [id, entity] = row.value;
       if (warm.suits(entity)) {
-        candidates++;
-        if (warm.small(id)) remaining = [`run-detail:${id}`, `run-panel:${id}`];
+        const log = warm.log(id);
+        if (log === "long") longLogs++;
+        if (log === "short") remaining = [`run-detail:${id}`, `run-panel:${id}`];
         return "next";
       }
       if (inspected === WARMUP_SEARCH_RUNS) return "done";
