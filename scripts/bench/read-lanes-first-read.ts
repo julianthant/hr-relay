@@ -1,11 +1,8 @@
 import { runBench, trials } from "./bench-result.js";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import type { Worker } from "node:worker_threads";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { DashboardReadLanes, LaneReadDefinition } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { machineMonotonicMs, systemClock } from "../../src/rules/time/clock.js";
+import { systemClock } from "../../src/rules/time/clock.js";
 
 export const READY_LIMIT_MS = 5_000;
 export const ADDED_RSS_LIMIT_BYTES = 350 * 1024 * 1024;
@@ -105,63 +102,6 @@ export function summarizeFirstReads(input: { firstReads: Readonly<Record<string,
   return { failures, firstReads, limits: G2_LIMITS };
 }
 
-const offset = z.int().nonnegative();
-const PhaseSchema = z.enum(["entry", "shared-loaded", "lane-load-start", "compile-start", "compiled", "open-start", "opened", "ready", "warm-start", "warm-end"]);
-const LaneMarkSchema = z.tuple([z.string(), PhaseSchema, z.number().nonnegative()]);
-const HostLaneSchema = z.strictObject({ lane: z.enum(["navigation", "search", "model"]), marks: z.array(z.tuple([PhaseSchema, offset])), started: offset, ready: offset.optional(),
-  exited: offset.optional(), frames: offset, firstFrame: offset.optional(), lastFrame: offset.optional() });
-export const HostTimingSchema = z.strictObject({ shape: z.enum(["A", "B"]), host: offset, opened: offset.optional(), ready: offset.optional(),
-  read: offset.optional(), closed: offset.optional(), readyCpuMs: offset.optional(), cpuMs: offset, lanes: z.array(HostLaneSchema) });
-export const HOST_TIMINGS_FILE = "first-read-hosts";
-
-function cpuSince(start: NodeJS.CpuUsage): number {
-  const { user, system } = process.cpuUsage(start);
-  return Math.round((user + system) / 1_000);
-}
-
-function observeLane(worker: Worker, at: () => number): z.infer<typeof HostLaneSchema> {
-  const lane: z.infer<typeof HostLaneSchema> = { lane: HostLaneSchema.shape.lane.parse(worker.threadName?.replace("relay-dashboard-read-", "")), marks: [], started: at(), frames: 0 };
-  worker.on("message", (message: unknown) => {
-    const { kind } = z.looseObject({ kind: z.string() }).parse(message);
-    if (kind === "ready") lane.ready = at();
-    if (kind !== "model") return;
-    lane.frames += 1;
-    lane.firstFrame ??= at();
-    lane.lastFrame = at();
-  });
-  worker.once("exit", () => { lane.exited = at(); });
-  return lane;
-}
-
-function laneMarks(path: string, zero: number, lane: string): z.infer<typeof HostLaneSchema>["marks"] {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8").trim().split("\n").map(line => LaneMarkSchema.parse(JSON.parse(line)))
-    .filter(([thread, , at]) => thread === `relay-dashboard-read-${lane}` && at >= zero)
-    .map(([, phase, at]) => [phase, Math.round(at - zero)]);
-}
-
-function traceHost(shape: "A" | "B", host: number) {
-  const zero = machineMonotonicMs(), cpu = process.cpuUsage();
-  const at = () => Math.round(machineMonotonicMs() - zero);
-  const timing: z.infer<typeof HostTimingSchema> = { shape, host, cpuMs: 0, lanes: [] };
-  const onWorker = (worker: Worker) => { timing.lanes.push(observeLane(worker, at)); };
-  process.on("worker", onWorker);
-  return {
-    mark(phase: "opened" | "ready" | "read" | "closed") {
-      timing[phase] = at();
-      if (phase === "ready") timing.readyCpuMs = cpuSince(cpu);
-    },
-    finish() {
-      process.off("worker", onWorker);
-      timing.cpuMs = cpuSince(cpu);
-      const root = tmpdir();
-      if (!/^seed-[a-zA-Z0-9]{6}$/u.test(basename(root))) return;
-      for (const lane of timing.lanes) lane.marks = laneMarks(join(root, "first-read-lanes"), zero, lane.lane);
-      appendFileSync(join(root, HOST_TIMINGS_FILE), `${JSON.stringify(HostTimingSchema.parse(timing))}\n`, { mode: 0o600 });
-    },
-  };
-}
-
 export async function measureLaneFirstReads(input: { openHost: () => ReadHost; shape: "A" | "B"; history: RunHistory }): Promise<Record<string, number>> {
   const group = firstReadGroup(input.shape);
   const probes = (await measuredProbes()).filter(probe => probe.group === group);
@@ -172,22 +112,14 @@ export async function measureLaneFirstReads(input: { openHost: () => ReadHost; s
   const { searchPartitionDay } = await import("../../src/models/dashboard/search-calendar.js");
   const ctx = { runId: run.envelope.runId, day: searchPartitionDay(new Date(systemClock.nowMs())), signingKey: "ab".repeat(32) };
   const reads: Record<string, number> = {};
-  for (const [host, probe] of probes.entries()) {
-    const trace = traceHost(input.shape, host);
+  for (const probe of probes) {
     const lanes = input.openHost();
-    trace.mark("opened");
     try {
       await lanes.ready;
-      trace.mark("ready");
       const started = performance.now();
       await probe.read(lanes, ctx);
       reads[probe.id] = performance.now() - started;
-      trace.mark("read");
-    } finally {
-      await lanes.close();
-      trace.mark("closed");
-      trace.finish();
-    }
+    } finally { await lanes.close(); }
   }
   return reads;
 }
