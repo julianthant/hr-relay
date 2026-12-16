@@ -75,20 +75,20 @@ function currentBranch(): string {
 function branchProblem(branch: string, origin: readonly string[]): string | undefined {
   if (branch === "main" || branch === "staging" || branch === "development") return undefined;
   if (matches("dependabot/.+", branch) && !branch.endsWith("/") && !/[\s]/u.test(branch)) return undefined;
-  if (matches(`design/${KEBAB}`, branch)) return undefined;
+  if (matches(`(?:design|landing)/${KEBAB}`, branch)) return undefined;
   if (matches(`(?:${TYPED_PREFIXES.join("|")})/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
-  return report(branch, `branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, design/<kebab>, and <prefix>/<kebab>-<kebab> for ${TYPED_PREFIXES.join(", ")}`);
+  return report(branch, `branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, design/<kebab>, landing/<kebab>, and <prefix>/<kebab>-<kebab> for ${TYPED_PREFIXES.join(", ")}`);
 }
 
-function developmentHeadProblem(branch: string): string | undefined {
+export function developmentHeadProblem(branch: string): string | undefined {
   const prefix = branch.slice(0, Math.max(0, branch.indexOf("/")));
-  if (branchProblem(branch, []) === undefined && ["dependabot", "task", ...DEVELOPMENT_PREFIXES].includes(prefix)) {
+  if (branchProblem(branch, []) === undefined && ["dependabot", "task", "landing", ...DEVELOPMENT_PREFIXES].includes(prefix)) {
     return undefined;
   }
-  return report(branch, `a development pull request head must be task/<kebab>/<kebab>, dependabot/*, or <prefix>/<kebab>-<kebab> for ${DEVELOPMENT_PREFIXES.join(", ")}`);
+  return report(branch, `a development pull request head must be task/<kebab>/<kebab>, landing/<kebab>, dependabot/*, or <prefix>/<kebab>-<kebab> for ${DEVELOPMENT_PREFIXES.join(", ")}`);
 }
 
 function titleProblem(title: string): string | undefined {
@@ -218,11 +218,18 @@ function checkDocsImpact(request: Request, body: string): void {
   if (result.status !== 0) process.exit(1);
 }
 
-async function checkObligations(branch: string | undefined, draft: string): Promise<void> {
+function prepareDraft() {
   const sparse = gitText(["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"]) === "true";
-  const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
   const current = gitText(["branch", "--show-current"]);
   const merge = sparse && !current;
+  if (merge && !existsSync("node_modules/typescript")) {
+    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
+  }
+  return { current, merge };
+}
+
+async function checkObligations(branch: string | undefined, draft: string, { current, merge }: ReturnType<typeof prepareDraft>): Promise<void> {
+  const shallow = gitText(["rev-parse", "--is-shallow-repository"]) === "true";
   if (!merge && branch && current !== branch) {
     reject(report(branch, "requested topic does not match the current checkout"));
   }
@@ -230,30 +237,30 @@ async function checkObligations(branch: string | undefined, draft: string): Prom
   const head = merge ? gitText(["rev-parse", "--verify", "HEAD^2"]) : "HEAD";
   if (merge && shallow) gitText(["fetch", "--no-tags", "--unshallow", "origin", development, head]);
   const base = gitText(["merge-base", development, head]);
-  if (merge && !existsSync("node_modules/typescript")) {
-    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
-  }
-  const { draftProblems } = await import("./names-check-obligations.ts");
-  const problems = draftProblems((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  const { draftReview } = await import("./names-check-obligations.ts");
+  const { problems, review } = draftReview((args, input) => execFileSync("git", args, { input, maxBuffer: 128 * 1024 * 1024 }), base, draft, head);
+  if (review.length) process.stdout.write(`No-behaviour declarations for review\n${review.join("\n")}\n`);
   if (problems.length) reject(problems.join("\n"));
 }
 
-function checkBranch(request: Request): void {
-  const branch = request.branch ?? (request.worktree !== undefined && request.base === undefined && !request.titleSet
-    ? undefined
-    : currentBranch());
-  if (branch !== undefined) {
-    const origin = request.originSet || request.branch !== undefined ? request.originBranches : originBranchNames();
-    const problem = branchProblem(branch, origin);
+function checkBase(branch: string, base: string): void {
+  if (base === "development") {
+    const problem = developmentHeadProblem(branch);
     if (problem) reject(problem);
-    if (request.base === "development") {
-      const head = developmentHeadProblem(branch);
-      if (head) reject(head);
-    }
-    if (request.base === "staging" && branch !== "main" && branch !== "development") {
-      reject(report(branch, "a staging pull request head must be development or main"));
-    }
+  } else if (branch.startsWith("landing/")) {
+    reject(report(branch, "a landing pull request must target development"));
+  } else if (base === "staging" && branch !== "main" && branch !== "development") {
+    reject(report(branch, "a staging pull request head must be development or main"));
   }
+}
+
+function checkBranch(request: Request): void {
+  if (request.branch === undefined && request.worktree !== undefined && request.base === undefined && !request.titleSet) return;
+  const branch = request.branch ?? currentBranch();
+  const origin = request.originSet || request.branch !== undefined ? request.originBranches : originBranchNames();
+  const problem = branchProblem(branch, origin);
+  if (problem) reject(problem);
+  if (request.base !== undefined) checkBase(branch, request.base);
 }
 
 async function main(): Promise<void> {
@@ -271,8 +278,9 @@ async function main(): Promise<void> {
   }
   if (request.closingLine || request.draft !== undefined) {
     const body = readFileSync(request.draft ?? 0, "utf8");
+    const checkout = prepareDraft();
     checkDocsImpact(request, body);
-    await checkObligations(request.branch, body);
+    await checkObligations(request.branch, body, checkout);
   }
   if (request.worktree !== undefined) {
     const problem = worktreeProblem(request.worktree);

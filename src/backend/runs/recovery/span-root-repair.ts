@@ -7,7 +7,7 @@ import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type Clock, systemClock, localDatePart } from "../../../rules/time/clock.js";
 import { FingerprintSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { SpanEventWireSchema } from "../../../models/events/types.js";
+import { SpanEventWireSchema } from "../../../models/events/span-wire.js";
 import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
@@ -233,11 +233,11 @@ export class OfflineSpanRootRepairService {
         this.#authorityPath,
         this.#busyTimeoutMs,
       );
-      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair(stopped, {
+      const database = AuthorityDatabase.stopped.openStoppedSpanRootRepair({ admission: stopped, input: {
         path: this.#authorityPath,
         busyTimeoutMs: this.#busyTimeoutMs,
         migrationOwner: "span-root-repair",
-      }, admission, this.#clock);
+      }, operation: admission, clock: this.#clock });
       try {
         const report = database.withAuthorityTransaction(() => this.#repairRoot(database, request, before));
         publishRepairReceipt(database, this.#authorityPath, stopped.stateRoot, report.eventId);

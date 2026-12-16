@@ -41,29 +41,17 @@ type WriteIntentRecord,
 } from "../../../../src/rules/write-safety/write-safety.js";
 import { CONFIG_SNAPSHOT, UUID_5,UUID_6,UUID_7,UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
-WriteFixtureCommit,
-WriteFixturePrepare,
-WRITE_FIXTURE_EID,
-WRITE_FIXTURE_ITEM_ID,
-WRITE_FIXTURE_KEY,
-WRITE_FIXTURE_KEY_DIGEST,
-WRITE_FIXTURE_MOVED_EID,
-WRITE_FIXTURE_MOVED_FINGERPRINT,
-WRITE_FIXTURE_NODE_ID,
-WRITE_FIXTURE_NOW,
-WRITE_FIXTURE_OBSERVATION,
-WRITE_FIXTURE_RUN_ID,
-WRITE_FIXTURE_STAGED_STATE,
-WRITE_FIXTURE_WORKFLOW_ID,
-writeFixtureDescriptor,
-writeFixtureDescriptorAfterUnrelatedEdit,
-writeFixtureDescriptorAtVersion2,
-writeFixtureDescriptorWithDependencyAfterUnrelatedEdit,
-writeFixtureDescriptorWithMovedKey,
-writeFixtureDescriptorWithMovedKeySameContract,
-writeFixtureQueuedRun,
-writeFixtureSaveDescriptorAfterUnrelatedEdit,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY,
+  WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION,
+  WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_STAGED_STATE, WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import {
+  WRITE_FIXTURE_MOVED_EID, WRITE_FIXTURE_MOVED_FINGERPRINT, writeFixtureDescriptor,
+  writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureDescriptorAtVersion2,
+  writeFixtureDescriptorWithDependencyAfterUnrelatedEdit, writeFixtureDescriptorWithMovedKey,
+  writeFixtureDescriptorWithMovedKeySameContract, writeFixtureQueuedRun,
+  writeFixtureSaveDescriptorAfterUnrelatedEdit,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { openBoundDatabaseFixture, createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { COMPOSITION_EID, COMPOSITION_EFFECTIVE_DATE, TERMINATION_NODE, compositionNode } from "../../../support/helpers/separations-composition-fixtures.js";
 import { UcpathTerminationTargetSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
@@ -122,7 +110,7 @@ it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination
   const { run, intent } = parkedSaveFixture(WRITE_FIXTURE_NOW, { omitSweep: sweep === "omitted", config });
   assert.equal(authority.runs.enqueue({ ...run, lifecycle: { state: "queued" }, version: 1, claimGeneration: 0 }).state, "inserted");
   seedTerminationDependencies(authority, run, sweep);
-  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), run, intent, "recheck");
+  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), { run, intent, arm: "recheck" });
   if (sweep === "mismatching") {
     assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "schema-failure");
   } else {
@@ -472,6 +460,7 @@ describe("write-resolution binding — what a parked write may survive", () => {
 
   it("stays resolvable after an unrelated edit anywhere in the contract closure", async () => {
     const binding = await evaluate(writeFixtureDescriptorAfterUnrelatedEdit);
+    assert.equal(writeFixtureDescriptorAfterUnrelatedEdit.version, writeFixtureDescriptor.version);
     assert.ok(binding.state === "compatible", "an incidental closure move is not a semantic move");
     assert.equal(binding.storedContractFingerprint, writeFixtureDescriptor.contractFingerprint);
     assert.equal(binding.currentContractFingerprint, WRITE_FIXTURE_MOVED_FINGERPRINT);
@@ -525,6 +514,8 @@ describe("write-resolution binding — what a parked write may survive", () => {
 
   it("refuses a declared version bump and never re-derives it away", async () => {
     const binding = await evaluate(writeFixtureDescriptorAtVersion2);
+    assert.equal(writeFixtureDescriptorAtVersion2.version, 2);
+    assert.notEqual(writeFixtureDescriptorAtVersion2.contractFingerprint, writeFixtureDescriptor.contractFingerprint);
     assert.ok(binding.state === "incompatible");
     assert.equal(binding.moved, "descriptor-version");
     assert.ok(binding.message.includes("a version bump declares that semantics moved"));
@@ -552,6 +543,7 @@ describe("write-resolution binding — what a parked write may survive", () => {
 
   it("classifies missing dependency evidence separately from schema failure", async () => {
     const missing = await evaluate(writeFixtureDescriptorWithDependencyAfterUnrelatedEdit);
+    assert.equal(writeFixtureDescriptorWithDependencyAfterUnrelatedEdit.contractFingerprint, WRITE_FIXTURE_MOVED_FINGERPRINT);
     assert.ok(missing.state === "incompatible");
     const missingCheck = missing.checks.find((check) => check.check === "permanent-key-identity");
     assert.equal(missingCheck?.rederiveFailure?.category, "missing-evidence");

@@ -22,7 +22,7 @@ import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/start
 
 import { composeActivity } from "./activity.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
-import { composeNotificationPublications, notificationDescriptors } from "./notification-wiring.js";
+import { composeModelPublications } from "./notification-wiring.js";
 import type { DashboardRuntime, DashboardComposeInput, StartupCleanup, StartupCustody } from "./runtime-contracts.js";
 import { prepareDashboardEnvironment, prepareDashboardRuntime, type DashboardRuntimeResources } from "./runtime-resources.js";
 import { composeShell } from "./shell.js";
@@ -111,7 +111,10 @@ function safety(ctx: SupervisedDashboard, artifacts: ReturnType<typeof prepareAr
 }
 
 function dashboardShell(ctx: DashboardServices) {
-  const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors, assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot, lifecycle, notificationInbox, notifications, notificationObserver, runDetailDeps, logWriter, settingsBoundary, settingsChanges, preflightAuthority, startupCleanups, requiredClosure } = ctx;
+  const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors } = ctx;
+  const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot } = ctx;
+  const { notificationInbox, notifications, notificationObserver, runDetailDeps, logWriter } = ctx;
+  const { settingsBoundary, settingsChanges, preflightAuthority, startupCleanups, requiredClosure } = ctx;
   const shell = composeShell({ workbookCompatibility: workflows => workbookLibrary.compatibility(workflows), database, readLanes, projection, activity: reports, readActivityDocument, clock, ids, artifacts, descriptors,
     actorLabel: () => {
       assertCurrent();
@@ -121,7 +124,7 @@ function dashboardShell(ctx: DashboardServices) {
     },
     appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, readDiagnostics: { writer: debugEvents,
       onLoggingFault: fault => recordStreamLoggingFault({ ...fault, stateRoot, build: appVersion, now: clock.now() }) },
-    notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors: notificationDescriptors, notificationInbox, target: notifications.target }),
+    notificationPublications: composeModelPublications({ notificationInbox, clock, readLanes }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
     runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus,

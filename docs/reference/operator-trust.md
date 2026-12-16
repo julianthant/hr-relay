@@ -403,10 +403,12 @@ and plays the configured sound when enabled.
 
 ### Production observations
 
-`src/backend/app/composition/dashboard/notification-sources.ts` reads canonical live runs inside
-one authority snapshot. It observes failures, subject mismatch, gate parks, write parks, repeating
-failures, and qualifying stored receipts. It checks exact failure and receipt identities before
-projecting events. A verified-done notification requires a non-dry-run terminal `done` run and a
+`src/backend/app/composition/dashboard/notification-sources.ts` opens the live notification view.
+`src/backend/runs/projections/read-model/notification-view.ts` indexes candidates from committed
+run data. It checks failure and receipt identities before projecting failures, subject mismatch,
+gate parks, write parks, repeating failures and qualifying stored receipts.
+
+A verified-done notification requires a non-dry-run terminal `done` run and a
 `verified-done` receipt with `verified` confidence.
 
 Repeating failures group retained live failures by workflow, node or task, and code. The third
@@ -419,9 +421,15 @@ their database and log files have the required ownership, link count, and size. 
 and restore verify file contents on use. `src/backend/runs/notifications/backfill-gap.ts` publishes
 explicit server-resume gaps. A disconnect or timeout alone does not establish a gap.
 
-`createNotificationObserver` in `src/backend/runs/notifications/observation.ts` serializes reads
-and publications, retains failed pending occurrences, exposes closed observation diagnostics, and
-awaits in-flight work on stop. It removes pending occurrences only after durable publication.
+`createNotificationObserver` in `src/backend/runs/notifications/observation.ts` serializes source
+reads and publishes occurrences in order for each deduplication key. It yields to the event loop
+after eight attempts across all keys so the dashboard can process log acknowledgements. It reports
+failures, retains pending occurrences until durable publication and awaits in-flight work on stop.
+
+During publication, `src/backend/storage/sqlite/notification-publications.ts` indexes validated
+records by source ID. It revalidates changed owners from the authority change log and rebuilds
+the index after a rollback, an external write or a gap in the change log.
+
 `src/backend/app/composition/dashboard/dashboard-http.ts` starts polling the observer at startup and on its watch
 interval. The inbox cannot store an alert while its own authority is unavailable; the dashboard's
 storage failure response remains the separate indication of that condition.

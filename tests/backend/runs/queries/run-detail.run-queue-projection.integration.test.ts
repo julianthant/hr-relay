@@ -17,7 +17,6 @@ import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/
 
 const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createLogFoldedProjectionWorld();
 
-
 afterEach(cleanup);
 
 describe("THE run/queue projection", () => {
@@ -56,19 +55,23 @@ describe("THE run/queue projection", () => {
       const detailOf = () => buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
         projection: w.projection, authority: w.authority, descriptors }, runId);
       const detail = detailOf();
-      const owner = detail.timeline.steps?.find(step => step.key === "crm-data");
-      if (mode === "missing") {
-        assert.equal(detail.timeline.steps, undefined);
-        assert.deepEqual(detail.timeline.events.map(event => event.native?.nodeId), [source]);
-      } else {
-        assert.ok(owner);
-        assert.equal(owner.state, "blocked");
-        assert.ok(owner.members.some(member => member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
-        assert.ok(owner.members.some(member => member.nodeId === gate && member.state === "blocked"));
-        assert.ok(detail.timeline.steps?.every(step => step.key !== "historical-steps" && step.key !== "reference-check"));
-        assert.deepEqual(detail.timeline.events.map(event => [event.native?.nodeId, event.categoryKey]),
-          [[source, "crm-data"], [comparison, "crm-data"], [gate, "crm-data"]]);
-      }
+      const assertTimelineOwner = () => {
+        const owner = detail.timeline.steps?.find(step => step.key === "crm-data");
+        if (mode === "missing") {
+          assert.equal(detail.timeline.steps, undefined);
+          assert.deepEqual(detail.timeline.events.map(event => event.native?.nodeId), [source]);
+        } else {
+          assert.ok(owner);
+          assert.equal(owner.state, "blocked");
+          assert.ok(owner.members.some(member => member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
+          assert.ok(owner.members.some(member => member.nodeId === gate && member.state === "blocked"));
+          assert.ok(detail.timeline.steps?.every(step => step.key !== "historical-steps" && step.key !== "reference-check"));
+          assert.deepEqual(detail.timeline.events.map(event => [event.native?.nodeId, event.categoryKey]),
+            [[source, "crm-data"], [comparison, "crm-data"], [gate, "crm-data"]]);
+        }
+        return owner;
+      };
+      const owner = assertTimelineOwner();
 
       let served = detail;
       const unused = () => { throw new Error("not read by read_run_logs"); };

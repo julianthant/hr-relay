@@ -7,7 +7,8 @@ import { describe, it, vi } from "vitest";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/index.js";
 import * as readonlySnapshots from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
-import { COMMAND_FIXTURES, NOTIFICATION, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { NOTIFICATION, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { CLOCK, admissionFor, backupDirectory, createBackup, emitQueuedSpan, fixtureFor, openDatabase, testRoot } from "./storage-recovery-fixtures.js";
 

@@ -14,14 +14,15 @@ function childBindings(source: ts.SourceFile) {
   const path = source.fileName;
   const fileUrlNames = new Set<string>();
   const inheritedChildNames = new Set<string>();
-  const launcherNames = new Set<string>();
+  const launcherNames = new Map<string, string>();
   let urlShadowed = false;
   const joinNames = new Set(["join"]);
   function bind(binding: ts.ImportSpecifier, specifier: string, resolved: string, typeOnly: boolean) {
     const symbol = (binding.propertyName ?? binding.name).text;
     if (specifier === "node:path" && symbol === "join") joinNames.add(binding.name.text);
     if (typeOnly || binding.isTypeOnly) return;
-    if (resolved === "scripts/dev/relay.js" && symbol === "startRelay") launcherNames.add(binding.name.text);
+    if (resolved === "scripts/dev/relay.js" && symbol === "startRelay") launcherNames.set(binding.name.text, "backendArguments");
+    if (resolved === "tests/support/helpers/owned-child.js" && symbol === "startOwnedChild") launcherNames.set(binding.name.text, "args");
     if (resolved === "tests/support/helpers/backend/runtime-lifetime.js" && symbol === "runInheritedRuntimeChild") inheritedChildNames.add(binding.name.text);
     if (specifier === "node:url" && symbol === "fileURLToPath") fileUrlNames.add(binding.name.text);
   }
@@ -90,11 +91,11 @@ export function childEntrypointBound(path: string, text: string, file: string): 
   const { launcherNames, inheritedChildNames, urlShadowed } = bindings;
   const canonicalPath = pathMatcher(source, file, bindings);
   let bound = false;
-  function checkLauncher(node: ts.CallExpression) {
+  function checkLauncher(node: ts.CallExpression, argumentsProperty: string) {
     const options = node.arguments[0];
     if (!options || !ts.isObjectLiteralExpression(options)) return;
     for (const property of options.properties) {
-      if (ts.isPropertyAssignment(property) && property.name.getText(source) === "backendArguments"
+      if (ts.isPropertyAssignment(property) && property.name.getText(source) === argumentsProperty
         && ts.isArrayLiteralExpression(property.initializer) && property.initializer.elements.some(element => canonicalPath(element))) bound = true;
     }
   }
@@ -110,7 +111,8 @@ export function childEntrypointBound(path: string, text: string, file: string): 
   }
   walkSource(source, node => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      if (launcherNames.has(node.expression.text)) checkLauncher(node);
+      const argumentsProperty = launcherNames.get(node.expression.text);
+      if (argumentsProperty !== undefined) checkLauncher(node, argumentsProperty);
       if (inheritedChildNames.has(node.expression.text) && !urlShadowed
         && node.arguments[1] !== undefined && canonicalPath(node.arguments[1])) bound = true;
     }

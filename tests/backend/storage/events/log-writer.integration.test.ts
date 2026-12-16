@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { getEventListeners } from "node:events";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { it, vi } from "vitest";
 import { createWorkerLogChannel } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
@@ -48,6 +48,33 @@ function stalledWriter() {
   return { writer, thread, terminate, exit, createWorker, faults };
 }
 
+it("accepts writer replies queued while the host was blocked past each deadline", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { writer, thread, exit, faults } = stalledWriter();
+  const deliver = async (reply: unknown, deadline: number) => {
+    setImmediate(() => { thread.emit("message", reply); });
+    vi.advanceTimersByTime(deadline);
+    await nextTurn();
+    assert.deepEqual(faults, []);
+  };
+  try {
+    await deliver({ kind: "ready" }, 30_000);
+    await writer.ready;
+    const flush = writer.flush();
+    await deliver({ kind: "committed", through: 1, rows: [], notes: [] }, 30_250);
+    await flush;
+    const sample = writer.sampleStateVersion();
+    await deliver({ kind: "state-version", id: 1, version: 7 }, 30_000);
+    assert.equal(await sample, "1:7");
+    const close = writer.close();
+    await deliver({ kind: "committed", through: 2, rows: [], notes: [] }, 30_000);
+    thread.postMessage("fixture-exit");
+    await close;
+  } finally {
+    try { await exit(); } finally { vi.useRealTimers(); }
+  }
+});
+
 it("lets startup finish slow reconciliation before timing pending commits", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { writer, thread, exit, faults } = stalledWriter();
@@ -85,6 +112,7 @@ it("fails pending reconciliation when a replacement writer never becomes ready",
     assert.deepEqual([...faults], []);
 
     await vi.advanceTimersByTimeAsync(1);
+    await nextTurn();
     assert.equal(faults.length, 1);
     assert.equal(faults[0].message, "log-writer-startup-timeout");
     assert.equal(await reconciliation, faults[0]);
@@ -164,6 +192,7 @@ it.each(["startup", "flush"] as const)("reports a stalled log writer during %s b
     const published = Promise.withResolvers<Error | undefined>();
     writer.publish({ kind: "prune", timelineBefore: "2026-11-28" }, published.resolve);
     await vi.advanceTimersByTimeAsync(31_000);
+    await nextTurn();
     assert.equal(faults.length, 1);
     assert.equal(faults[0].message, `log-writer-${phase === "startup" ? "startup" : "commit"}-timeout`);
     assert.equal(await result, faults[0]);
@@ -188,6 +217,7 @@ it("releases a stalled state-version sample so shutdown can drain its reader", a
     thread.emit("message", { kind: "ready" });
     const sample = writer.sampleStateVersion();
     await vi.advanceTimersByTimeAsync(30_000);
+    await nextTurn();
     assert.equal(faults.length, 1);
     assert.equal(faults[0].message, "log-writer-state-version-timeout");
     assert.equal(await sample, undefined);
@@ -210,6 +240,7 @@ it.each(["unacknowledged", "acknowledged"])("retains custody when %s shutdown ha
     const settled = close.then(() => { outcomes.push("closed"); }, (error: unknown) => { outcomes.push(error); });
     if (state === "acknowledged") thread.emit("message", { kind: "committed", through: 1, rows: [], notes: [] });
     await vi.advanceTimersByTimeAsync(31_000);
+    await nextTurn();
     assert.equal(faults.length, 1);
     assert.equal(faults[0].message, "log-writer-shutdown-timeout");
     assert.equal(terminate.mock.calls.length, 1);
@@ -247,7 +278,7 @@ it("accepts BFF debug events while state is locked and drains exact rows in emis
     assert.deepEqual(await firstReply.promise, { kind: "reconciling" });
     assert.deepEqual(workers.map(worker => worker.resourceLimits?.maxYoungGenerationSizeMb), [24]);
     using unbound = AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "unbound-log-test" },
-      clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      { clock, credentials: boundProfileCredentials(profile.admission) });
     assert.throws(() => unbound.authority.timelineEvents.append(events[0]), /log-publisher-unavailable/u);
     database.bindLogPublisher(writer.publish, "writer-thread");
     assert.throws(() => database.authority.timelineEvents.append(events[0]), /debug-log-writer-thread-required/u);
@@ -464,6 +495,64 @@ it("preserves each run's state order when four runs send interleaved notes", asy
     for (const { envelope } of runs) assert.deepEqual(read.all(envelope.runId).map(row => row.message), messages);
   } finally {
     unbind();
+    try { await writer.close(); } finally { await dispose(); }
+  }
+});
+
+it("commits pending debug appends before a prune removes them", async () => {
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
+  const faults: Error[] = [];
+  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
+  try {
+    await writer.ready;
+    const events = ssePair();
+    const inserts = Promise.all(events.map(event => writer.appendDebug(event)));
+    writer.publish({ kind: "prune", debugBefore: "2026-11-29" });
+    await writer.waitForPending();
+    assert.deepEqual(await inserts, ["inserted", "inserted"]);
+    using dashboard = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
+    for (const event of events) assert.equal(dashboard.prepare("SELECT id FROM debug_events WHERE id=?").get(event.eventId), undefined);
+    assert.deepEqual(faults, []);
+  } finally {
+    try { await writer.close(); } finally { await dispose(); }
+  }
+});
+
+it("keeps committed debug appends when a prune aborts before writer replay", async () => {
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
+  const dashboardPath = join(stateRoot, "dashboard.db");
+  const events = ssePair();
+  const faults: Error[] = [];
+  const errors: string[] = [];
+  let beforeReplay: unknown[] | undefined;
+  let starts = 0;
+  const writer = startLogWriter({
+    statePath: path, root: stateRoot, maxWaitMs: 60_000, onFault: error => faults.push(error),
+    createWorker(entry, options) {
+      if (++starts === 2) {
+        using db = new DatabaseSync(dashboardPath);
+        beforeReplay = db.prepare("SELECT id FROM debug_events ORDER BY cursor").all().map(row => row.id);
+        db.exec("DROP TRIGGER abort_debug_prune");
+      }
+      const worker = new Worker(entry, options);
+      worker.once("error", error => errors.push(String(error)));
+      return worker;
+    },
+  });
+  try {
+    await writer.ready;
+    using db = new DatabaseSync(dashboardPath);
+    db.exec(`CREATE TRIGGER abort_debug_prune BEFORE DELETE ON debug_events
+      BEGIN SELECT RAISE(ABORT, 'debug-prune-aborted'); END`);
+    const receipts = Promise.all(events.map(event => writer.appendDebug(event)));
+    writer.publish({ kind: "prune", debugBefore: "2026-11-29" });
+    const [results] = await Promise.all([receipts, writer.waitForPending()]);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /debug-prune-aborted/u);
+    assert.deepEqual(beforeReplay, events.map(event => event.eventId));
+    assert.deepEqual(results, ["existing", "existing"]);
+    assert.deepEqual(faults, []);
+  } finally {
     try { await writer.close(); } finally { await dispose(); }
   }
 });

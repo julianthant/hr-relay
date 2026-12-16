@@ -12,6 +12,8 @@ const fixedInputs = new Set([
   "src/models/failures/error-catalog-assistant.ts", "src/models/failures/error-catalog-entry.ts",
   "src/models/failures/error-catalog-profile.ts", "src/models/failures/error-catalog-run.ts",
   "src/models/failures/error-catalog-storage.ts", "src/models/failures/error-catalog-task.ts",
+  "src/models/failures/error-catalog-dashboard.ts", "src/models/failures/error-catalog-runtime.ts",
+  "src/models/failures/error-catalog-session.ts", "src/models/failures/error-catalog-workflow.ts",
   "scripts/build/windows-observer-policy.ts", "package.json", "package-lock.json", "node_modules/esbuild/package.json",
 ]);
 const inputPath = z.string().refine(path => fixedInputs.has(path)

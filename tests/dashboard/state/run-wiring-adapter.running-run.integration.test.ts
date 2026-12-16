@@ -82,7 +82,7 @@ it("shows a running run's logs while worker heartbeats move its revision, and ke
     assert.equal(renewed.state, "renewed");
   };
   const server = { runDetail: (id: string, signal?: AbortSignal) => readRunDetail(deps, id, signal),
-    runSection: (id: string, section: string, cursor?: string, signal?: AbortSignal) => readRunSection(deps, id, section, { cursorInput: cursor, signal }) };
+    runSection: (id: string, section: string, { cursor, signal }: { cursor?: string; signal?: AbortSignal } = {}) => readRunSection(deps, id, section, { cursorInput: cursor, signal }) };
   const pageReads: string[] = [];
   const client = { artifactUrl: (id: string) => `/artifacts/${id}`,
     runDetail: async (id: string) => { pageReads.push(`detail ${id}`); throw new Error("the page does not read run detail"); },

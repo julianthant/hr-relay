@@ -1,9 +1,12 @@
+import { KualiDocumentNumberSchema } from "../../../src/models/ui/kuali-document-identity.js";
+import { emergencyContactModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
+import { workflowDryRunSupport } from "../../../src/workflow-kit/workflow.js";
 import { default as assert } from "node:assert/strict";
 import { describe, it } from "vitest";
 import * as ingress from "../../../src/models/workflow/ingress.js";
 import {
   ENTRY_PATTERNS, ENTRY_PATTERN_NOUNS,
-  InputParserSpecSchema, type InputRunExample, InputRunSurfaceSchema, UploadRunSurfaceSchema,
+  InputParserSpecSchema, type InputRunExample, InputRunSurfaceSchema, SurfaceValueSchema, UploadRunSurfaceSchema,
   inputRunParserLabel, inputRunSeparatorLabel, inputRunValueNoun,
   parseInputRunText, parseTypedDate, renderTextTemplate, toRawSubmission,
 } from "../../../src/models/workflow/ingress.js";
@@ -32,14 +35,13 @@ describe("run-surface ingress", () => {
     "does not export the unused upload declaration %s",
     (name) => assert.equal(Object.hasOwn(ingress, name), false),
   );
-
   it("retains a declared workbook row source for a parser-emitted field", () => {
     const surface = { placeholder: "Employee IDs", parser: PARSER };
+    assert.equal(SurfaceValueSchema.safeParse({ kind: "boolean", value: false, runtime: true }).success, false);
     const workbookRows = { typeId: "employee-roster", inputField: "emplId" };
     assert.deepEqual(InputRunSurfaceSchema.parse({ ...surface, workbookRows }), { ...surface, workbookRows });
     assert.deepEqual(InputRunSurfaceSchema.parse(surface), surface);
   });
-
   it("refuses malformed workbook row declarations and fields the parser does not emit", () => {
     const surface = { placeholder: "Employee IDs", parser: PARSER };
     for (const workbookRows of [
@@ -49,7 +51,6 @@ describe("run-surface ingress", () => {
       { typeId: "employee-roster", inputField: "email" }, { typeId: "employee-roster", inputField: "keepNonHdh" },
     ]) assert.throws(() => InputRunSurfaceSchema.parse({ ...surface, workbookRows }));
   });
-
   it("splits typed text into one entry per intended run and classifies each", () => {
     const entries = parseInputRunText(PARSER, " 10873698 ; Sampleworker, Casefixture\n10101010 ");
     assert.deepEqual(entries.map((entry) => entry.sourceText), [
@@ -60,10 +61,10 @@ describe("run-surface ingress", () => {
     assert.deepEqual(entries.map((entry) => entry.fields[0].field), ["emplId", "name", "emplId"]);
 
     for (const entry of entries) {
+      assert.equal(toRawSubmission(entry).keepNonHdh, false);
       assert.deepEqual(entry.fields[1], { field: "keepNonHdh", value: { kind: "boolean", value: false } });
     }
   });
-
   it("fails loud on empty text and on an entry no rule claims", () => {
     assert.throws(() => parseInputRunText(PARSER, "   \n ; "), /contained no entries to run/);
     const eidOnly = InputParserSpecSchema.parse({
@@ -73,7 +74,6 @@ describe("run-surface ingress", () => {
 
     assert.throws(() => parseInputRunText(eidOnly, "10873698; Sampleworker"), /matched no parser rule/);
   });
-
   it("hands the caller a raw submission the workflow's own schema then parses", () => {
     const [entry] = parseInputRunText(PARSER, "10873698");
     const submission = toRawSubmission(entry);
@@ -86,7 +86,6 @@ describe("run-surface ingress", () => {
       includeCrmDates: false,
     });
   });
-
   it("treats whole-text parsing as a single entry", () => {
     const whole = InputParserSpecSchema.parse({
       split: { kind: "whole-text" },
@@ -97,8 +96,8 @@ describe("run-surface ingress", () => {
       ["Sampleworker, Casefixture; and a note"],
     );
   });
-
   it("renders a template and refuses to render a missing field blank", () => {
+    assert.throws(() => renderTextTemplate({ segments: [{ kind: "field", field: "missing" }] }, []), /missing/u);
     const template = {
       segments: [
         { kind: "literal" as const, text: "Queued " },
@@ -142,14 +141,14 @@ const parser = (spec: unknown) => InputParserSpecSchema.parse(spec);
 
 describe("the parser, described to the operator", () => {
   it("legends exactly the closed pattern vocabulary — no arm without words, no words without an arm", () => {
-
-
+    for (const value of ["12", "123", "12345678", "123456789", "12a"]) {
+      assert.equal(ENTRY_PATTERNS["document-number"].test(value), KualiDocumentNumberSchema.safeParse(value).success);
+    }
     assert.deepEqual(
       Object.keys(ENTRY_PATTERN_NOUNS).sort(),
       Object.keys(ENTRY_PATTERNS).sort(),
     );
   });
-
   it("names the values a box accepts, and says 'entries' when the spec claims nothing", () => {
     assert.equal(
       inputRunValueNoun(parser({
@@ -172,8 +171,6 @@ describe("the parser, described to the operator", () => {
       })),
       "employee IDs, email addresses or numbers",
     );
-
-
     assert.equal(
       inputRunValueNoun(parser({
         split: { kind: "whole-text" },
@@ -182,7 +179,6 @@ describe("the parser, described to the operator", () => {
       "entries",
     );
   });
-
   it("says how the box splits, including the arm where it does not", () => {
     assert.equal(
       inputRunSeparatorLabel(parser({
@@ -199,10 +195,7 @@ describe("the parser, described to the operator", () => {
       "the whole box is one entry",
     );
   });
-
   it("states the rules — and the two fallbacks are genuinely different promises", () => {
-
-
     assert.equal(
       inputRunParserLabel(parser({
         split: { kind: "delimited", delimiters: [";"] },
@@ -223,7 +216,6 @@ describe("the parser, described to the operator", () => {
       + "and nothing is started.",
     );
   });
-
   it("describes the registered person-lookup surface with no workflow-specific prose anywhere", () => {
     const surface = InputRunSurfaceSchema.parse(personLookupDescriptor.surfaces.inputRun);
     assert.equal(inputRunValueNoun(surface.parser), "employee IDs");
@@ -293,31 +285,26 @@ describe("a declared input-run example", () => {
           derive: ({ outputs }) => ({ present: outputs.probe.present }),
         }),
     });
-
   it("accepts an example that parses and satisfies the workflow's own input schema", () => {
     assert.doesNotThrow(descriptorWith([
       { key: "one", label: "One EID", text: "10800000", note: "the ordinary case" },
       { key: "two", label: "Two", text: "10800000; 10800001", note: "two runs from one box" },
     ]));
   });
-
   it("REFUSES an example the surface's own parser cannot split — at module load", () => {
-
-
     assert.throws(
       descriptorWith([{ key: "blank", label: "Blank", text: "  ;  ", note: "nothing at all" }]),
       /input-run example "blank" does not parse under this surface's own parser/u,
     );
   });
-
   it("REFUSES an example the workflow's own input schema will not accept", () => {
+    assert.throws(descriptorWith([{ key: "third", label: "Three", text: "10800000; abc; x", note: "last" }]), /entry 3/u);
 
     assert.throws(
       descriptorWith([{ key: "empty-note", label: "Bad", text: "10800000; x", note: "n" }]),
       /input-run example "empty-note" entry 2 \("x"\) is refused by this workflow's own input schema/u,
     );
   });
-
   it("REFUSES two examples sharing one key, and accepts a surface declaring none", () => {
     assert.throws(
       descriptorWith([
@@ -328,7 +315,6 @@ describe("a declared input-run example", () => {
     );
     assert.doesNotThrow(descriptorWith(undefined));
   });
-
   it("proves the registered person-lookup examples the same way the factory did", () => {
     const surface = InputRunSurfaceSchema.parse(personLookupDescriptor.surfaces.inputRun);
     assert.deepEqual(
@@ -346,7 +332,6 @@ describe("typed input controls", () => {
     required: true, refusal: "Choose a valid effective date." };
   const surface = (controls: readonly unknown[], extra: Record<string, unknown> = {}) => ({ placeholder: "10000001", parser: EID_PARSER,
     typedInput: { modeField: "mode", modeLabel: "Input", initialMode: "eids", description: "Each ID starts one run.", modes: [mode("eids")], controls, ...extra } });
-
   it("accepts a date control with its label, required flag and refusal, beside an unchanged boolean control", () => {
     const parsed = InputRunSurfaceSchema.parse(surface([dateControl,
       { field: "crmCheck", label: "CRM check", placement: "input", modes: ["eids"], requires: [] }]));
@@ -362,7 +347,6 @@ describe("typed input controls", () => {
   ])("refuses %s", (_name, control) => {
     assert.equal(InputRunSurfaceSchema.safeParse(surface([control])).success, false);
   });
-
   it("keeps the mode out of submissions only for a surface with exactly one mode", () => {
     assert.equal(InputRunSurfaceSchema.parse(surface([dateControl], { submitsMode: false })).typedInput?.submitsMode, false);
     assert.equal(InputRunSurfaceSchema.safeParse(surface([dateControl], { submitsMode: false, modes: [mode("eids"), mode("names")] })).success, false);
@@ -393,4 +377,17 @@ describe("PDF start declarations", () => {
     assert.ok(!UploadRunSurfaceSchema.safeParse({ ...surface, pdfInput: { ...batch, ...single } }).success);
     assert.ok(!UploadRunSurfaceSchema.safeParse({ ...surface, pdfInput: { documentField: "document" } }).success);
   });
+});
+
+it("derives input preview support from registered graphs", () => {
+  for (const descriptor of [personLookupDescriptor, separationsDescriptor]) {
+    assert.equal(descriptor.surfaces.inputRun?.supportsDryRun, workflowDryRunSupport(descriptor).state === "supported");
+  }
+});
+
+it("projects the upload preview boundary", () => {
+  const descriptor = emergencyContactModule.descriptor;
+  const support = workflowDryRunSupport(descriptor);
+  assert.equal(descriptor.surfaces.uploadRun?.supportsDryRun, false);
+  assert.ok(support.state === "supported" && "firstDelegationNodeId" in support);
 });

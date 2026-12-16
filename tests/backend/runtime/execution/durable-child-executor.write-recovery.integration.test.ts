@@ -24,8 +24,9 @@ import { createWriteSequencer } from "../../../../src/backend/runtime/writes/wri
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/settings.js";
 import { testRunLifecycle, testWorkerLifetime, testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureDescriptor,
-  writeFixtureSessions, WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKER_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKER_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { AuthorityDatabase, createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
@@ -129,7 +130,7 @@ it("retains an UNKNOWN child write as parked without retry, parent settlement or
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   assert.equal(f.database.getMeta().authorityGeneration, generation);
   f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "child-write-reopen-test" }, f.clock);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "child-write-reopen-test" }, { clock: f.clock });
   try {
     assert.equal(reopened.getMeta().authorityGeneration, generation);
     assert.deepEqual(reopened.authority.writeIntents.get(intent.writeIntentId), intent);
@@ -180,7 +181,7 @@ it("preserves a completed parallel branch while its differently typed sibling pa
   assert.equal(f.database.authority.dependencies.readiness(f.run.envelope.runId, "join").state, "waiting");
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "parallel-unknown-reopen-proof" }, f.clock);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "parallel-unknown-reopen-proof" }, { clock: f.clock });
   try {
     assert.deepEqual(reopened.authority.writeIntents.get(intent.writeIntentId), intent);
     assert.deepEqual(reopened.authority.runResults.get(completed.run.envelope.runId), receipt);
@@ -258,7 +259,8 @@ it("runs nested read-only delegated children with dryRun true and consumes their
     if (run.envelope.runId === nested.envelope.runId) assert.equal(reads.length, 2);
     for (const read of reads) {
       const address = read.checkpoint;
-      const checkpoint = f.database.authority.runCheckpoints.get(address.workflowId, address.itemId, read.nodeId, address.attempt, address.claimGeneration);
+      const checkpoint = f.database.authority.runCheckpoints.get({ workflowId: address.workflowId,
+        itemId: address.itemId, nodeId: read.nodeId, attempt: address.attempt, claimGeneration: address.claimGeneration });
       assert.ok(checkpoint);
       assert.equal(checkpoint.runId, run.envelope.runId);
       assert.equal(deriveCheckpointOutputDigest(checkpoint.output), read.outputDigest);
@@ -382,7 +384,7 @@ it("joins ordinary read and prepared write branches into a preview without deriv
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   const stoppedGeneration = f.database.getMeta().authorityGeneration;
   f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "mixed-preview-reopen-test" }, f.clock);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "mixed-preview-reopen-test" }, { clock: f.clock });
   try {
     assert.equal(reopened.getMeta().authorityGeneration, stoppedGeneration);
     assert.deepEqual(reopened.authority.runResults.get(f.run.envelope.runId), parentResult);

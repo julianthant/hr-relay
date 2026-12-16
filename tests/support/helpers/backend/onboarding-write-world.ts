@@ -29,7 +29,7 @@ import { NodeIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
-import { WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_NOW } from "../../fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_NOW } from "../../fixtures/write-sequencer-contracts.js";
 import { testRunLifecycle, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
@@ -121,7 +121,7 @@ export function createOnboardingWriteWorld() {
   async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {}, hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">) {
     const profile = await createBoundProfileFixture();
     const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
-    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, clock);
+    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
     disposers.push(async () => { database.close(); await profile.close(); });
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });

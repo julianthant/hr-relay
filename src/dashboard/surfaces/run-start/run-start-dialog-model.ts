@@ -109,7 +109,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
-  const checks = useRunChecks(lifecycle.client, workflow?.workflowId, open && !hidden, checksStage, open, requiresOcrOf(lifecycle, typedOcr));
+  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
   const fixCheck = useFixedCheckFocus(checks, hidden, onFixCheck);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
   const preview = useRunStartInputPreview(lifecycle, rerun?.source);

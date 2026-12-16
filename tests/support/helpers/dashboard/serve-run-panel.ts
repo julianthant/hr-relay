@@ -11,17 +11,17 @@ const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", 
 export async function readRunPanel(client: PanelReads, runId: string): Promise<Extract<RunPanel, { state: "available" }>> {
   const signal = new AbortController().signal;
   const detail = await client.runDetail(runId, signal);
-  const first = await client.runSection(runId, "logs", undefined, signal);
+  const first = await client.runSection(runId, "logs", { signal });
   if (first.section !== "logs") throw new Error("fixture logs section expected");
   let logs = first.payload;
   while (logs.nextCursor.state === "present") {
     const cursor = logs.nextCursor.value;
-    const next = await client.runSection(runId, "logs", cursor, signal);
+    const next = await client.runSection(runId, "logs", { cursor, signal });
     if (next.section !== "logs") throw new Error("fixture logs section expected");
     logs = appendLogPage(logs, cursor, next.payload);
   }
   const sections = await Promise.all(detail.availableSections.filter(name => PANEL_SECTIONS.includes(name)
-    && (name !== "captures" || detail.captures?.state === "available")).map(name => client.runSection(runId, name, undefined, signal)));
+    && (name !== "captures" || detail.captures?.state === "available")).map(name => client.runSection(runId, name, { signal })));
   return { state: "available", detail, logs, sections };
 }
 

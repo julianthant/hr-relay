@@ -27,7 +27,6 @@ vi.mock("node:fs", async actual => {
   } };
 });
 
-/** `firstGeneration` numbers the six backups from it; `sameInstant` gives them one creation time, as a frozen clock does. */
 function fixture(firstGeneration = 0, sameInstant = false, withLogs = false,
   order?: (index: number) => { authorityGeneration: number; createdAt: string }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-backup-retention-"))), directory = join(root, "backups", "authority");
@@ -118,16 +117,18 @@ for (const invalid of [false, true]) it(`retires only verified old shutdown pair
   const failure = new Error("mock native verification refused");
   if (invalid) vi.mocked(verifyBackupBytesAtPath).mockRejectedValueOnce(failure);
   try {
-    if (invalid) { await assert.rejects(f.retain(), error => error === failure); assert.deepEqual(new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))])), before); }
-    else {
-      await f.retain();
-      const remaining = readdirSync(directory); assert.equal(remaining.length, 8);
-      for (const [path, proof] of proofs) {
-        const present = remaining.includes(proof.manifest.backupFileName);
-        assert.equal(present, proof.manifest.authorityGeneration >= 2);
-        assert.equal(remaining.includes(path.slice(directory.length + 1)), present);
-        if (present) { assert.deepEqual(readFileSync(proof.backupPath), before.get(proof.manifest.backupFileName)); assert.deepEqual(readFileSync(path), before.get(path.slice(directory.length + 1))); }
-      }
+    if (invalid) {
+      await assert.rejects(f.retain(), error => error === failure);
+      assert.deepEqual(new Map(readdirSync(directory).map(name => [name, readFileSync(join(directory, name))])), before);
+      return;
+    }
+    await f.retain();
+    const remaining = readdirSync(directory); assert.equal(remaining.length, 8);
+    for (const [path, proof] of proofs) {
+      const present = remaining.includes(proof.manifest.backupFileName);
+      assert.equal(present, proof.manifest.authorityGeneration >= 2);
+      assert.equal(remaining.includes(path.slice(directory.length + 1)), present);
+      if (present) { assert.deepEqual(readFileSync(proof.backupPath), before.get(proof.manifest.backupFileName)); assert.deepEqual(readFileSync(path), before.get(path.slice(directory.length + 1))); }
     }
   } finally { f.close(); }
 });
@@ -141,6 +142,47 @@ for (const target of [".shutdown.sqlite", ".retiring"]) it(`resumes the exact re
     await f.retain();
     assert.equal(readdirSync(f.directory).length, 8);
     assert.equal(readdirSync(f.directory).filter(name => name.endsWith(".retiring")).length, 0);
+  } finally { f.close(); }
+});
+
+it.each([
+  ["", /checksum does not match/u],
+  [".dashboard.db", /backup-log-file-unverified/u],
+] as const)("preserves every pending member when replay rejects changed bytes in the database%s", async (suffix, reason) => {
+  const f = fixture(0, false, true);
+  faults.target = ".sqlite.timeline.db";
+  try {
+    await assert.rejects(f.retain(), /interrupted shutdown backup retirement/u);
+    const doomed = [...f.proofs.values()][1];
+    assert.ok(doomed);
+    const path = doomed.backupPath + suffix;
+    writeFileSync(path, "dx");
+    const pending = f.snapshot();
+    await assert.rejects(f.resume(), reason);
+    assert.deepEqual(f.snapshot(), pending);
+    writeFileSync(path, "db");
+    await f.resume();
+    assert.deepEqual(f.snapshot(), new Map([...f.before].filter(([name]) => !name.startsWith(doomed.manifest.backupFileName))));
+  } finally { f.close(); }
+});
+
+it("keeps both logs when a keeper changes during replay verification", async () => {
+  const f = fixture(0, false, true);
+  faults.target = ".sqlite.timeline.db";
+  try {
+    await assert.rejects(f.retain(), /interrupted shutdown backup retirement/u);
+    const [, doomed, keeper] = [...f.proofs.values()];
+    assert.ok(doomed && keeper);
+    const pending = f.snapshot();
+    const verify = vi.mocked(verifyBackupBytesAtPath);
+    const check = verify.getMockImplementation();
+    assert.ok(check);
+    await verify.withImplementation(async (...args) => {
+      await check(...args);
+      if (args[0] === doomed.backupPath) writeFileSync(keeper.backupPath, "changed");
+    }, async () => { await assert.rejects(f.resume(), /retirement-changed/u); });
+    pending.set(keeper.manifest.backupFileName, Buffer.from("changed"));
+    assert.deepEqual(f.snapshot(), pending);
   } finally { f.close(); }
 });
 

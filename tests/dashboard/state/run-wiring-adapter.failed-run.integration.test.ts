@@ -63,7 +63,8 @@ async function serveFailedRun(refusal: Refusal, screenshotCapture?: Readonly<{ c
     .flatMap(day => projection.buildDashboardDayWire(day).queueSurfaces).find(candidate => candidate.runId === runId);
   assert.ok(row, "the failed run is on its day's queue");
   const client = { runDetail: (id: string, signal?: AbortSignal) => readRunDetail(deps, id, signal),
-    runSection: (id: string, section: string, cursor?: string, signal?: AbortSignal) => readRunSection(deps, id, section, { cursorInput: cursor, signal }) } as unknown as DashboardClient;
+    runSection: (id: string, section: string, { cursor, signal }: { cursor?: string; signal?: AbortSignal } = {}) =>
+      readRunSection(deps, id, section, { cursorInput: cursor, signal }) } as unknown as DashboardClient;
 
   const snapshot = await readRunLogs(client, { row, workflowLabel: "Person Lookup" }, new AbortController().signal);
   const logs = projectRunLogs(snapshot, { artifactUrl: id => `/artifacts/${id}` });

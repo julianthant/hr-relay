@@ -4,7 +4,7 @@ import { assertSeededCounts, checkpointTargets } from "../../../scripts/bench/da
 
 type Row = { id: string; day: string; at: string; workflow: string; state?: string; outcome?: string | null; parent?: string | null; pause?: string | null };
 const opened: DatabaseSync[] = [];
-const SIZE = { runs: 3, pausedRuns: 1, timelineEntries: 2, notifications: 0 };
+const SIZE = { runs: 3, pausedRuns: 1, timelineEntries: 2, notifications: 0, mix: "development" } as const;
 const uuid = (digit: string) => `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
 
 function store(rows: readonly Row[]): DatabaseSync {
@@ -31,9 +31,22 @@ it("opens the latest finished root run and the latest finished OCR run across th
   expect(checkpointTargets([local, archive], "copy")).toEqual({ data: "copy", logs: { runId: uuid("4"), day: "2026-12-09" }, review: { runId: uuid("5"), day: "2026-12-01" } });
 });
 
+it("opens a seeded store's logs from the history archive, because finished native runs hold no log rows", () => {
+  const native = store([
+    { id: uuid("1"), day: "2026-12-10", at: "2026-12-10T10:00:00.000Z", workflow: "separations" },
+    { id: uuid("2"), day: "2026-12-10", at: "2026-12-10T09:00:00.000Z", workflow: "ocr" },
+  ]);
+  const archive = store([{ id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" }]);
+  expect(checkpointTargets([native, archive], "seeded")).toEqual({ data: "seeded",
+    logs: { runId: uuid("4"), day: "2026-12-09" }, review: { runId: uuid("2"), day: "2026-12-10" } });
+});
+
 it("requires a finished native OCR run even when the archive has a review target", () => {
   const seeded = store([{ id: uuid("4"), day: "2026-12-09", at: "2026-12-09T11:00:00.000Z", workflow: "onboarding" }]);
-  const archive = store([{ id: uuid("5"), day: "2026-12-01", at: "2026-12-01T08:00:00.000Z", workflow: "ocr" }]);
+  const archive = store([
+    { id: uuid("5"), day: "2026-12-01", at: "2026-12-01T08:00:00.000Z", workflow: "ocr" },
+    { id: uuid("6"), day: "2026-12-02", at: "2026-12-02T08:00:00.000Z", workflow: "onboarding" },
+  ]);
   expect(() => checkpointTargets([seeded, archive], "seeded")).toThrow("checkpoint-review-run-missing");
   expect(() => checkpointTargets([store([])], "seeded")).toThrow("checkpoint-logs-run-missing");
 });

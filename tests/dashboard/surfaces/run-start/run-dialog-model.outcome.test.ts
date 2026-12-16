@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { shownRepeatWarning, type RunDialogEvent, type RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { shownRepeatWarning } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
+import type { RunDialogEvent, RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import {
   FP, OLD, HASH, DIGEST, WORKFLOW, PLAN_A, PLAN_B, plan, REQUEST, EXPIRY_REQUEST, command, RERUN_PLAN_SOURCE,
   REPEAT, WARNING, ANSWER, applied, feedback, authorityText, at, rerunReady, shownA, startEvent, submitting, moved,

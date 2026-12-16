@@ -16,7 +16,7 @@ async function sessionBackupFixture() {
   const bound = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-16T09:00:00.000Z"));
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "upgrade-inventory" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { clock, credentials: boundProfileCredentials(bound.admission) });
   const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
   await writer.ready;
   let writerClosed = false;
@@ -33,7 +33,8 @@ async function sessionBackupFixture() {
     const operation = bound.machine.machine.acquireOfflineMaintenance();
     operation.consume();
     try {
-      const owner = await bound.machine.upgrade.forStartupProfileUpgrade(profileBrowserClosure, bound.admission.profileBinding.profileId, operation, clock, { primaryDisplay: null });
+      const owner = await bound.machine.upgrade.forStartupProfileUpgrade({ browserClosure: profileBrowserClosure,
+        profileId: bound.admission.profileBinding.profileId, restore: operation, clock, hostFacts: { primaryDisplay: null } });
       owner.release();
     } finally { operation.release(); }
   };

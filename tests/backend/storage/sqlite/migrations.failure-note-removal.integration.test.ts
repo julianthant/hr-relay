@@ -95,7 +95,7 @@ describe("failure note removal migration 34", () => {
       assert.deepEqual(database.prepare("SELECT * FROM run_evidence").all(), []);
       const current = new DatabaseSync(":memory:");
       try {
-        for (const migration of SQLITE_MIGRATIONS) for (const statement of migration.statements) current.exec(statement);
+        for (const statement of SQLITE_MIGRATIONS.flatMap(migration => migration.statements)) current.exec(statement);
         assert.deepEqual(schemaObjects(database), schemaObjects(current));
       } finally { current.close(); }
       assert.throws(() => database.exec(`UPDATE command_audits SET created_at='later' WHERE id='${UUID_5}'`), /retained-evidence-immutable/u);
@@ -122,7 +122,11 @@ describe("failure note removal migration 34", () => {
       const database = new DatabaseSync(f.path);
       try {
         database.exec("PRAGMA foreign_keys=ON");
-        for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7) for (const statement of migration.statements) database.exec(statement);
+        for (const statement of SQLITE_MIGRATIONS
+          .filter(migration => migration.version > 7)
+          .flatMap(migration => migration.statements)) {
+          database.exec(statement);
+        }
         database.prepare("UPDATE database_states SET schema_version=?").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
         database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
         removeSchema36WorkbookSyncStatus(database);

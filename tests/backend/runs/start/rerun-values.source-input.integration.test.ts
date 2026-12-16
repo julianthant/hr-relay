@@ -233,8 +233,11 @@ describe("source-bound Rerun value read", () => {
     const name = kind === "safe-identity" ? "Fixture Hidden Operator" : "1234567";
     const secrets = protectedSecretSource({ profileName: name, profileInitials: "FO" });
     let secretReads = 0;
-    const h = await launchHarness("reject-active", undefined, { descriptor,
-      protectedSecrets: { read: () => { secretReads += 1; return secrets.read(); } } });
+    const h = await launchHarness({ enqueue: "reject-active", selection: { descriptor,
+      protectedSecrets: { read: () => {
+        secretReads += 1;
+        return secrets.read();
+      } } } });
     disposers.push(h.dispose);
     const submission = { documentNumber: "12345678" };
     const plan = await h.client.submitStartPlan({ workflowId: descriptor.id, submissions: [submission], dryRun: true,

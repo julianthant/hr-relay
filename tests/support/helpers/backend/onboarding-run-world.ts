@@ -87,7 +87,7 @@ function onboardingSessions(f: Fixture, options: ExecutionOptions) {
 async function executionFor(f: Fixture, { descriptor, managers }: World, options: ExecutionOptions, corruptAssertedSubject: boolean) {
   const drivers = onboardingSessions(f, options);
   const { sessions } = drivers;
-  const manager = await sessionManagerFor(sessions, f.clock, undefined, undefined, duoCeremonyGatesOver(f.database, f.clock));
+  const manager = await sessionManagerFor(sessions, f.clock, undefined, { duoCeremony: duoCeremonyGatesOver(f.database, f.clock) });
   managers.push(manager);
   const lifecycle = testRunLifecycle(f.database, f.clock), emitter = recordingTimelineEmitter(f.database, f.clock).emitter;
   const scheduler = new ManualScheduler(f.clock), ids = { uuid: randomUUID }, log = recordingLogger().log;

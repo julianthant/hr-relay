@@ -5,6 +5,7 @@ import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { LogWriterReplySchema, type LogWriterRequest } from "./log-mutations.js";
 const EXIT_PROOF_MS = 5_000;
+const REPLY_DEADLINE_MS = 30_000;
 const ThreadReplySchema = LogWriterReplySchema.or(z.strictObject({ kind: z.literal("reconciling") }));
 
 export interface LogWriterOptions {
@@ -13,6 +14,16 @@ export interface LogWriterOptions {
   onFault(error: Error): void;
   maxWaitMs?: number;
   createWorker?: (entry: URL, options: WorkerOptions) => Worker;
+}
+
+export function writerDeadline(phase: "startup" | "commit" | "shutdown" | "state-version", fail: (error: Error) => void, maxWaitMs = 0) {
+  const expire = () => fail(new Error(`log-writer-${phase}-timeout`));
+  let turn: ReturnType<typeof setImmediate> | undefined;
+  const timer = setTimeout(() => { turn = setImmediate(expire); }, REPLY_DEADLINE_MS + (phase === "commit" ? maxWaitMs : 0));
+  return () => {
+    clearTimeout(timer);
+    clearImmediate(turn);
+  };
 }
 
 export function createLogWriterThread(input: LogWriterOptions, maxWaitMs: number, through: number): Worker {

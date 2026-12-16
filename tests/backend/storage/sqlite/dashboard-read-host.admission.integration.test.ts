@@ -391,7 +391,7 @@ it("attaches a profile copy's history archive in the lane with the host's logica
   cleanups.push(() => { admission.release(); });
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
   const database = AuthorityDatabase.open(admission, { path: destination.path, busyTimeoutMs: 250, migrationOwner: "read-lane-history" },
-    systemClock, undefined, undefined, undefined, credentials);
+    { clock: systemClock, credentials });
   cleanups.push(() => { database.close(); });
   if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const nativeRun = runRecordOf({ seed: 860, enqueuedAt: systemClock.now().toISOString() });

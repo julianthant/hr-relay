@@ -21,10 +21,12 @@ import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createWriteRecoveryTestWorld } from "../../../support/helpers/backend/write-recovery-world.js";
 import { ManualScheduler, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { UUID_5, UUID_6, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { buildWriteFixtureRegistry, WriteFixtureProbe, WRITE_FIXTURE_EID, WRITE_FIXTURE_FINGERPRINT,
-  WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, unknownProbeVerdict,
-  writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode,
-  writeFixtureSessions, writeFixtureSessionManager } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { buildWriteFixtureRegistry, writeFixtureSessions, writeFixtureSessionManager } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  WriteFixtureProbe, WRITE_FIXTURE_EID, WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID,
+  WRITE_FIXTURE_WORKFLOW_ID, unknownProbeVerdict,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profiles = createProfileFixtureSet();
 const world = createWriteRecoveryTestWorld(profiles.create);
@@ -60,7 +62,7 @@ async function fixture(snapshot = false) {
     },
     releaseRunConfigFingerprint: () => { events.push("released"); },
     closeAll: async () => { events.push("closed"); },
-    withDriver: async (_need, _instance, _signal, operation) => withBrowserActionSession(UUID_6, async () => {
+    withDriver: async (_need, _instance, _signal, { operation }) => withBrowserActionSession(UUID_6, async () => {
       return await operation({ system: "ucpath" }, async () => {
         events.push("captured");
         if (failCapture) throw new TaskError(WriteFixtureProbe.id, "BROWSER_SCREENSHOT_CAPTURE_FAILED", "Synthetic required capture failure");

@@ -60,6 +60,39 @@ describe("metadata-only failure reports", () => {
     assert.deepEqual(debugFailureOutcomes({ state: "signed-out", remoteRevocation: "unconfirmed" }),
       [{ code: "CHATGPT_AUTH_UNAVAILABLE", reason: "remote-revocation-unconfirmed" }]);
   });
+  it.each([
+    ["refused", "operation-refused"],
+    ["unknown", "outcome-unknown"],
+  ])("reports %s worker startup for a single applied bulk child", (state, reason) => {
+    const bulkCommandId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const commandId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const code = "RUN_QUEUED_WORKER_UNAVAILABLE";
+    const workerStartup = { state, code, message: "Run queued.", detail: "Private detail" };
+    assert.deepEqual(debugFailureOutcomes({ state: "vector", bulkCommandId, type: "resume", requestedCount: 1,
+      results: [{ outcome: "applied", runId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", commandId, replayed: false, detail: "Recorded", workerStartup }] }),
+    [{ code, reason, correlationId: commandId }]);
+  });
+  it("keeps bulk startup failures in child order alongside command refusals", () => {
+    const bulkCommandId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const first = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const second = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const third = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const fourth = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const startupId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const code = "RUN_QUEUED_WORKER_UNAVAILABLE";
+    const startup = { code, message: "Run queued.", detail: "Private detail" };
+    const applied = { outcome: "applied", replayed: false, detail: "Recorded" };
+    assert.deepEqual(debugFailureOutcomes({ state: "vector", bulkCommandId, type: "resume", requestedCount: 4, results: [
+      { ...applied, runId: first, commandId: first, workerStartup: { ...startup, state: "unknown", commandId: startupId } },
+      { ...applied, runId: second, commandId: second },
+      { outcome: "refused", runId: third, commandId: third, code: "invalid-state", detail: "Unavailable" },
+      { ...applied, runId: fourth, commandId: fourth, replayed: true, workerStartup: { ...startup, state: "refused" } },
+    ] }), [
+      { code, reason: "outcome-unknown", correlationId: startupId },
+      { code: "invalid-state", reason: "operation-refused", correlationId: third },
+      { code, reason: "operation-refused", correlationId: fourth },
+    ]);
+  });
   it("retains refused and uncertain worker startup diagnostics after a committed enqueue", () => {
     const commandId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", childId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     for (const state of ["refused", "unknown"] as const) {

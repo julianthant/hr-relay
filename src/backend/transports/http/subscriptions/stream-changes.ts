@@ -1,13 +1,16 @@
-import { DashboardStreamEnvelopeSchema, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, type NotificationArrival } from "../../../../models/dashboard/subscription.js";
 import { ProjectionGenerationSchema } from "../../../../models/dashboard/primitives.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import type { NotificationTarget } from "../../../../models/notifications/notification-target.js";
-import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
+import type { NotificationPublication } from "../../../runs/notifications/inbox.js";
 import type { DashboardStreamHubDeps } from "./dashboard-stream.js";
 import type { StreamRunPanels } from "./stream-run-panel.js";
+import type { InboxPosition } from "./stream-sync-rows.js";
 import type { StreamSnapshots } from "./stream-snapshot.js";
 import { cursorNumber, type StreamOutbox, type StreamReplay, type PublicationEnvelope, type UnstampedChange, type UnstampedPublication } from "./stream-outbox.js";
+
+type StreamArrival = NotificationArrival & { position?: InboxPosition };
 
 interface ChangeSources {
   projection: DashboardStreamHubDeps["projection"];
@@ -30,25 +33,58 @@ export function unstampedChange(input: Omit<UnstampedChange, "type" | "topic">):
   return Object.freeze(change);
 }
 
+function subscribeModel(sources: ChangeSources, publications: Extract<DashboardStreamHubDeps["notificationPublications"], { resolve: unknown }>,
+  deliver: (event: NotificationPublication, arrival: StreamArrival) => void) {
+  const owner = new AbortController();
+  let pending = Promise.resolve();
+  const unsubscribe = publications.subscribe(event => {
+    if (event.notification.actorId !== LOCAL_OPERATOR_ACTOR_ID) return;
+    const generation = sources.projection.generation();
+    const current = () => !owner.signal.aborted && generation === sources.projection.generation();
+    pending = pending.then(async () => {
+      if (!current()) return;
+      const arrival = await publications.resolve(event, owner.signal);
+      if (current()) deliver(event, arrival);
+    }).catch(() => {
+      if (!current()) return;
+      const cursor = sources.projection.takeCursor();
+      const number = cursorNumber(cursor);
+      if (number === undefined) throw new Error(`projection produced a malformed cursor: ${cursor}`);
+      sources.replay.retain({ cursorNumber: number, kind: "snapshot" });
+      for (const subscriber of sources.subscribers) subscriber.reset({ type: "reset-required", reason: "cursor-expired", cursor });
+    });
+  });
+  return () => {
+    owner.abort();
+    unsubscribe();
+  };
+}
+
 export function subscribePublications(deps: DashboardStreamHubDeps, sources: ChangeSources) {
   const publications = deps.notificationPublications;
-  return publications?.subscribe(publication => {
-    if (publication.notification.actorId !== LOCAL_OPERATOR_ACTOR_ID) return;
-    const { publication: wire, listed } = publications.project(publication);
+  if (publications === undefined) return undefined;
+  const deliver = (publication: NotificationPublication, arrival: StreamArrival) => {
+    const wire = arrival.publication;
     if (wire.sourceId !== publication.sourceId || wire.actorId !== publication.notification.actorId
       || wire.notification.notificationId !== publication.notification.notificationId) throw new Error("NOTIFICATION_PUBLICATION_IDENTITY_MISMATCH");
+    publish(sources, arrival);
+    deps.notificationList?.notePublication?.(arrival.listed);
+  };
+  if ("resolve" in publications) return subscribeModel(sources, publications, deliver);
+  return publications.subscribe(publication => {
+    if (publication.notification.actorId !== LOCAL_OPERATOR_ACTOR_ID) return;
+    const projected = publications.project(publication);
     let target: NotificationTarget;
     try {
       target = publications.target(publication);
     } catch {
       target = { kind: "refused", reason: "target-unavailable" };
     }
-    publish(sources, { wire, listed, target });
-    deps.notificationList?.notePublication?.(listed);
+    deliver(publication, { ...projected, target });
   });
 }
 
-function publish(sources: ChangeSources, { wire, listed, target }: Readonly<{ wire: NotificationPublicationWire; listed: NotificationWire; target: NotificationTarget }>): void {
+function publish(sources: ChangeSources, { publication: wire, listed, target, position }: StreamArrival): void {
   const cursor = sources.projection.takeCursor();
   const cursorValue = cursorNumber(cursor);
   if (cursorValue === undefined) throw new Error(`projection produced a malformed cursor: ${cursor}`);
@@ -59,7 +95,14 @@ function publish(sources: ChangeSources, { wire, listed, target }: Readonly<{ wi
   sources.snapshots.notePublication(cursorValue);
   sources.replay.retain({ cursorNumber: cursorValue, kind: "publication", publication: unstamped });
   for (const subscriber of sources.subscribers) {
-    if (subscriber.entries?.some(entry => entry.kind === "pending-snapshot" && entry.request.origin === "handoff")) continue;
+    const held = subscriber.entries?.find(entry => entry.kind === "pending-snapshot");
+    if (held?.request.origin === "handoff") {
+      const prior = held.request.publications;
+      const covered = prior === undefined ? position : position !== undefined && prior.position?.generation === position.generation
+        ? { generation: position.generation, seq: Math.max(position.seq, prior.position.seq) } : undefined;
+      held.request.publications = { cursor: cursorValue, position: covered };
+      continue;
+    }
     subscriber.push({ kind: "ready", envelope: publicationFor(unstamped, subscriber.day) });
   }
 }

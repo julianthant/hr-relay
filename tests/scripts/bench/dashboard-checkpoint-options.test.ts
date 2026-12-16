@@ -3,7 +3,7 @@ import { ZodError } from "zod";
 import { checkpointCounts, checkpointDataMode, checkpointMode } from "../../../scripts/bench/dashboard-checkpoint-options.js";
 
 const BASE = "a".repeat(40), HEAD = "b".repeat(40);
-const DEFAULT_SIZE = { runs: 913, pausedRuns: 20, timelineEntries: 14, notifications: 100 };
+const DEFAULT_SIZE = { runs: 913, pausedRuns: 2, timelineEntries: 14, notifications: 100, mix: "development" } as const;
 
 it.each([
   [["development"], {}, { kind: "copy", profile: "development" }],
@@ -30,6 +30,7 @@ it.each([
   [["development"], { "seed-paused": "5" }, "checkpoint-seed-option-requires-seeded"],
   [["development"], { "seed-timeline": "14" }, "checkpoint-seed-option-requires-seeded"],
   [["development"], { "seed-notifications": "100" }, "checkpoint-seed-option-requires-seeded"],
+  [["development"], { "seed-mix": "unfinished" }, "checkpoint-seed-option-requires-seeded"],
   [["development"], { "seeded-workspace": "/tmp/relay-bench-seeded-abcdef" }, "checkpoint-seed-option-requires-seeded"],
 ])("refuses %j %j with %s", (positionals, values, reason) => {
   expect(() => checkpointMode(positionals, values)).toThrow(reason);
@@ -47,7 +48,8 @@ it("reads the launch and warm pass counts within their bounds", () => {
 
 it.each([
   [{ kind: "copy", profile: "staging" } as const, "staging clone"],
-  [{ kind: "seeded", size: { ...DEFAULT_SIZE, runs: 4565, pausedRuns: 25 } } as const, "seeded store, 4565 runs, 25 paused"],
+  [{ kind: "seeded", size: { ...DEFAULT_SIZE, runs: 4565, pausedRuns: 25 } } as const, "seeded store, 4565 runs, 25 paused, development mix"],
+  [{ kind: "seeded", size: { ...DEFAULT_SIZE, mix: "unfinished" } } as const, "seeded store, 913 runs, 2 paused, unfinished mix"],
 ])("names the data mode of %j", (mode, label) => {
   expect(checkpointDataMode(mode)).toBe(label);
 });

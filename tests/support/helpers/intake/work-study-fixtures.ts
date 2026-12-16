@@ -8,6 +8,16 @@ import { IntakeTargetFieldIdSchema, ItemIdSchema } from "../../../../src/rules/i
 import type { JsonValue } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 
+function deriveItemId(parsedInput: JsonValue) {
+  const emplId = (parsedInput as { emplId: string }).emplId;
+  const digest = sha256Hex(`test:item\0${emplId}`);
+  const variant = "89ab"[Number.parseInt(digest[16], 16) % 4];
+  return ItemIdSchema.parse([
+    digest.slice(0, 8), digest.slice(8, 12), `5${digest.slice(13, 16)}`,
+    `${variant}${digest.slice(17, 20)}`, digest.slice(20, 32),
+  ].join("-"));
+}
+
 export function createWorkStudyIntakeFixtures() {
   const WorkStudyInput = z.strictObject({
     emplId: CANONICAL_FIELDS.eid.schema,
@@ -37,17 +47,6 @@ export function createWorkStudyIntakeFixtures() {
     }));
   }
 
-  /** A workflow's own identity function: EID is the match key here. */
-  function deriveItemId(parsedInput: JsonValue) {
-    const emplId = (parsedInput as { emplId: string }).emplId;
-    const digest = sha256Hex(`test:item\0${emplId}`);
-    const variant = "89ab"[Number.parseInt(digest[16], 16) % 4];
-    return ItemIdSchema.parse([
-      digest.slice(0, 8), digest.slice(8, 12), `5${digest.slice(13, 16)}`,
-      `${variant}${digest.slice(17, 20)}`, digest.slice(20, 32),
-    ].join("-"));
-  }
-
   function validate(rows: readonly (readonly string[])[], overrides: Partial<Parameters<typeof validateIntakeRows>[0]> = {}) {
     return validateIntakeRows({
       workflow: "work-study",
@@ -63,7 +62,17 @@ export function createWorkStudyIntakeFixtures() {
     });
   }
 
-  function manifestFrom(
+  return { WorkStudyInput, workStudyIntake, AT, SOURCE_SHA, detected, bindings, deriveItemId, validate,
+    manifestFrom: makeManifest({ SOURCE_SHA, detected, workStudyIntake, AT }) };
+}
+
+function makeManifest({ SOURCE_SHA, detected, workStudyIntake, AT }: {
+  SOURCE_SHA: ReturnType<typeof sha256Hex>;
+  detected: ReturnType<typeof detectColumns>;
+  workStudyIntake: Pick<ReturnType<typeof defineIntakeProjection>, "fingerprint">;
+  AT: string;
+}) {
+  return function manifestFrom(
     result: ReturnType<typeof validateIntakeRows>,
     sourceRows: number,
     extras: Partial<Parameters<typeof buildIntakeManifest>[0]> = {},
@@ -86,6 +95,5 @@ export function createWorkStudyIntakeFixtures() {
       exclusions: [],
       ...extras,
     });
-  }
-  return { WorkStudyInput, workStudyIntake, AT, SOURCE_SHA, detected, bindings, deriveItemId, validate, manifestFrom };
+  };
 }

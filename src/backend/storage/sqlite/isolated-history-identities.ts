@@ -29,7 +29,7 @@ function matchedCheckpoint(database: DatabaseSync, table: string, collisions: st
     const detail = checkpointCollision.safeParse(row);
     if (!detail.success) return false;
     const { id, workflow, item_id, node_id, attempt, claim_generation } = detail.data;
-    const key = checkpointLookupKey(workflow, item_id, node_id, attempt, claim_generation);
+    const key = checkpointLookupKey({ workflowId: workflow, itemId: item_id, nodeId: node_id, attempt, claimGeneration: claim_generation });
     if (id !== (recorded ? deriveStableUuid("timeline-checkpoint-recorded", key) : key)) return false;
   }
   return true;

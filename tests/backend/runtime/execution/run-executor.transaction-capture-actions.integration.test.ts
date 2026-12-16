@@ -15,12 +15,12 @@ describe("required transaction Screenshot action persistence", () => {
     const claimed = await parkApproveAndReclaim(value);
     const original = value.sessions.withTransactionDriver.bind(value.sessions);
     const withDriver: typeof value.sessions.withTransactionDriver = (...args) => {
-      const [need, instance, signal, operation, owner] = args;
-      return original(need, instance, signal,
+      const [need, instance, signal, { operation, screenshotOwner: owner }] = args;
+      return original(need, instance, signal, { operation:
         (driver, ownership, capture) => operation(driver, ownership, async point => {
           await capture(point);
           if (point === boundary) assert.equal(recordBrowserAction("screenshot", "kuali.task-capture", "fixture-bundle:fixture-artifact"), true);
-        }), owner);
+        }), screenshotOwner: owner });
     };
     vi.spyOn(value.sessions, "withTransactionDriver").mockImplementation(withDriver);
     const notes = createNoteTimelineWriter({ repository: value.database.authority.timelineEvents, clock: value.clock });

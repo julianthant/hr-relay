@@ -63,6 +63,15 @@ const PRIOR_SOURCES = [
   }
 ] as const;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+
+function insertPriorRows(raw: DatabaseSync, tables: z.infer<typeof TablesSchema>) {
+  for (const [table, rows] of Object.entries(tables)) for (const row of rows) {
+    const columns = Object.keys(row);
+    assert.ok(columns.every(column => /^[a-z_]+$/u.test(column)));
+    raw.prepare(`INSERT INTO ${table}(${columns.join(",")}) VALUES(${columns.map(() => "?").join(",")})`).run(...Object.values(row));
+  }
+}
+
 it("upgrades actual populated prior Settings rows with exact preference conversion and retained saved journal, audits and execution fingerprints", async () => {
   const bytes = readFileSync(new URL("../../../support/fixtures/assistant-populated-schema7.json", import.meta.url));
   assert.equal(createHash("sha256").update(bytes).digest("hex"), "b4ac7dd698b79fcea542139add4c584891918ee1ca66f2d04cab4fbb9d25c423");
@@ -79,15 +88,12 @@ it("upgrades actual populated prior Settings rows with exact preference conversi
   try {
     const emptyCustody = { slots: [], verificationProfiles: [], browsers: [], configSnapshots: [], controls: [] };
     const beforeRootRefusal = storageTree(f.root);
-    assert.throws(() => retainedBrowserProfiles(f.root, emptyCustody, join(f.root, "..", "foreign-browsers"), profileBrowserClosure));
+    assert.throws(() => retainedBrowserProfiles(f.root, emptyCustody, join(f.root, "..", "foreign-browsers"), { browserClosure: profileBrowserClosure }));
     assert.deepEqual(storageTree(f.root), beforeRootRefusal);
     const raw = new DatabaseSync(f.path);
     try {
       raw.exec("PRAGMA foreign_keys=OFF; BEGIN");
-      for (const [table, rows] of Object.entries(prior.tables)) for (const row of rows) {
-        const columns = Object.keys(row); assert.ok(columns.every(column => /^[a-z_]+$/u.test(column)));
-        raw.prepare(`INSERT INTO ${table}(${columns.join(",")}) VALUES(${columns.map(() => "?").join(",")})`).run(...Object.values(row));
-      }
+      insertPriorRows(raw, prior.tables);
       raw.exec("COMMIT; PRAGMA foreign_keys=ON");
     } finally { raw.close(); }
     assert.equal((await f.run(true)).state, "planned");

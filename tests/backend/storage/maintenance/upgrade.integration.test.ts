@@ -1,16 +1,15 @@
-import { PROFILE_LOG_FILES } from "../../../../src/backend/storage/events/log-mutations.js";
-import { restorePrePreferencesSettingsRows, prePreferencesSettingsRow } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
+import { prePreferencesSettingsRow } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { BrowserProfileStillClosingError } from "../../../../src/workflow-kit/session.js";
 import { inspectUnboundBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import { UnboundPredecessorBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { prepareStoppedBackupClosure, probeStoppedProfileBrowsersClosed } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
-import { withOfflineMaintenanceSync, withOfflineMaintenance, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { withOfflineMaintenance, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { NativeBrowserClosureUnprovedError } from "../../../../src/backend/runtime/browser/native-browser.js";
 import { START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,it,vi } from "vitest";
@@ -20,14 +19,8 @@ import { verifyStoppedBackupManifestAtPath, verifyBackupManifestAtPath } from ".
 import { SQLITE_MIGRATIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, isWorkerCustodyDroppedTable } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { insertNativeCommand } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { WorkerPoolRecordSchema } from "../../../../src/models/run/worker-pool.js";
-import { createSettingsActivationRepositories } from "../../../../src/backend/storage/sqlite/settings-activation.js";
-import { debugTimelineFixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
-import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
-import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySchemaVersionError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
-import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { AuthorityUpgradeRecordSchema } from "../../../../src/models/config/authority.js";
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { buildStorageDoctor } from "../../../../src/backend/runs/queries/storage.js";
@@ -35,62 +28,10 @@ import { StorageDoctorWireSchema } from "../../../../src/models/dashboard/storag
 import { plantOldBuildArtifact } from "../../../support/helpers/storage/old-build-artifact.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
-import { manualClock } from "../../../../src/rules/time/clock.js";
-import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
+import { clock, closers, fixture, onStoppedSource, liveFixture, initialize, baselineFixture, retainedPlan, assertRetained } from "./native-upgrade-fixture.js";
 
-const clock = manualClock(new Date("2026-10-01T12:00:00Z"));
-const closers: Array<() => void | Promise<void>> = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const close of closers.splice(0).reverse()) await close(); });
-async function fixture(){
- const profile=await createBoundProfileFixture({ pending: "onboarding" }); closers.push(async () => await profile.close());
- rmSync(profile.path);
- for (const file of PROFILE_LOG_FILES) rmSync(join(profile.stateRoot, file), { force: true });
- const root=profile.stateRoot,path=profile.path,input={stateRoot:root,processLockRoot:join(profile.workspace,rebuildRuntimeIsolation.processLockRoot),plan:false};
- return {get admission(){return profile.admission;},profileId:profile.admission.profileBinding.profileId,machine:profile.machine,finish:async ()=>await profile.finish(),root,path,input,run:(plan=false)=>withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure, profile.admission, {...input,plan}, clock, operation))};
-}
-async function liveFixture(){
- const profile=await createBoundProfileFixture();closers.push(async ()=>await profile.close());
- const root=profile.stateRoot,path=profile.path,input={stateRoot:root,processLockRoot:join(profile.workspace,rebuildRuntimeIsolation.processLockRoot),plan:false};
- return {get admission(){return profile.admission;},root,path,input,run:(plan=false)=>withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure, profile.admission, {...input,plan}, clock, operation))};
-}
-function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"admission-fixture"},clock);database.close();}
-
- async function baselineFixture(version=1){
-  const f=await fixture();rmSync(f.path,{force:true});
-  const raw=new DatabaseSync(f.path,{enableForeignKeyConstraints:true});
-  try {
-   for(const migration of SQLITE_MIGRATIONS.filter(migration=>migration.version<=version))for(const statement of migration.statements)raw.exec(statement);
-   raw.exec(`PRAGMA application_id=1217249861; PRAGMA user_version=${version}`);
-   raw.prepare("INSERT INTO database_states VALUES(1,?,0,?,0,'ready')").run(version,clock.now().toISOString());
-   const baseline={recordKey:randomUUID(),upgradeId:"fresh",phase:"baseline",fromSchemaVersion:0,toSchemaVersion:version,by:"local-operator",recordedAt:clock.now().toISOString()};
-   raw.prepare("INSERT INTO database_upgrades VALUES(?,'fresh','baseline',NULL,?,?)").run(baseline.recordKey,JSON.stringify(baseline),baseline.recordedAt);
-   const mutate=<T,>(work:()=>Readonly<{result:T;changes:number}>)=>work().result;
-   const settings=createSettingsActivationRepositories({database:raw,mutate,
-    readRecord:()=>undefined});
-   const resolved=resolveConfigWithProvenance({}, {primaryDisplay:null}, clock, {stateRoot:f.root,artifactRoot:f.admission.artifactRoot});
-   settings.runtimeConfig.initialize({...CONFIG_SNAPSHOT,...resolved});
-   restorePrePreferencesSettingsRows(raw);
-   const emitted=createDebugEventWriter({repository:debugTimelineFixture().repository,clock,build:"test"})
-    .emit({category:"http",phase:"failed",correlationId:"retained-history"});
-   assert.ok(emitted.state!=="queued");
-   const {cursor:_cursor,...debug}=emitted.record;
-   raw.prepare(`INSERT INTO timeline_events(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
-    VALUES(?,NULL,NULL,NULL,'debug',?,?,?,'ordinary',json_set(?,'$.cursor',COALESCE((SELECT seq FROM sqlite_sequence WHERE name='timeline_events'),0)+1))`)
-    .run(debug.eventId,debug.occurredAt,debug.recordedAt,debug.retentionDate,canonicalJsonStringify({...debug,cursor:0}));
-   assert.equal(inspectNativeAuthority(raw,version).schemaVersion,version);
-  } finally {raw.close();}
-  return f;
- }
-
-function assertRetained(database:DatabaseSync,table:string,rows:Record<string,unknown>[],{stateRoot,where=""}:{stateRoot:string;where?:string}){
- if(table!=="timeline_events"){assert.deepEqual(database.prepare(`SELECT * FROM ${table}${where} ORDER BY rowid`).all().map(row=>prePreferencesSettingsRow(table,row)),rows.map(row=>({...row})));return;}
- assert.deepEqual(database.prepare("SELECT * FROM run_evidence ORDER BY rowid").all().map(row=>({...row})),rows.filter(row=>row.kind!=="debug").map(row=>({...row})));
- using dashboard=new DatabaseSync(join(stateRoot,"dashboard.db"),{readOnly:true});
- assert.deepEqual(dashboard.prepare("SELECT cursor,id,payload_json FROM debug_events ORDER BY cursor").all().map(row=>({...row})),
-  rows.filter(row=>row.kind==="debug").map(row=>({cursor:row.cursor,id:row.id,payload_json:row.payload_json})));
-}
-
 describe("stopped native upgrade admission",()=>{
  it("upgrades schema 5 retained plans by removing only workers through stopped backup admission",async()=>{
   const f=await baselineFixture(5),raw=new DatabaseSync(f.path);
@@ -98,7 +39,7 @@ describe("stopped native upgrade admission",()=>{
   try {raw.prepare("INSERT INTO run_requests VALUES(?,?,?,NULL,?,?,?,?)").run(plan.startPlanId,plan.workflowId,plan.plannedBy,
    plan.expiresAt,plan.version,canonicalJsonStringify(plan),plan.createdAt);}finally{raw.close();}
   const before=readFileSync(f.path);
-  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},clock),/profile-bound-authority-required/u);
+  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},{ clock }),/profile-bound-authority-required/u);
   assert.deepEqual(readFileSync(f.path),before);
   assert.deepEqual(await f.run(true),{state:"planned",fromSchemaVersion:5,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged"});
   assert.deepEqual(readFileSync(f.path),before);
@@ -136,28 +77,10 @@ describe("stopped native upgrade admission",()=>{
    plan.expiresAt,plan.version,canonicalJsonStringify(plan),plan.createdAt);}finally{raw.close();}
   const before=readFileSync(f.path);await assert.rejects(f.run(true),/run_requests/u);assert.deepEqual(readFileSync(f.path),before);
  });
- async function retainedPlan(version: 3 | 4, patch: Record<string, unknown> = {}) {
-  const f=await baselineFixture(version), raw=new DatabaseSync(f.path);
-  const prior=START_PLAN;
-  const plan={...prior,...patch};
-  let workbookRows: Record<string, unknown[]> = {};
-  try {raw.prepare("INSERT INTO run_requests VALUES(?,?,?,NULL,?,?,?,?)").run(plan.startPlanId,plan.workflowId,plan.plannedBy,
-   plan.expiresAt,plan.version,canonicalJsonStringify(plan),plan.createdAt);
-   if(version===4){
-    const at = clock.now().toISOString(), id = randomUUID();
-    const first = { libraryId: id, version: 1, createdAt: at, savedAt: at, workbook: { libraryId: id, name: 'Retained.xlsx', themes: [], hasFormulas: false, sheets: [{ id: 'sheet', name: 'People', width: 1, hidden: [], rows: [{ id: 'row', cells: [{ value: 'retained' }] }] }] } };
-    const second = { ...first, version: 2, workbook: { ...first.workbook, name: 'Saved.xlsx' } };
-    raw.prepare('INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)').run(id, 2, at, at, JSON.stringify(second));
-    for (const record of [first, second]) raw.prepare('INSERT INTO workbook_library_history(workbook_id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)').run(id, record.version, at, at, JSON.stringify(record));
-    workbookRows=Object.fromEntries(["workbook_library","workbook_library_history"].map(table=>[table,raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
-   }
-  }finally{raw.close();}
-  return {...f,plan,workbookRows};
- }
  it.each([3,4] as const)("upgrades retained schema %s plans without workers while preserving fields, workbook content, and the predecessor backup",async version=>{
   const f=await retainedPlan(version);
-  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.stopped.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
-  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},clock),/profile-bound-authority-required/u);
+  const source=onStoppedSource(f, AuthorityDatabase.stopped.inspectStoppedUpgrade);
+  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},{ clock }),/profile-bound-authority-required/u);
   const before=readFileSync(f.path);
   assert.deepEqual(await f.run(true),{state:"planned",fromSchemaVersion:version,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged"});
   assert.deepEqual(readFileSync(f.path),before);
@@ -172,7 +95,6 @@ describe("stopped native upgrade admission",()=>{
   try {
    assert.equal(Object.hasOwn(f.workbookRows, "workbook_library"), version === 4);
    assertUpgradedWorkbookRows(stored, f.workbookRows);
-
    const row=stored.prepare("SELECT payload_json FROM database_upgrades WHERE phase='settled'").get();assert.ok(row);
    const record=AuthorityUpgradeRecordSchema.parse(JSON.parse(String(row.payload_json)));assert.ok(record.phase==="settled");
    const migrations=SQLITE_MIGRATIONS.filter(migration=>migration.version>version);
@@ -212,10 +134,9 @@ describe("stopped native upgrade admission",()=>{
   const raw=new DatabaseSync(f.path);const plan={...START_PLAN,workers:"auto"};
   try {raw.prepare("INSERT INTO run_requests VALUES(?,?,?,NULL,?,?,?,?)").run(plan.startPlanId,plan.workflowId,plan.plannedBy,
    plan.expiresAt,plan.version,canonicalJsonStringify(plan),plan.createdAt);}finally{raw.close();}
-  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},clock),/run_requests/u);
+  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},{ clock }),/run_requests/u);
  });
- async function populatedV2(){
-  const f=await baselineFixture(2), raw=new DatabaseSync(f.path,{enableForeignKeyConstraints:true});
+ async function populatedV2(){ const f=await baselineFixture(2), raw=new DatabaseSync(f.path,{enableForeignKeyConstraints:true});
   const now=clock.now().toISOString(), commandId=randomUUID();
   try {
    const pool=WorkerPoolRecordSchema.parse({workflow:"person-lookup",desiredWorkers:1,version:4,plannedBy:"local-operator",plannedAt:now,createdAt:now,updatedAt:now});
@@ -232,12 +153,12 @@ describe("stopped native upgrade admission",()=>{
  }
  it("upgrades schema 3 only after verifying its exact backup and retains every unrelated source table",async()=>{
   const f=await baselineFixture(3),before=readFileSync(f.path);
-  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.stopped.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
+  const source=onStoppedSource(f, AuthorityDatabase.stopped.inspectStoppedUpgrade);
   const raw=new DatabaseSync(f.path,{readOnly:true});
   let retained:Record<string,Record<string,unknown>[]>;
   try {retained=Object.fromEntries(source.tables.filter(table=>table.name!=="database_states"&&table.name!=="database_upgrades"&&table.name!=="explorer_overrides"&&!isWorkerCustodyDroppedTable(table.name))
    .map(table=>[table.name,raw.prepare(`SELECT * FROM ${table.name} ORDER BY rowid`).all()]));}finally{raw.close();}
-  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},clock),/profile-bound-authority-required/u);
+  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},{ clock }),/profile-bound-authority-required/u);
   assert.deepEqual(readFileSync(f.path),before);
   assert.deepEqual(await f.run(true),{state:"planned",fromSchemaVersion:3,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged"});
   assert.deepEqual(readFileSync(f.path),before);
@@ -245,9 +166,9 @@ describe("stopped native upgrade admission",()=>{
   const migrate=AuthorityDatabase.stopped.upgradeStopped.bind(AuthorityDatabase);
   vi.spyOn(AuthorityDatabase.stopped,"upgradeStopped").mockImplementation((...args)=>{
    assert.deepEqual(readFileSync(f.path),before);
-   assert.ok(args[5]);
-   assert.equal(args[5].manifest.schemaVersion,3);
-   assert.equal(args[5].manifest.authorityContentFingerprint,source.authorityContentFingerprint);
+   assert.ok(args[0].backup);
+   assert.equal(args[0].backup.manifest.schemaVersion,3);
+   assert.equal(args[0].backup.manifest.authorityContentFingerprint,source.authorityContentFingerprint);
    return migrate(...args);
   });
   assert.equal((await f.run()).state,"upgraded");
@@ -264,9 +185,10 @@ describe("stopped native upgrade admission",()=>{
  it.each([3,4] as const)("refuses a schema %s backup mismatch before migration effects",async version=>{
   const f=await baselineFixture(version),before=readFileSync(f.path),migrate=AuthorityDatabase.stopped.upgradeStopped.bind(AuthorityDatabase);
   vi.spyOn(AuthorityDatabase.stopped,"upgradeStopped").mockImplementation((...args)=>{
-   const backup=args[5];assert.ok(backup);
-   return migrate(args[0],args[1],args[2],args[3],args[4],
-    {...backup,manifest:{...backup.manifest,authorityGeneration:backup.manifest.authorityGeneration+1}},args[6]);
+   const backup=args[0].backup;
+   assert.ok(backup);
+   return migrate({ ...args[0], backup:
+    {...backup,manifest:{...backup.manifest,authorityGeneration:backup.manifest.authorityGeneration+1}} });
   });
   await assert.rejects(f.run(),/source-changed: upgrade backup differs/u);
   assert.deepEqual(readFileSync(f.path),before);
@@ -283,7 +205,7 @@ describe("stopped native upgrade admission",()=>{
  });
  it("upgrades populated schema 2 with an exact verified backup and retained worker slots",async()=>{
   const f=await populatedV2();
-  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},clock),/profile-bound-authority-required/u);
+  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-start"},{ clock }),/profile-bound-authority-required/u);
   assert.deepEqual(await f.run(true),{state:"planned",fromSchemaVersion:2,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged"});
   assert.equal((await f.run()).state,"upgraded");
   const raw=new DatabaseSync(f.path,{enableForeignKeyConstraints:true});
@@ -374,7 +296,7 @@ describe("stopped native upgrade admission",()=>{
  });
  it("settles the forward record with the exact verified backup manifest",async()=>{
   const f=await baselineFixture();
-  const source=withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.stopped.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } });
+  const source=onStoppedSource(f, AuthorityDatabase.stopped.inspectStoppedUpgrade);
   assert.equal((await f.run()).state,"upgraded");
   const raw=new DatabaseSync(f.path,{readOnly:true});
   let record:ReturnType<typeof AuthorityUpgradeRecordSchema.parse>;
@@ -411,7 +333,7 @@ describe("stopped native upgrade admission",()=>{
   try {for(const table of ["settings","settings_snapshots","commands","command_audits","timeline_events","database_upgrades"]) {
    const rows=raw.prepare(`SELECT * FROM ${table}`).all();retained[table]=rows;assert.ok(rows.length>0);
   }}finally{raw.close();}
-  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},clock),/profile-bound-authority-required/u);
+  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},{ clock }),/profile-bound-authority-required/u);
   const before=storageTree(f.root);
   assert.deepEqual(await f.run(true),{state:"planned",fromSchemaVersion:1,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION,credentials:"unchanged"});
   assert.deepEqual(storageTree(f.root),before);
@@ -433,14 +355,12 @@ describe("stopped native upgrade admission",()=>{
   assert.equal((await f.run()).state,"upgraded");
   const doctorOptions={stateRootTrustAnchor:f.root,stateRoot:f.root,authorityPath:f.path,
    backupDirectory:join(f.root,"backups","authority"),busyTimeoutMs:250};
-  if(surface==="dashboard"){
-   const wire=StorageDoctorWireSchema.parse(await buildStorageDoctor({admission:f.admission,doctorOptions,clock,
+  if(surface==="dashboard"){ const wire=StorageDoctorWireSchema.parse(await buildStorageDoctor({admission:f.admission,doctorOptions,clock,
     serviceState:()=>({state:"never-run",reason:"Explicit backups only"})}));
    assert.equal(wire.authority.state,"healthy");
    assert.equal(wire.authorityUpgrades.state,"available");
    if(wire.authorityUpgrades.state==="available")assert.equal(wire.authorityUpgrades.phases.at(-1)?.phase,"settled");
-  }else{
-   const observation=await new AuthorityHealthPreflightRunner(f.admission,doctorOptions,clock).run({
+  }else{ const observation=await new AuthorityHealthPreflightRunner(f.admission,doctorOptions,clock).run({
     signal:new AbortController().signal,timeoutMs:10_000,deadlineMonotonicMs:10_000,redaction:"presence-only"});
    assert.equal(observation.state,"unhealthy");
    assert.match(observation.summary,/credentials/u);
@@ -450,11 +370,10 @@ describe("stopped native upgrade admission",()=>{
  it("reacquires stopped profile admission for a retained baseline",async()=>{
   const f=await baselineFixture();
   f.admission.release();
-
   const admission=f.machine.profiles.admitProfile(f.profileId);
   closers.push(()=>admission.release());
-  assert.throws(()=>AuthorityDatabase.open(admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},clock),/profile-bound-authority-required/u);
-  assert.equal((await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, f.input, clock, operation))).state,"upgraded");
+  assert.throws(()=>AuthorityDatabase.open(admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},{ clock }),/profile-bound-authority-required/u);
+  assert.equal((await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, f.input, { clock, restore: operation }))).state,"upgraded");
  });
  it("refuses baseline metadata disagreement without effects",async()=>{
   const f=await baselineFixture(),raw=new DatabaseSync(f.path);
@@ -474,17 +393,15 @@ describe("stopped native upgrade admission",()=>{
   const f=await baselineFixture();
   const inspect = AuthorityDatabase.stopped.inspectStoppedUpgrade.bind(AuthorityDatabase);
   let inspections = 0;
-  const observed = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation((...args) => {
-   const result = inspect(...args);
-   if (++inspections === 1) {
-    const changed = new DatabaseSync(f.path);
+  const observed = vi.spyOn(AuthorityDatabase.stopped, "inspectStoppedUpgrade").mockImplementation((...args) => { const result = inspect(...args);
+   if (++inspections === 1) { const changed = new DatabaseSync(f.path);
     try { changed.prepare("UPDATE database_states SET updated_at=?").run("2026-10-01T12:01:00.000Z"); }
     finally { changed.close(); }
    }
    return result;
   });
   try {
-   await assert.rejects(withOfflineMaintenance(f.admission, operation => upgradeStorage(profileBrowserClosure, f.admission, f.input, clock, operation)), /source-changed/u);
+   await assert.rejects(withOfflineMaintenance(f.admission, operation => upgradeStorage(profileBrowserClosure, f.admission, f.input, { clock, restore: operation })), /source-changed/u);
    assert.equal(inspections, 2);
   } finally { observed.mockRestore(); }
   const raw=new DatabaseSync(f.path,{readOnly:true});try{
@@ -496,7 +413,7 @@ describe("stopped native upgrade admission",()=>{
   const f=await baselineFixture(),migrate=AuthorityDatabase.stopped.upgradeStopped.bind(AuthorityDatabase);
   let changedBytes:Buffer|undefined;
   vi.spyOn(AuthorityDatabase.stopped,"upgradeStopped").mockImplementation((...args)=>{
-   assert.ok(args[5],"verified backup evidence reaches migration");
+   assert.ok(args[0].backup,"verified backup evidence reaches migration");
    const raw=new DatabaseSync(f.path);
    try{raw.prepare("UPDATE database_states SET updated_at=?").run("2026-10-01T12:01:00.000Z");}finally{raw.close();}
    changedBytes=readFileSync(f.path);
@@ -516,9 +433,9 @@ describe("stopped native upgrade admission",()=>{
   const f=await baselineFixture();
   const operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.upgrade.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
-  const source=AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock);
-  const report=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
-    .then(closure=>backupStoppedAuthority(closure,stopped,f.root,clock,f.input.processLockRoot,operation, "schema-migration"));
+  const source=AuthorityDatabase.stopped.inspectStoppedUpgrade({ admission: stopped,path: f.path,processLockRoot: f.input.processLockRoot,clock });
+  const report=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,{ clock, processLockRoot: f.input.processLockRoot })
+    .then(closure=>backupStoppedAuthority(closure,stopped,{ stateRoot: f.root,clock,processLockRoot: f.input.processLockRoot,restore: operation, trigger: "schema-migration" }));
   const manifest=report.manifests[0];assert.ok(manifest);
   const backup=verifyStoppedBackupManifestAtPath(stopped,join(f.root,"backups","authority",`${manifest.backupFileName}.manifest.json`));
   const exec:unknown=Reflect.get(DatabaseSync.prototype,"exec");
@@ -532,7 +449,8 @@ describe("stopped native upgrade admission",()=>{
     Reflect.apply(exec,this,["DELETE FROM settings"]);
    }
   });
-  assert.throws(()=>AuthorityDatabase.stopped.upgradeStopped(stopped,f.path,f.input.processLockRoot,clock,source.authorityContentFingerprint,backup,verifyStoppedBackupManifestAtPath),/settings/u);
+  assert.throws(()=>AuthorityDatabase.stopped.upgradeStopped({ admission: stopped,path: f.path,processLockRoot: f.input.processLockRoot,
+    clock,expectedFingerprint: source.authorityContentFingerprint,backup,verifyBackup: verifyStoppedBackupManifestAtPath }),/settings/u);
   assert.equal(reachedCurrentSchema,true);
   const raw=new DatabaseSync(f.path,{readOnly:true});
   try {
@@ -545,11 +463,9 @@ describe("stopped native upgrade admission",()=>{
  });
  it("refuses restoration of a verified schema 1 backup without changing current authority",async()=>{
   const f=await baselineFixture();
-  const report=await withOfflineMaintenance(f.admission,async operation=>{
-   const stopped=f.admission.upgrade.forStoppedProfileUpgrade();
-   try{
-    const produced=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,clock,f.input.processLockRoot)
-     .then(closure=>backupStoppedAuthority(closure,stopped,f.root,clock,f.input.processLockRoot,operation, "schema-migration"));
+  const report=await withOfflineMaintenance(f.admission,async operation=>{ const stopped=f.admission.upgrade.forStoppedProfileUpgrade();
+   try{ const produced=await prepareStoppedBackupClosure(profileBrowserClosure,stopped,operation,{ clock, processLockRoot: f.input.processLockRoot })
+     .then(closure=>backupStoppedAuthority(closure,stopped,{ stateRoot: f.root,clock,processLockRoot: f.input.processLockRoot,restore: operation, trigger: "schema-migration" }));
     const first=produced.manifests[0];assert.ok(first);
     assert.equal(verifyStoppedBackupManifestAtPath(stopped,join(f.root,"backups","authority",`${first.backupFileName}.manifest.json`)).manifest.schemaVersion,1);
     return produced;
@@ -557,12 +473,10 @@ describe("stopped native upgrade admission",()=>{
   });
   const manifest=report.manifests[0];assert.ok(manifest);
   const manifestPath=join(f.root,"backups","authority",`${manifest.backupFileName}.manifest.json`);
-  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},clock),/profile-bound-authority-required/u);
+  assert.throws(()=>AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"ordinary-open"},{ clock }),/profile-bound-authority-required/u);
   await f.run();
   await f.finish();
   const credentials=boundProfileCredentials(f.admission);
-
-
   const operation=f.admission.machine.acquireOfflineMaintenance();
   const restore=new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission,{authorityPath:f.path,suspectDirectory:join(f.root,"backups","suspects"),
    busyTimeoutMs:250,processLockRoot:f.input.processLockRoot},async()=>{throw new Error("unexpected projection rebuild");},clock,undefined,credentials);
@@ -578,17 +492,19 @@ describe("stopped native upgrade admission",()=>{
   assert.deepEqual(storageTree(f.root),before);
  });
  it("refuses schema-valid journal column corruption during read-only preflight without effects",async()=>{
-  const f=await liveFixture();const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"journal-corruption-fixture"},clock,undefined,undefined,undefined,boundProfileCredentials(f.admission));
+  const f=await liveFixture();
+  const database=AuthorityDatabase.open(f.admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"journal-corruption-fixture"},{ clock, credentials: boundProfileCredentials(f.admission) });
   const commandId=randomUUID();
   try{database.authority.commands.insert({commandId,family:"worker-browser",type:"refresh-browser",target:{workerId:"person-lookup-worker-1",browserSessionId:randomUUID(),lifetimeId:randomUUID(),expectedVersion:1},source:"dashboard",requestedBy:"local-operator",requestedAt:clock.now().toISOString()});}finally{database.close();}
   const raw=new DatabaseSync(f.path);
-  try{
-   const triggers=raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='commands'").all();
+  try{ const triggers=raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='commands'").all();
    for(const trigger of triggers)raw.exec(`DROP TRIGGER "${String(trigger.name)}"`);
    try{assert.equal(raw.prepare("UPDATE commands SET family='settings' WHERE id=?").run(commandId).changes,1);}finally{for(const trigger of triggers)raw.exec(String(trigger.sql));}
   }finally{raw.close();}
   const bytes=readFileSync(f.path);
-  await assert.rejects(withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, clock, f.input.processLockRoot, operation, "schema-migration"))),/command-row-identity-mismatch/u);
+  await assert.rejects(withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation,
+    { clock, processLockRoot: f.input.processLockRoot }).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
+    processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" }))),/command-row-identity-mismatch/u);
   assert.deepEqual(readFileSync(f.path),bytes);
   const before=storageTree(f.root);
   for(const plan of [true,false])await assert.rejects(f.run(plan),/command-row-identity-mismatch/u);
@@ -613,13 +529,20 @@ describe("stopped native upgrade admission",()=>{
  it("refuses an old-build process record before backup or upgrade effects",async()=>{
   const f=await liveFixture();initialize(f);plantOldBuildArtifact(f.input.processLockRoot);
   const before=storageTree(f.root);for(const plan of [true,false])await assert.rejects(f.run(plan),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
-   assert.throws(()=>withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.stopped.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.inspectStoppedUpgrade(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } }),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
-   assert.throws(()=>withOfflineMaintenanceSync(f.admission, operation => { const stopped=f.admission.stopped.forStoppedMaintenance(operation); try { return AuthorityDatabase.stopped.upgradeStopped(stopped,f.path,f.input.processLockRoot,clock); } finally { if(stopped!==f.admission)stopped.release(); } }),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
-   await assert.rejects(withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, clock, f.input.processLockRoot, operation, "schema-migration"))),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });assert.deepEqual(storageTree(f.root),before);
+   assert.throws(()=>onStoppedSource(f, AuthorityDatabase.stopped.inspectStoppedUpgrade),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
+   assert.throws(()=>onStoppedSource(f, AuthorityDatabase.stopped.upgradeStopped),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
+   await assert.rejects(withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation,
+     { clock, processLockRoot: f.input.processLockRoot }).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
+     processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" }))),{ code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
+   assert.deepEqual(storageTree(f.root),before);
  });
  it("verifies an explicit native backup without changing authority or credentials",async()=>{
   const f=await liveFixture();initialize(f);const bytes=readFileSync(f.path);
-  const report=await withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, clock, f.input.processLockRoot, operation, "schema-migration")));assert.equal(report.state,"verified");assert.equal(report.manifests.length,1);
+  const report=await withOfflineMaintenance(f.admission, operation => prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation,
+    { clock, processLockRoot: f.input.processLockRoot }).then(closure => backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock,
+    processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" })));
+  assert.equal(report.state,"verified");
+  assert.equal(report.manifests.length,1);
   const manifest=report.manifests[0];assert.ok(manifest);
   const verified=await verifyBackupManifestAtPath(f.admission,join(f.root,"backups","authority",manifest.backupFileName+".manifest.json"));
   assert.equal(verified.manifest.schemaVersion,CURRENT_AUTHORITY_SCHEMA_VERSION);assert.deepEqual(readFileSync(f.path),bytes);
@@ -628,25 +551,23 @@ describe("stopped native upgrade admission",()=>{
  it("leaves current authority untouched after failed restore admission and admits exact retry",async()=>{
   const f=await fixture(),before=storageTree(f.root);
   const expired = f.admission.machine.acquireOfflineMaintenance(); expired.release();
-  await assert.rejects(upgradeStorage(profileBrowserClosure, f.admission,f.input,clock,expired),/offline-maintenance-unissued/u);
+  await assert.rejects(upgradeStorage(profileBrowserClosure, f.admission,f.input,{ clock,restore: expired }),/offline-maintenance-unissued/u);
   assert.deepEqual(storageTree(f.root),before);assert.equal((await f.run()).state,"initialized");
  });
 });
-
 for(const failure of ["busy","unproved"] as const)it(`keeps stopped backup files unchanged when native browser closure is ${failure}`,async()=>{
   const f=await baselineFixture(),operation=f.admission.machine.acquireOfflineMaintenance(),stopped=f.admission.upgrade.forStoppedProfileUpgrade();
   closers.push(()=>{stopped.release();operation.release();});
   const error=failure==="busy"?new BrowserProfileStillClosingError(new Error("synthetic native busy")):new NativeBrowserClosureUnprovedError([new Error("synthetic unproved close")]);
   const probe=vi.spyOn(profileBrowserClosure,"probeClosed").mockRejectedValue(error);
   const before=storageTree(f.root);
-  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, stopped, operation, clock, f.input.processLockRoot).then(closure => backupStoppedAuthority(closure, stopped, f.root, clock, f.input.processLockRoot, operation, "schema-migration")), value => value === error);
+  await assert.rejects(prepareStoppedBackupClosure(profileBrowserClosure, stopped, operation, { clock, processLockRoot: f.input.processLockRoot }).then(closure =>
+    backupStoppedAuthority(closure, stopped, { stateRoot: f.root, clock, processLockRoot: f.input.processLockRoot, restore: operation, trigger: "schema-migration" })), value => value === error);
   assert.deepEqual(storageTree(f.root), before); assert.equal(probe.mock.calls.length, 1);
   probe.mockRestore();
   await probeStoppedProfileBrowsersClosed(stopped, clock, profileBrowserClosure, f.input.processLockRoot);
   operation.release();
 });
-
-
 it("binds legacy conversion issuance and expiry to the same actual maintenance operation", async () => {
   const f=await baselineFixture();
   assert.throws(()=>f.admission.upgrade.forStoppedProfileUpgrade(), /offline-maintenance/u);

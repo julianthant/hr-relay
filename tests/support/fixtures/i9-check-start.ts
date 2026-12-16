@@ -35,7 +35,7 @@ export function i9ApprovedSource(index: number, pages: readonly I9FixturePage[])
     if (!admitted.admitted) throw new Error(admitted.problems.join("; "));
     return OcrPageOutcomeSchema.parse({ state: "done", runId: id(10 + pageIndex), itemId: ocrExtractionItemId(page), output: bindOcrPageReading(page, admitted.extraction) });
   });
-  const review = buildOcrReviewSeed({ sourceRunId, roster: null, accounting: accountOcrPages(manifest, readingId, outcomes, "i9") });
+  const review = buildOcrReviewSeed({ sourceRunId, roster: null, accounting: accountOcrPages(manifest, readingId, outcomes, { formType: "i9" }) });
   const records = review.records.map(record => ({ recordId: record.recordId, fields: record.fields,
     assertedEid: pages[record.sourcePage - 1].eid, discarded: false }));
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: id(4), sourceRunId, revision: 1,

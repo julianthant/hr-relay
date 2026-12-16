@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { startOwnedChild } from "../../../../support/helpers/owned-child.js";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,14 +53,13 @@ function pidAlive(pid: number): boolean {
 
 type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker" | "read-lane-stuck" | "queue-day-get-overtaken";
 
-async function startDashboard(processGroup = false, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
+async function startDashboard(expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   if (maxWorkers !== undefined) {
     const credentials = boundProfileCredentials(f.admission);
-    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "signal-test" }, systemClock,
-      undefined, undefined, undefined, credentials);
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "signal-test" }, { clock: systemClock, credentials });
     try {
       const pair = { stateRoot: f.stateRoot, artifactRoot: f.admission.artifactRoot };
       seedInitialSettingsRuntimeConfig(database, systemClock, pair);
@@ -75,20 +74,31 @@ async function startDashboard(processGroup = false, fault?: DashboardFixtureMode
     } finally { database.close(); }
   }
   await f.closeController();
-  return launchDashboard(f, processGroup, fault, capturedAt);
+  return launchDashboard(f, expectedExit, fault, capturedAt);
 }
 
-async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFixture>>, processGroup = false, fault?: DashboardFixtureMode, capturedAt?: string) {
+async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFixture>>, expectedExit: 0 | 1 | "SIGKILL" = 0, fault?: DashboardFixtureMode, capturedAt?: string) {
   const barrier = mkdtempSync(join(tmpdir(), "relay-signal-barrier-"));
-  cleanups.push(() => { rmSync(barrier, { recursive: true, force: true }); });
-  const child: ChildProcess = spawn(process.execPath, ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier,
-    fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],
-    { detached: processGroup, cwd: process.cwd(), env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "pipe", "pipe"] });
-  cleanups.push(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
   let output = "";
-  child.stdout?.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-  child.stderr?.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => { child.once("close", (code, signal) => { resolve({ code, signal }); }); });
+  const closure = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
+  const exited = closure.promise;
+  let confirmed = false;
+  cleanups.push(() => {
+    if (!confirmed) throw new Error("Dashboard closure unconfirmed");
+    rmSync(barrier, { recursive: true, force: true });
+  });
+  const { child, stop } = await startOwnedChild({
+    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier,
+      fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],
+    env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit,
+    async ready(processChild) {
+      processChild.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+      processChild.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+      processChild.once("close", (code, signal) => closure.resolve({ code, signal }));
+    },
+    release() { confirmed = true; },
+  });
+  cleanups.push(stop);
   const markers = () => readdirSync(barrier);
   const history = () => {
     if (!existsSync(f.path)) return [];
@@ -122,7 +132,7 @@ function verifiedShutdownBackup(stateRoot: string) {
 }
 
 async function interruptMidRun(emplIds: readonly string[]) {
-  const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard(false, undefined, 1);
+  const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard(0, undefined, 1);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: emplIds.map(emplId => ({ emplId })), dryRun: false }, credential)).json());
   assert.deepEqual(plan.refused, []);
   const started = CommandResultSchema.parse(await (await post("commands", { commandId: randomUUID(), family: "start", type: "start-run", requestedAt: systemClock.now().toISOString(),
@@ -142,6 +152,9 @@ async function interruptMidRun(emplIds: readonly string[]) {
   };
   assert.deepEqual(runs().map(run => run.state), [...emplIds.slice(1).map(() => "queued"), "running"]);
 
+  assert.match(output(), /dashboard BFF listening on 127\.0\.0\.1:/u);
+  assert.doesNotMatch(output(), /Sending worker stop|"phase":"closing transport"/u);
+  assert.equal(pidAlive(workerPid), true);
   const interruptedAt = systemClock.now().toISOString();
   assert.equal(child.kill("SIGINT"), true);
   await until(() => markers().find(name => name === `stop-shutdown-${String(workerPid)}`), "the parent's worker-stop", diagnostics);
@@ -171,7 +184,7 @@ async function interruptMidRun(emplIds: readonly string[]) {
 
 it.each(["Pause all and quit", "SIGINT"] as const)("%s closes the store and the next start resumes its queued dry run", async entry => {
   const now = systemClock.now().toISOString();
-  const { f, child, exited, post, origin, credential, diagnostics, output } = await startDashboard(false, "unclaimed-worker", undefined, now);
+  const { f, child, exited, post, origin, credential, diagnostics, output } = await startDashboard(0, "unclaimed-worker", undefined, now);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
     workflowId: "separations", submissions: [{ documentNumber: "4510" }], dryRun: true,
   }, credential)).json());
@@ -212,7 +225,7 @@ it.each(["Pause all and quit", "SIGINT"] as const)("%s closes the store and the 
   assert.equal(stopped.origin, "shutdown");
   assert.equal(stopped.dry_run, 1);
 
-  const restarted = await launchDashboard(f, false, "unclaimed-worker", now);
+  const restarted = await launchDashboard(f, 0, "unclaimed-worker", now);
   try {
     const readback = ApplicationLifecycleSchema.parse(await (await fetch(`${restarted.origin}/api/v1/application-lifecycle`,
       { headers: { "x-relay-session": restarted.credential } })).json());
@@ -249,7 +262,7 @@ it("Ctrl+C stops the worker at its parked run: the next queued run is never clai
 
 it("starts a worker for a same-day unclaimed run after a dashboard crash and restart", async () => {
   const now = systemClock.now().toISOString();
-  const first = await startDashboard(false, "unclaimed-worker", undefined, now);
+  const first = await startDashboard("SIGKILL", "unclaimed-worker", undefined, now);
   const plan = StartPlanWireSchema.parse(await (await first.post("start-plans", {
     workflowId: "person-lookup", submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
   }, first.credential)).json());
@@ -274,7 +287,7 @@ it("starts a worker for a same-day unclaimed run after a dashboard crash and res
     } finally { db.close(); }
   };
   assert.deepEqual(standing(), { state: "queued", pause_state: null, claim_generation: 0, owner_worker_id: null });
-  const restarted = await launchDashboard(first.f, false, undefined, now);
+  const restarted = await launchDashboard(first.f, 0, undefined, now);
   try {
     await until(() => restarted.markers().find(name => name.startsWith("entered-")), "the replacement worker to enter the retained run", restarted.diagnostics);
     assert.deepEqual(standing(), { state: "running", pause_state: null, claim_generation: 1, owner_worker_id: "person-lookup-worker-1" });
@@ -293,7 +306,7 @@ async function startIdleWorkers(post: Awaited<ReturnType<typeof startDashboard>>
 }
 
 it("an idle Person Lookup worker claims and starts a task within two seconds of admission", async () => {
-  const { f, barrier, child, exited, markers, post, origin, credential, diagnostics } = await startDashboard(false, "queue-day-get-overtaken");
+  const { f, barrier, child, exited, markers, post, origin, credential, diagnostics } = await startDashboard(0, "queue-day-get-overtaken");
   const headers = { "x-relay-session": credential };
   let queue: DashboardDayWire | undefined;
   let streamStatus: number | undefined;
@@ -363,7 +376,7 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
 }, 180_000);
 
 it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle worker children and logs every shutdown phase through exit 0", async () => {
-  const { f, child, post, origin, credential, markers, diagnostics, exited, output } = await startDashboard(true);
+  const { f, child, post, origin, credential, markers, diagnostics, exited, output } = await startDashboard();
   await startIdleWorkers(post, credential, 2);
   assert.ok(child.pid);
   const stream = await fetch(`${origin}/events/v1?topics=dashboard-day:2026-11-05`, { headers: { "x-relay-session": credential } });
@@ -406,7 +419,7 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
 }, 180_000);
 
 it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and releases the lifetime port", async () => {
-  const { f, child, exited, output, diagnostics, origin, credential, lockPort } = await startDashboard(false, "stream-handoff");
+  const { f, child, exited, output, diagnostics, origin, credential, lockPort } = await startDashboard(0, "stream-handoff");
   const stream = fetch(`${origin}/events/v1?topics=dashboard-day:2026-11-29`, { headers: { "x-relay-session": credential } })
     .then(async response => { await response.body?.cancel(); return response.status; }, () => "disconnected");
   await until(() => output().includes("Stream handoff waiting for projection fold") || undefined, "the pending stream handoff", diagnostics);
@@ -423,18 +436,18 @@ it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and rel
   await released.close();
 }, 180_000);
 
-it("Ctrl+C cancels a held notification read, terminates the stuck navigation worker and releases both ports", async () => {
-  const { f, child, exited, output, diagnostics, port, lockPort } = await startDashboard(false, "read-lane-stuck");
+it("Ctrl+C cancels a held notification read, terminates the stuck model worker and releases both ports", async () => {
+  const { f, child, exited, output, diagnostics, port, lockPort } = await startDashboard(1, "read-lane-stuck");
   await until(() => {
-    assert.doesNotMatch(output(), /Navigation lane never went quiet/u);
+    assert.doesNotMatch(output(), /Model lane never went quiet/u);
     return output().includes("Notification source read held") || undefined;
   }, "the pending notification read", diagnostics);
   assert.equal(child.kill("SIGINT"), true);
   let exit: Awaited<typeof exited> | undefined;
   void exited.then(result => { exit = result; });
-  await until(() => output().includes("Navigation worker exit 1") || undefined, "forced navigation worker exit", diagnostics, 10_000);
-  assert.match(output(), /Navigation worker close held/u);
-  assert.deepEqual(await until(() => exit, "dashboard exit after terminating the navigation worker", diagnostics, 30_000),
+  await until(() => output().includes("Model worker exit 1") || undefined, "forced model worker exit", diagnostics, 10_000);
+  assert.match(output(), /Model worker close held/u);
+  assert.deepEqual(await until(() => exit, "dashboard exit after terminating the model worker", diagnostics, 30_000),
     { code: 1, signal: null }, diagnostics());
   assert.deepEqual([...output().matchAll(/"message":"dashboard shutdown","phase":"([^"]+)"/gu)].map(match => match[1]),
     ["closing transport", "stopping workers", "closing store", "backing up", "done"], diagnostics());
@@ -450,7 +463,7 @@ it("Ctrl+C cancels a held notification read, terminates the stuck navigation wor
 }, 180_000);
 
 it.each(["stream-close", "transport-close", "worker-stop"] as const)("Ctrl+C completes the verified backup before exiting 1 after %s fails", async fault => {
-  const { child, exited, output, diagnostics, f, lockPort, post, credential } = await startDashboard(false, fault);
+  const { child, exited, output, diagnostics, f, lockPort, post, credential } = await startDashboard(1, fault);
   if (fault === "worker-stop") await startIdleWorkers(post, credential, 1);
   assert.equal(child.kill("SIGINT"), true);
   const exit = await exited;
@@ -467,7 +480,7 @@ it.each(["stream-close", "transport-close", "worker-stop"] as const)("Ctrl+C com
 }, 180_000);
 
 it("Ctrl+C refuses store release and backup when the stream close rejects before disposing subscriptions", async () => {
-  const { child, output, exited, diagnostics, f } = await startDashboard(false, "stream-close-unproved");
+  const { child, output, exited, diagnostics, f } = await startDashboard(1, "stream-close-unproved");
   assert.equal(child.kill("SIGINT"), true);
   assert.deepEqual(await exited, { code: 1, signal: null }, diagnostics());
   assert.deepEqual([...output().matchAll(/"message":"dashboard shutdown","phase":"([^"]+)"/gu)].map(match => match[1]),

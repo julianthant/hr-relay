@@ -33,16 +33,36 @@ import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { readyBoundEight, hostFacts } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
+function assertCertificate(path: string, run: { recordKey: string; encoded: string }) {
+  const readback = new DatabaseSync(path, { readOnly: true });
+  try { assert.equal(readback.prepare("SELECT payload_json FROM database_upgrades WHERE id=?").get(run.recordKey)?.payload_json, run.encoded); }
+  finally { readback.close(); }
+}
+
+async function verifyMovedProfile(machine: ReturnType<typeof acquireEntrypointAdmission>, claim: Awaited<ReturnType<typeof readyBoundEight>>["claim"],
+  target: string, run: { recordKey: string; encoded: string }) {
+  const stopped = machine.machine.acquireOfflineMaintenance();
+  try {
+    const moved = machine.profiles.admitStoppedProfileSettingsUpgrade(claim, stopped);
+    try {
+      assert.equal(await upgradeEvidenceSchemas(moved, [], profileBrowserClosure, { operation: stopped, clock: systemClock,
+        processLockRoot: join(target, ".tracker", "data", "locks") }), "current");
+      assertCertificate(join(moved.stateRoot, "state.db"), run);
+    } finally { moved.release(); }
+  } finally { stopped.release(); }
+}
+
 it("authenticates a historical certificate after a forward upgrade and verifies its backup after a layout move", async () => {
   const fixture = await readyBoundEight("queued", 28, false, { owner: "terminal-run", schemaHash: deriveSchemaHash(RunWorkbookReferenceSchema, "output") });
   try {
     const operation = fixture.acquireRestore();
     const backup = await (async () => {
       try {
-        const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade(profileBrowserClosure, fixture.claim, operation, systemClock, hostFacts);
+        const owner = await fixture.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: fixture.claim, restore: operation, clock: systemClock, hostFacts });
         try {
-          const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, systemClock, fixture.processLockRoot);
-          const backed = await backupStoppedAuthority(closure, owner, fixture.stateRoot, systemClock, fixture.processLockRoot, operation, "schema-migration");
+          const closure = await prepareStoppedBackupClosure(profileBrowserClosure, owner, operation, { clock: systemClock, processLockRoot: fixture.processLockRoot });
+          const backed = await backupStoppedAuthority(closure, owner, { stateRoot: fixture.stateRoot,
+            clock: systemClock, processLockRoot: fixture.processLockRoot, restore: operation, trigger: "schema-migration" });
           assert.equal(backed.manifests.length, 1);
           const manifest = backed.manifests[0];
           assert.ok(manifest);
@@ -72,16 +92,14 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
         return { owner, retained, encoded, recordKey: statement.recordKey };
       } finally { native.close(); }
     })();
-    const result = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { plan: false, hostFacts }, systemClock);
+    const result = await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     assert.equal(result.state, "upgraded");
     assert.equal(result.fromSchemaVersion, 28);
-    const readback = new DatabaseSync(fixture.path, { readOnly: true });
-    try { assert.equal(readback.prepare("SELECT payload_json FROM database_upgrades WHERE id=?").get(run.recordKey)?.payload_json, run.encoded); }
-    finally { readback.close(); }
+    assertCertificate(fixture.path, run);
     const admission = fixture.machine.profiles.admitProfile(fixture.claim);
     try {
       const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "certificate-readback" },
-        systemClock, undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: fixture.stateRoot }));
+        { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: fixture.stateRoot }) });
       try {
         const hash = (source: unknown) => database.runLifecycle.evidenceSchemaHash(run.owner, source, run.retained.input.parsed.schemaHash, "e".repeat(64));
         assert.equal(hash(run.retained.input), "e".repeat(64));
@@ -93,21 +111,11 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
     const target = realpathSync(mkdtempSync(join(tmpdir(), "relay-certificates-layout-")));
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     try {
-      await prepareApplicationDataWorkspace(fixture.workspace, target, lifetime, hostFacts);
+      await prepareApplicationDataWorkspace(fixture.workspace, target, lifetime, { hostFacts });
       assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
       const machine = acquireEntrypointAdmission(target, "exclusive", lifetime);
       try {
-        const stopped = machine.machine.acquireOfflineMaintenance();
-        try {
-          const moved = machine.profiles.admitStoppedProfileSettingsUpgrade(fixture.claim, stopped);
-          try {
-            assert.equal(await upgradeEvidenceSchemas(moved, [], profileBrowserClosure, stopped, systemClock,
-              join(target, ".tracker", "data", "locks")), "current");
-            const copy = new DatabaseSync(join(moved.stateRoot, "state.db"), { readOnly: true });
-            try { assert.equal(copy.prepare("SELECT payload_json FROM database_upgrades WHERE id=?").get(run.recordKey)?.payload_json, run.encoded); }
-            finally { copy.close(); }
-          } finally { moved.release(); }
-        } finally { stopped.release(); }
+        await verifyMovedProfile(machine, fixture.claim, target, run);
       } finally { machine.release(); }
     } finally { await lifetime.close(); rmSync(target, { recursive: true, force: true }); }
   } finally { await fixture.close(); }
@@ -172,7 +180,7 @@ it("retires an audited settled legacy action into its verified pre-upgrade backu
       }
       insert.run(id, chatId, command.commandId, 4, "settled", canonicalJsonStringify(action), at, expiresAt);
     } finally { source.close(); }
-    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { plan: false, hostFacts }, systemClock)).state, "upgraded");
+    assert.equal((await upgradeReadyProfileStorage(profileBrowserClosure, fixture.machine, fixture.claim, { input: { plan: false, hostFacts }, clock: systemClock })).state, "upgraded");
     const current = new DatabaseSync(fixture.path, { readOnly: true });
     try {
       assert.equal(current.prepare("SELECT id FROM assistant_actions WHERE id=?").get(id), undefined);

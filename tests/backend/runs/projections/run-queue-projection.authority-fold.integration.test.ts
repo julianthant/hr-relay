@@ -208,8 +208,8 @@ async function pausedLookupFixture(lookupNames: readonly string[]) {
 it("publishes peer OCR lookups without validating the change closure or materializing siblings", async () => {
   const lookupNames = ["Example, Avery", "Example, Robin", "Example, Morgan"];
   const f = await pausedLookupFixture(lookupNames);
-  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
-  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
+  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, { clock: f.clock });
+  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, { clock: f.clock });
   const { projection, members } = coldOperatorProjections(f, database, laneDatabase);
   const ocrId = f.run.envelope.runId;
   const poll = (fingerprint: string) => projection.pollBackground(async ({ after }) => ({
@@ -246,8 +246,8 @@ it("publishes peer OCR lookups without validating the change closure or material
 
 it("advances served heartbeat rows by revision without family reads, sibling decodes or closure validation on main", async () => {
   const f = await pausedLookupFixture(["Example, Avery", "Example, Robin"]);
-  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
-  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
+  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, { clock: f.clock });
+  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, { clock: f.clock });
   const { projection, surfaces, members } = coldOperatorProjections(f, database, laneDatabase);
   const ocrId = f.run.envelope.runId;
   const lookup = await f.canonical.step(f.run, new AbortController().signal);
@@ -299,8 +299,8 @@ it("advances served heartbeat rows by revision without family reads, sibling dec
 
 it("publishes a peer OCR review edit through the day read", async () => {
   const f = await ocrWorld.fixture({ record: true, release: true });
-  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, f.clock);
-  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, f.clock);
+  using database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-observer" }, { clock: f.clock });
+  using laneDatabase = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "queue-fold-lane" }, { clock: f.clock });
   const { projection, surfaces } = coldOperatorProjections(f, database, laneDatabase);
   surfaces();
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");

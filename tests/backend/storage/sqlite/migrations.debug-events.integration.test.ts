@@ -11,7 +11,7 @@ import { DEBUG_EVENTS_MIGRATION, timelineEventColumns } from "../../../../src/ba
 import { TimelineEventRecordSchema, type TimelineAppend, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { restoreSchema38DebugEvents } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema38DebugEvents } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const PREDECESSOR = 56;
@@ -126,7 +126,11 @@ describe("debug event migration 39", () => {
       const database = new DatabaseSync(f.path);
       try {
         database.exec("PRAGMA foreign_keys=ON");
-        for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7 && migration.version <= PREDECESSOR) for (const statement of migration.statements) database.exec(statement);
+        for (const statement of SQLITE_MIGRATIONS
+          .filter(migration => migration.version > 7 && migration.version <= PREDECESSOR)
+          .flatMap(migration => migration.statements)) {
+          database.exec(statement);
+        }
         database.prepare("UPDATE database_states SET schema_version=?").run(PREDECESSOR);
         database.exec(`PRAGMA user_version=${String(PREDECESSOR)}`);
         seed(predecessorLogs(database));

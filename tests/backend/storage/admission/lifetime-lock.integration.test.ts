@@ -85,6 +85,20 @@ async function stop(child: ChildProcess): Promise<void> {
   await exited;
 }
 
+async function killOwnedChild(child: ChildProcess | undefined, closed: Promise<unknown[]> | undefined): Promise<unknown[]> {
+  if (child !== undefined && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  try {
+    await closed;
+    return [];
+  } catch (error) { return [error]; }
+}
+
+function throwFixtureFailures(message: string, primary: { error: unknown } | undefined, failures: readonly unknown[]): void {
+  if (failures.length !== 0) throw new AggregateError(primary === undefined ? failures : [primary.error, ...failures],
+    message, { cause: primary?.error ?? failures[0] });
+  if (primary !== undefined) throw primary.error;
+}
+
 it("refuses workers without a parent IPC channel before storage admission", async () => {
   const source = new URL("../../../../src/backend/storage/admission/lifetime-lock.ts", import.meta.url).href;
   await promisify(execFile)(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", `
@@ -200,16 +214,12 @@ it("keeps machine publication with the controller and creates no PID lease or ad
       await assert.rejects(access(join(directory, ".tracker", "control", name)), { code: "ENOENT" });
     }
   } catch (error) { primary = { error }; }
-  const failures: unknown[] = [];
-  if (worker !== undefined && worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
-  if (closed !== undefined) { try { await closed; } catch (error) { failures.push(error); } }
+  const failures = await killOwnedChild(worker, closed);
   if (failures.length === 0) {
     try { controller?.release(); await lock.close(); await rm(directory, { recursive: true }); }
     catch (error) { failures.push(error); }
   }
-  if (failures.length !== 0) throw new AggregateError(primary === undefined ? failures : [primary.error, ...failures],
-    "machine publication fixture ownership closure unproved", { cause: primary?.error ?? failures[0] });
-  if (primary !== undefined) throw primary.error;
+  throwFixtureFailures("machine publication fixture ownership closure unproved", primary, failures);
 });
 
 it("revokes controller authority as soon as close starts and keeps repeated close idempotent", async () => {
@@ -238,6 +248,8 @@ it("retains the controller listener until the inherited worker actually closes",
       const lifetime = await WorkerRuntimeLifetimeLock.receive(Number(process.argv[1]), () => process.exit(1));
       process.on("message", async input => {
         if (input !== "close") throw new Error("unexpected fixture command");
+        lifetime.assertHeld();
+        if ("close" in lifetime) throw new Error("worker can close the listener");
         process.exit(0);
       });
       process.send("held");
@@ -254,21 +266,18 @@ it("retains the controller listener until the inherited worker actually closes",
     await assert.rejects(RuntimeLifetimeLock.acquire(lock.port), RuntimeAlreadyRunningError);
     child.send("close");
     await closed;
+    assert.equal(child.exitCode, 0);
     await closing;
     assert.equal(drained, true);
     const successor = await RuntimeLifetimeLock.acquire(lock.port);
     await successor.close();
   } catch (error) { primary = { error }; }
-  const failures: unknown[] = [];
-  if (child !== undefined && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-  if (closed !== undefined) { try { await closed; } catch (error) { failures.push(error); } }
+  const failures = await killOwnedChild(child, closed);
   if (failures.length === 0) {
     try { await lock.close(); await rm(directory, { recursive: true }); }
     catch (error) { failures.push(error); }
   }
-  if (failures.length !== 0) throw new AggregateError(primary === undefined ? failures : [primary.error, ...failures],
-    "worker drain fixture closure unproved", { cause: primary?.error ?? failures[0] });
-  if (primary !== undefined) throw primary.error;
+  throwFixtureFailures("worker drain fixture closure unproved", primary, failures);
 });
 
 it("refuses handle sharing during exclusive admission and exclusive admission until owned child close", async () => {
@@ -324,19 +333,12 @@ it("refuses handle sharing during exclusive admission and exclusive admission un
     admission = acquireEntrypointAdmission(directory, "exclusive", lock);
     admission.assertLive(); admission.release(); admission = undefined;
   } catch (error) { primary = { error }; }
-  const failures: unknown[] = [];
-  if (child !== undefined && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-  if (closed !== undefined) {
-    try { await closed; }
-    catch (error) { failures.push(error); }
-  }
+  const failures = await killOwnedChild(child, closed);
   if (failures.length === 0) {
     try { admission?.release(); await lock.close(); await rm(directory, { recursive: true }); }
     catch (error) { failures.push(error); }
   }
-  if (failures.length !== 0) throw new AggregateError(primary === undefined ? failures : [primary.error, ...failures],
-    "exclusive transfer fixture ownership closure unproved", { cause: primary?.error ?? failures[0] });
-  if (primary !== undefined) throw primary.error;
+  throwFixtureFailures("exclusive transfer fixture ownership closure unproved", primary, failures);
 });
 
 it("admits exactly one of sixteen kernel singleton contenders and retains it through actual release", async () => {
@@ -508,7 +510,7 @@ for (const capability of ["foreign-workspace", "retained-child"] as const) it(`r
     const writers: (() => unknown)[] = [
       () => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(directory, lock),
       () => resumePendingAutomaticRestore(directory, lock),
-      () => runOfflineQueuedRunCancellation(profileBrowserClosure, directory, ["--apply", "--capture", "a".repeat(64)], lock),
+      () => runOfflineQueuedRunCancellation(profileBrowserClosure, directory, ["--apply", "--capture", "a".repeat(64)], { lifetime: lock }),
     ];
     for (const writer of writers) {
       await assert.rejects(async () => { await writer(); }, capability === "foreign-workspace"
@@ -528,7 +530,5 @@ for (const capability of ["foreign-workspace", "retained-child"] as const) it(`r
     await lock.close();
     await rm(directory, { recursive: true }); await rm(foreign, { recursive: true });
   } catch (error) { failures.push(error); }
-  if (failures.length !== 0) throw new AggregateError(primary === undefined ? failures : [primary.error, ...failures],
-    "restore admission refusal and owned cleanup failed", { cause: primary?.error ?? failures[0] });
-  if (primary !== undefined) throw primary.error;
+  throwFixtureFailures("restore admission refusal and owned cleanup failed", primary, failures);
 });

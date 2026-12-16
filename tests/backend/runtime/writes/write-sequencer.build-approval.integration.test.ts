@@ -14,16 +14,12 @@ import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
-  absentProbeEvidence,
-  WRITE_FIXTURE_NODE_ID,
-  WRITE_FIXTURE_NOW,
-  WRITE_FIXTURE_RUN_ID,
-  WRITE_FIXTURE_WORKFLOW_ID,
-  writeFixtureDescriptor,
-  writeFixtureDescriptorWithMovedKeySameContract,
-  writeFixtureQueuedRun,
+  absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import {
+  writeFixtureDescriptor, writeFixtureDescriptorWithMovedKeySameContract, writeFixtureQueuedRun,
   writeFixtureTraversalDescriptor,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
 const build = vi.hoisted(() => ({ id: "a".repeat(64) }));

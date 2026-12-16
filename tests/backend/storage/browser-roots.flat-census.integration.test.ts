@@ -28,21 +28,21 @@ it("rechecks the operation's flat browser census on both sides of the native pro
         const closure = createProfileBrowserClosure(({ signal }) => ({ signal, probe: nativeProbe }));
         const observed: ProfileBrowserClosure = {
           ...closure,
-          probeClosed(profiles, timing, clock, signal, owner, source) {
+          probeClosed(options) {
+            const source = options.flatSource;
             assert.ok(source);
             assert.equal(source.operation, operation);
-            return closure.probeClosed(profiles, timing, clock, signal, owner, { ...source,
+            return closure.probeClosed({ ...options, flatSource: { ...source,
               capture() {
                 const census = source.capture();
                 snapshots.push(census.identity);
                 return census;
               },
-            });
+            } });
           },
         };
-        const prepare = prepareStoppedBackupClosure(observed, admission, operation, systemClock, f.processLockRoot);
-        if (replace) await assert.rejects(prepare, BrowserRootUnavailableError);
-        else await prepare;
+        const prepare = prepareStoppedBackupClosure(observed, admission, operation, { clock: systemClock, processLockRoot: f.processLockRoot });
+        await (replace ? assert.rejects(prepare, BrowserRootUnavailableError) : prepare);
         assert.deepEqual(nativeProbe.mock.calls, [[join(f.stateRoot, "browsers"), join(f.stateRoot, "browsers", "w1", "ucpath")]]);
         assert.equal(snapshots.length, 2);
         assert.equal(snapshots[0] !== snapshots[1], replace);

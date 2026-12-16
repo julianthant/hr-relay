@@ -7,7 +7,8 @@ import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { randomUUID } from "node:crypto";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
-import { authorityRestoreStageOf, readAuthorityRestoreJournal, type AuthorityRestoreInput } from "../admission/installation.js";
+import type { AuthorityRestoreInput } from "../admission/installation.js";
+import { authorityRestoreStageOf, readAuthorityRestoreJournal } from "../admission/installation-recovery.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
@@ -123,7 +124,6 @@ export class OfflineRestoreFailure extends Error {
     this.authorityState = authorityState;
   }
 }
-
 
 const DEFAULT_FILE_OPERATIONS: OfflineRestoreFileOperations = Object.freeze({
   copyFile: copyFileSync,
@@ -417,7 +417,8 @@ export class OfflineAuthorityRestoreService {
     try {
       restoreReport = await (async (): Promise<OfflineRestoreReport> => {
         admission.machine.assertOfflineMaintenance(restoreAdmission);
-        await (loss ? probeAutomaticRestoreBrowsersClosed : probeRestoreProfileBrowsersClosed)(admission, this.#processLockRoot, restoreAdmission, this.#clock, this.#browserClosure);
+        await (loss ? probeAutomaticRestoreBrowsersClosed : probeRestoreProfileBrowsersClosed)(admission, this.#processLockRoot, restoreAdmission,
+          { clock: this.#clock, browserClosure: this.#browserClosure });
         mkdirSync(this.#suspectDirectory, { recursive: true, mode: 0o700 });
         const token = randomUUID();
         const compactTime = this.#clock.now().toISOString().replaceAll(/[^0-9]/g, "");
@@ -460,7 +461,6 @@ export class OfflineAuthorityRestoreService {
               `staged restore ${basename(stagedPath)} does not match verified backup authority`,
             );
           }
-
           const candidate = AuthorityDatabase.stopped.readRestoreCandidateInventory(admission, stagedAdmission, stagedPath, restoreAdmission);
           const config = restoreCandidateConfig(admission, candidate, this.#clock);
           await probeRetainedBrowsersClosed({ admission, custody: candidate, config, browserClosure: this.#browserClosure, clock: this.#clock, signal: new AbortController().signal });
@@ -711,7 +711,7 @@ async function resumeAutomaticAuthorityRestoreHeld(input: RestoreRecoveryInput, 
   assertRestoreRootMembership(admission.stateRoot, binding.operationId);
   if (restoreRetainedFilesDigest(admission.stateRoot) !== binding.retainedFilesDigest) throw new Error("restore-retained-files-changed");
   if (restoreBrowserMembershipDigest(admission) !== binding.browserMembershipDigest) throw new Error("restore-browser-membership-changed");
-  await probeAutomaticRestoreBrowsersClosed(admission, input.processLockRoot, operation, input.clock ?? systemClock, input.browserClosure);
+  await probeAutomaticRestoreBrowsersClosed(admission, input.processLockRoot, operation, { clock: input.clock ?? systemClock, browserClosure: input.browserClosure });
   if (restoreBrowserMembershipDigest(admission) !== binding.browserMembershipDigest) throw new Error("restore-browser-membership-changed");
   const verified = await verifyBackupManifestAtPath(admission, binding.manifestPath);
   if (verified.backupPath !== binding.backupPath || verified.manifest.sourceDatabaseIdentity !== binding.sourceDatabaseIdentity

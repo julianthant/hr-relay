@@ -1,7 +1,7 @@
 import { Session } from "node:inspector";
 import { z } from "zod";
 import { createLedger, requestCapture, requireCaptures, saveProfile, type Capture, type CaptureContext, type Ledger } from "./dashboard-checkpoint-captures.js";
-import { hasOnlyMissingNodeSamples } from "./dashboard-checkpoint-heap-report.js";
+import { hasOnlyMissingNodeSamples, readHeapAttempt, type HeapAttempt } from "./dashboard-checkpoint-heap-report.js";
 
 const readStepBytes = 16 * 1024 * 1024;
 const captureStepBytes = 64 * 1024 * 1024;
@@ -67,17 +67,25 @@ function trackWorkers(): Set<HeapWorker> {
 
 type ProfileRequest = (deliver: (profile: unknown) => void) => void;
 
-function collectProfile(directory: string, entry: Capture, request: ProfileRequest, attempt = 1): void {
-  entry.data = { attempts: attempt };
-  let returned = false, retry = false;
-  const again = () => { collectProfile(directory, entry, request, attempt + 1); };
-  request(profile => {
-    if (attempt === profileAttempts || !hasOnlyMissingNodeSamples(profile)) saveProfile(directory, entry, profile);
-    else if (returned) again();
-    else retry = true;
-  });
-  returned = true;
-  if (retry) again();
+function collectProfile(directory: string, entry: Capture, request: ProfileRequest): void {
+  const attempts: HeapAttempt[] = [];
+  let requesting = false, retry = false;
+  entry.data = { attempts };
+  const ask = () => {
+    do {
+      retry = false;
+      requesting = true;
+      request(receive);
+      requesting = false;
+    } while (retry);
+  };
+  const receive = (profile: unknown) => {
+    attempts.push(readHeapAttempt(profile));
+    if (attempts.length === profileAttempts || !hasOnlyMissingNodeSamples(profile)) saveProfile(directory, entry, profile);
+    else if (requesting) retry = true;
+    else ask();
+  };
+  ask();
 }
 
 function startHeapSampling(directory: string, captures: Ledger) {

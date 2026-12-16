@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import type { CommandAttemptView } from "../../../../src/dashboard/app/commands/command-outcome.js";
-import {
-  initialRunDialogState, runDialogTransition, type LaunchGates, type RunDialogEvent, type RunDialogState, type RunDialogStep,
-} from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { initialRunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
+import { runDialogTransition } from "../../../../src/dashboard/surfaces/run-start/run-dialog-transition.js";
+import type { LaunchGates, RunDialogEvent, RunDialogState, RunDialogStep } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanWire } from "../../../../src/models/dashboard/start-plan.js";

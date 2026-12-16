@@ -24,15 +24,31 @@ export function resetNow(cursor: ProjectionCursor): DashboardStreamEnvelope {
   });
 }
 
+export function statusOnly(entry: OutboxEntry): boolean {
+  return entry.kind === "change" && entry.change.day === undefined && entry.change.monthCountResult === undefined
+    && entry.reads.length === 0 && entry.rows.length + entry.sync.length === 1
+    && (entry.rows[0] ?? entry.sync[0])?.model === "notification-status";
+}
+
 export class StreamDelivery {
   cursor: ProjectionCursor;
-  held = 0;
+  readonly held = new Set<OutboxEntry>();
   hasRunPanel = false;
   readonly #syncRows = new Map<SyncRowModel, StreamRow>();
   #handedBasis: QueuePatchBasis | undefined;
 
   constructor(cursor: ProjectionCursor) {
     this.cursor = cursor;
+  }
+
+  supersededStatus(outbox: readonly OutboxEntry[], incoming: OutboxEntry): number {
+    if (!statusOnly(incoming)) return -1;
+    for (let index = outbox.length - 1; index >= 0; index--) {
+      const queued = outbox[index];
+      if (this.held.has(queued) || queued.kind === "snapshot" || queued.kind === "pending-snapshot") break;
+      if (statusOnly(queued)) return index;
+    }
+    return -1;
   }
 
   clearRows(): void {
@@ -46,7 +62,7 @@ export class StreamDelivery {
   }
 
   handOut(entry: OutboxEntry, owner: StreamOutbox, noteSyncRow: (owner: StreamOutbox, row: Exclude<StreamRow, RunPanelRow>) => void): DashboardStreamEnvelope {
-    if (this.held > 0) this.held -= 1;
+    this.held.delete(entry);
     if (entry.kind === "ready") {
       if (entry.envelope.type === "reset-required") {
         this.reset();

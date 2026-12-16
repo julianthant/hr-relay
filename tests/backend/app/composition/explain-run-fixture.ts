@@ -48,7 +48,7 @@ export async function seeded(seedRun = true): Promise<AuthorityDatabase> {
   const root = profile.stateRoot;
   const database = AuthorityDatabase.open(
     { path: join(root, "state.db"), busyTimeoutMs: 250, migrationOwner: "explain-test" },
-    manualClock(new Date("2026-08-04T00:11:13.500Z")),
+    { clock: manualClock(new Date("2026-08-04T00:11:13.500Z")) },
   );
   testWorkerPorts(database, manualClock(new Date("2026-08-04T00:11:13.500Z")), { path: join(root, "state.db"), descriptor: personLookupDescriptor, poolIndex: 1 });
   databases.push(database);

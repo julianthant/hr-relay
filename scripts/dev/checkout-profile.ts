@@ -73,6 +73,11 @@ export function branchEnvironment(branch: BranchLaunch | undefined) {
   return { [RUNTIME_PROFILE_ENV]: `branch:${binding.branch}`, [BRANCH_BINDING_ENV]: JSON.stringify({ id, binding }) };
 }
 
+export function checkoutBranch(checkout: string): string {
+  const git = checkoutGit(checkout);
+  return git(["branch", "--show-current"]) || detachedBranch(checkout, git);
+}
+
 export function resolveCheckoutProfile(checkout: string, named?: CheckoutProfile["profile"]): CheckoutProfile {
   const git = checkoutGit(checkout);
   const current = git(["branch", "--show-current"]);

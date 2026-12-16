@@ -39,10 +39,10 @@ async function fixture() {
   let faultAt = 1, matchedSteps = 0;
   let fileFault = false;
   let fileFaultAt = 1, removedFiles = 0;
-  const open = () => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "history-test" }, undefined, undefined, undefined, {
+  const open = () => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "history-test" }, { lifecycleHooks: {
     afterDeleteStep: ({ step }) => { if (step === failStep && ++matchedSteps === faultAt) throw new Error("history-delete-fault"); },
     afterDeletionFileRemoved: () => { if (fileFault && ++removedFiles >= fileFaultAt) throw new Error("history-file-fault"); },
-  });
+  } });
   let database = open();
   cleanups.push(async () => { database.close(); await profile.close(); });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

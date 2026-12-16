@@ -104,6 +104,9 @@ const PROTECTED_SUBJECT_DISPLAY_CODE = ErrorCodeSchema.parse("PROTECTED_SUBJECT_
 
 export class ProtectedSubjectDisplayRefusedError extends Error {
   readonly code = PROTECTED_SUBJECT_DISPLAY_CODE;
+  readonly disposition = "refused";
+  readonly retryable = false;
+  readonly wireText = "message";
   constructor() {
     super(projectFailureDisplay({ code: PROTECTED_SUBJECT_DISPLAY_CODE }).observation);
     this.name = "ProtectedSubjectDisplayRefusedError";

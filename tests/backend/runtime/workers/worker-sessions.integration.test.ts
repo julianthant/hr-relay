@@ -29,11 +29,11 @@ describe("worker browser sessions", () => {
     const harness = sessionFactory({ omitExclusiveRelease: true }), events: WorkerSessionEvent[] = [];
     const sessions = await manager(harness, events);
     const need = { system: "onbase", access: "read", session: "reuse-worker", exclusive: true } as const;
-    await sessions.withDriver(need, "prod", SIGNAL, async () => undefined);
+    await sessions.withDriver(need, "prod", SIGNAL, { operation: async () => undefined });
     await assert.rejects(sessions.closeAll("worker-stop"), error => error instanceof WorkerSessionClosureUnprovedError
       && error.errors.some(cause => cause instanceof Error && /exclusive identity-lease release/u.test(cause.message)));
     assert.equal(events.some(event => event.type === "browser-session:close"), false);
-    await assert.rejects(sessions.withDriver(need, "prod", SIGNAL, async () => assert.fail("poisoned session cannot run")));
+    await assert.rejects(sessions.withDriver(need, "prod", SIGNAL, { operation: async () => assert.fail("poisoned session cannot run") }));
     assert.equal(harness.opens(), 1);
   });
 
@@ -41,12 +41,12 @@ describe("worker browser sessions", () => {
     const harness = sessionFactory();
     const events: WorkerSessionEvent[] = [];
     const sessions = await manager(harness, events);
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "first");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "first" });
     await sessions.withDriver(
       { ...UCPATH_REUSE, session: "fresh" },
       "prod",
       SIGNAL,
-      async () => "second",
+      { operation: async () => "second" },
     );
     assert.equal(harness.opens(), 2);
     const relevant = events.filter(({ type }) => type !== "browser-session:reset");
@@ -75,7 +75,7 @@ describe("worker browser sessions", () => {
       duoCeremony: await fixtureDuoCeremonyGates(undefined, undefined, profileFixtures.create),
     });
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "must not run"),
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "must not run" }),
       /requires the claimed run's bound config fingerprint/,
     );
     assert.equal(harness.opens(), 0);
@@ -95,13 +95,13 @@ describe("worker browser sessions", () => {
     const harness = sessionFactory();
     const events: WorkerSessionEvent[] = [];
     const sessions = await manager(harness, events);
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "first");
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "same-run-reuse");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "first" });
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "same-run-reuse" });
     assert.equal(harness.opens(), 1);
 
     sessions.releaseRunConfigFingerprint();
     sessions.bindRunConfigFingerprint(OTHER_FINGERPRINT);
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "next-run");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "next-run" });
     assert.equal(harness.opens(), 2);
     assert.equal(harness.logins(), 2);
     const relevant = events.filter(({ type }) => type !== "browser-session:reset");
@@ -121,10 +121,10 @@ describe("worker browser sessions", () => {
     const harness = sessionFactory();
     const events: WorkerSessionEvent[] = [];
     const sessions = await manager(harness, events);
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "prod-run");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "prod-run" });
     sessions.releaseRunConfigFingerprint();
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    await sessions.withDriver(UCPATH_REUSE, "test", SIGNAL, async () => "test-run");
+    await sessions.withDriver(UCPATH_REUSE, "test", SIGNAL, { operation: async () => "test-run" });
     assert.equal(harness.opens(), 2);
     const closes = events.filter((event) => event.type === "browser-session:close");
     assert.deepEqual(closes.map((event) => event.reason), ["fresh-boundary"]);
@@ -134,10 +134,10 @@ describe("worker browser sessions", () => {
     const harness = sessionFactory();
     const events: WorkerSessionEvent[] = [];
     const sessions = await manager(harness, events);
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "headless-run");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "headless-run" });
     sessions.releaseRunConfigFingerprint();
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT, "headed");
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "headed-run");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "headed-run" });
     assert.equal(harness.opens(), 2);
     assert.deepEqual(
       events.filter((event) => event.type === "browser-session:close").map((event) => event.reason),
@@ -165,11 +165,11 @@ describe("worker browser sessions", () => {
       duoCeremony: await fixtureDuoCeremonyGates(undefined, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "legacy-headless");
+    await sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "legacy-headless" });
     sessions.releaseRunConfigFingerprint();
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT, "headed");
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "must not run"),
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "must not run" }),
       /mismatched launch options/,
     );
     assert.equal(harness.opens(), 2, "headed identity drift must force a fresh acquisition before refusing its missing echo");
@@ -195,7 +195,7 @@ describe("worker browser sessions", () => {
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, async () => "must not run"),
+      sessions.withDriver(UCPATH_REUSE, "prod", SIGNAL, { operation: async () => "must not run" }),
       /mismatched launch options/,
     );
   });

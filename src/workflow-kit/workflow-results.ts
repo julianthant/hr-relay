@@ -179,8 +179,8 @@ export function createResultExecution<
       const parsedResult = JsonValueSchema.parse(spec.flow.result.schema.parse(derived));
       return recordResult(context, currentRun, clock, { schemaHash: terminalResultSchemaHash, parsedResult, dependencies });
     },
-    buildPreview: (...args: Parameters<WorkflowTerminalResultExecution["buildPreview"]>) => {
-      assertTerminalRunBinding(args[0], args[4]);
+    buildPreview: (args: Parameters<WorkflowTerminalResultExecution["buildPreview"]>[0]) => {
+      assertTerminalRunBinding(args.currentRun, args.schemaReader);
       return buildPreview(context, terminalDependencyContext, args);
     },
   });
@@ -188,7 +188,7 @@ export function createResultExecution<
 
 function buildPreview(
   context: ResultContext, terminalDependencyContext: Parameters<typeof resolveTerminalDependencies>[0],
-  [currentRun, previewInput, evidenceInput, clock, schemaReader]: Parameters<WorkflowTerminalResultExecution["buildPreview"]>,
+  { currentRun, preview: previewInput, evidence: evidenceInput, clock, schemaReader }: Parameters<WorkflowTerminalResultExecution["buildPreview"]>[0],
 ) {
   const { descriptor, nodes, workflowDryRunSupport, workflowPreviewDependencyIds } = context;
   const { id } = descriptor;

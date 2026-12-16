@@ -34,21 +34,22 @@ function verifyConversionBackup(admission: RuntimeAdmission, record: Parameters<
 }
 
 export async function upgradeEvidenceSchemas(admission: RuntimeAdmission, descriptors: readonly AnyWorkflowDescriptor[], browserClosure: ProfileBrowserClosure,
-  ...[operation, clock, processLockRoot]: [operation: OfflineMaintenanceOperation, clock: Clock, processLockRoot: string]): Promise<"current" | "upgraded"> {
+  { operation, clock, processLockRoot }: Readonly<{ operation: OfflineMaintenanceOperation; clock: Clock; processLockRoot: string }>): Promise<"current" | "upgraded"> {
   let result: "current" | "upgraded" = "current";
   let plan = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade(admission, descriptors);
   for (;;) {
     for (const record of plan.records) verifyConversion(admission, record);
     const conversion = plan.pending[0];
     if (conversion === undefined) return result;
-    const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, clock, processLockRoot);
-    const backed = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "schema-migration");
+    const closure = await prepareStoppedBackupClosure(browserClosure, admission, operation, { clock, processLockRoot });
+    const backed = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "schema-migration" });
     const manifest = backed.manifests.at(-1);
     if (manifest === undefined) throw new Error("evidence-schema-conversion-backup-missing");
     const backup = verifyStoppedBackupManifestAtPath(admission, join(admission.stateRoot, "backups", "authority", `${manifest.backupFileName}.manifest.json`));
     assertStoppedBackupClosure(closure, admission, operation);
     await admission.upgrade.qualifyStoppedProtectedSettingsUpgrade({ closure, operation, clock, processLockRoot, backupManifestPath: backup.manifestPath });
-    AuthorityDatabase.stopped.convertEvidenceSchemas(admission, descriptors, processLockRoot, clock, plan.inspection.authorityContentFingerprint, backup, verifyStoppedBackupManifestAtPath);
+    AuthorityDatabase.stopped.convertEvidenceSchemas({ admission, descriptors, processLockRoot, clock,
+      expectedFingerprint: plan.inspection.authorityContentFingerprint, backup, verifyBackup: verifyStoppedBackupManifestAtPath });
     assertStoppedBackupClosure(closure, admission, operation);
     plan = AuthorityDatabase.stopped.inspectEvidenceSchemaUpgrade(admission, descriptors);
     if (plan.pending.some(pending => pending.id === conversion.id))

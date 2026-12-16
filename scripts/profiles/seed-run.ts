@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { runSpanPath, taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { runQueuedSpanEvent } from "../../src/backend/runs/commands/run-queued-span.js";
-import { SpanEventWireSchema } from "../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../src/models/events/span-wire.js";
 import { RunRecordSchema, type RunLifecycle, type RunRecord } from "../../src/models/run/record.js";
 import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../src/rules/write-safety/write-safety.js";
 import { FailureRecordSchema } from "../../src/models/trust/failure.js";

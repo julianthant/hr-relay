@@ -1,3 +1,4 @@
+import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -34,8 +35,8 @@ async function pausedParentWithRetriedMember() {
     stateRoot: f.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: f.run.envelope.contractFingerprint,
     ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
   projection.rebuildFromTimeline();
-  const lifecycle = createApplicationLifecycle({ database: f.database, requestQuit() {}, onFailure: error => { throw error; } });
-  const resumeUnavailable = () => lifecycle.snapshot().targets.find(target => target.runId === middleId)?.resumeUnavailable;
+  const lifecycle = createApplicationLifecycle({ database: f.database, model: lifecycleModel(f.database), requestQuit() {}, onFailure: error => { throw error; } });
+  const resumeUnavailable = async () => (await lifecycle.snapshot()).targets.find(target => target.runId === middleId)?.resumeUnavailable;
   return { f, command, middleId, projection, resumeUnavailable };
 }
 
@@ -46,14 +47,14 @@ it("withholds Resume with its catalogued reason while a retried member runs and 
   assert.equal(waiting.pauseControl.command, undefined);
   assert.ok(!waiting.actions.some(action => action.kind === "command" && action.command === "resume"));
   assert.deepEqual(waiting.liveMessage, { state: "present", value: RESUME_AWAITS_RETRIES });
-  assert.equal(resumeUnavailable(), true);
+  assert.equal(await resumeUnavailable(), true);
   assert.equal(command("resume", middleId).state, "rejected");
 
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "done");
   projection.ingestAuthority();
   const settled = projection.queueSurface(middleId);
   assert.equal(settled?.pauseControl?.command, "resume");
-  assert.equal(resumeUnavailable(), false);
+  assert.equal(await resumeUnavailable(), false);
   assert.ok(settled.actions.some(action => action.kind === "command" && action.command === "resume"));
   assert.deepEqual(settled.liveMessage, { state: "present", value: "Pause recorded. Resume to continue." });
   assert.equal(command("resume", middleId).state, "applied");
@@ -103,7 +104,7 @@ it("reads only related lifecycle commands when checking whether a paused parent 
     return statement;
   });
   try {
-    assert.equal(resumeUnavailable(), true);
+    assert.equal(await resumeUnavailable(), true);
     assert.ok(returnedCommandIds.size > 0);
     assert.ok(!returnedCommandIds.has(unrelatedOrigin.commandId));
     assert.deepEqual(foreign, [], "each lookup returns only commands of its own run or manifest");

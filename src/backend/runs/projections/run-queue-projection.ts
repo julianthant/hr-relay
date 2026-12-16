@@ -4,7 +4,7 @@ import type { DashboardDayWire, QueueSurfaceWire } from "../../../models/dashboa
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import type { Fingerprint } from "../../../rules/identity/ids.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import type { SpanEventWire } from "../../../models/events/types.js";
+import type { SpanEventWire } from "../../../models/events/span-wire.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { DashboardBackgroundReadRequest, DashboardBackgroundReadResult } from "../../storage/sqlite/dashboard-background-read-worker.js";
 import type { TimelineRepository } from "../../../models/events/timeline.js";
