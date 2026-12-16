@@ -552,7 +552,7 @@ direct-identifier `host-storage` authority. It is read only by Windows host sele
 supplied with an admitted state/artifact pair are derived from that pair without resolving host
 workspace authority again; source asset paths remain repository-owned.
 
-`src/models/runtime/runtime-environment.ts` pins the exact `SystemRoot` read to `windowsSystemRoot` in
+`src/models/runtime/environment-audit.ts` pins the exact `SystemRoot` read to `windowsSystemRoot` in
 `src/models/config/secrets.ts` under the non-secret `process-mechanics` channel. That channel accepts
 only this key and canonical owner; exact reader ownership names the same path. The native path
 picker consumes the accessor and validates the returned root before launching PowerShell. The worker's
