@@ -30,8 +30,10 @@ it("current start-plan readers reject the removed workers choice", async () => {
 });
 
 it("requires exact raw ingress beside canonical input and on every refused entry", async () => {
-  const h = await setup(); const wire = h.proposal();
-  const record = h.database.authority.startPlans.get(wire.startPlanId); assert.ok(record);
+  const h = await setup();
+  const wire = h.proposal();
+  const record = h.database.authority.startPlans.get(wire.startPlanId);
+  assert.ok(record);
   const issuePaths = (plan: unknown) => StartPlanRecordSchema.safeParse(plan).error?.issues.map(issue => issue.path.join("."));
   const planned = record.planned.map(({ rawInput: _raw, ...entry }) => entry);
   assert.ok(issuePaths({ ...record, planned })?.includes("planned.0.rawInput"));

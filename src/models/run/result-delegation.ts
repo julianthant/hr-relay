@@ -78,6 +78,9 @@ export function completedDelegationChild(child: Child, manifest: DelegationTermi
     if (!envelope.dryRun) throw new Error("delegation-preview-dry-run-required");
     return { state: "previewed" as const, ...identity };
   }
-  if (result.resultSchemaHash !== manifest.resultSchemaHash || (schemaReader?.({ kind: "run-result", id: result.runId }, result, result.resultSchemaHash, deriveSchemaHash(schema, "output")) ?? result.resultSchemaHash) !== deriveSchemaHash(schema, "output")) throw new Error("delegation-outcome-result-mismatch");
+  if (result.resultSchemaHash !== manifest.resultSchemaHash) throw new Error("delegation-outcome-result-mismatch");
+  const expectedHash = deriveSchemaHash(schema, "output");
+  const admittedHash = schemaReader?.({ kind: "run-result", id: result.runId }, result, result.resultSchemaHash, expectedHash);
+  if ((admittedHash ?? result.resultSchemaHash) !== expectedHash) throw new Error("delegation-outcome-result-mismatch");
   return childRunOutcomeSchema(schema).parse({ state: "done", ...identity, output: result.result.value });
 }
