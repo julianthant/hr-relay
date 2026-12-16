@@ -8,7 +8,7 @@ their own browser profiles and their own encrypted credentials, and signing in o
 
 ## What one machine holds
 
-![One machine has an installation registry and, for each person, their own database, files and encrypted credentials. The OS keychain holds the keys that unlock the credentials. The backup service copies each database every hour, on quit and before an upgrade, and verifies every copy. Startup restores the newest backup only if SQLite reports damage.](../images/storage.svg)
+![One machine has an installation registry and, for each person, their own database, files and encrypted credentials. The OS keychain holds the keys that unlock the credentials. The backup service copies each database every hour, on quit and before an upgrade, and verifies every copy. Startup can restore a missing or unusable database when it has proof of the source's writes.](../images/storage.svg)
 
 | Scope | Contents |
 | --- | --- |
@@ -30,8 +30,10 @@ their own browser profiles and their own encrypted credentials, and signing in o
   the database contents.
 - **Upgrades never start from nothing.** An upgrade validates the old database, takes a verified
   backup, then migrates. Startup never replaces a database it cannot read with an empty one.
-- **Repair is narrow.** Startup restores the newest verified backup only when SQLite itself reports
-  damage, and never one that would lose a write intent or its evidence.
+- **Repair is narrow.** Startup tries to restore the newest verified backup only if the database
+  is missing or SQLite cannot open it or read its catalog or profile metadata. Restore requires
+  proof of the source's writes. If that proof is unavailable or Relay finds other damage, it
+  holds the person out of sign-in and leaves their storage in place.
 - **Credentials are separate.** They are encrypted on disk with keys held in the OS keychain.
   Backups carry no key bytes, and restoring a database does not replace the credentials.
 

@@ -15,7 +15,7 @@ it("scans and refuses a tampered run while inspecting its predecessor for startu
     const before = rawEight(profile.path, 25);
     const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
     try {
-      await expect(upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profile.claim, hostFacts, systemClock))
+      await expect(upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profile.claim, { hostFacts, clock: systemClock }))
         .rejects.toThrow(/run lifecycle JSON must contain exactly the non-envelope record/u);
       expect(prepare.mock.calls.map(([sql]) => sql)).toContain("SELECT * FROM runs ORDER BY id");
     } finally { prepare.mockRestore(); }

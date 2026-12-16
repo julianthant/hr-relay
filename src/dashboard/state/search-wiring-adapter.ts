@@ -10,6 +10,8 @@ import type { DashboardClient } from "../client/index.js";
 import type { NavbarData, NavbarSearchResult } from "../surfaces/shell/search/navbar-view-model.js";
 import type { PaletteSheet } from "../surfaces/shell/search/search-palette-model.js";
 import type { WorkbookLibraryEntry } from "../../models/dashboard/workbook-library.js";
+import { queueStatusWord } from "../surfaces/shell/search/search-run-status.js";
+import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { sheetOf } from "../surfaces/spreadsheets/design/sheets-v2-model.js";
 import { formatMonthDay } from "../lib/date-format.js";
 import { useWorkbookSession } from "./spreadsheet-wiring-adapter.js";
@@ -56,8 +58,9 @@ const SEARCH_STATE_TO_QUEUE: Readonly<Record<CrossDateSearchPage["results"][numb
   done: "done", failed: "failed", interrupted: "interrupted", cancelled: "cancelled", discarded: "cancelled", superseded: "cancelled",
 };
 
-export function searchResults(snapshot: Pick<SearchSnapshot, "results">): readonly NavbarSearchResult[] {
+export function searchResults(snapshot: Pick<SearchSnapshot, "results">, openable?: ReadonlySet<string>): readonly NavbarSearchResult[] {
   return snapshot.results.map(row => ({ id: row.runId,
+    ...(openable !== undefined && row.registration.state === "registered" && !openable.has(row.workflowId) ? { unopenable: true } : {}),
     subject: row.displayTitle ?? (row.metadata.subject.state === "available" ? row.metadata.subject.value : searchMessage("SEARCH_SUBJECT_UNAVAILABLE")),
     workflow: row.registration.state === "registered" ? row.registration.label : UNAVAILABLE_WORKFLOW_LABEL,
     day: row.partitionDay, state: DISPLAY_STATUS_LABELS[queueDisplayOf(SEARCH_STATE_TO_QUEUE[row.state])],
@@ -66,9 +69,13 @@ export function searchResults(snapshot: Pick<SearchSnapshot, "results">): readon
   }));
 }
 
-export function withQueueSubjects(results: readonly NavbarSearchResult[], titles: ReadonlyMap<string, string>): readonly NavbarSearchResult[] {
+export function withQueueRows(results: readonly NavbarSearchResult[], queue: ReadonlyMap<string, QueueSurfaceWire>): readonly NavbarSearchResult[] {
   const missing = searchMessage("SEARCH_SUBJECT_UNAVAILABLE");
-  return results.map(result => result.subject === missing && titles.has(result.id) ? { ...result, subject: titles.get(result.id)! } : result);
+  return results.map(result => {
+    const row = queue.get(result.id);
+    if (row === undefined) return result;
+    return { ...result, state: queueStatusWord(row), ...(result.subject === missing ? { subject: row.title } : {}) };
+  });
 }
 
 export const paletteSheets = (entries: readonly WorkbookLibraryEntry[]): readonly PaletteSheet[] =>
@@ -94,10 +101,10 @@ export function useLibrarySheets(client: DashboardClient, enabled: boolean, auth
   return failed ? { sheets, unavailable: searchMessage("SEARCH_LIBRARY_UNAVAILABLE") } : { sheets };
 }
 
-const NO_TITLES: ReadonlyMap<string, string> = new Map();
+const NO_QUEUE: ReadonlyMap<string, QueueSurfaceWire> = new Map();
 export const SEARCH_PAUSE_MS = 150;
 
-export function useSearchWiring({ client, enabled, query, today, epoch, workflows, titles = NO_TITLES }: { client: DashboardClient; enabled: boolean; query: string; today: string; epoch: object; workflows: readonly Pick<WorkflowBootstrapPrimitive, "id" | "label">[]; titles?: ReadonlyMap<string, string> }): NavbarData {
+export function useSearchWiring({ client, enabled, query, today, epoch, workflows, queue = NO_QUEUE }: { client: DashboardClient; enabled: boolean; query: string; today: string; epoch: object; workflows: readonly Pick<WorkflowBootstrapPrimitive, "id" | "label">[]; queue?: ReadonlyMap<string, QueueSurfaceWire> }): NavbarData {
   const request = useMemo(() => ({ client, enabled, query, epoch, workflows }), [client, enabled, query, epoch, workflows]);
   const active = useRef(request); active.current = request;
   const [settled, setSettled] = useState<{ request: typeof request; snapshot?: SearchSnapshot; more?: "failed" }>();
@@ -117,6 +124,7 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
     }, SEARCH_PAUSE_MS);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [client, enabled, query, today, workflows, request]);
+  const openable = useMemo(() => new Set(workflows.map(flow => flow.id)), [workflows]);
   const more = useCallback(() => {
     const current = settled;
     if (current?.request !== active.current || current.snapshot?.cursor === undefined || current.more === "failed" || paging.current) return;
@@ -138,7 +146,7 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
     if (current === undefined) return { today, counts: {}, results: [], loading: true };
     if (current.snapshot === undefined) return { today, counts: {}, results: [], unavailable: searchMessage("SEARCH_UNAVAILABLE") };
     const { snapshot } = current;
-    return { today, counts: {}, results: withQueueSubjects(searchResults(snapshot), titles), totalMatches: snapshot.totalMatches,
+    return { today, counts: {}, results: withQueueRows(searchResults(snapshot, openable), queue), totalMatches: snapshot.totalMatches,
       ...(snapshot.cursor !== undefined && current.more !== "failed" ? { more } : {}) };
-  }, [settled, request, today, titles, more]);
+  }, [settled, request, today, queue, openable, more]);
 }

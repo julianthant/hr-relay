@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema, type DashboardStreamEnvelope, type RunPanel } from "../../../../models/dashboard/subscription.js";
 import { WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import type { NoteWireSchema } from "../../../../models/dashboard/run-detail.js";
+import { catalogedError } from "../../../../models/failures/cataloged-error.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import type { RunId } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -14,7 +15,6 @@ import { readFailed, recordReadFailure, type ReadFailureCause, type StreamReadDi
 
 export const ROW_READ_DEADLINE_MS = 5_000;
 export const ROW_RETRY_MS = 5_000;
-
 export interface StreamRowContext {
   readonly subscribers: ReadonlySet<Subscriber>;
   readonly change: (position?: number) => UnstampedChange;
@@ -46,7 +46,7 @@ function defaultSchedule(delayMs: number, task: () => void): () => void {
 
 function describeRow(error: unknown, describe: typeof failureStatus): { wire: z.infer<typeof WireErrorSchema>; retry: boolean } {
   try {
-    if (errorText(error) === "") return { wire: readFailed(), retry: true };
+    if (catalogedError(error) === undefined && errorText(error) === "") return { wire: readFailed(), retry: true };
     const { status, body } = describe(error);
     const wire = WireErrorSchema.parse({ state: "error", code: body.code, message: body.message, retryable: body.retryable });
     return { wire, retry: status >= 500 };
@@ -142,19 +142,17 @@ export class StreamRunPanels {
     return subscriber.run === undefined ? [] : [this.#startRead(subscriber.run, [subscriber])];
   }
 
-  #startRead(key: RunId, owners: readonly Subscriber[]): RowRead {
-    const runPanels = this.#source;
-    if (runPanels === undefined) throw new Error("dashboard stream has no run panel reader for a run topic");
-    const read: RowRead = { key, owners: new Set(owners), controller: new AbortController(), settled: false, retry: false };
-    let settleOwn: () => void = () => undefined;
-    const own = new Promise<void>(resolve => { settleOwn = resolve; });
+  #queueRead(key: RunId) {
+    const { promise: own, resolve: settleOwn } = Promise.withResolvers<void>();
     const previous = this.#keyTails.get(key);
     const tail = previous === undefined ? own : Promise.all([previous, own]).then(() => undefined);
     this.#keyTails.set(key, tail);
     void tail.then(() => { if (this.#keyTails.get(key) === tail) this.#keyTails.delete(key); });
-    let cancelDeadline: () => void = () => undefined;
-    let phases: (() => string) | undefined;
-    const failure = (error: unknown, fallback: ReadFailureCause): { row: RunPanelRow; retry: boolean } => {
+    return { previous, settleOwn };
+  }
+
+  #readFailure(key: RunId, runPanels: DashboardStreamRunPanels) {
+    return (error: unknown, fallback: ReadFailureCause): { row: RunPanelRow; retry: boolean } => {
       const { wire, retry } = describeRow(error, runPanels.describeRefusal);
       const outcome = wire.code;
       if (outcome === "DASHBOARD_READ_FAILED" || outcome === "INTERNAL_FAILURE") {
@@ -162,22 +160,23 @@ export class StreamRunPanels {
       }
       return { row: refusedRow(key, wire), retry };
     };
+  }
+
+  #startRead(key: RunId, owners: readonly Subscriber[]): RowRead {
+    const runPanels = this.#source;
+    if (runPanels === undefined) throw new Error("dashboard stream has no run panel reader for a run topic");
+    const read: RowRead = { key, owners: new Set(owners), controller: new AbortController(), settled: false, retry: false };
+    const { previous, settleOwn } = this.#queueRead(key);
+    let cancelDeadline: () => void = () => undefined;
+    let phases: (() => string) | undefined;
+    const failure = this.#readFailure(key, runPanels);
     const finish = (row: RunPanelRow | undefined, retry: boolean): void => {
       if (read.settled) return;
       read.settled = true;
       cancelDeadline();
       settleOwn();
       if (row === undefined) return;
-      const parsed = StreamRowSchema.safeParse(row);
-      if (parsed.success) {
-        if (parsed.data.model !== "run-panel") throw new Error(`run panel ${key} parsed as another row`);
-        read.row = parsed.data;
-        read.retry = retry;
-      } else {
-        const refused = failure(new Error(`run panel ${key} failed validation: ${parsed.error.message}`), "SCHEMA_INVALID");
-        read.row = refused.row;
-        read.retry = refused.retry;
-      }
+      this.#validateRow(read, row, retry, failure);
       this.#afterRead(read);
     };
     read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });
@@ -200,10 +199,7 @@ export class StreamRunPanels {
         },
         (error: unknown) => {
           if (read.settled) return;
-          if (late()) {
-            timedOut();
-            return;
-          }
+          if (late()) return timedOut();
           const refused = failure(error, "ROW_REFUSAL_UNDESCRIBED");
           finish(refused.row, refused.retry);
         },
@@ -212,6 +208,19 @@ export class StreamRunPanels {
     if (previous === undefined) begin();
     else void previous.then(begin);
     return read;
+  }
+  #validateRow(read: RowRead, row: RunPanelRow, retry: boolean,
+    failure: (error: unknown, fallback: ReadFailureCause) => { row: RunPanelRow; retry: boolean }): void {
+    const parsed = StreamRowSchema.safeParse(row);
+    if (parsed.success) {
+      if (parsed.data.model !== "run-panel") throw new Error(`run panel ${read.key} parsed as another row`);
+      read.row = parsed.data;
+      read.retry = retry;
+    } else {
+      const refused = failure(new Error(`run panel ${read.key} failed validation: ${parsed.error.message}`), "SCHEMA_INVALID");
+      read.row = refused.row;
+      read.retry = refused.retry;
+    }
   }
   #afterRead(read: RowRead): void {
     const owedElsewhere = [...this.#context.subscribers].some(subscriber => subscriber.run === read.key

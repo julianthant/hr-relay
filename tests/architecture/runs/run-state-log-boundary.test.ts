@@ -7,6 +7,7 @@ import { REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
 
 const timelineAccess = /\btimeline_events\b|\.timelineEvents\b|\breadTimelineRecords\b|#deps\.timeline\b|#foldState\b|#timelineCursor\b|\blastWorkerClaim\b|\bassertRunTimelineCompatible\b/u;
 const stateReaders = [
+  "backend/runs/projections/run-queue-projection.ts",
   "backend/runs/projections/run-state-presentation.ts",
   "backend/runs/projections/run-queue-projection/projection-activity.ts",
   "backend/runs/projections/run-queue-projection/projection-authority-fold.ts",
@@ -76,10 +77,22 @@ const logDatabaseReaders = new Set([
 const decisionReaders = [
   ...stateReaders,
   "backend/runs/start/rerun.ts",
+  "backend/runs/start/rerun-evidence.ts",
   "backend/runs/start/rerun-source.ts",
   "backend/runs/start/rerun-values.ts",
+  "backend/runs/start/rerun-value-source.ts",
+  "backend/runs/start/rerun-value-steps.ts",
   "backend/runs/lifecycle/delegation-admission.ts",
+  "backend/runs/lifecycle/delegation-children.ts",
+  "backend/runs/lifecycle/delegation-invocation.ts",
+  "backend/runs/lifecycle/delegation-observations.ts",
+  "backend/runs/lifecycle/delegation-reuse.ts",
+  "backend/runs/lifecycle/delegation-scope.ts",
   "backend/runs/workbooks.ts",
+  "backend/runs/workbook-audit.ts",
+  "backend/runs/workbook-events.ts",
+  "backend/runs/workbook-operations.ts",
+  "backend/runs/workbook-resolution.ts",
   "backend/runs/recovery/span-root-repair.ts",
 ];
 const srcFiles = () => walkFiles(join(REPO_ROOT, "src"), { extensions: [".ts", ".tsx"] })

@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { lstatSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/types.js";
+import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/span-wire.js";
 import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineRepository } from "../../../models/events/timeline.js";
 import { NotificationRecordSchema, type NotificationRecord } from "../../../models/notifications/notifications.js";
 import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
@@ -401,7 +401,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
   57: () => undefined,
   58: () => undefined,
   59: archive => archive.exec(RUN_PAUSE_ORIGIN_BACKFILL_SQL),
-  60: () => undefined,
+  60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings,
 };
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });

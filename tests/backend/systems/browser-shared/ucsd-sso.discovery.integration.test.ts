@@ -28,7 +28,7 @@ it("waits through a client redirect and a delayed ready form before acquiring cr
       await submitPinnedUcsdSsoCredentials(page, async () => {
         acquisitions++;
         return { userId: "synthetic-user", password: "synthetic-password" };
-      }, () => undefined, 1000, "/tritON/profile/SAML2/Redirect/SSO");
+      }, () => undefined, { timeout: 1000, path: "/tritON/profile/SAML2/Redirect/SSO" });
     })();
     void signing.catch(() => undefined);
     assert.equal(acquisitions, 0);

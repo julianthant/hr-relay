@@ -7,15 +7,19 @@ import { REPO_ROOT } from "../../support/helpers/guard-files.js";
 import { auditRatchet, git } from "./development-ratchet.js";
 import {
   effectAndTimerFindings,
+  failureDefaults,
   hasGenericFileName,
   isValueExportFile,
   reactComponentFindings,
+  restTupleFindings,
   SHAPE_ARM_RULES,
   SHAPE_RULE_FIXES,
+  type SourceFileCache,
   valueExportExcess,
 } from "./shape-arms.js";
 
 export const SHAPE_LINT_CONFIG = ".oxlintrc.shape.json";
+const TYPED_REST_CANDIDATE = /\.\.\.\s*(?:\[|\{|\/|[^\s,;()[\].]+\s*[:/])/u;
 const ROOTS = ["src", "scripts", "tests", "electron"];
 const OXLINT = join(REPO_ROOT, "node_modules/oxlint/bin/oxlint");
 const baselineSchema = z.record(z.string().min(1), z.record(z.string().min(1), z.number().int().positive()));
@@ -48,8 +52,12 @@ function runOxlint(cwd: string): Baseline {
     throw new Error("Shape Oxlint failed without reporting a diagnostic.");
   }
 
+  return countDiagnostics(report.diagnostics, cwd);
+}
+
+function countDiagnostics(diagnostics: z.infer<typeof oxlintReport>["diagnostics"], cwd: string): Baseline {
   const counts = new Map<string, Map<string, number>>();
-  for (const { code, filename, message } of report.diagnostics) {
+  for (const { code, filename, message } of diagnostics) {
     const rule = code?.match(/^([\w-]+)\(([\w-]+)\)$/u);
     if (!rule || !filename) throw new Error(`Cannot audit Oxlint diagnostic in ${filename ?? cwd}: ${message}`);
     const key = `${rule[1]}/${rule[2]}`;
@@ -68,18 +76,30 @@ function visibleShapeFiles(cwd: string): string[] {
 
 export function runShapeLint(cwd: string, files = visibleShapeFiles(cwd)): Baseline {
   const measured = runOxlint(cwd);
+  const restCandidates: string[] = [];
   const genericFileNames: Record<string, number> = {};
+  const defaults: Record<string, number> = {};
   const valueExports: Record<string, number> = {};
+  const sources: SourceFileCache = new Map();
   for (const file of files) {
+    if (/^(src|tests|scripts|electron)\/.*\.[cm]?tsx?$/u.test(file) && TYPED_REST_CANDIDATE.test(readFileSync(join(cwd, file), "utf8"))) {
+      restCandidates.push(file);
+    }
     if (hasGenericFileName(file)) genericFileNames[file] = 1;
+    if (/^scripts\/(bench|test)\/.*\.[cm]?[jt]sx?$/u.test(file)) {
+      const count = failureDefaults(file, readFileSync(join(cwd, file), "utf8"));
+      if (count > 0) defaults[file] = count;
+    }
     if (!isValueExportFile(file)) continue;
     const excess = valueExportExcess(file, readFileSync(join(cwd, file), "utf8"));
     if (excess > 0) valueExports[file] = excess;
   }
   return {
     ...measured,
-    ...reactComponentFindings(cwd, files),
+    [SHAPE_ARM_RULES.restTupleParams]: restTupleFindings(cwd, restCandidates, sources),
+    ...reactComponentFindings(cwd, files, sources),
     ...effectAndTimerFindings(cwd, files, (path) => readFileSync(path, "utf8")),
+    [SHAPE_ARM_RULES.failureDefault]: defaults,
     [SHAPE_ARM_RULES.genericFileName]: genericFileNames,
     [SHAPE_ARM_RULES.valueExports]: valueExports,
   };
@@ -91,7 +111,6 @@ export function measureDevelopmentShape(commit: string): Baseline {
     const archive = git(["archive", "--format=tar", commit, "--", ...ROOTS]);
     execFileSync("tar", ["-xf", "-", "-C", cwd], { input: archive });
     copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(cwd, SHAPE_LINT_CONFIG));
-    // Resolve dependency prop types in the archive using the installed CI dependencies.
     symlinkSync(join(REPO_ROOT, "node_modules"), join(cwd, "node_modules"), "junction");
     const files = git(["ls-tree", "-r", "--name-only", "-z", commit]).toString("utf8").split("\0").filter(Boolean);
     return runShapeLint(cwd, files);

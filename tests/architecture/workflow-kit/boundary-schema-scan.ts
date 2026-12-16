@@ -18,7 +18,6 @@ const BOUNDARY_SCHEMA_ROOTS = [
   "src/workflow-kit/validation",
 ];
 
-// Each exception applies to one exported schema and its current non-strict object paths.
 const EXISTING_NON_STRICT_BOUNDARY_SCHEMAS = new Map<string, readonly string[]>([
   ["src/backend/storage/sqlite/authority-change-log.ts:SingletonImageSchema", ["$"]],
   ["src/models/config/test-data.ts:TestDataSharedConfigSchema", ["$.subjects"]],
@@ -61,12 +60,16 @@ function schemaExportInfo(path: string): { bindings: Set<string>; mayReexport: b
   return { bindings, mayReexport };
 }
 
+function isBoundarySource(file: string): boolean {
+  return (file.endsWith(".ts") || file.endsWith(".tsx")) && !file.endsWith(".d.ts");
+}
+
 async function discoverBoundarySchemas(): Promise<ReadonlyMap<string, z.core.$ZodType>> {
   const schemas = new Map<string, z.core.$ZodType>();
   const bindingNames = new Map<z.core.$ZodType, Set<string>>();
   const reexports: Array<{ file: string; name: string; schema: z.core.$ZodType }> = [];
   for (const file of gitVisibleFiles(BOUNDARY_SCHEMA_ROOTS)) {
-    if ((!file.endsWith(".ts") && !file.endsWith(".tsx")) || file.endsWith(".d.ts")) continue;
+    if (!isBoundarySource(file)) continue;
     const path = join(REPO_ROOT, file);
     const { bindings, mayReexport } = schemaExportInfo(path);
     if (bindings.size === 0 && !mayReexport) continue;
@@ -128,22 +131,30 @@ export function strictnessViolations(
     }
     if (schema instanceof z.core.$ZodSet) return visit(schema._zod.def.valueType, "{value}");
     if (schema instanceof z.core.$ZodLazy) return visit(schema._zod.def.getter(), "<lazy>");
-    if (schema instanceof z.core.$ZodOptional || schema instanceof z.core.$ZodNullable
-      || schema instanceof z.core.$ZodDefault || schema instanceof z.core.$ZodPrefault
-      || schema instanceof z.core.$ZodReadonly || schema instanceof z.core.$ZodNonOptional
-      || schema instanceof z.core.$ZodCatch || schema instanceof z.core.$ZodPromise
-      || schema instanceof z.core.$ZodSuccess) {
-      return visit(schema._zod.def.innerType, "?");
-    }
-    if (schema instanceof z.core.$ZodPipe) return [...visit(schema._zod.def.in, "<in>"), ...visit(schema._zod.def.out, "<out>")];
-    if (schema instanceof z.core.$ZodFunction) return [...visit(schema._zod.def.input, "<in>"), ...visit(schema._zod.def.output, "<out>")];
-    if (schema instanceof z.core.$ZodIntersection) return [...visit(schema._zod.def.left, "&left"), ...visit(schema._zod.def.right, "&right")];
-    if (schema instanceof z.core.$ZodTuple) {
-      const { items, rest } = schema._zod.def;
-      return [...items.flatMap((child, index) => visit(child, `[${index}]`)), ...(rest ? visit(rest, "[...]") : [])];
-    }
-    return [];
+    return visitWrappedSchema(schema, visit);
   } finally {
     ancestors.delete(schema);
   }
+}
+
+function visitWrappedSchema(schema: z.core.$ZodType, visit: (child: z.core.$ZodType, suffix: string) => readonly string[]): readonly string[] {
+  if (schema instanceof z.core.$ZodOptional || schema instanceof z.core.$ZodNullable
+    || schema instanceof z.core.$ZodDefault || schema instanceof z.core.$ZodPrefault
+    || schema instanceof z.core.$ZodReadonly || schema instanceof z.core.$ZodNonOptional
+    || schema instanceof z.core.$ZodCatch || schema instanceof z.core.$ZodPromise
+    || schema instanceof z.core.$ZodSuccess) {
+    return visit(schema._zod.def.innerType, "?");
+  }
+  return visitCompositeSchema(schema, visit);
+}
+
+function visitCompositeSchema(schema: z.core.$ZodType, visit: (child: z.core.$ZodType, suffix: string) => readonly string[]): readonly string[] {
+  if (schema instanceof z.core.$ZodPipe) return [...visit(schema._zod.def.in, "<in>"), ...visit(schema._zod.def.out, "<out>")];
+  if (schema instanceof z.core.$ZodFunction) return [...visit(schema._zod.def.input, "<in>"), ...visit(schema._zod.def.output, "<out>")];
+  if (schema instanceof z.core.$ZodIntersection) return [...visit(schema._zod.def.left, "&left"), ...visit(schema._zod.def.right, "&right")];
+  if (schema instanceof z.core.$ZodTuple) {
+    const { items, rest } = schema._zod.def;
+    return [...items.flatMap((child, index) => visit(child, `[${index}]`)), ...(rest ? visit(rest, "[...]") : [])];
+  }
+  return [];
 }

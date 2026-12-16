@@ -33,9 +33,7 @@ function registeredCommits(): readonly RegisteredCommit[] {
     }));
 }
 
-/** Read a described leaf out of a real proof value, by its dot path. */
 
-/** What an operator would type into each box to transcribe this exact proof. */
 
 describe("the served proof contract", () => {
   it("covers every registered commit contract — there is at least one", () => {
@@ -96,11 +94,11 @@ describe("shapes the proof describer refuses by name", () => {
     });
   }
 
-  // Refinements cannot cross the wire; describe and flag the leaf instead of stranding proof resolution.
   it("describes a refined leaf and flags that the server checks more", () => {
-    const shape = describeProofShape(z.strictObject({
-      a: z.string().min(1).max(10).refine((value) => value === value.trim(), "no padding"),
-    }));
+    const schema = z.strictObject({ a: z.string().min(1).max(10).refine(value => value === value.trim(), "no padding") });
+    const shape = describeProofShape(schema);
+    assert.equal(schema.safeParse({ a: " text" }).success, false);
+    assert.deepEqual(schema.parse({ a: "text" }), { a: "text" });
     assert.ok(shape.state === "described");
     const [field] = shape.fields;
     assert.ok(field && field.kind === "text");
@@ -141,4 +139,37 @@ describe("shapes the proof describer refuses by name", () => {
     assert.ok(status && status.kind === "choice");
     assert.deepEqual(status.options, ["Approved", "Denied"]);
   });
+});
+
+it("flattens completion fields into typed operator controls", () => {
+  const shape = describeProofShape(z.strictObject({ receipt: z.strictObject({ id: z.string(), verified: z.boolean() }) }));
+  assert.ok(shape.state === "described");
+  assert.deepEqual(shape.fields.map(field => [field.path, field.kind]), [["receipt.id", "text"], ["receipt.verified", "boolean"]]);
+});
+
+it("names the ISO instant format without applying it to ordinary text", () => {
+  const shape = describeProofShape(z.strictObject({ at: z.iso.datetime({ offset: true }), label: z.string() }));
+  assert.ok(shape.state === "described");
+  assert.deepEqual(shape.fields.map(field => field.kind === "text" ? field.format : null), ["iso-datetime", undefined]);
+});
+
+it("names the unsupported proof path and Zod type", () => {
+  const shape = describeProofShape(z.strictObject({ receipt: z.strictObject({ codes: z.array(z.string()) }) }));
+  assert.ok(shape.state === "undescribable");
+  assert.match(shape.reason, /receipt\.codes.*zod "array"/u);
+});
+
+it("offers an integer control and refuses floating point values", () => {
+  const shape = describeProofShape(z.strictObject({ amount: z.number().int() }));
+  assert.ok(shape.state === "described");
+  assert.equal(shape.fields[0]?.kind, "integer");
+  const refused = describeProofShape(z.strictObject({ amount: z.number() }));
+  assert.ok(refused.state === "undescribable");
+  assert.match(refused.reason, /non-integer number/u);
+});
+
+it("preserves declaration order across nested proof fields", () => {
+  const shape = describeProofShape(z.strictObject({ z: z.boolean(), b: z.strictObject({ y: z.string(), a: z.string() }), a: z.boolean() }));
+  assert.ok(shape.state === "described");
+  assert.deepEqual(shape.fields.map(field => field.path), ["z", "b.y", "b.a", "a"]);
 });

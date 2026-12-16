@@ -77,4 +77,30 @@ describe("runtime environment inventory", () => {
     );
 
   });
+
+  it("reports inventory faults in registry, ownership, migration and reader order", () => {
+    const owner = "src/models/config/secrets.ts";
+    const removed = ["SystemRoot", "RELAY_PARENT_BUILD_ID", "HRAUTO_NAVIGATION_RETRIES"];
+    const broken = { ...RUNTIME_ENVIRONMENT_REGISTRY,
+      exact: [
+        ...RUNTIME_ENVIRONMENT_REGISTRY.exact.filter(spec => !removed.includes(spec.key)).map(spec =>
+          spec.key === "LOCALAPPDATA" ? { ...spec, owner: "src/models/config/host-display.ts" } : spec),
+        { key: "SAMPLE_FAMILY2", classification: "retired-in-target", disposition: "retired-in-target", reason: "sample", documented: false },
+      ],
+      families: [{ prefix: "SAMPLE_FAMILY", maximum: 3, classification: "secret", disposition: "active", owners: ["src/sample.ts"] }],
+      exactReaderOwners: [...RUNTIME_ENVIRONMENT_REGISTRY.exactReaderOwners, { key: "LOCALAPPDATA", paths: [owner] }] };
+    assert.deepEqual(auditRuntimeEnvironmentInventory(broken), [
+      "duplicate exact reader ownership entries: LOCALAPPDATA",
+      "exact environment key SAMPLE_FAMILY2 overlaps family SAMPLE_FAMILY",
+      "SystemRoot must retain the canonical accessor's non-secret process-mechanics ownership",
+      "RELAY_PARENT_BUILD_ID must retain the canonical accessor's non-secret process-mechanics ownership",
+      `LOCALAPPDATA is owned by src/models/config/host-display.ts; expected ${owner}`,
+      `active secret family SAMPLE_FAMILY must be owned solely by ${owner}`,
+      "migrated settings environment HRAUTO_NAVIGATION_RETRIES is not explicitly refused",
+      "exact reader ownership references unknown environment key SystemRoot",
+      "exact reader ownership references unknown environment key RELAY_PARENT_BUILD_ID",
+      `computed reader ${owner} targets unknown exact key HRAUTO_NAVIGATION_RETRIES`,
+      `computed reader ${owner} targets unknown exact key HRAUTO_NAVIGATION_RETRIES`,
+    ]);
+  });
 });

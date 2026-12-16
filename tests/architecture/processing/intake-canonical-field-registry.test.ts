@@ -11,6 +11,7 @@ const registry: ReadonlyMap<string, CanonicalField> = new Map(
 describe("ref data-intake-and-edit-data §1 canonical field registry", () => {
   it("keeps every registry entry coherent", () => {
     assert.deepEqual(auditCanonicalFieldRegistry(registry), []);
+    assert.equal(CANONICAL_FIELDS.ssn.redactTransform, "digest");
   });
 
   describe("negative controls — the audit fails when it should", () => {

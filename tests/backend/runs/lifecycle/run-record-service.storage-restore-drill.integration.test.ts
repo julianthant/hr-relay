@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { workerSlotFromRow } from "../../../../src/backend/storage/sqlite/worker-slots.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { confirmationPublicationFromRow } from "../../../../src/models/events/confirmed-operation.js";
@@ -90,9 +90,10 @@ it("boot startup recovery, before any worker, settles the pre-restore claim of a
   const restore = await repairAutomatically(p, CLOCK);
   assert.equal(restore.exitCode, 0, restore.output);
   assert.throws(() => AuthorityDatabase.open(p.admission, { path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "restore-control" },
-    CLOCK, undefined, undefined, undefined, p.credentials));
+    { clock: CLOCK, credentials: p.credentials }));
   const recoverAtStartup = p.recoverAtStartup; assert.ok(recoverAtStartup);
   await recoverAtStartup(CLOCK);
+  assert.ok(existsSync(join(p.stateRoot, ".startup-inspection.json")));
   assert.equal(world.childrenSpawned, spawnedBeforeRestore); assert.equal(originalChild.signal, "SIGKILL");
   const recovered = inspect(p.authorityPath);
   assert.ok(recovered.runRecord.lifecycle.state === "terminal" && recovered.runRecord.lifecycle.outcome === "failed", JSON.stringify(recovered.runRecord.lifecycle));
@@ -101,7 +102,7 @@ it("boot startup recovery, before any worker, settles the pre-restore claim of a
   assert.deepEqual(recovered.checkpoints, committed.checkpoints); assert.deepEqual(recovered.publication, committed.publication);
   assert.deepEqual(withAuthorityDatabaseReadOnly(p.admission, p.authorityPath, db => db.prepare("SELECT code FROM run_failures WHERE run_id=?").all(committed.runId).map(row => row.code)),
     ["RUN_INTERRUPTED_BY_CRASH"]);
-  const live = AuthorityDatabase.open(p.admission, { path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "restore-control" }, CLOCK, undefined, undefined, undefined, p.credentials);
+  const live = AuthorityDatabase.open(p.admission, { path: p.authorityPath, busyTimeoutMs: 500, migrationOwner: "restore-control" }, { clock: CLOCK, credentials: p.credentials });
   useDatabase(live, () => {
     const service = new RunRecordService({ database: live, clock: CLOCK, ids: { uuid: randomUUID },
       publishQueued: () => { throw new Error("test must not enqueue"); } });

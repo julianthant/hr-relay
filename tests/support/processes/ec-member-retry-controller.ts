@@ -122,8 +122,7 @@ if (role === "owner") {
   const machine = acquireEntrypointAdmission(info.workspace, "exclusive", lifetime), admission = machine.profiles.admitProfile(info.profileId);
   const clock = manualClock(new Date(info.now));
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-  const database = AuthorityDatabase.open(admission, { path: info.path, busyTimeoutMs: 250, migrationOwner: "ec-retry-successor" }, clock,
-    undefined, undefined, undefined, credentials);
+  const database = AuthorityDatabase.open(admission, { path: info.path, busyTimeoutMs: 250, migrationOwner: "ec-retry-successor" }, { clock, credentials });
   const modules = [workflowModuleOf("emergency-contact"), childWorkflowModuleOf("emergency-contact", "emergency-contact-member")];
   const resolve = (id: string) => modules.find(module => module.descriptor.id === id)?.descriptor;
   const unused = (): never => { throw new Error("crash replay cannot execute effects"); };
@@ -135,14 +134,7 @@ if (role === "owner") {
     const parent = database.authority.runs.get(info.parentId); assert.ok(parent);
     assert.equal(canonicalJsonStringify(parent.envelope), info.originalEnvelope);
     const replacements = database.authority.runs.listChildren(info.parentId).filter(run => run.envelope.retryOf === info.failedId);
-    if (boundary === "before-commit") {
-      assert.equal(replacements.length, 0);
-      assert.equal(database.authority.commands.get(info.request.commandId)?.commandId, info.request.commandId);
-      assert.equal(database.authority.commandAudits.findByCommand(info.request.commandId), undefined);
-      assert.equal(parent.lifecycle.state, "terminal");
-    } else {
-      assert.equal(replacements.length, 1);
-      const replacement = replacements[0]; assert.ok(replacement);
+    const checkWriteRecovery = (replacement: (typeof replacements)[number]) => {
       const intents = database.authority.writeIntents.listByRun(replacement.envelope.runId);
       if (boundary === "fence" || boundary === "commit") {
         assert.equal(intents[0]?.status, boundary === "commit" ? "committed" : "attempting");
@@ -151,6 +143,8 @@ if (role === "owner") {
         if (boundary === "fence") assert.equal(recovered?.lifecycle.state, "parked-write");
         else assert.ok(recovered?.lifecycle.state === "terminal" && recovered.lifecycle.outcome === "failed");
       }
+    };
+    const checkParentRecovery = (replacement: (typeof replacements)[number]) => {
       if (boundary === "resume") {
         assert.equal(parent.pause, undefined);
         assert.equal(parent.envelope.continuation, undefined);
@@ -173,6 +167,8 @@ if (role === "owner") {
         assert.equal(database.authority.runs.get(queued.envelope.runId)?.lifecycle.state, "queued");
         assert.notEqual(database.authority.dependencies.readiness(info.parentId, "join").state, "ready");
       }
+    };
+    const checkReplay = (replacement: (typeof replacements)[number]) => {
       const before = canonicalJsonStringify({ runs: database.authority.runs.listChildren(info.parentId), intents: database.authority.writeIntents.listByRun(replacement.envelope.runId) });
       const kernel = createCommandKernel({ authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0", descriptors: { resolve },
         configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
@@ -185,6 +181,18 @@ if (role === "owner") {
       }
       assert.equal(canonicalJsonStringify({ runs: database.authority.runs.listChildren(info.parentId), intents: database.authority.writeIntents.listByRun(replacement.envelope.runId) }), before);
       assert.equal(canonicalJsonStringify(database.authority.runResults.getSettlement(info.parentId, info.originalVersion)?.result), info.originalResult);
+    };
+    if (boundary === "before-commit") {
+      assert.equal(replacements.length, 0);
+      assert.equal(database.authority.commands.get(info.request.commandId)?.commandId, info.request.commandId);
+      assert.equal(database.authority.commandAudits.findByCommand(info.request.commandId), undefined);
+      assert.equal(parent.lifecycle.state, "terminal");
+    } else {
+      assert.equal(replacements.length, 1);
+      const replacement = replacements[0]; assert.ok(replacement);
+      checkWriteRecovery(replacement);
+      checkParentRecovery(replacement);
+      checkReplay(replacement);
     }
     for (const row of info.retainedResults) {
       const settled = database.authority.runResults.getSettlement(info.parentId, row.settlement_version); assert.ok(settled);

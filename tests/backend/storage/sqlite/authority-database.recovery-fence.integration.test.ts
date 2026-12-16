@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
-import { WRITE_FIXTURE_KEY, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_KEY } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 describe("crash recovery routes probe-first with evidence-qualified settlement", () => {
   async function recoveryWorld() {
@@ -16,7 +17,7 @@ describe("crash recovery routes probe-first with evidence-qualified settlement",
     const profile = await createBoundProfileFixture();
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-safety-guard" },
-      clock,
+      { clock },
     );
     testWorkerPorts(database, clock, { path: profile.path, descriptor: writeFixtureDescriptor, poolIndex: 1 });
     return {

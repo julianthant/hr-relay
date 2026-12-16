@@ -1,8 +1,8 @@
 # Dashboard surfaces
 
-The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` mounts
-`DashboardApp`; `app/dashboard-app.tsx` boots it and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
-and Sessions. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
+The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks the startup, sign-in or workspace screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
 The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, storage, and the
@@ -15,7 +15,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-app.tsx` uses `useStartupGate` | `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` uses `useStartupGate` | `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
@@ -55,11 +55,11 @@ Toasts sit top centre, 12px from the top. Command recovery, bulk feedback,
 and the result feed sit above the Queue/Logs region and retain results when a target changes.
 
 The bottom-right corner label names what is running. The build stamps the branch and short commit
-into the page; a preview build takes the branch from its `--ref`. The backend serves
-`GET /api/v1/environment`: an installed runtime returns its profile, and a preview returns the seed
-scenario recorded in its store marker. Production and the staging and development copies show
-`<Profile> · <commit>`. A preview shows `<branch> · <commit> · Seeded · <scenario>`, so only
-seeded data carries the `Seeded` tag. A missing stamp shows Unknown environment. A failed read
+into the page; a build with `--ref` takes the branch from that ref. The backend serves
+`GET /api/v1/environment`: an installed runtime returns its profile, and a seeded launch also returns
+the scenario recorded in its store marker. Staging, development and branch copies show
+`<branch> · <commit>`. Production shows `Production · <commit>`. A seeded dashboard shows `<branch> · <commit> · Seeded · <scenario>`, so only
+seeded data carries the `Seeded` tag. A missing branch or commit shows Unknown environment. A failed read
 shows the failure notice in place of the label.
 
 The desktop canvas never changes into a phone layout. Queue stays beside Logs; below the minimum,
@@ -93,6 +93,12 @@ A catalog label is presentation; backend admission still requires registered cap
 before displaying results. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
 
+Search shows run loading and paging only under All and Runs. Each filter shows failures for
+its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
+read does not count as No matches. Enter on a filter selects it. In the search field, Enter
+opens the selected result. With no selection, the field has no active descendant.
+Enter or Space on Clear search clears the field and returns focus to it.
+
 The action panel provides sort, status filters, Start Run, and Dashboard date. The date picker
 shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A future or invalid
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
@@ -119,8 +125,9 @@ rebuilds and notification evidence checks read this store alongside lifecycle, c
 Logs read the timeline independently.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
-identity disclosure, and available actions. The focus toolbar sorts and filters the same row
-population. In Options, the Status menu lists Interrupted under Finished with its own count.
+identity disclosure, and available actions. The row and its open button announce Needs Duo or
+Starting when the badge shows that state. The focus toolbar sorts and filters the same row
+population. In Options, the Status menu lists Interrupted under Needs you with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
@@ -138,7 +145,8 @@ pausing parent serves no Resume, and its row, including an operation row with in
 message.
 
 `QueuePanel` accepts `QueueSurfaceWire[]`, `QueueViewState`, `QueueHandlers`, action descriptors,
-workflow labels and filter scope. Wire surfaces are single, preview or operation. Each carries one
+workflow labels, a `listing` group (sort, order, sort instant and filter scope) and a `panel` group (label, day, whether
+it is today and the Start run handler). Wire surfaces are single, preview or operation. Each carries one
 nullable `parent`: null for a physical root, otherwise its authenticated run, visibility and complete
 back-chip route, title and status. Inline children appear under the immediate operation presentation;
 linked children have their own rows and linked-run chips; hidden-unless-failed children appear only
@@ -156,7 +164,7 @@ and served outcome, including successful Inactive and Not found results. Its att
 prior attempts reachable at their exact Logs and timeline. Different starts stay separate even when
 they contain the same person. Single starts and other workflows keep their ordinary item rows.
 
-A failed Person Lookup batch member may serve one Retry icon in its own Logs header. It targets
+A failed Person Lookup batch member may serve one Retry icon in its own Logs body. It targets
 that native root run and revision through the existing command executor. Admission requires the
 current descriptor and runtime authority, open run admission, no reserved reset and no active attempt
 for that person. A source may retain older saved configuration when native root Retry can select the
@@ -175,7 +183,10 @@ lookup child Retry remain separate.
 Lookup status filters admit a batch when one of its attempts matches and retain its canonical
 selected-day cohort. The well labels its population as people on this day: the wire does not claim
 complete cross-day session membership. Group status and end time derive from current member facts;
-a missing terminal end stays duration unknown. Selection and well expansion use stable session keys.
+a missing terminal end stays duration unknown. A finished batch with done and cancelled members
+shows Done and counts only completed members in its count chip, such as "1 of 2 done". A member
+with warnings still makes the finished batch count under "with warnings". Selection and well expansion
+use stable session keys.
 The focus toolbar adds no selection toggle. The batch footer keeps stable session identity and timing.
 Its single footer also uses `FooterActions` for the explicitly selected person's exact attempt and
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
@@ -195,7 +206,7 @@ status tiers. The native approved snapshot and member binding determine Saving, 
 show Previewing or Previewed, and read-only completions remain Verified. Interrupted lookups and filings show Interrupted
 and link to the stopped run’s Logs. Line clicks and the name button select the exact
 record; keyboard traversal follows the rendered order. Person Lookup members use their served outcome
-words. A line has no Retry control: the failed child's own Logs header uses its served action and
+words. Open the failed child’s Logs to retry it. Retry uses the served action and
 revision, preserving pending and uncertain command recovery. The canonical OCR Review opens at
 the selected stable record through a lazy read. Its authority is the OCR run: the review is editable
 only while its served editing version matches the OCR run's own row revision in the loaded day, and
@@ -243,10 +254,11 @@ loaded day shows Run unavailable. The served branch mounts `LogSample`, which re
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
-and decision callbacks. The header repeats the selected row's status treatment and supplies the
-appropriate Review, Resolve, View failure, or Rerun shortcut. A shortcut clears obstructing search,
-opens the relevant body, and focuses the exact entry. Opening the decision is not approval.
-OCR Review opens Records through the route owner. The panel renders its tools and Records through the Logs header.
+and decision callbacks. The header shows the row’s status, navigation, search and More.
+More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
+The Logs body holds member Pause and Stop, Retry, pending feedback and Replay exact decision.
+Decision cards hold the actions for their steps. Opening a decision never approves it.
+The server sends a refused log panel again. The dashboard shows the refusal without a client Retry button.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -306,7 +318,8 @@ and current workflow. Served launches use the canonical planner and typed client
 activation, and refusal/recovery stays visible inside the launcher.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
-contains only reachable stages. Rerun shows source outcomes and retains lineage while creating a
+contains only reachable stages. The same live region announces Checking and the result.
+When every check passes it announces All checks passed, and the visible row says Ready to start. Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
 real `intake` session route.
@@ -357,7 +370,7 @@ is live. Only Sessions Add workers adds more.
 
 ## OCR Records
 
-Records opens within the workflow's Logs body. Each record card pairs its source PDF page with
+Records opens in a dialog over Logs. Each record card pairs its source PDF page with
 included/excluded state and grouped fields. Source page selection, zoom out/in, and Fit page keep
 actual page identity. Missing or failed source images say so. Aspect ratio comes from loaded image
 dimensions. The record heading receives arrival focus. Served Add record creates a blank, unselected
@@ -381,7 +394,7 @@ focus remains in Records; typing fields keep native undo. Approval cannot be und
 Roster and document-type choices share one row. Direct document choices exclude Verify. Field
 matching must use canonical spreadsheet bindings; no match or multiple matches remains explicit.
 OCR lookup and roster matching are described in [Data intake](data-intake-and-edit-data.md#45-roster-matching-and-contact-advice). The served
-Records toggle uses the native record count. Fields and selection save through revision-bound OCR
+Records menu item shows the native record count. Fields and selection save through revision-bound OCR
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
 save retains its exact command and offers read-only Check result without sending it again. Local
@@ -391,9 +404,9 @@ save refreshes a stale row once unless the day changes first. Conflicting drafts
 remain visible until the operator discards them. Footer Discard and Ctrl+Z restore the exact prior
 selected set; deselecting every record alone leaves the editor open.
 
-Served OCR Logs expose failed-child Retry in the header. When changed record evidence invalidates
+The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
-The Records toggle opens the shared editor in the existing Logs body.
+Closing the Records dialog returns to the same Logs panel.
 
 ### Emergency Contact filing
 
@@ -413,7 +426,7 @@ completion time and receipt.
 
 The bell names loading, unavailable, or unread count and opens the inbox popover.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
-A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age.
+A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
 A row that can be cleared always shows its Clear button; the read/unread control appears on hover or focus. A cleared notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
@@ -421,7 +434,7 @@ No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
 closes the popover; a target that cannot open raises a toast without navigating to an approximate workflow, and a deleted run says so
-on its own row. A storage notice opens Settings > General. Repeats fold into one row with a count: a failure folds across runs for the
+on its own row. Storage notices show their details in place. Clear dismisses them without opening Settings. Repeats fold into one row with a count: a failure folds across runs for the
 same workflow, person and failure text, with its repeating notice; every other event folds per run. Unread failures and waits, and every notice still waiting on the operator, sit under
 Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
 the shared toast; the bell opens the inbox.
@@ -433,14 +446,12 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready
 with no workers, and ready workers are distinct states. The open panel holds one row of
-worker cards that scrolls sideways and is as tall as one card. Ended workers without a current
-run are collapsed under a single Show ended control and excluded from the header counts.
+worker cards that scrolls sideways and is as tall as one card. A card lives exactly as long as its worker's browser window: it appears when the served worker carries an open browser session and is removed when that session closes, whatever the reason (finished, stopped, failed, crashed). A worker with no open session has no card, so there are no ended or failed cards, no Show ended control, and the header counts only workers with an open window. Failures stay in the backend log and the run's timeline. A card's browser chips show the served health of its sessions; the worker's phase word and its controls come from the served worker card.
 Add workers is a dialog from the sidebar footer.
 The console docks under the queue and the log and is toggled by the sidebar footer's console icon. Opening it from the icon moves
 focus into the console, × returns focus to the icon, and the top border resizes it by drag or the arrow keys.
 
-Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, failed and stopped workers offer Restart,
-non-idle offers Stop, and idle offers Remove worker. Pending operations lock duplicate
+Cards show workflow/state, subject, browser systems and availability, and footer controls. Running offers Pause, paused offers Resume, non-idle offers Stop, and idle offers Remove worker. Pending operations lock duplicate
 commands; Relay reads an unsettled result back itself and no card shows a check control. Removing a card returns focus to the strip toggle.
 
 A pending Add is one "Starting" card first in the strip and a pending Remove reads "Removing" on its card's status word, both
@@ -591,6 +602,9 @@ retained write evidence stay protected.
 
 The existing keyboard controls edit the current person’s ordinary settings through the typed client
 and settings command executor. The strict shared model rejects reserved keys and duplicate chords.
+Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
+free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
+tooltip.
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
 reads and command settlements cannot publish into the next person. Signed-out presentation uses
@@ -652,7 +666,8 @@ The workspace distinguishes proposed source-column suggestions from explicit con
 It shows inspected sheets, header fingerprint, target fields, samples, validation, row rejections,
 corrections/exclusions, and the manifest/enqueue outcome. Selection and mapping bind the exact session
 revision. Suggested identity is not an operator decision. Validation and enqueue use canonical field
-IDs rather than labels or column positions.
+IDs rather than labels or column positions; the review names each rejected field by its operator label.
+The outcome band states run blockers once.
 
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
@@ -670,7 +685,8 @@ Invalid ranges, loading, empty periods and read/refusal failures remain distinct
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
-and appear in its drilldown. Pending filter reads retain
+and appear in its drilldown. Screen readers announce each summary label once. The colored dots
+are decorative. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
@@ -681,12 +697,15 @@ mock workflow detail is explicitly unavailable; served detail requires exact day
 the existing run-detail/log reader. AS1 retains summary/summary CSV/XLSX exports through the same
 nested report authority. Export CSV downloads the snapshot-bound AP1 full population. The control stays
 pending until the download settles and reports refusal without starting another request.
+Retrying the export clears the previous refusal.
 
 ## Explorer
 
 Every registered workflow's Explorer timeline is generated from its definition. A timeline group with operator fields is one step: its description and the fields' fictional examples. Other groups show one step per node with its label, purpose (or the group description) and structure. The renderer validates the graph before projecting. No run values are inferred.
 
-Explorer mounts in Settings and reads the current registered definition through the dashboard client. The workflow picker opens main workflows and can resolve a child selection to its owning main workflow.
+Explorer mounts in Settings and reads the current registered definition through the dashboard client. It opens on the workflow in `explore`; a workflow picked there takes over. The workflow picker opens main workflows and can resolve a child selection to its owning main workflow.
+
+In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
 The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
 
@@ -699,9 +718,10 @@ run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
 Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
 
-`kit.html` is the design-system specimen, built alongside the dashboard and reachable at
-`http://localhost:5174/kit.html` during `npm run web`. It renders actual primitives without app/client/
-feature imports or registered workflow IDs as specimen values. It is not an operator service surface.
+`kit.html` is the design-system specimen, built alongside the dashboard. In a staging or development
+checkout, `npm run web` serves it at `/kit.html` on the Vite address. It renders actual primitives
+without app/client/feature imports or registered workflow IDs as specimen values. It is not an
+operator service surface.
 
 ## Verification and wiring
 
@@ -740,7 +760,7 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
 
-Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant.ts`): cross-date search
+Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant-reads.ts`): cross-date search
 (`find_runs`, `find_people`), run detail (`read_run`, `read_run_logs`), notifications, the workbook library catalog,
 ordinary settings and the generated workflow facts (`describe_workflow`). Each tool declares the origin of every
 free-text output leaf; the redaction audit registers each output as a `process-egress` surface, where only

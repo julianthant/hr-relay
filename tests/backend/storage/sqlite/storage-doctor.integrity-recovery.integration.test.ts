@@ -2,7 +2,11 @@ import { CLOCK, AFTER_NOW, seedTerminalAuthority, testRoot, admissionFor, openDa
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { existsSync, readFileSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
-import { ATOMIC_WRITE_COMMIT as HISTORICAL_ATOMIC_WRITE_COMMIT, COMMAND_FIXTURES, HASH_A, HASH_B, NOW, UUID_1, UUID_2, UUID_7, UUID_8, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import {
+  ATOMIC_WRITE_COMMIT as HISTORICAL_ATOMIC_WRITE_COMMIT, HASH_A, HASH_B, NOW, UUID_1, UUID_2, UUID_7, UUID_8,
+  WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING,
+} from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { completionFromAuthorization } from "../../../../src/models/run/completion.js";
 import { currentAtomicWriteFixture, atomicWriteCheckpoint, releaseSeededWriteOwners, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import assert from "node:assert/strict";
@@ -286,7 +290,9 @@ describe("fail-closed degraded boot and read-only doctor", () => {
 
   it("classifies corrupt, truncated, newer, foreign-key-invalid, invariant-invalid, and record-invalid files without modifying them", async () => {
     const root = await testRoot(), path = join(root, "state.db");
-    openDatabase(path).close();
+    const seeded = openDatabase(path);
+    try { seeded.authority.commands.insert(COMMAND_FIXTURES[0]); }
+    finally { seeded.close(); }
     const baseline = readFileSync(path);
     const assertClosedCompanions = () => {
       for (const suffix of ["-wal", "-shm", "-journal"]) assert.equal(existsSync(path + suffix), false);
@@ -310,9 +316,6 @@ describe("fail-closed degraded boot and read-only doctor", () => {
         } finally { badForeignKey.close(); }
       }],
       ["authority-record-invalid", () => {
-        const invariantDatabase = openDatabase(path);
-        try { invariantDatabase.authority.commands.insert(COMMAND_FIXTURES[0]); }
-        finally { invariantDatabase.close(); }
         const badInvariant = new DatabaseSync(path);
         try { badInvariant.prepare("UPDATE commands SET family = ? WHERE id = ?").run("run", UUID_1); }
         finally { badInvariant.close(); }

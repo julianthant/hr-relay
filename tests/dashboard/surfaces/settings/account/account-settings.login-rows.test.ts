@@ -4,7 +4,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
-import { AccountSettings, RelayLoginRows, type ProfileLoginChangeResult, type RelayLogin } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import { AccountSettings } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import { RelayLoginRows, type ProfileLoginChangeResult, type RelayLogin } from "../../../../../src/dashboard/surfaces/settings/account/account-pencil-rows.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -181,6 +182,25 @@ describe("Settings > Account Relay login rows", () => {
     await vi.waitFor(async () => { await settle(); assert.match(rowText(), /new\.name@ucsd\.edu/u); });
     assert.equal(document.body.querySelector('[role="dialog"]') === null, true);
     assert.doesNotMatch(document.body.textContent ?? "", /not changed|could not confirm/iu);
+  });
+
+  it("cancels the stalled username read and recovers the lost sign-in change", async () => {
+    let reads = 0, aborts = 0;
+    await mount(login({ changeUsername: async () => { throw new Error("reply lost"); }, readUsername: async (signal?: AbortSignal) => {
+      if (++reads > 1) return "new.name@ucsd.edu";
+      signal?.addEventListener("abort", () => { aborts++; }, { once: true });
+      return new Promise(() => undefined);
+    } }));
+    await click("Edit username");
+    await type("currentPassword", "pw");
+    await type("newUsername", "new.name@ucsd.edu");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await click("Save");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
+      assert.equal(aborts, 1);
+      assert.match(rowText(), /new\.name@ucsd\.edu/u);
+    } finally { vi.useRealTimers(); }
   });
 
   it("reads a lost username reply back and keeps the old username with one failure toast when it did not land", async () => {

@@ -34,22 +34,15 @@ function fileIdentity(path: string) {
   return { byteSize: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-export async function capturePredecessorRestoreFixture(replaced: boolean) {
-  const f = await createBoundProfileFixture(), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
-  const browserPath = join(f.machine.stateRoot, "machine", "browser-roots.json"), profileId = f.admission.profileBinding.profileId;
-  const profileRoot = join(f.stateRoot, "browsers"), directory = commandProfileDirectory(profileRoot);
-  const capability = admitCommandBrowser(f.admission, { profileRoot, commandId: randomUUID(), requestDigest: "a".repeat(64) });
-  const roots = createBrowserRoots(f.admission), launch = roots.beginLaunch({ profileId, profileRoot, profileDirectory: directory,
-    owner: { kind: "command", capability }, credentialFingerprint: null });
-  mkdirSync(directory, { recursive: true, mode: 0o700 }); launch.closing(); launch.closed();
+async function backupParkedWrite(f: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "predecessor-restore" },
-    systemClock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    { clock: systemClock, credentials: boundProfileCredentials(f.admission) });
   let manifest: Awaited<ReturnType<AuthorityBackupService["request"]>>["manifests"][number];
   try {
     const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, systemClock,
       { stateRoot: f.stateRoot, artifactRoot: f.admission.artifactRoot });
     const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
-    seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT, transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, f.path, 2, snapshot);
+    seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT, transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, f.path, { preferredPoolIndex: 2, snapshot });
     fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, f.path);
     const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId); assert.ok(run);
     const claim = runClaim(run); assert.ok(claim);
@@ -63,9 +56,21 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration })).manifests[0];
     assert.ok(manifest);
   } finally { database.close(); }
+  return manifest;
+}
+
+async function stageRestore(replaced: boolean) {
+  const f = await createBoundProfileFixture(), processLockRoot = join(f.workspace, rebuildRuntimeIsolation.processLockRoot);
+  const browserPath = join(f.machine.stateRoot, "machine", "browser-roots.json"), profileId = f.admission.profileBinding.profileId;
+  const profileRoot = join(f.stateRoot, "browsers"), directory = commandProfileDirectory(profileRoot);
+  const capability = admitCommandBrowser(f.admission, { profileRoot, commandId: randomUUID(), requestDigest: "a".repeat(64) });
+  const roots = createBrowserRoots(f.admission), launch = roots.beginLaunch({ profileId, profileRoot, profileDirectory: directory,
+    owner: { kind: "command", capability }, credentialFingerprint: null });
+  mkdirSync(directory, { recursive: true, mode: 0o700 }); launch.closing(); launch.closed();
+  const manifest = await backupParkedWrite(f);
   const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.stopped.forStoppedMaintenance(operation);
   operation.consume();
-  await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, systemClock, profileBrowserClosure);
+  await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, { clock: systemClock, browserClosure: profileBrowserClosure });
   const profile = stopped.restore.captureProfileRestore(operation), current = BrowserRootsSchema.parse(JSON.parse(readFileSync(browserPath, "utf8")));
   const prior = StoppedBrowserRootsV1Schema.parse({ schemaVersion: 1, installationId: current.installationId,
     revision: current.revision, nextGeneration: current.nextGeneration, roots: current.roots.map(({ handle: _handle, ...row }) => row) });
@@ -98,6 +103,12 @@ export async function capturePredecessorRestoreFixture(replaced: boolean) {
     renameSync(stagedPath, f.path);
   }
   operation.release(); stopped.release(); await f.closeController();
+  return { f, input, directory, browserPath, journalPath, originalJournal, originalDigest, prior, fences, processLockRoot, operationId };
+}
+
+export async function capturePredecessorRestoreFixture(replaced: boolean) {
+  const { f, input, directory, browserPath, journalPath, originalJournal, originalDigest, prior, fences,
+    processLockRoot, operationId } = await stageRestore(replaced);
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   let recoveryOperation: OfflineMaintenanceOperation | undefined, recovery: ReturnType<typeof acquireRecoveryRuntimeRestore> | undefined;
   return { f, lifetime, input, directory, browserPath, journalPath, originalJournal, originalDigest, prior, fences,

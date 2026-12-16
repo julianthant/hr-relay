@@ -101,7 +101,7 @@ function admissionOwnerForSharedPaths(kernel: ts.SourceFile): ts.ArrowFunction |
     || admissionOwner === undefined || !ts.isArrowFunction(admissionOwner)
     || syncOwner === undefined || !ts.isArrowFunction(syncOwner) || starts[0].body === undefined) return undefined;
   if (!sharedEntryOrder(compactSource(syncOwner.body), compactSource(starts[0].body))) return undefined;
-  const expectedCalls = ["request,parentCommandId,preferenceCurrent", "request,undefined,assertEffectCurrent"].sort();
+  const expectedCalls = ["dependencies,request,parentCommandId,preferenceCurrent", "dependencies,request,undefined,assertEffectCurrent"].sort();
   for (const name of ["admitCommand", "applyCommand"]) {
     const actual = helperCalls.filter(call => call.expression.getText(kernel) === name).map(argumentsOf).sort();
     if (JSON.stringify(actual) !== JSON.stringify(expectedCalls)) return undefined;
@@ -110,10 +110,10 @@ function admissionOwnerForSharedPaths(kernel: ts.SourceFile): ts.ArrowFunction |
 }
 
 function sharedEntryOrder(syncText: string, startText: string): boolean {
-  return syncText.includes("constreplayed=admitCommand(request,parentCommandId,preferenceCurrent);if(replayed!==undefined)returnreplayed;")
-    && syncText.endsWith("returnapplyCommand(request,parentCommandId,preferenceCurrent);}")
-    && startText.includes("constreplayed=admitCommand(request,undefined,assertEffectCurrent);if(replayed!==undefined)returnreplayed;admitted=true;")
-    && startText.includes("returnapplyCommand(request,undefined,assertEffectCurrent);")
+  return syncText.includes("constreplayed=admitCommand(dependencies,request,parentCommandId,preferenceCurrent);if(replayed!==undefined)returnreplayed;")
+    && syncText.endsWith("returnapplyCommand(dependencies,request,parentCommandId,preferenceCurrent);}")
+    && startText.includes("constreplayed=admitCommand(dependencies,request,undefined,assertEffectCurrent);if(replayed!==undefined)returnreplayed;admitted=true;")
+    && startText.includes("returnapplyCommand(dependencies,request,undefined,assertEffectCurrent);")
     && startText.indexOf("awaitdependencies.preflight.prepare(scope,newAbortController().signal)") > startText.indexOf("admitted=true;")
     && startText.indexOf("returnapplyCommand(") > startText.indexOf("awaitdependencies.preflight.prepare(");
 }
@@ -160,7 +160,7 @@ export function admitsCanonicalCommandScope(commandSources: ReturnType<typeof re
   const scopeModule = "../../storage/sqlite/command-record-row.js";
   if (!importsName(kernel, scopeModule, "withCanonicalRunCommandScope") || !importsName(worker, scopeModule, "withCanonicalRunCommandScope")) return false;
   const workerCalls = scopeCalls(worker), calls = scopeCalls(kernel);
-  if (workerCalls.length !== 1 || argumentsOf(workerCalls[0]) !== "repositories,cancel,()=>executeCancel(dependencies,repositories,cancel,now,!held)"
-    || calls.length !== 1 || argumentsOf(calls[0]) !== "repositories,request,()=>dispatchActive(dependencies,repositories,request,now,auditId),parentCommandId") return false;
+  if (workerCalls.length !== 1 || argumentsOf(workerCalls[0]) !== "repositories,cancel,()=>executeCancel(dependencies,repositories,cancel,{now,finishFencedWrite:!held})"
+    || calls.length !== 1 || argumentsOf(calls[0]) !== "repositories,request,()=>dispatchActive(dependencies,repositories,request,{now,auditId}),parentCommandId") return false;
   return admitsWorkerScope(worker, workerCalls[0]) && admitsKernelScope(kernel, calls[0]);
 }

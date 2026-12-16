@@ -57,3 +57,8 @@ it("binds screenshot opt-in and ordered expected nodes into the case digest", ()
   assert.throws(() => parseDryRunScenarioManifest({ ...manifest,
     cases: [{ ...manifest.cases[0], screenshots: { nodes: [] } }] }));
 });
+
+it("refuses a subject kind outside the closed vocabulary", () => {
+  assert.throws(() => parseDryRunScenarioManifest({ ...MANIFEST,
+    cases: [{ ...MANIFEST.cases[0], subjectKind: "unlisted-kind" }] }), /subjectKind/u);
+});

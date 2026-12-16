@@ -13,7 +13,8 @@ import { encodeSavedWorkbook, type SavedWorkbook } from "../../../../src/models/
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { restoreSchema36QueryIndexes, restoreSchema37WorkbookPayloads } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema37WorkbookPayloads } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const CAPTURE = { now: "2026-11-17T00:00:00.000Z", captureFile: () => { throw new Error("no capture expected"); } };
@@ -60,6 +61,12 @@ function applySchema38(database: DatabaseSync) {
   for (const statement of WORKBOOK_PAYLOAD_MIGRATION.statements) {
     database.exec(statement);
     if (statement === `SELECT '${WORKBOOK_PAYLOAD_MIGRATION.conversionId}'`) migrateWorkbookPayloads(database);
+  }
+}
+
+function applyAfterSchema7(database: DatabaseSync): void {
+  for (const migration of SQLITE_MIGRATIONS) {
+    if (migration.version > 7) for (const statement of migration.statements) database.exec(statement);
   }
 }
 
@@ -141,7 +148,7 @@ describe("workbook payload migration 38", () => {
       const database = new DatabaseSync(f.path);
       try {
         database.exec("PRAGMA foreign_keys=ON");
-        for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7) for (const statement of migration.statements) database.exec(statement);
+        applyAfterSchema7(database);
         database.prepare("UPDATE database_states SET schema_version=?").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
         database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
         seed(database);
@@ -168,7 +175,7 @@ describe("workbook payload migration 38", () => {
       const database = new DatabaseSync(f.path);
       try {
         database.exec("PRAGMA foreign_keys=ON");
-        for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7) for (const statement of migration.statements) database.exec(statement);
+        applyAfterSchema7(database);
         database.prepare("UPDATE database_states SET schema_version=?").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
         database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
         seed(database);
@@ -207,6 +214,10 @@ describe("workbook payload migration 38", () => {
         const again = await f.run();
         assert.equal(again.state, "already-upgraded");
         assert.equal(again.compaction, undefined);
+        assert.equal(vacuums, 0);
+        const reopened = await f.run();
+        assert.equal(reopened.state, "already-upgraded");
+        assert.equal(reopened.compaction, undefined);
       } finally { later.mockRestore(); }
       assert.equal(vacuums, 0);
       assert.equal(statSync(f.path).size, sizeFailed);
@@ -227,7 +238,7 @@ describe("workbook payload migration 38", () => {
       const database = new DatabaseSync(f.path);
       try {
         database.exec("PRAGMA foreign_keys=ON");
-        for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7) for (const statement of migration.statements) database.exec(statement);
+        applyAfterSchema7(database);
         database.prepare("UPDATE database_states SET schema_version=?").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
         database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
         seed(database);

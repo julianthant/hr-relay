@@ -22,7 +22,7 @@ function resolveMeasuredSearchDescriptor(workflowId: string) {
 
 describe("cross-date search service", () => {
   it("authenticates search cursors and snapshot tokens at one signature comparison", () => {
-    const source = readFileSync(new URL("../../../../src/backend/runs/queries/search.ts", import.meta.url), "utf8");
+    const source = readFileSync(new URL("../../../../src/backend/runs/queries/search-tokens.ts", import.meta.url), "utf8");
     assert.equal([...source.matchAll(/\btimingSafeEqual\s*\(/gu)].length, 1);
   });
 
@@ -31,7 +31,7 @@ describe("cross-date search service", () => {
     const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-cursor-test" },
-      clock,
+      { clock },
     );
     try {
       const first = insertMeasuredSearchRun(database, { authorityPath: profile.path, seed: 11, enqueuedAt: "2026-08-28T15:00:00.000Z" });
@@ -182,7 +182,7 @@ describe("cross-date search service", () => {
     const clock = manualClock(new Date("2026-08-28T16:00:00.000Z"));
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 1_000, migrationOwner: "search-cursor-unrelated-write-test" },
-      clock,
+      { clock },
     );
     try {
       const runs = [15, 14, 13].map((hour, index) => insertMeasuredSearchRun(database, {

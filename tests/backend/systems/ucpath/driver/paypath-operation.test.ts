@@ -130,6 +130,9 @@ describe("UCPath PayPath work-study staging on a fake page", () => {
   it("reports the value a PeopleSoft postback cleared after the field settled, for the task to refuse", async () => {
     const h = world({ postbackClears: "position-change-reason" });
     assert.equal((await h.driver.stagePayPathWorkStudy(target)).values.positionChangeReason, "");
+    const tab = h.actions.indexOf("press:position-change-reason=Tab");
+    assert.ok(tab > 0);
+    assert.deepEqual(h.actions.slice(tab - 1, tab + 2), filled("position-change-reason", "JRL"));
   });
 
   it("reports the value the page kept when a fill does not stick, for the task to refuse", async () => {

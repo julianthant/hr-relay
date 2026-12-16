@@ -1,18 +1,22 @@
+import { stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
+import { runTarget, type VersionChange } from "../lifecycle/run-fan-out.js";
+import { applied } from "./command-application.js";
 import type { RunExistence, RunRecordRefusal } from "../../../models/config/authority.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
-import type { RelatedRunChange, RunMutationOutcome } from "../lifecycle/run-record-service.js";
+import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
+import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
 
 export interface WorkflowDescriptorResolver {
   resolve(workflowId: string): AnyWorkflowDescriptor | undefined;
 }
-
 
 export type RunCommand = Extract<CommandRequest, { family: "run" }>;
 
@@ -69,8 +73,6 @@ export function requireRun(
   return run;
 }
 
-
-
 export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefusal): never {
   switch (refusal.reason) {
     case "conflict": return conflict(request, refusal.currentVersion, "run version changed");
@@ -82,12 +84,16 @@ export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefu
     case "runtime-stale": return reject(request, "schema-mismatch", "runtime configuration changed");
     case "workflow-unregistered": return reject(request, "target-not-found", "workflow is not registered");
     case "illegal-transition": return reject(request, "invalid-state", refusal.message);
+    default: return refuseLifecycleState(request, refusal);
+  }
+}
+
+function refuseLifecycleState(request: CommandRequest, refusal: RunRecordRefusal): never {
+  switch (refusal.reason) {
     case "owned-by-worker": case "invalid-state": case "not-terminal":
     case "already-archived": case "is-member": case "tree-non-terminal": case "use-archive-door":
       return reject(request, "invalid-state", `run lifecycle refused: ${refusal.reason}`);
-    case "parent-missing": case "retry-of-missing": case "identity-conflict": case "cursor-stale":
-    case "lost": case "replay-divergent": case "retention-not-due": case "none-eligible": case "worker-busy":
-      throw new Error(`unexpected operator lifecycle refusal: ${refusal.reason}`);
+    default: throw new Error(`unexpected operator lifecycle refusal: ${refusal.reason}`);
   }
 }
 
@@ -100,4 +106,45 @@ export function lifecycleRun(request: CommandRequest, outcome: RunMutationOutcom
     return outcome.run;
   }
   throw new Error(`unexpected operator lifecycle result: ${outcome.state}`);
+}
+
+function applicationPauseCommandId(repositories: AuthorityRepositories, request: CommandRequest, run: RunRecord): string {
+  return stopPauseCommandId(root => lifecycleCommandId("application-pause", { commandId: request.commandId, runId: root }), run, runId => repositories.runs.get(runId));
+}
+
+export function pauseApplication(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,
+  request: Extract<CommandRequest, { family: "application" }>) {
+  if (request.type === "pause-all-and-quit" && dependencies.applicationQuitAvailable !== true) reject(request, "capability-unavailable", "Application quit host is unavailable.");
+  if (request.requestedBy !== "local-operator" || request.source !== "dashboard") reject(request, "policy-refused", "Application commands require the dashboard operator.");
+  if (repositories.runtimeConfig.get()?.generation !== request.target.runtimeGeneration) reject(request, "runtime-stale", "Application runtime changed.");
+  const active = repositories.runs.listNonTerminal();
+  const targets = new Map(request.payload.targets.map(target => [target.runId, target.expectedVersion]));
+  if (targets.size !== request.payload.targets.length
+    || active.length !== request.payload.targets.length
+    || active.some(run => targets.get(run.envelope.runId) !== run.version)) {
+    reject(request, "policy-refused", "Active run membership changed; reload before pausing all.");
+  }
+  const changes: VersionChange[] = [];
+  for (const run of active) {
+    if (run.lifecycle.state === "parked-write") continue;
+    requireStoredRunWorkflow(dependencies, request, run);
+    const next = lifecycleRun(request, dependencies.lifecycle.pause({
+      commandId: applicationPauseCommandId(repositories, request, run),
+      runId: run.envelope.runId, expectedVersion: run.version, ...(request.type === "pause-all-and-quit" ? { origin: "shutdown" } : {}),
+    }));
+    changes.push({ target: runTarget(run.envelope.runId), before: run.version, after: next.version });
+  }
+  return applied(request, [{ family: "application", runtimeGeneration: request.target.runtimeGeneration }], changes);
+}
+
+export const reviewRefusalText = ERROR_CATALOG.OCR_REVIEW_REFUSED.text;
+
+export function editableReview(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,
+  request: Extract<CommandRequest, { family: "ocr-review" }>) {
+  const current = readOcrReviewAuthority(repositories, dependencies.lifecycle, request.target.runId);
+  if (current === undefined) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
+  const descriptor = requireOcrReviewDescriptor(dependencies, repositories, request, current.run);
+  requireDescriptorMatchesEnvelope(request, descriptor, current.run);
+  if (readOcrSnapshotsAuthority(repositories, current).length > 0) throw new OcrReviewRefusedError();
+  return current;
 }

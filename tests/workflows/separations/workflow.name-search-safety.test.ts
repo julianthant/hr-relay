@@ -9,6 +9,16 @@ import { separationsDescriptor, separationsIdentityCheckDescriptor, separationsU
 const employeeName = "Corvin, Mira";
 const eid = EidSchema.parse("10873698");
 
+function personGrid(searchesByEid: boolean, exact: boolean) {
+  const name = exact ? "Mira Corvin" : "Mirabel Corvini";
+  const returnedEid = searchesByEid && !exact ? "10401814" : eid;
+  const row = [returnedEid, "0", "Active", "SDCMP", "004921", "Fictional analyst", exact ? "Corvin" : "Corvini", name];
+  const rows = parsePersonOrgGridRows(searchesByEid && exact
+    ? [["10401814", "0", "Active", "SDCMP", "004921", "Fictional analyst", "Corvin", name], row]
+    : [row]);
+  return { name, rows };
+}
+
 describe("Separations shared Person Org search safety", () => {
   for (const descriptor of [separationsDescriptor, separationsIdentityCheckDescriptor, separationsUcpathTerminationDescriptor, separationsKualiFinalizationDescriptor]) {
     it(`${descriptor.id} uses its declared criterion and rejects a non-exact person`, async () => {
@@ -25,12 +35,7 @@ describe("Separations shared Person Org search safety", () => {
         ? { kind: "by-eid", emplId: eid }
         : { kind: "by-name", name: employeeName, keepNonHdh: true });
       for (const exact of [false, true]) {
-        const name = exact ? "Mira Corvin" : "Mirabel Corvini";
-        const returnedEid = searchesByEid && !exact ? "10401814" : eid;
-        const row = [returnedEid, "0", "Active", "SDCMP", "004921", "Fictional analyst", exact ? "Corvin" : "Corvini", name];
-        const rows = parsePersonOrgGridRows(searchesByEid && exact
-          ? [["10401814", "0", "Active", "SDCMP", "004921", "Fictional analyst", "Corvin", name], row]
-          : [row]);
+        const { name, rows } = personGrid(searchesByEid, exact);
         const drills: number[] = [];
         const output = await searchPersonOrgWithPagePort(() => undefined, {
           search: async () => ({ kind: "grid", rows }),

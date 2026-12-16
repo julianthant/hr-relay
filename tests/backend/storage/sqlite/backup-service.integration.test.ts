@@ -1,8 +1,8 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import { createBackupFixtures, takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import fs, { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,9 +10,8 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGR
 import { afterEach,describe,it,vi } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
-import * as backupInspectionWorker from "../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
-import { backupLogPaths, verifyBackupManifestAtPath, verifyBackupManifestOffThread } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { copyLiveLogDatabases, sealBackupLogDatabases } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
@@ -64,13 +63,13 @@ describe("DB-only authority backups", () => {
       const partialBytes = readFileSync(stage), unpublishedBytes = readFileSync(unpublished);
 
       await assert.rejects(
-        upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: true, hostFacts }, CLOCK),
+        upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: true, hostFacts }, clock: CLOCK }),
         /profile-stopped-upgrade-backup-membership-unproved/u,
       );
       assert.deepEqual(readFileSync(stage), partialBytes);
       assert.deepEqual(readFileSync(unpublished), unpublishedBytes);
 
-      const retry = await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, CLOCK);
+      const retry = await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: CLOCK });
       assert.equal(retry.state, "upgraded");
       assert.equal(existsSync(stage), false);
       assert.equal(existsSync(unpublished), false);
@@ -92,7 +91,7 @@ describe("DB-only authority backups", () => {
 
       const recordedBytes = readFileSync(verified.backupPath);
       rmSync(manifestPath);
-      await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, CLOCK),
+      await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: CLOCK }),
         /profile-stopped-upgrade-backup-membership-unproved/u);
       assert.deepEqual(readFileSync(verified.backupPath), recordedBytes);
     } finally { await f.close(); }
@@ -112,30 +111,6 @@ describe("DB-only authority backups", () => {
       verifyBackupManifestAtPath(world.admission, manifestPath),
       /byte size does not match verified manifest/u,
     );
-  });
-
-  it("uses the asynchronous registry proof when admitting a backup to the inspection thread", async () => {
-    const world = await openCurrentWorld();
-    const { manifest, manifestPath } = await takeBackup(world);
-    const backupPath = join(world.backupDirectory, manifest.backupFileName);
-    const registry = join(world.machine.stateRoot, "machine", "profiles.json"), lstat = fs.lstatSync;
-    const inspect = backupInspectionWorker.inspectAuthorityBackupOffThread;
-    let checkingBackup = false, checked = false;
-    const custody = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread").mockImplementation((...args) => {
-      checkingBackup = args[1] === backupPath;
-      checked ||= checkingBackup;
-      try { return inspect(...args); } finally { checkingBackup = false; }
-    });
-    const witness = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
-      if (checkingBackup) assert.notEqual(args[0], registry, "backup inspection admission must use the asynchronous registry proof");
-      return Reflect.apply(lstat, fs, args);
-    });
-    syncBuiltinESMExports();
-    try {
-      const verified = await verifyBackupManifestOffThread(world.admission, manifestPath, {});
-      assert.equal(verified.manifest.sha256, manifest.sha256);
-      assert.ok(checked);
-    } finally { witness.mockRestore(); syncBuiltinESMExports(); custody.mockRestore(); }
   });
 
   it("checks the issued profile against both manifest and inspected copy", async () => {
@@ -405,7 +380,8 @@ describe("backup log copy and state snapshot order", () => {
     await copyLiveLogDatabases(world.stateRoot, ordinaryLogs, true);
     assert.throws(() => sealBackupLogDatabases(world.authorityPath, ordinaryLogs, true), /log-database-state-schema-mismatch/u);
 
-    const report = await upgradeProfileAtStartup(profileBrowserClosure, world.machine, profileId, hostFacts, CLOCK);
+    prepareUnenrolledPredecessor(world.machine, profileId);
+    const report = await upgradeProfileAtStartup(profileBrowserClosure, world.machine, profileId, { hostFacts, clock: CLOCK });
     assert.equal(report.state, "upgraded");
     assert.equal(report.fromSchemaVersion, predecessor);
     assert.equal(report.toSchemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);

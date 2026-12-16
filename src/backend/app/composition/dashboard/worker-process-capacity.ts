@@ -1,14 +1,18 @@
 import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
+import { preflightRunnerTimeout, type PreflightRunnerTimeoutError } from "../../../../models/preflight/preflight.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import { workerPoolMember } from "../../../../models/run/worker-slot.js";
 import { PlannedWorkerCountSchema } from "../../../../rules/commands/commands.js";
+import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
 import type { WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
+import { recordWorkerLaunchTimeout } from "../../../runtime/workers/worker-admission-refusal.js";
 import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView, type WorkerPool } from "../../../runtime/workers/worker-pool.js";
 import { isSignInHoldCode } from "../../../runtime/workers/worker-sign-in-hold.js";
 import { cancelSignInHeldRuns, type SignInHoldCancellationInput } from "../../../runs/lifecycle/sign-in-hold-cancellation.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
+import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
 export type { SignInHoldCancellationInput };
 
@@ -18,6 +22,31 @@ interface DemandInput extends SignInHoldCancellationInput {
   readonly waiting: Set<string>;
   readonly preflight: () => Promise<void>;
   readonly ensure: WorkerPoolRuntimeSeam["ensure"];
+}
+
+class WorkerLaunchTimeoutRefusal extends WorkerControlRefusal {
+  constructor(timeout: PreflightRunnerTimeoutError, cause: unknown) {
+    super(`PREFLIGHT_TIMEOUT (${timeout.check}). Check Settings › Preflight.`, { cause });
+  }
+}
+
+export async function prepareWorkerLaunch(input: WorkerPoolCompositionInput["preflight"], signal: AbortSignal, retryTimeout: boolean): Promise<void> {
+  if (input === undefined) return;
+  const check = async (): Promise<void> => {
+    await input.admission.prepare(input.currentScope(), signal);
+    input.admission.assertReady(input.currentScope());
+  };
+  try {
+    await check().catch((error: unknown) => {
+      if (!retryTimeout || signal.aborted || preflightRunnerTimeout(error) === undefined) throw error;
+      return check();
+    });
+  } catch (error) {
+    const timeout = retryTimeout && !signal.aborted ? preflightRunnerTimeout(error) : undefined;
+    if (timeout !== undefined) throw new WorkerLaunchTimeoutRefusal(timeout, error);
+    if (error instanceof PreflightAdmissionRefusal) throw new WorkerControlRefusal(error.message, { cause: error });
+    throw error;
+  }
 }
 
 export function openWorkerSlots(maxWorkers: number, views: readonly WorkerMemberView[]): number {
@@ -88,11 +117,21 @@ function setupRefusal(input: DemandInput, workflowId: string): WorkerSetupRefusa
   return undefined;
 }
 
+async function prepareColdCapacity(input: DemandInput, workflowId: string): Promise<void> {
+  try { await input.preflight(); }
+  catch (error) {
+    if (error instanceof WorkerLaunchTimeoutRefusal && !running(input, workflowId)) {
+      recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error);
+    }
+    throw error;
+  }
+}
+
 async function ensureRunning(input: DemandInput, workflowId: string): Promise<void> {
   input.pool.wakeForWork(workflowId);
   let capacity = available(input, workflowId);
   if (capacity.shortfall > 0 && capacity.stopped.length > 0 && capacity.open > 0) {
-    await input.preflight();
+    await prepareColdCapacity(input, workflowId);
     capacity = available(input, workflowId);
   }
   const members = capacity.stopped.slice(0, Math.min(capacity.shortfall, Math.max(0, capacity.open)));

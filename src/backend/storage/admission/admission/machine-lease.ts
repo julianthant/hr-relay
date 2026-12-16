@@ -52,7 +52,7 @@ export function createMachine(self: RuntimeAdmission): AdmissionMachine {
     beginOfflineMaintenance: () => beginOfflineMaintenance(self),
     fixedLayoutBindings: targetWorkspace => fixedLayoutBindings(exclusiveInstallationLease(self), targetWorkspace),
     prepareFixedLayoutPublication: (intent, sources) =>
-      prepareFixedLayoutPublication(exclusiveInstallationLease(self), self, maintenanceOperation(self), intent, sources),
+      prepareFixedLayoutPublication({ lease: exclusiveInstallationLease(self), machine: self, operation: maintenanceOperation(self), input: intent, sources }),
     assertOfflineMaintenance: operation => { assertOfflineMaintenance(self, operation); },
     acquireOfflineMaintenance: () => acquireOfflineMaintenance(self),
     maintenanceOperation: () => maintenanceOperation(self),

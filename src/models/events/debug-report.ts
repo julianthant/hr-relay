@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { RunIdSchema } from "../../rules/identity/ids.js";
+import { type CommandId, RunIdSchema } from "../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../failures/error-catalog.js";
 import { PreflightReadinessWireSchema } from "../preflight/preflight-contract.js";
 import { WireErrorSchema } from "../dashboard/primitives.js";
 import { clientCauseRowAccepted } from "../failures/error-origins.js";
-import { BulkRunCommandResponseSchema, CommandRejectionCodeSchema, CommandResultSchema } from "../../rules/commands/commands.js";
+import { BulkRunCommandResponseSchema, CommandRejectionCodeSchema, CommandResultSchema, type RunWorkerStartupFailure } from "../../rules/commands/commands.js";
 export const DashboardErrorReportSchema = z.strictObject({
   reportId: z.uuid(), clientId: z.string().min(1).max(128), release: z.string().min(1).max(128),
   route: z.string().min(1).max(512), surface: z.string().min(1).max(128), code: z.string().min(1).max(128),
@@ -37,6 +37,10 @@ export function debugFailureOutcome(value: unknown, status = 200, readRoute?: st
     if (data.code === "PREFLIGHT_EVIDENCE_EXPIRED" && data.lastCompleted === undefined) return { code: data.code, reason: "readiness-report-missing" };
     if (EXPECTED_READINESS_CODES.has(data.code)) return undefined;
   }
+  return requestFailure(value, status);
+}
+
+function requestFailure(value: unknown, status: number) {
   if (z.object({ state: z.literal("signed-out"), remoteRevocation: z.literal("unconfirmed") }).safeParse(value).success) {
     return { code: "CHATGPT_AUTH_UNAVAILABLE", reason: "remote-revocation-unconfirmed" };
   }
@@ -45,10 +49,19 @@ export function debugFailureOutcome(value: unknown, status = 200, readRoute?: st
   const state = parsed.success ? parsed.data.state : "error";
   const own = parsed.success ? parsed.data.code : undefined;
   const known = own !== undefined && (Object.hasOwn(ERROR_CATALOG, own) || TRANSPORT_CODES.has(own) || CommandRejectionCodeSchema.safeParse(own).success);
-  const code = known ? own : state === "conflict" ? "COMMAND_CONFLICT" : state === "rejected" || state === "refused" ? "COMMAND_REFUSED" : "DASHBOARD_READ_FAILED";
-  if (!known && code === "DASHBOARD_READ_FAILED" && status >= 400 && !WireErrorSchema.safeParse(value).success) return { code, reason: "response-contract-invalid" };
+  return failureReason(value, status, state, known ? own : undefined);
+}
+
+function failureReason(value: unknown, status: number, state: string, knownCode: string | undefined) {
+  const code = knownCode !== undefined ? knownCode : state === "conflict" ? "COMMAND_CONFLICT" : state === "rejected" || state === "refused" ? "COMMAND_REFUSED" : "DASHBOARD_READ_FAILED";
+  if (knownCode === undefined && code === "DASHBOARD_READ_FAILED" && status >= 400 && !WireErrorSchema.safeParse(value).success) return { code, reason: "response-contract-invalid" };
   const uncertain = state === "unknown" || state === "uncertain";
   return { code, reason: uncertain ? "outcome-unknown" : state === "refused" || state === "rejected" || state === "conflict" ? "operation-refused" : "operation-failed" };
+}
+
+function startupFailure(startup: RunWorkerStartupFailure, commandId: CommandId) {
+  return { code: startup.code, reason: startup.state === "unknown" ? "outcome-unknown" : "operation-refused",
+    correlationId: startup.commandId ?? commandId };
 }
 
 export function debugFailureOutcomes(value: unknown, status = 200, readRoute?: string): (NonNullable<ReturnType<typeof debugFailureOutcome>> & { correlationId?: string })[] {
@@ -58,13 +71,13 @@ export function debugFailureOutcomes(value: unknown, status = 200, readRoute?: s
   }
   const command = CommandResultSchema.safeParse(value);
   if (command.success && (command.data.state === "applied" || command.data.state === "already-applied") && command.data.workerStartup !== undefined) {
-    const startup = command.data.workerStartup;
-    return [{ code: startup.code, reason: startup.state === "unknown" ? "outcome-unknown" : "operation-refused",
-      correlationId: startup.commandId ?? command.data.commandId }];
+    return [startupFailure(command.data.workerStartup, command.data.commandId)];
   }
   const bulk = BulkRunCommandResponseSchema.safeParse(value);
   if (bulk.success && bulk.data.state === "vector") return bulk.data.results.flatMap(result => {
-    if (result.outcome === "applied") return [];
+    if (result.outcome === "applied") {
+      return result.workerStartup === undefined ? [] : [startupFailure(result.workerStartup, result.commandId)];
+    }
     const failure = debugFailureOutcome({ state: result.outcome === "errored" ? "error" : result.outcome,
       code: "code" in result ? result.code : undefined });
     return failure === undefined ? [] : [{ ...failure, correlationId: result.commandId }];

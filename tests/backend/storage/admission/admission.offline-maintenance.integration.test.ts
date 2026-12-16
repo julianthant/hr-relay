@@ -13,6 +13,26 @@ import { storageTree } from "../../../support/helpers/integration/storage-recove
 const { fixture, adoptSynthetic, cleanup } = createInstallationControlTestWorld();
 afterEach(cleanup);
 
+type PrimaryFailure = { error: unknown } | undefined;
+
+async function recordFailure(failures: unknown[], close: () => Promise<void>) {
+  try { await close(); }
+  catch (error) { failures.push(error); }
+}
+
+async function assertOpenFailureReleased(lifetime: RuntimeLifetimeLock, primary: PrimaryFailure, openFailure: Error) {
+  assert.equal(primary?.error, openFailure);
+  assert.throws(() => lifetime.assertHeld());
+  const successor = await RuntimeLifetimeLock.acquire(lifetime.port);
+  await successor.close();
+}
+
+function throwOfflineFailures(primary: PrimaryFailure, failures: readonly unknown[], messages: Readonly<{ primary: string; cleanup: string }>) {
+  if (primary !== undefined && failures.length > 0) throw new AggregateError([primary.error, ...failures], messages.primary, { cause: primary.error });
+  if (primary !== undefined) throw primary.error;
+  if (failures.length > 0) throw new AggregateError(failures, messages.cleanup, { cause: failures[0] });
+}
+
 for (const failOpen of [false, true]) it(failOpen
   ? "releases deferred-IO admission after initial open rejection with the exact primary error"
   : "pins the exact exclusive lease and root across deferred owned IO, then permits replacement only after completion", async () => {
@@ -67,25 +87,22 @@ for (const failOpen of [false, true]) it(failOpen
   opening?.mockRestore();
   const failures: unknown[] = [];
   finish?.();
-  if (io !== undefined) try { await io; } catch (error) { failures.push(error); }
-  if (file !== undefined) try { await file.close(); file = undefined; } catch (error) { failures.push(error); }
-  if (child !== undefined && closed !== undefined) try {
+  await recordFailure(failures, async () => { await io; });
+  await recordFailure(failures, async () => {
+    await file?.close();
+    file = undefined;
+  });
+  await recordFailure(failures, async () => {
+    if (child === undefined || closed === undefined) return;
     if (child.connected) child.send("close");
-    assert.deepEqual(await closed, [0, null]); child = undefined;
-  } catch (error) { failures.push(error); }
+    assert.deepEqual(await closed, [0, null]);
+    child = undefined;
+  });
   if (file === undefined && child === undefined) {
     try { operation?.release(); lease.release(); await f.lifetime.close(); } catch (error) { failures.push(error); }
   }
-  if (failOpen && failures.length === 0) {
-    assert.equal(primary?.error, openFailure);
-    assert.throws(() => f.lifetime.assertHeld());
-    const successor = await RuntimeLifetimeLock.acquire(f.lifetime.port);
-    await successor.close();
-    return;
-  }
-  if (primary !== undefined && failures.length > 0) throw new AggregateError([primary.error, ...failures], "offline IO and owned cleanup failed", { cause: primary.error });
-  if (primary !== undefined) throw primary.error;
-  if (failures.length > 0) throw new AggregateError(failures, "offline IO cleanup failed", { cause: failures[0] });
+  if (failOpen && failures.length === 0) await assertOpenFailureReleased(f.lifetime, primary, openFailure);
+  else throwOfflineFailures(primary, failures, { primary: "offline IO and owned cleanup failed", cleanup: "offline IO cleanup failed" });
 });
 
 for (const failOpen of [false, true]) it(failOpen
@@ -123,16 +140,8 @@ for (const failOpen of [false, true]) it(failOpen
   if (file === undefined) {
     try { operation?.release(); lease.release(); await f.lifetime.close(); } catch (error) { failures.push(error); }
   }
-  if (failOpen && failures.length === 0) {
-    assert.equal(primary?.error, openFailure);
-    assert.throws(() => f.lifetime.assertHeld());
-    const successor = await RuntimeLifetimeLock.acquire(f.lifetime.port);
-    await successor.close();
-    return;
-  }
-  if (primary !== undefined && failures.length > 0) throw new AggregateError([primary.error, ...failures], "unproved close and owned cleanup failed", { cause: primary.error });
-  if (primary !== undefined) throw primary.error;
-  if (failures.length > 0) throw new AggregateError(failures, "owned close cleanup failed", { cause: failures[0] });
+  if (failOpen && failures.length === 0) await assertOpenFailureReleased(f.lifetime, primary, openFailure);
+  else throwOfflineFailures(primary, failures, { primary: "unproved close and owned cleanup failed", cleanup: "owned close cleanup failed" });
 });
 
 it("issues before first admission and requires the exact root and workspace through consumption and restart", async () => {

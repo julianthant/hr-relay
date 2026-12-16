@@ -1,7 +1,9 @@
 import { posix, resolve } from "node:path";
 import ts from "typescript";
-
+import { exceedsRestLimit } from "./rest-tuple-params.js";
 export const SHAPE_ARM_RULES = {
+  restTupleParams: "shape/rest-tuple-params",
+  failureDefault: "shape/failure-default",
   genericFileName: "shape/generic-file-name",
   valueExports: "shape/value-exports",
   componentHooks: "shape/component-hooks",
@@ -9,8 +11,9 @@ export const SHAPE_ARM_RULES = {
   effectHooks: "shape/effect-hooks",
   timerCalls: "shape/timer-calls",
 } as const;
-
 export const SHAPE_RULE_FIXES: Readonly<Record<string, string>> = Object.freeze({
+  [SHAPE_ARM_RULES.restTupleParams]: "Use an options object for more than four positional parameters.",
+  [SHAPE_ARM_RULES.failureDefault]: "Reject missing measurements or results explicitly.",
   [SHAPE_ARM_RULES.effectHooks]: "Derive the value during render, move the subscription behind the shared hook that owns it, or use the store's own timing instead of an effect.",
   [SHAPE_ARM_RULES.timerCalls]: "Derive the value during render, move the timer behind the shared hook that owns it, or use the store's own timing instead of a timer call.",
 });
@@ -21,7 +24,7 @@ const COMPONENT_PROP_LIMIT = 10;
 const REACT_WRAPPERS = new Set(["memo", "forwardRef"]);
 const EFFECT_HOOKS = new Set(["useEffect", "useLayoutEffect"]);
 const TIMER_FUNCTIONS = new Set(["setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback"]);
-const JSX_RESULT_OPERATORS = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
+const FALLBACK_OPERATORS = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
 
 export function hasGenericFileName(file: string): boolean {
   return /^(?:utils|helpers|common|misc|shared|types|constants)(?:\.|$)/u.test(posix.basename(file));
@@ -44,7 +47,6 @@ function reExportNames(statement: ts.ExportDeclaration): string[] {
   if (statement.isTypeOnly) return [];
   const clause = statement.exportClause;
   if (clause === undefined) {
-    // A wildcard counts once because the source-only scan sees one file at a time.
     const target = statement.moduleSpecifier;
     return target && ts.isStringLiteral(target) ? [`*:${target.text}`] : [];
   }
@@ -87,6 +89,21 @@ function unwrapExpression(expression: ts.Expression): ts.Expression {
   return wrapsExpression(expression) ? unwrapExpression(expression.expression) : expression;
 }
 
+export function failureDefaults(file: string, source: string): number {
+  let count = 0;
+  function visit(node: ts.Node): void {
+    if (ts.isBinaryExpression(node) && FALLBACK_OPERATORS.has(node.operatorToken.kind)) {
+      const fallback = unwrapExpression(node.right);
+      const zero = ts.isNumericLiteral(fallback) && Number(fallback.text) === 0;
+      const empty = ts.isArrayLiteralExpression(fallback) && fallback.elements.length === 0;
+      if (zero || (empty && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) count++;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
+  return count;
+}
+
 function calledName(expression: ts.Expression): string | undefined {
   const target = unwrapExpression(expression);
   if (ts.isIdentifier(target)) return target.text;
@@ -126,7 +143,7 @@ function returnsJsx(expression: ts.Expression, checker: ts.TypeChecker, seen = n
   }
   if (ts.isBinaryExpression(value)) {
     if (value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return returnsJsx(value.right, checker, seen);
-    return JSX_RESULT_OPERATORS.has(value.operatorToken.kind)
+    return FALLBACK_OPERATORS.has(value.operatorToken.kind)
       && (returnsJsx(value.left, checker, seen) || returnsJsx(value.right, checker, seen));
   }
   if (ts.isArrayLiteralExpression(value)) return value.elements.some(element => returnsJsx(element, checker, seen));
@@ -187,21 +204,33 @@ function countReactViolations(source: ts.SourceFile, program: ts.Program) {
   return { hooks, props };
 }
 
-export function reactComponentFindings(cwd: string, files: readonly string[]): Record<string, Record<string, number>> {
+export type SourceFileCache = Map<string, ts.SourceFile | undefined>;
+
+function createScanProgram(cwd: string, files: readonly string[], options: { allowJs: boolean; cache: SourceFileCache }) {
+  const compilerOptions: ts.CompilerOptions = {
+    allowJs: options.allowJs, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler, paths: { "@/*": [resolve(cwd, "src/dashboard/*")] },
+    strict: true, target: ts.ScriptTarget.ES2024, types: [],
+  };
+  const host = ts.createCompilerHost(compilerOptions);
+  const parse = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, language, onError, create) => {
+    if (!options.cache.has(fileName)) options.cache.set(fileName, parse(fileName, language, onError, create));
+    return options.cache.get(fileName);
+  };
+  return ts.createProgram(files.map(file => resolve(cwd, file)), compilerOptions, host);
+}
+
+export function reactComponentFindings(
+  cwd: string,
+  files: readonly string[],
+  cache: SourceFileCache = new Map(),
+): Record<string, Record<string, number>> {
   const hookFindings: Record<string, number> = {};
   const propFindings: Record<string, number> = {};
   const dashboard = files.filter(file => file.startsWith("src/dashboard/") && /\.[jt]sx$/u.test(file));
   if (dashboard.length > 0) {
-    const program = ts.createProgram(dashboard.map(file => resolve(cwd, file)), {
-      allowJs: true,
-      jsx: ts.JsxEmit.ReactJSX,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      paths: { "@/*": [resolve(cwd, "src/dashboard/*")] },
-      strict: true,
-      target: ts.ScriptTarget.ES2024,
-      types: [],
-    });
+    const program = createScanProgram(cwd, dashboard, { allowJs: true, cache });
     for (const file of dashboard) {
       const source = program.getSourceFile(resolve(cwd, file));
       if (!source) throw new Error(`Cannot scan Dashboard component source ${file}.`);
@@ -245,4 +274,26 @@ export function effectAndTimerFindings(
     if (timerCount > 0) timers[file] = timerCount;
   }
   return { [SHAPE_ARM_RULES.effectHooks]: effects, [SHAPE_ARM_RULES.timerCalls]: timers };
+}
+
+export function restTupleFindings(
+  cwd: string,
+  files: readonly string[],
+  cache: SourceFileCache = new Map(),
+): Record<string, number> {
+  const program = createScanProgram(cwd, files, { allowJs: false, cache });
+  const checker = program.getTypeChecker(), findings: Record<string, number> = {};
+  for (const file of files) {
+    const source = program.getSourceFile(resolve(cwd, file));
+    if (!source) throw new Error(`Cannot scan rest parameters in ${file}.`);
+    function visit(node: ts.Node): void {
+      if (ts.isFunctionLike(node) && "body" in node && node.body && exceedsRestLimit(node, checker)) {
+        const key = node.name ? `${file}#${node.name.getText(source)}` : file;
+        findings[key] = (findings[key] ?? 0) + 1;
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  return findings;
 }

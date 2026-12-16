@@ -24,7 +24,7 @@ The [codebase map](codebase-structure.md) owns exact paths and dependency direct
 
 ### 2.1 Core types
 
-`src/models/task/task-contract.ts` owns `TaskEffectSchema`, `SubjectBindingSpecSchema`,
+`src/models/task/task-contract.ts` exports `TaskEffectSchema`, `SubjectBindingSpecSchema`,
 `FreshnessPolicySchema`, `ProvenancePolicySchema`, and `defineTaskContract`.
 Every contract has the following fields.
 
@@ -275,7 +275,7 @@ Error presentation and the shared failure catalog belong to [dashboard surfaces]
 `TaskIdSchema` in `src/rules/identity/ids.ts` validates
 `<registered-store>/<kebab-case-operation>` and `workflow:<workflow-id>/<kebab-case-operation>`.
 `taskId` retains the string literal in `LiteralTaskId`; `NamespaceOf<C>` derives the namespace.
-`EFFECT_VERBS` in `src/models/task/task-contract.ts` enforces this table.
+`EFFECT_VERBS` in `src/models/task/task-validation.ts` enforces this table.
 
 | Effect | Allowed leading verbs |
 | --- | --- |
@@ -289,7 +289,7 @@ The runtime registry derives its task corpus from registered stores.
 ### 2.6 Bounded execution
 
 `src/backend/runtime/execution/run-execution-task.ts` parses bound input, runs a read under the injected
-monotonic `taskDeadlineMs` and run signal, validates provenance, and parses output before checkpointing.
+monotonic `taskDeadlineMs` and run signal, and passes the output to `task-evidence.ts` for provenance validation and checkpoint construction.
 Browser reads acquire their driver through `WorkerSessionManager.withDriver`.
 The write sequencer bounds transaction-role invocations and retains post-fence settlement ownership.
 
@@ -313,11 +313,13 @@ including fields the first consumer ignores. Business judgments belong in pure f
 ### 2.9 New Kronos reads
 
 `new-kronos/search-employee` and `new-kronos/read-separation-timecard` use separate page visits.
+Employee Search waits for every result card to show a nonblank label with no unresolved template
+bindings. It refuses a row with multiple employee IDs before matching or selecting a candidate.
 The timecard driver returns observed page identity, applied range, raw rows, and extraction metadata.
 
 `readVirtualizedGrid` in `src/backend/systems/new-kronos/driver/grid-scroll.ts` collects virtualized
 rows and refuses incomplete or out-of-window coverage. Both collection and the pure fold use
-`timecardRangeCoverage` in `src/rules/kronos/separation-timecard.ts`.
+`timecardRangeCoverage` in `src/rules/kronos/timecard-range.ts`.
 A widget reaching its scroll limit does not prove a complete set.
 
 `driver/interpreter.ts` reads headers from the same data container as the body cells,
@@ -463,7 +465,7 @@ A later task receives only its declared input mapping and cannot replace a contr
 
 ## 5. Workflow composition
 
-`src/workflow-kit/workflow.ts` allows reads in ordinary task nodes and same-system
+`src/workflow-kit/workflow-validation.ts` allows reads in ordinary task nodes and same-system
 prepare/commit pairs in transactions. The write sequencer retains their lease.
 Prepare output is in-memory-only.
 

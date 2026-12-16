@@ -29,7 +29,7 @@ const mount = mountRunWiring();
 const prepareGate = mountedGateHarness(mount);
 
 describe("served Logs wiring", () => {
-  it("keeps child Retry in its own header and locks it to the exact pending or uncertain command", async () => {
+  it("keeps child Retry in its log body and locks it to the exact pending or uncertain command", async () => {
     const h = commandBindingFixture();
     let selected: LogSelection = { ...selection(), row: QueueSurfaceWireSchema.parse({ ...selection().row,
       parent: queueParentFixture(OTHER), status: "failed", endedAt: { state: "present", value: AT },
@@ -56,28 +56,31 @@ describe("served Logs wiring", () => {
           requestedAt: AT, requestedBy: scope.actorId, source: "run-detail", target }), { scope, readback: async () => ({ state: "mismatch", evidence: "Synthetic unconfirmed readback" }) });
       } }) }) });
     const root = await mount(render());
-    const retry = document.querySelector<HTMLButtonElement>('header button[aria-label="Retry child"]'); assert.ok(retry);
+    const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Retry child"]'); assert.ok(retry);
+    assert.ok(retry.closest("header") === null);
     assert.equal(retry.disabled, false);
     await act(async () => retry.click());
     assert.equal(sent.length, 1);
     await act(async () => root.render(render()));
     assert.equal(retry.disabled, true);
-    assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
+    assert.match(document.querySelector('[aria-label="Run actions"]')?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("header button")].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Run actions"] button')].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
+    assert.ok(replay.closest("header") === null);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
     assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]);
     selected = { ...selected, row: { ...selected.row, actions: [] } };
     await act(async () => root.render(render()));
-    assert.equal(document.querySelector('header button[aria-label="Retry child"]') === null, true);
+    assert.equal(document.querySelector('button[aria-label="Retry child"]') === null, true);
     await act(async () => replay.click());
     assert.equal(sent.length, 2);
   });
   it("reads exact detail and every immutable log cursor", async () => {
     const cursor = `lc:${"a".repeat(64)}:1`;
     const seen: string[] = [];
-    const client = { runDetail: async () => detail(), artifactUrl: (id: string) => `/artifacts/${id}`, runSection: async (_run: string, section: string, token?: string) => {
+    const client = { runDetail: async () => detail(), artifactUrl: (id: string) => `/artifacts/${id}`,
+      runSection: async (_run: string, section: string, { cursor: token }: { cursor?: string } = {}) => {
       seen.push(`${section}:${token ?? "initial"}`);
       const payload = token === undefined ? page(RUN, 0, cursor) : page(RUN, 1);
       return RunDetailSectionResponseSchema.parse({ section: "logs", payload });

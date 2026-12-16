@@ -10,18 +10,20 @@ import { capturedInstantClock, type Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { hasStartupResume, requireLifecycleApplied, RunRecordService } from "./run-record-service.js";
 
-export class StartupCrashRecoveryRefusedError extends Error {
-  readonly code = "STARTUP_CRASH_RECOVERY_REFUSED";
-  constructor(cause: unknown) { super(ERROR_CATALOG.STARTUP_CRASH_RECOVERY_REFUSED.text, { cause }); }
+export class StartupCrashRecoveryRefusedError extends CatalogedError<"STARTUP_CRASH_RECOVERY_REFUSED"> {
+  constructor(cause: unknown) {
+    super("STARTUP_CRASH_RECOVERY_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, undefined, { cause });
+  }
 }
 
 type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_SIGN_IN_HOLD_CANCELLED";
 
-export function appendRecoveryNotification(repositories: AuthorityRepositories, code: CleanupCode, identity: unknown, now: string, runId?: string): void {
+export function appendRecoveryNotification(repositories: AuthorityRepositories, code: CleanupCode, identity: unknown, { now, runId }: { now: string; runId?: string | undefined }): void {
   const fingerprint = sha256Hex(canonicalJsonStringify({ code, identity }));
   if (repositories.notifications.findByDedupe(LOCAL_OPERATOR_ACTOR_ID, fingerprint) !== undefined) return;
   repositories.notifications.create({ notificationId: lifecycleCommandId("startup-notification", fingerprint),
@@ -42,10 +44,10 @@ export function reconcileStoppedLogout(database: AuthorityDatabase, operation: L
   for (const request of settlement.requests) {
     const run = requireLifecycleApplied(lifecycle.recoverCrash(request, lifetime));
     if (run.lifecycle.state === "parked-write") appendRecoveryNotification(database.authority, "RUN_CRASH_WRITE_UNRESOLVED",
-      { runId: request.runId, version: request.expectedVersion }, settlement.stoppedAt, request.runId);
+      { runId: request.runId, version: request.expectedVersion }, { now: settlement.stoppedAt, runId: request.runId });
   }
   for (const released of database.runLifecycle.releaseHeldSessionLeases(lifetime, settlement.stoppedAt)) {
-    appendRecoveryNotification(database.authority, "RUN_CRASH_RESOURCES_RELEASED", released, settlement.stoppedAt);
+    appendRecoveryNotification(database.authority, "RUN_CRASH_RESOURCES_RELEASED", released, { now: settlement.stoppedAt });
   }
 }
 
@@ -72,7 +74,7 @@ export function reconcileExitedWorker(input: RecoveryInput & { workerId: string 
 function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLock,
   workerId?: string, stopped = false): void {
   const { machine, admission, database, lifecycle, clock } = input;
-  const notify = (code: CleanupCode, identity: unknown, runId?: string) => appendRecoveryNotification(database.authority, code, identity, clock.now().toISOString(), runId);
+  const notify = (code: CleanupCode, identity: unknown, runId?: string) => appendRecoveryNotification(database.authority, code, identity, { now: clock.now().toISOString(), runId });
 
   try {
     if (stopped) admission.stopped.assertStoppedProfile(admission.machine.maintenanceOperation()); else admission.assertProfileRuntime();

@@ -59,7 +59,7 @@ text utilities are:
 | `text-workflow` | 27px / 32px | 650 | Explorer title; wider Activity metrics |
 
 `w-log-time` and `w-log-label` use the named spacing tokens; `max-w-log-capture` uses the named
-capture container token. `lib/utils.ts` extends `cn()`'s Tailwind merge groups with all seven text
+capture container token. `lib/class-names.ts` extends `cn()`'s Tailwind merge groups with all seven text
 utilities, so conditional size classes resolve by precedence instead of leaving both classes.
 
 ## Current presentation seams

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { matchesGlob } from "node:path";
 import { expect, it } from "vitest";
+import { expression, job, planFor, summary } from "../../support/helpers/scripts/workflow-steps.js";
 
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
-const gate = workflow.split("\n  development:\n")[1];
+const gate = job(workflow, "development").split("      - name: Require every fast proof\n")[1];
 assert.ok(gate, "Missing Development gate");
 const mac = workflow.match(/^ {2}mac-package:\n([\s\S]+?)^ {2}mac-update-pair:\n/mu)?.[1];
 assert.ok(mac, "Missing macOS package job");
@@ -12,20 +14,64 @@ const pair = workflow.match(/^ {2}mac-update-pair:\n([\s\S]+?)^ {2}development:\
 assert.ok(pair, "Missing macOS update pair job");
 
 it("selects the macOS package proof only for packaging paths on task pushes", () => {
-  const paths = workflow.match(/^ {2}package-paths:\n([\s\S]+?)^ {2}mac-package:\n/mu)?.[1];
+  const paths = workflow.match(/^ {2}changes:\n([\s\S]+?)^ {2}mac-package:\n/mu)?.[1];
   assert.ok(paths, "Missing package path job");
   expect(paths).toContain("if: startsWith(github.ref_name, 'task/')");
-  expect(paths).toContain("base: development");
-  expect(paths).toContain("changed: ${{ steps.filter.outputs.packaging }}");
+  expect(paths).toContain("base: ${{ steps.merge.outputs.development }}");
+  expect(paths).toContain("ref: ${{ steps.merge.outputs.merged }}");
+  expect(paths).toContain("changed: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.packaging }}");
   const filter = paths.match(/^ {12}packaging:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
   assert.ok(filter, "Missing packaging filter");
   expect([...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern)).toEqual([
     "electron/**", "scripts/build/**", "package.json", "package-lock.json", "tests/electron/**",
   ]);
   for (const job of [mac, pair]) {
-    expect(job).toContain("needs: package-paths");
-    expect(job).toContain("if: needs.package-paths.outputs.changed == 'true'");
+    expect(job).toContain("needs: [changes, checks]");
+    expect(job).toContain("if: needs.changes.outputs.changed == 'true'");
   }
+});
+
+it("runs Windows proofs only for Windows inputs on task pushes", () => {
+  const paths = job(workflow, "changes");
+  expect(paths).toContain("windows: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows }}");
+  const filter = paths.match(/^ {12}windows:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
+  assert.ok(filter);
+  const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
+  const windows = job(workflow, "windows");
+  expect(windows).toContain("needs: [changes, checks]");
+  expect(windows).toContain("runs-on: windows-latest");
+  expect(windows).not.toContain("${{ runner.temp }}");
+  expect(windows).toContain(`temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")`);
+  expect(windows).toContain('export TEMP="$temp" TMP="$temp" TMPDIR="$temp"');
+  expect(windows).toContain("scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism");
+  const condition = windows.match(/^ {4}if: (.+)$/mu)?.[1];
+  assert.ok(condition);
+  const starts = (file: string) => expression(condition, {
+    "changes": { outputs: { windows: String(patterns.some(pattern => matchesGlob(file, pattern))) } },
+  }, {});
+  for (const file of ["relay.cmd", "scripts/dev/relay.ts", "src/backend/storage/windows-private-path.ts",
+    "src/backend/transports/http/native-path-picker.ts", "tests/scripts/dev/relay.windows-native.integration.test.ts",
+    "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts", "scripts/test/ci-files.ts",
+    ".github/workflows/development.yml"]) expect(starts(file), file).toBe(true);
+  for (const file of ["README.md", "src/dashboard/app/main.tsx", "scripts/build/mac-package.ts",
+    "tests/backend/storage/private-path.macos-native.integration.test.ts"]) expect(starts(file), file).toBe(false);
+});
+
+it.each([
+  ["true", "success", 0], ["false", "skipped", 0], ["true", "skipped", 1], ["true", "failure", 1],
+  ["true", "cancelled", 1], ["true", "", 1], ["false", "success", 1], ["", "skipped", 1],
+] as const)("checks Windows filter %s and proof %s", (changed, result, status) => {
+  const step = job(workflow, "development").split("      - name: Require the Windows proof\n")[1];
+  assert.ok(step);
+  expect(step).toContain("WINDOWS_CHANGED: ${{ needs.changes.outputs.windows }}");
+  expect(step).toContain("WINDOWS_RESULT: ${{ needs.windows.result }}");
+  const script = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
+  assert.ok(script);
+  const execution = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    env: { ...process.env, WINDOWS_CHANGED: changed, WINDOWS_RESULT: result }, encoding: "utf8",
+  });
+  expect(execution.error).toBeUndefined();
+  expect(execution.status, execution.stderr).toBe(status);
 });
 
 it("uploads one arm64 update pair built on a native macOS runner", () => {
@@ -46,6 +92,15 @@ it("builds and verifies each package on a native macOS runner", () => {
   expect(mac).toContain('node tests/electron/mac-package-proof.mjs "$proof_root/Relay.app" "$PACKAGE_ARCH"');
 });
 
+it.each(["failure", "cancelled", "skipped", "missing"])("rejects the red-on-base gate result %s", proof => {
+  const success = { result: "success" };
+  const skipped = { result: "skipped" };
+  const outcomes = { changes: { ...success, outputs: { changed: "false" } }, checks: success, docs: success,
+    ubuntu: success, smoke: skipped, "mac-package": skipped, "mac-update-pair": skipped,
+    ...(proof === "missing" ? {} : { "red-on-base": { result: proof } }) };
+  expect(summary(workflow, "development", planFor("fast"), { outcomes })).toBe("failure");
+});
+
 it.each([
   { paths: "success", changed: "true", mac: "success", pair: "success", accepted: true },
   { paths: "success", changed: "false", mac: "skipped", pair: "skipped", accepted: true },
@@ -62,17 +117,44 @@ it.each([
 ])("checks packaging path result $paths, filter $changed, macOS result $mac and pair result $pair", ({
   paths, changed, mac, pair, accepted,
 }) => {
-  expect(gate).toContain("PACKAGE_PATHS_RESULT: ${{ needs.package-paths.result }}");
-  expect(gate).toContain("PACKAGE_CHANGED: ${{ needs.package-paths.outputs.changed }}");
+  expect(gate).toContain("PACKAGE_PATHS_RESULT: ${{ needs.changes.result }}");
+  expect(gate).toContain("PACKAGE_CHANGED: ${{ needs.changes.outputs.changed }}");
   expect(gate).toContain("MAC_PACKAGE_RESULT: ${{ needs.mac-package.result }}");
   expect(gate).toContain("MAC_UPDATE_PAIR_RESULT: ${{ needs.mac-update-pair.result }}");
   const script = gate.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
   assert.ok(script, "Missing Development proof command");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `node() { return 0; }\n${script}`], {
-    env: { ...process.env, CHECKS_RESULT: "success", PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
+    env: { ...process.env, CHECKS_RESULT: "success", RESULTS: '{"red-on-base":{"result":"success"}}',
+      PACKAGE_PATHS_RESULT: paths, PACKAGE_CHANGED: changed, MAC_PACKAGE_RESULT: mac,
       MAC_UPDATE_PAIR_RESULT: pair },
     encoding: "utf8",
   });
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
+});
+
+it("uploads Mac packages when the release command already published the tag", () => {
+  const release = readFileSync(new URL("../../../.github/workflows/release.yml", import.meta.url), "utf8");
+  const step = job(release, "publish").split("      - name: Publish the signed release\n")[1];
+  const script = step?.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
+  assert.ok(script);
+  const github = `
+    gh() {
+      case "$1 $2" in
+        "api repos/example/relay/commits/v1") echo abc ;;
+        "api repos/example/relay/releases") printf 'v1\\t42\\tfalse\\n' ;;
+        "api repos/example/relay/releases/42/assets") echo '[[]]' ;;
+        "release upload") echo "$3 $4" ;;
+        *) return 1 ;;
+      esac
+    }
+  `;
+  const result = spawnSync("bash", ["-efo", "pipefail", "-c", github + script], {
+    env: { GITHUB_REPOSITORY: "example/relay", GITHUB_REF_NAME: "v1", GITHUB_SHA: "abc" }, encoding: "utf8",
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim().split("\n")).toEqual([
+    "v1 release-assets/Relay-mac-*.dmg", "v1 release-assets/Relay-mac-*.zip",
+    "v1 release-assets/manifest.sig", "v1 release-assets/manifest.json",
+  ]);
 });

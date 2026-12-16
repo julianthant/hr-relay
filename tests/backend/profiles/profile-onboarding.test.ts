@@ -8,7 +8,6 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { createProfileOnboarding, duoAccountMatches, type DuoDraft } from "../../../src/backend/profiles/profile-onboarding.js";
 import { ProfileOnboardingStateSchema } from "../../../src/models/profiles/public-profile.js";
 
-/** The owner's view of a sign-up draft, as profile-session presents it. */
 function draftOf(operation: SignUpOperation): DuoDraft {
   const draft = operation.onboarding;
   if (draft === undefined) throw new Error("fixture sign-up draft missing");
@@ -272,10 +271,13 @@ for (const phase of ["prelaunch", "clean-setup", "old-unproved", "new-unproved",
     if (phase === "prelaunch" || phase === "clean-setup" || phase === "foreign") assert.ok(error instanceof Error && error.cause === opening);
     return true;
   });
-  assert.equal(operation.onboarding?.attempts[0]?.attemptId, attempt.attemptId);
-  assert.equal(operation.onboarding?.attempts[0]?.state, "unknown");
-  assert.deepEqual(operation.onboarding?.attempts[0]?.failure, { kind: "unknown", causeTag: "worker" });
-  assert.equal(operation.onboarding?.abort, undefined); assert.equal(operation.onboarding?.finish, undefined);
+  const assertUnknownAttempt = () => {
+    assert.equal(operation.onboarding?.attempts[0]?.attemptId, attempt.attemptId);
+    assert.equal(operation.onboarding?.attempts[0]?.state, "unknown");
+    assert.deepEqual(operation.onboarding?.attempts[0]?.failure, { kind: "unknown", causeTag: "worker" });
+    assert.equal(operation.onboarding?.abort, undefined); assert.equal(operation.onboarding?.finish, undefined);
+  };
+  assertUnknownAttempt();
   if (phase === "old-unproved" || phase === "new-unproved" || phase === "foreign") {
     await assert.rejects(owner.drain(operationId)); assert.throws(() => owner.assertAbortable(operationId)); assert.throws(() => owner.verifyProved(draftOf(operation)));
     assert.equal(operation.onboarding?.abort, undefined);
@@ -286,6 +288,28 @@ for (const phase of ["prelaunch", "clean-setup", "old-unproved", "new-unproved",
   await owner.drain(operationId); owner.assertAbortable(operationId); owner.assertClosed();
   assert.equal(shows, priorShows, "Cancel needs no successful replacement opening");
   assert.ok(operation.onboarding?.attempts[0]?.providerClosedAt);
+});
+
+it("closes the idle setup browser before a queued provider callback", async () => {
+  const operationId = randomUUID();
+  const forbidden = (): never => { throw new Error("unexpected attempt or credential access"); };
+  const events: string[] = [];
+  const owner = createProfileOnboarding({
+    clock: manualClock(new Date("2026-11-03T08:00:00.000Z")),
+    read: () => ({ operationId, profileId: operationId, accountId: operationId, generation: 1,
+      attempts: [], sealed: false, aborted: false, settle: "confirm" }),
+    update: forbidden, store: forbidden, publicState: forbidden,
+    onEvent: forbidden, onFailure: forbidden, failureDiagnostic: forbidden,
+    provider: {
+      async showBrowser() { events.push("open"); },
+      async closeBrowser() { events.push("close"); return { state: "closed" }; },
+      openPortal: forbidden, start: forbidden, cancel: forbidden, async stop() {},
+    },
+  });
+  await owner.showBrowser(operationId);
+  queueMicrotask(() => { events.push("callback"); });
+  await owner.close();
+  assert.deepEqual(events, ["open", "close", "callback"]);
 });
 
 for (const fault of ["none", "stale-draft", "provider-stop"] as const) it(`awaits provider shutdown and preserves ${fault} closure evidence`, async () => {

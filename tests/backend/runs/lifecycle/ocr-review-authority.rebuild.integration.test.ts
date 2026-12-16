@@ -63,11 +63,9 @@ it.each(["non-monotonic generation", "duplicate seed"] as const)("refuses a forg
   const forged = reviewRecords.OcrReviewRevisionSchema.parse({ ...original, id: `${f.run.envelope.runId}#2`, revision: 2,
     seed, records: reviewRecords.initialOcrReviewRecords(seed), origin: { kind: "checkpoint", key: checkpointRecordKey(candidate),
       digest: sha256Hex(canonicalJsonStringify(candidate)), checkpoint: timelineCheckpointReference(candidate) } });
-  const publicationId = deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId,
-    checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration));
+  const publicationId = deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint));
   const publication = repositories.timelineEvents.get(publicationId); assert.ok(publication?.payload.kind === "checkpoint-recorded");
-  const candidateId = deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(candidate.workflowId, candidate.itemId,
-    candidate.nodeId, candidate.attempt, candidate.claimGeneration));
+  const candidateId = deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(candidate));
   const candidatePublication = TimelineEventRecordSchema.parse({ ...publication, eventId: candidateId,
     payload: { ...publication.payload, claimGeneration: candidate.claimGeneration, checkpoint: timelineCheckpointReference(candidate) } });
   const tampered: AuthorityRepositories = { ...repositories,

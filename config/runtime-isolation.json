@@ -1,13 +1,10 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
+  "branchProfiles": { "first": 18000, "last": 18999 },
   "profiles": {
     "production": { "namespace": "Relay", "backendPort": 3938, "lockPort": 3939, "launcherLockPort": 3944, "frontendPort": 5174 },
     "staging": { "namespace": "Relay-staging", "backendPort": 3941, "lockPort": 3942, "launcherLockPort": 3945, "frontendPort": 5175 },
     "development": { "namespace": "Relay-development", "backendPort": 3940, "lockPort": 3943, "launcherLockPort": 3946, "frontendPort": 5176 }
-  },
-  "preview": {
-    "launchEnvironment": "RELAY_PREVIEW_RUNTIME",
-    "launchFields": ["backendPort", "lockPort", "frontendPort", "storeDirectory"]
   },
   "legacy": {
     "sourceRoot": "src",

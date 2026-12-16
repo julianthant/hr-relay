@@ -15,10 +15,8 @@ import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from ".
 
 afterEach(disposeHttpRouteHarness);
 
-/** The served Analytics report, read from the backend routes over a seeded run, not the composition's local sample. */
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
 
-/** A remembered session with every read, the session read included, delayed 2.5 s. */
 async function delayedStart(at: string) {
   const backend = await harness();
   backend.database.authority.runs.enqueue(runRecordOf({ seed: 12, enqueuedAt: `${DAY}T12:00:00.000Z`, displayName: "Startup person" }));
@@ -30,7 +28,7 @@ async function delayedStart(at: string) {
 }
 
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
-  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "1 open now"]] as const) {
+  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Run results and typical run time over a period."]] as const) {
   it(`goes from the loader straight to the complete dashboard on ${page} when every read takes 2.5 s`, async () => {
     const app = await delayedStart(at);
     try {
@@ -143,8 +141,8 @@ it(`shows the date recovery, not an endless loader, for a cold link to a future 
   } finally { await app.stop(); }
 }, 20_000);
 
-const pressJ = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }));
-for (const [path, before, underLoader] of [["the assistant stays closed", () => {}, () => {}], ["Ctrl+J is pressed under the loader", () => {}, pressJ],
+const pressCommandJ = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true, cancelable: true }));
+for (const [path, before, underLoader] of [["the assistant stays closed", () => {}, () => {}], ["Command+J is pressed under the loader", () => {}, pressCommandJ],
   ["the assistant was open at an earlier sign-in", () => assistantOpen.set(true), () => {}]] as const)
 for (const at of ["/", "/?assistantOpen=1"] as const)
 it(`shows the dashboard while a startup chat history write is still unanswered, and the write still settles (${path}, ${at})`, async () => {
@@ -174,8 +172,8 @@ it(`shows the dashboard while a startup chat history write is still unanswered, 
     assert.doesNotMatch(panelText(), /chat history/u, "the write is still pending, not expired as a read failure");
     await act(async () => { answer(new Response("refused", { status: 500 })); });
     await vi.waitFor(() => assert.match(panelText(), /Couldn't load chat history\./u), { timeout: 5_000, interval: 50 });
-    await act(async () => { pressJ(); });
-    assert.equal(assistant()?.hidden, false, "Ctrl+J opens the assistant once the dashboard shows");
+    await act(async () => { pressCommandJ(); });
+    assert.equal(assistant()?.hidden, false, "Command+J opens the assistant once the dashboard shows");
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
   } finally { await app.stop(); release(); act(() => assistantOpen.set(false)); }
 }, 20_000);

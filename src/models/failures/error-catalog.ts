@@ -5,13 +5,13 @@ import { ASSISTANT_ERRORS } from "./error-catalog-assistant.js";
 import { PROFILE_ERRORS } from "./error-catalog-profile.js";
 import { STORAGE_ERRORS } from "./error-catalog-storage.js";
 import { RUN_ERRORS } from "./error-catalog-run.js";
+import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 import { TASK_ERRORS } from "./error-catalog-task.js";
 
 export function failureCodeFromTaskCode(code: string) {
   return ErrorCodeSchema.parse(code.toUpperCase().replaceAll("-", "_"));
 }
 
-/** The first sentence of a failure text: what a notification shows. The whole text stays on the run. */
 export function shortFailureText(text: string): string {
   return /^.*?[.!?](?=\s|$)/su.exec(text)?.[0] ?? text;
 }
@@ -22,6 +22,7 @@ export const ERROR_CATALOG = Object.freeze({
   ...STORAGE_ERRORS,
   ...RUN_ERRORS,
   ...TASK_ERRORS,
+  DASHBOARD_READ_MODEL_UNAVAILABLE: catalogEntry("Dashboard data could not be refreshed. Try again.", EmptyParametersSchema),
 });
 
 export type ErrorCatalogCode = keyof typeof ERROR_CATALOG;
@@ -71,7 +72,6 @@ export function formatErrorCatalogFailure(failure: ErrorCatalogFailure): ErrorCa
   return Object.freeze({ code, text: ERROR_CATALOG[code].text, parameters }) as ErrorCatalogMessage;
 }
 
-/** Operator sentence for a recorded failure code. An absent code uses the unregistered-code sentence. */
 export function operatorFailureSentence(code: string): string {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   if (!registered.success) return ERROR_CATALOG.ERROR_CATALOG_CODE_UNREGISTERED.text;

@@ -106,7 +106,7 @@ describe("SQLite settings authority", () => {
       const admission = machine.profiles.admitProfile(basename(dirname(path)));
       const store = createCredentialStore({ admission, stateRoot: ${JSON.stringify(f.root)},
         });
-      const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 50, migrationOwner: 'r9-child' }, clock, undefined, undefined, undefined, store);
+      const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 50, migrationOwner: 'r9-child' }, { clock, credentials: store });
       try {
         const settings = createSettingsApplicationExecutor((value) => resolveConfigWithProvenance(value, { primaryDisplay: null }, clock), store);
         const result = executeSettingsCommand({ authority: db, clock, ids: { uuid: randomUUID }, settings }, ${JSON.stringify(foreign)});

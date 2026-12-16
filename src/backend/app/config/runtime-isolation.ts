@@ -4,7 +4,7 @@ import { readDisposableProfileWorkspace, readRuntimeProfile } from "../../../mod
 import { defineRuntimeIsolation, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
 
-import { currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
+import { runtimeBranch, branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, within, type ApplicationDataHostFacts } from "./launch-workspace.js";
 
 export const runtimeProfile = readRuntimeProfile();
 
@@ -17,25 +17,35 @@ export const rebuildRuntimeIsolation = defineRuntimeIsolation({
   processLockRoot: ".tracker/data/locks",
   browserProfileRoot: ".tracker/data/browsers",
   browserSessionNamespace: "hrauto-rebuild",
-}, runtimeProfile);
+}, runtimeProfile, runtimeBranch);
 
 let fixtureWorkspace: string | undefined;
 
-/** The bound copy sign-in fixture workspace; it selects the fixture key store and the refusing Duo provider. */
 export function copySigninFixtureWorkspace(): string | undefined { return fixtureWorkspace; }
 
-/** Copy sign-in fixtures only: the caller has proved the workspace is a temporary fixture root for this non-production profile. */
 export function useCopySigninFixtureWorkspace(workspace: string): void {
-  if (runtimeProfile === "production" || fixtureWorkspace !== undefined || disposableProfileWorkspace !== undefined) throw new Error("copy-signin-target-refused");
+  if (runtimeProfile === "production" || runtimeBranch !== undefined || fixtureWorkspace !== undefined || disposableProfileWorkspace !== undefined) throw new Error("copy-signin-target-refused");
   fixtureWorkspace = workspace;
 }
 
 export function applicationDataWorkspace(host?: ApplicationDataHostFacts, profile: RuntimeProfile = runtimeProfile): string {
   if (host === undefined && profile === runtimeProfile) {
-    const workspace = fixtureWorkspace ?? disposableProfileWorkspace;
+    const workspace = runtimeBranch?.workspace ?? fixtureWorkspace ?? disposableProfileWorkspace;
     if (workspace !== undefined) return workspace;
   }
   return installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile);
+}
+
+function assertSeparateWorkspace(workspace: string, installedRoots: readonly string[], overlapsWorkspace: (path: string) => boolean) {
+  for (const installed of installedRoots) {
+    const live = statSync(installed, { bigint: true, throwIfNoEntry: false });
+    if (live === undefined) continue;
+    if (overlapsWorkspace(realpathSync(installed))) throw new Error("disposable-profile-overlaps-installed-profile");
+    for (let path = workspace; path !== dirname(path); path = dirname(path)) {
+      const { dev, ino } = statSync(path, { bigint: true });
+      if (dev === live.dev && ino === live.ino) throw new Error("disposable-profile-aliases-installed-profile");
+    }
+  }
 }
 
 function validateDisposableProfileWorkspace(workspace: string): string {
@@ -46,17 +56,10 @@ function validateDisposableProfileWorkspace(workspace: string): string {
     const host = currentApplicationDataHostFacts();
     const overlapsWorkspace = (path: string) => within(path, workspace) || within(workspace, path);
     const installedRoots = (["production", "staging", "development"] as const).map(profile => installedApplicationDataWorkspace(host, profile));
+    installedRoots.push(branchProfilesRoot(host));
     if (installedRoots.some(overlapsWorkspace)) throw new Error("disposable-profile-overlaps-installed-profile");
     if (realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) throw new Error("disposable-profile-directory-refused");
-    for (const installed of installedRoots) {
-      const live = statSync(installed, { bigint: true, throwIfNoEntry: false });
-      if (live === undefined) continue;
-      if (overlapsWorkspace(realpathSync(installed))) throw new Error("disposable-profile-overlaps-installed-profile");
-      for (let path = workspace; path !== dirname(path); path = dirname(path)) {
-        const { dev, ino } = statSync(path, { bigint: true });
-        if (dev === live.dev && ino === live.ino) throw new Error("disposable-profile-aliases-installed-profile");
-      }
-    }
+    assertSeparateWorkspace(workspace, installedRoots, overlapsWorkspace);
     const marker = lstatSync(join(workspace, DISPOSABLE_PROFILE_CLONE_MARKER));
     if (!marker.isFile() || marker.nlink !== 1 || marker.size !== 0) throw new Error("disposable-profile-marker-invalid");
     return workspace;

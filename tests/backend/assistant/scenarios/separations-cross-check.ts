@@ -11,7 +11,7 @@ import { personLookupQueuedRun } from "../../../support/helpers/phase1f-executor
 const rows: CrossCheckRow[] = Array.from({ length: 45 }, (_, index) => ({ position: `worksheet 1 data row ${String(index + 1)}`,
   dateKey: "2026-09-01", fields: { eid: String(10_990_100 + index), name: `Fixtureworker, Sample ${String(index + 1)}`, date: "2026-09-01" } }));
 
-export async function assertCrossCheckScenario(stop: boolean) {
+function startCrossCheck() {
   const records = new Map<string, RunRecord>(), results = new Map<string, CrossCheckResult>();
   const listeners = new Map<string, () => void>(), waves: string[][] = [], cancelled: string[] = [], progress: number[] = [];
   const controller = new AbortController(), stopReason = Symbol("operator-stop");
@@ -51,6 +51,11 @@ export async function assertCrossCheckScenario(stop: boolean) {
     records.set(id, { ...run, version: PositiveIntSchema.parse(run.version + 1), lifecycle: { state: "terminal", outcome: "done", endedAt: run.updatedAt } });
     listeners.get(id)?.();
   }
+  return { records, listeners, waves, cancelled, progress, controller, stopReason, batch, complete, highWater: () => highWater };
+}
+
+export async function assertCrossCheckScenario(stop: boolean) {
+  const { records, listeners, waves, cancelled, progress, controller, stopReason, batch, complete, highWater } = startCrossCheck();
   for (const [wave, size] of [20, 20, 5].entries()) {
     await vi.waitFor(() => assert.equal(listeners.size, size));
     const ids = waves[wave]; assert.equal(ids.length, size);
@@ -66,7 +71,7 @@ export async function assertCrossCheckScenario(stop: boolean) {
     complete(ids[size - 1], wave * 20 + size - 1);
   }
   const result = await batch, report = renderSeparationsCrossCheck(result, rows.length), parts = AssistantReplyPartsSchema.parse(report.parts);
-  assert.equal(highWater, 20);
+  assert.equal(highWater(), 20);
   assert.deepEqual(waves.map(wave => wave.length), stop ? [20] : [20, 20, 5]);
   assert.equal(records.size, stop ? 20 : 45);
   assert.deepEqual(cancelled, stop ? waves[0].slice(5) : []);

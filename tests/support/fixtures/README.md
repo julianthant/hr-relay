@@ -18,6 +18,9 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 
 | Module | Concept |
 | --- | --- |
+| `helpers/owned-child.ts` | Owns the direct child and its POSIX group. Descendants that leave the group or start a new session are outside its scope. Release requires proof the group is gone and time left on the deadline. |
+| `processes/owned-child-probe.ts` | Exercises readiness and shutdown failures in the owned child integration tests. |
+| `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
 | `helpers/backend/predecessor-separations-rerun.ts` | Owns a disposable persisted Separations parent and completed Kuali transaction for certified Rerun and stopped-upgrade proofs; caller owns cleanup. |
@@ -25,13 +28,20 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/interleaving-harness.ts` | Replays an async open with close at each wrapped dependency and reports any retained resources. |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |
+| `fixtures/read-lanes.ts` | G2 startup reports and eligibility receipts, plus G4 contention samples and runs. |
+| `fixtures/bench/out-of-order-cpu-profile.ts` | Inspector CPU profile whose negative timeDeltas record samples out of order |
+| `fixtures/bench/v8-heap-sampling-profile.ts` | Trimmed Node `HeapProfiler.getSamplingProfile` replies read while sampling continues: node 125068 keeps its `selfSize` with no sample, and a second reply adds sample 32894 naming a node missing from the tree |
 | `fixtures/child-execution-workflows.ts` | canonical child workflow definitions for lifecycle and crash tests |
 | `fixtures/child-execution-write-workflow.ts` | child write workflow with durable attempting and UNKNOWN controls |
 | `helpers/assistant-function-fixtures.ts` | synthetic assistant function descriptors and recording call owners |
 | `helpers/assistant-m1-history-fixture.ts` | in-memory SQLite with the prepared M1 history and M2 proposal owners over their candidate statements |
 | `helpers/assistant-scenario.ts` | scripted assistant conversations over seeded history with synthetic provider requests and token budgets |
+| `helpers/assistant-scenario-provider.ts` | scripted provider replies and request budgets |
+| `helpers/assistant-scenario-runtime.ts` | scenario stores, tools and command effects |
 | `helpers/assistant-session-claims.ts` | in-memory session claims with the durable once-only rules, and the real session owner over fake plan, submit and run ports |
 | `helpers/assistant-typed-proposals.ts` | the typed-proposal owner over the real M2 store with fake plan, submit and run ports |
+| `fixtures/dry-run-gate-evidence.ts` | Scenario manifests and gate evidence for dry-run execution and evidence tests. |
+| `fixtures/person-task-contracts.ts` | Synthetic read, prepare and commit contracts for task model tests. |
 | `fixtures/person-lookup-presentation.ts` | fictional served Person Lookup presentation evidence |
 | `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
@@ -47,6 +57,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard/fixture-day.ts` | fixture day |
 | `fixtures/dashboard/fixture-detail.ts` | fixture detail |
 | `fixtures/dashboard/fixture-diagnostic.ts` | fixture diagnostic |
+| `fixtures/dashboard/fixture-empty-day.ts` | empty served day wire and its date for day-hook suites |
 | `fixtures/dashboard/fixture-explorer.ts` | fixture explorer |
 | `fixtures/dashboard/fixture-gate.ts` | fixture gate |
 | `fixtures/dashboard/fixture-identity.ts` | fixture identity |
@@ -70,6 +81,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard-stream-seams.ts` | dashboard stream seams |
 | `fixtures/descriptor-fixtures.ts` | descriptor fixtures |
 | `fixtures/diagnostic-image-fixtures.ts` | diagnostic image fixtures |
+| `fixtures/docs-existence.ts` | Synthetic npm scripts, docs indexes, and codebase-map paths for the docs existence check. |
 | `fixtures/explorer-seams.ts` | explorer seams |
 | `fixtures/image-geometry.ts` | image geometry |
 | `fixtures/intake-kernel-seams.ts` | intake kernel seams |
@@ -83,7 +95,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
 | `fixtures/named-file-output-workflow.ts` | shared named file output contract and descriptor for native publication and receipt coverage |
 | `fixtures/operator-command-fixtures.ts` | operator command fixtures |
-| `fixtures/phase1c-contract-fixtures.ts` | phase1c contract fixtures |
+| `fixtures/phase1c-command-fixtures.ts` | Command examples |
+| `fixtures/phase1c-contract-fixtures.ts` | Shared identifiers and contract fixtures |
 | `fixtures/phase1f-run-fixtures.ts` | phase1f run fixtures |
 | `fixtures/plan1-browser-operation.ts` | plan1 browser operation |
 | `fixtures/plan1-operation-workflows.ts` | plan1 operation workflows |
@@ -99,6 +112,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |
+| `fixtures/dashboard/run-dialog-machine-fixtures.ts` | synthetic Run dialog plans, commands, warnings and events with the transition helpers its model suites share |
+| `fixtures/dashboard/run-launch-draft-fixtures.ts` | synthetic launch-draft workflows, rerun snapshot and copied-value candidates |
 | `fixtures/run-lifecycle-fixtures.ts` | run lifecycle fixtures |
 | `fixtures/run-operations.ts` | run operations |
 | `fixtures/settings-operation-fixtures.ts` | settings operation fixtures |
@@ -107,17 +122,28 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/start-step-omission-fixtures.ts` | start step omission fixtures |
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
+| `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
+| `fixtures/write-sequencer-contracts.ts` | Write task contracts and probe outcomes |
+| `fixtures/write-sequencer-descriptors.ts` | Write workflow variants and queued runs |
 | `fixtures/write-sequencer-fixtures.ts` | write sequencer fixtures |
 | `fixtures/write-sequencer-protected-document-fixtures.ts` | write sequencer fixtures keyed by a protected document number |
 | `fixtures/workbook-reference-choice.ts` | captured roster candidates, exact command target and retained native Logs states |
 | `helpers/exact-file-metadata.ts` | deferred Linux filesystem metadata overrides that inject exact high IDs into real file operations; restore before fixture cleanup |
 | `helpers/windows-private-path-fixture.ts` | deferred owned Windows private directory and DACL-only synthetic ACL mutation |
 | `helpers/admission-fixture.ts` | admission fixture |
+| `helpers/fixture-onboarding.ts` | synthetic profile onboarding and sign-in |
 | `helpers/credential-keychain-fake.ts` | process-local fake keychain and child custody snapshots |
+| `helpers/credential-retention-proof.ts` | validates child proof messages and selects logout scenarios |
 | `helpers/credential-keychain-process-preload.mjs` | resolves keyring imports to the fake before child fixture evaluation |
 | `helpers/caching-compiler-host.ts` | content-checked shared parsed compiler sources and fresh Programs |
 | `helpers/backend/cross-date-search-harness.ts` | cross date search harness |
 | `helpers/backend/dashboard-harness.ts` | dashboard harness |
+| `helpers/backend/dashboard-authority.ts` | in-memory dashboard authority and worker state |
+| `helpers/backend/dashboard-run-seeds.ts` | run records and timeline events |
+| `helpers/backend/dashboard-evidence-seeds.ts` | failures, receipts and notifications |
+| `helpers/backend/authority-accounting-assistant.ts` | assistant table mutations |
+| `helpers/backend/authority-accounting-mutations.ts` | ordered authority mutation cases |
+| `helpers/backend/authority-accounting-records.ts` | synthetic authority rows |
 | `processes/credential-source-retention-worker.ts` | finite inherited-worker/current and controller/stopped source-close faults; fake keychain before backend imports; parent awaits actual child close |
 | `processes/duo-credential-worker.ts` | canonical Duo reservation concurrency and real process-loss recovery; verifies the fake keychain before backend imports |
 | `processes/chatgpt-credential-worker.ts` | inherited-lifetime ChatGPT transaction exclusion; requires the fake keychain |
@@ -153,6 +179,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/dashboard/profiles/fixture-notifications-setup.ts` | fixture notifications profile setup |
 | `helpers/dashboard/profiles/fixture-profile-setup.ts` | fixture profile profile setup |
 | `helpers/dashboard/profiles/fixture-queue-routes-setup.ts` | fixture queue routes profile setup |
+| `helpers/dashboard/profiles/fixture-queue-seeds.ts` | queue rows and worker cards for dashboard profiles |
 | `helpers/dashboard/profiles/fixture-queue-setup.ts` | fixture queue profile setup |
 | `helpers/dashboard/profiles/fixture-run-captures-setup.ts` | fixture run captures profile setup |
 | `helpers/dashboard/profiles/fixture-settings-routes-setup.ts` | fixture settings routes profile setup |
@@ -198,8 +225,11 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/onboarding-native-orphan-owner.ts` | canonical Chromium orphan after owner SIGKILL; child PID from owned IPC is a bounded test-only exit observation; unproved exit retains the contained run |
 | `helpers/geocode/nominatim-parent.ts` | parent-owned geocode queue and IPC disconnect |
 | `helpers/integration/storage-recovery-fixture.ts` | storage recovery fixture |
+| `helpers/kuali-finalization-data.ts` | Kuali finalization inputs and queued runs |
+| `helpers/kuali-finalization-harness.ts` | Kuali finalization setup, claims and cleanup |
 | `helpers/kuali-finalization-fixtures.ts` | kuali finalization fixtures |
 | `helpers/native-path-picker-driver.ts` | owned native picker dialog driver and process readiness |
+| `helpers/executor-sessions.ts` | manual scheduler, drivers and session factory |
 | `helpers/phase1f-executor-harness.ts` | phase1f executor harness |
 | `helpers/protected-secret-source.ts` | protected secret source |
 | `helpers/registered-workflows.ts` | registered workflows |
@@ -208,6 +238,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/seeded-dashboard-world.ts` | run records, queued events and dashboard seed builders |
 | `helpers/separation-identity-packet-fixture.ts` | synthetic separation identity approval packet |
 | `helpers/separation-task-fixtures.ts` | separation task inputs, context and refusal fixtures |
+| `helpers/separations-composition-data.ts` | separation inputs, pending rows and scope outputs |
 | `helpers/separations-composition-fixtures.ts` | separations composition fixtures |
 | `helpers/settings-storage-doctor-fixtures.ts` | settings storage reports and resize observer fixture |
 | `helpers/storage/transaction-history-fixture.ts` | transaction history fixture |
@@ -231,7 +262,12 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/test-target-registry-fixtures.ts` | registry subjects and recording public inputs |
 | `helpers/backend/note-scope-fixtures.ts` | note and terminal event fixture inputs |
 | `helpers/backend/owned-vite-probe-fixtures.ts` | owned local Vite probe server |
-| `helpers/dry-run-scenario-fixtures.ts` | fresh rehearsal manifest, evidence assertions and verification-only orchestration |
+| `helpers/dry-run-scenario-fixtures.ts` | fresh rehearsal manifest and scenario exports |
+| `helpers/dry-run-evidence.ts` | assertions for observed dry-run evidence |
+| `helpers/dry-run-runner.ts` | verification-only orchestration and result persistence |
+| `helpers/dashboard/smoke/control-rules.ts` | button and disabled-control checks |
+| `helpers/dashboard/smoke/focus-rule.ts` | keyboard focus walk and browser probes |
+| `helpers/dashboard/smoke/viewport-rule.ts` | viewport and text clipping checks |
 
 | `helpers/dashboard/search-page-fixtures.ts` | fresh authored zero-match search page |
 
@@ -245,6 +281,10 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/separation-start-fixtures.ts` | separation start fixtures |
 
 | `helpers/dashboard/client-day-fixtures.ts` | client day fixtures |
+| `helpers/dashboard/day-subscription-harness.ts` | day-stream envelopes and a fake transport harness for subscription phase suites |
+| `helpers/dashboard/activity-wiring-fixtures.ts` | Activity population selections, browse results and a scripted Activity client |
+| `helpers/dashboard/inbox-wiring-harness.ts` | notification rows, a scripted inbox command server and the mounted inbox wiring harness |
+| `helpers/dashboard/spreadsheet-wiring-harness.ts` | saved workbook records and a scripted workbook library client |
 | `helpers/dashboard/awaiting-queue-fixtures.ts` | awaiting queue fixtures |
 | `helpers/backend/stream-backpressure-fixtures.ts` | stream backpressure fixtures |
 | `helpers/storage/backup-fixtures.ts` | backup fixtures |
@@ -253,6 +293,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/storage/admission-child-fixtures.ts` | admission child fixtures |
 | `helpers/backend/preflight-port-fixtures.ts` | preflight port fixtures |
 | `helpers/backend/command-kernel-harness.ts` | command kernel harness |
+| `helpers/backend/command-kernel-plans.ts` | kernel descriptors, start plans and command fixtures |
 
 | `processes/profile-onboarding-abort-worker.ts` | Owned-controller canonical abort crash-prefix cases in `backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts` |
 

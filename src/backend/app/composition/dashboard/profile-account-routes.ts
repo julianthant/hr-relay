@@ -88,11 +88,11 @@ const duoReenrolResponses = {
   },
   confirm: (token, body, { session }) => {
     const request = ConfirmProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(session.confirmDuoReenrol(token, request.operationId, request.method, request.attemptId));
+    return DuoReenrolStateSchema.parse(session.confirmDuoReenrol({ token, operationId: request.operationId, method: request.method, attemptId: request.attemptId }));
   },
   cancelAttempt: async (token, body, { session }) => {
     const request = CancelProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await session.cancelDuoReenrolAttempt(token, request.operationId, request.method, request.attemptId));
+    return DuoReenrolStateSchema.parse(await session.cancelDuoReenrolAttempt({ token, operationId: request.operationId, method: request.method, attemptId: request.attemptId }));
   },
   cancel: async (token, body, { session, activeState }) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);

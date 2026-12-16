@@ -12,11 +12,10 @@ type DisplayStatus =
   | "verifiedDone"
   | "doneWarnings"
   | "failed"
+  | "interrupted"
   | "cancelled";
 
-type QueueDisplayStatus = DisplayStatus | "interrupted";
-
-export const DISPLAY_STATUS_LABELS: Readonly<Record<QueueDisplayStatus, string>> = Object.freeze({
+export const DISPLAY_STATUS_LABELS: Readonly<Record<DisplayStatus, string>> = Object.freeze({
   queued: "Queued",
   running: "Running",
   cancelling: "Cancelling",
@@ -29,7 +28,7 @@ export const DISPLAY_STATUS_LABELS: Readonly<Record<QueueDisplayStatus, string>>
   cancelled: "Cancelled",
 });
 
-const WIRE_TO_QUEUE_DISPLAY: Readonly<Record<QueueStatus, QueueDisplayStatus>> = Object.freeze({
+const WIRE_TO_QUEUE_DISPLAY: Readonly<Record<QueueStatus, DisplayStatus>> = Object.freeze({
   queued: "queued",
   running: "running",
   cancelling: "cancelling",
@@ -42,13 +41,8 @@ const WIRE_TO_QUEUE_DISPLAY: Readonly<Record<QueueStatus, QueueDisplayStatus>> =
   partial: "doneWarnings",
 });
 
-export function queueDisplayOf(status: QueueStatus): QueueDisplayStatus {
+export function queueDisplayOf(status: QueueStatus): DisplayStatus {
   return WIRE_TO_QUEUE_DISPLAY[status];
-}
-
-export function displayStatusOf(status: QueueStatus): DisplayStatus {
-  const display = queueDisplayOf(status);
-  return display === "interrupted" ? "parked" : display;
 }
 
 export function displayStatusProseLabelOf(status: QueueStatus): string {

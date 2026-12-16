@@ -1,5 +1,4 @@
 import { createNominatimService } from "./nominatim-owner.js";
-// Census fromAddress/toAddress are block ranges, never street names.
 import { z } from "zod";
 import type { ProviderAdapter, ProviderCallOptions } from "../../../workflow-kit/providers.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -14,11 +13,9 @@ const GEOCODE_OUTCOME_SCHEMA_HASH = deriveSchemaHash(GeocodeOutcomeSchema, "outp
 
 export interface GeocodeAdapterDependencies {
   readonly clock: Clock;
-  /** Injected for tests; production uses the platform fetch. */
   readonly fetchFn?: typeof fetch;
 }
 
-/** Only what the adapters consume from each provider's response. */
 const CensusResponseSchema = z.looseObject({
   result: z.looseObject({
     addressMatches: z.array(z.looseObject({
@@ -76,11 +73,10 @@ function invalidResponseOutcome(reason: string, summary: string, clock: Clock): 
 }
 
 async function fetchJson(
-  fetchFn: typeof fetch,
+  { fetchFn, clock }: { fetchFn: typeof fetch; clock: Clock },
   url: string,
   headers: Readonly<Record<string, string>>,
   options: ProviderCallOptions,
-  clock: Clock,
 ): Promise<Readonly<{ ok: true; body: unknown }> | Readonly<{ ok: false; outcome: ProviderAdapterOutcome }>> {
   const response = await fetchFn(url, { headers, signal: options.signal });
   if (!response.ok) {
@@ -99,7 +95,6 @@ async function fetchJson(
   try {
     return { ok: true, body: JSON.parse(text) };
   } catch {
-    // The body could contain anything; report SHAPE only, never an excerpt.
     return {
       ok: false,
       outcome: invalidResponseOutcome(
@@ -109,6 +104,38 @@ async function fetchJson(
       ),
     };
   }
+}
+
+function censusResult(match: z.infer<typeof CensusResponseSchema>["result"]["addressMatches"][number], street: string, clock: Clock) {
+  const components = match.addressComponents;
+  const streetName = [components?.preDirection, components?.streetName, components?.suffixType]
+    .filter((part) => part !== undefined && part.trim() !== "")
+    .join(" ");
+  return producedOutcome({
+    state: "resolved",
+    street: streetName === "" ? null : streetName,
+    city: components?.city ?? null,
+    stateCode: components?.state ?? null,
+    zip: components?.zip ?? null,
+    matchedAddress: match.matchedAddress ?? null,
+    confidence: censusConfidence(street, match.matchedAddress ?? null),
+  }, "census resolved the address", clock);
+}
+
+function nominatimResult(hit: z.infer<typeof NominatimResponseSchema>[number], clock: Clock) {
+  const parts = hit.address;
+  const street = [parts?.house_number, parts?.road]
+    .filter((part) => part !== undefined && part.trim() !== "")
+    .join(" ");
+  return producedOutcome({
+    state: "resolved",
+    street: street === "" ? null : street,
+    city: parts?.city ?? parts?.town ?? parts?.village ?? null,
+    stateCode: parts?.state ?? null,
+    zip: parts?.postcode ?? null,
+    matchedAddress: hit.display_name ?? null,
+    confidence: confidenceFromImportance(hit.importance),
+  }, "nominatim resolved the address", clock);
 }
 
 export function createCensusGeocodeAdapter(
@@ -136,7 +163,7 @@ export function createCensusGeocodeAdapter(
         );
       }
 
-      const fetched = await fetchJson(fetchFn, url.toString(), {}, options, dependencies.clock);
+      const fetched = await fetchJson({ fetchFn, clock: dependencies.clock }, url.toString(), {}, options);
       if (!fetched.ok) return fetched.outcome;
       const parsed = CensusResponseSchema.safeParse(fetched.body);
       if (!parsed.success) {
@@ -150,20 +177,7 @@ export function createCensusGeocodeAdapter(
       if (match === undefined) {
         return producedOutcome({ state: "no-match" }, "census found no match", dependencies.clock);
       }
-      const components = match.addressComponents;
-      // The street NAME only — never TIGER's fromAddress/toAddress ranges.
-      const streetName = [components?.preDirection, components?.streetName, components?.suffixType]
-        .filter((part) => part !== undefined && part.trim() !== "")
-        .join(" ");
-      return producedOutcome({
-        state: "resolved",
-        street: streetName === "" ? null : streetName,
-        city: components?.city ?? null,
-        stateCode: components?.state ?? null,
-        zip: components?.zip ?? null,
-        matchedAddress: match.matchedAddress ?? null,
-        confidence: censusConfidence(address.street, match.matchedAddress ?? null),
-      }, "census resolved the address", dependencies.clock);
+      return censusResult(match, address.street, dependencies.clock);
     },
   });
 }
@@ -192,11 +206,10 @@ function createOwnedNominatimAdapter(
       }
 
       const fetched = await fetchJson(
-        fetchFn,
+        { fetchFn, clock: dependencies.clock },
         url.toString(),
         { "User-Agent": NOMINATIM_USER_AGENT },
         options,
-        dependencies.clock,
       );
       if (!fetched.ok) return fetched.outcome;
       const parsed = NominatimResponseSchema.safeParse(fetched.body);
@@ -210,19 +223,7 @@ function createOwnedNominatimAdapter(
       if (hit === undefined) {
         return producedOutcome({ state: "no-match" }, "nominatim found no match", dependencies.clock);
       }
-      const parts = hit.address;
-      const street = [parts?.house_number, parts?.road]
-        .filter((part) => part !== undefined && part.trim() !== "")
-        .join(" ");
-      return producedOutcome({
-        state: "resolved",
-        street: street === "" ? null : street,
-        city: parts?.city ?? parts?.town ?? parts?.village ?? null,
-        stateCode: parts?.state ?? null,
-        zip: parts?.postcode ?? null,
-        matchedAddress: hit.display_name ?? null,
-        confidence: confidenceFromImportance(hit.importance),
-      }, "nominatim resolved the address", dependencies.clock);
+      return nominatimResult(hit, dependencies.clock);
     },
   });
 }

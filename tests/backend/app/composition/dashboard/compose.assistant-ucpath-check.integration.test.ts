@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
+import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
+import { prepareSeparationsCrossCheck, type CrossCheckPorts } from "../../../../../src/backend/assistant/separations-cross-check.js";
+import { AssistantAcceptedTurnSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { readCrossCheckResult } from "../../../../../src/backend/assistant/ucpath-check-evidence.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
@@ -38,16 +41,21 @@ const personSearch = { results: [person], selection: { status: 'resolved', selec
 const persistedContacts = { ...UcpathReadContactsWithOtherPhones.example.contacts, emplId: person.emplId,
   displayedName: person.name, rows: [{ kind: 'contact', rowIndex: 0, effect: contact }] };
 
-function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, count: number) {
-    const fixtureEidBase = 10_990_000;
+const fixtureEidBase = 10_990_000;
+
+function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, count: number | 'conflict') {
     const repository = context.database.authority.workbooks;
     const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository, clock });
     const fields = ['eid', 'fullName', 'separationDate'], headers = ['Employee ID', 'Full Name', 'Separation Date'];
     const type = library.putType({ id: 'separations-tracker', name: 'Separations tracker', keyFieldId: 'eid', fields, defaultWorkbookId: null });
     const row = (values: string[]) => ({ id: randomUUID(), cells: values.map(value => ({ value })) });
+    const data = count === 'conflict' ? [
+      row([String(fixtureEidBase), 'Fixtureworker, First', '2026-09-01']),
+      row([String(fixtureEidBase), 'Fixtureworker, Second', '2026-09-02']),
+    ] : Array.from({ length: count }, (_, index) => row([String(fixtureEidBase + index), 'Fixtureworker, Sample', '2026-09-01']));
     const workbook = library.create({ name: type.name, themes: [], hasFormulas: false, sheets: [{ id: randomUUID(), name: 'Tracker', width: 3,
       hidden: [], columnBindings: fields.map((fieldId, index) => ({ id: randomUUID(), sourceColumn: index, sourceHeader: headers[index], fieldId, basis: 'header' })),
-      rows: [row(headers), ...Array.from({ length: count }, (_, index) => row([String(fixtureEidBase + index), 'Fixtureworker, Sample', '2026-09-01']))],
+      rows: [row(headers), ...data],
     }] });
     const entry = library.catalog().find(candidate => candidate.libraryId === workbook.libraryId); assert.ok(entry);
     library.localLibraryAction(entry.libraryId, { operationId: randomUUID(), expectedRevision: entry.state.revision, expectedVersion: entry.version,
@@ -71,6 +79,45 @@ function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, c
 }
 
 const trackerMessage = 'Check the Separations tracker against UCPath';
+
+it('checks only the operator-selected workbook and conflicting tracker row', async () => {
+  await withServedAssistant(async fixture => {
+    const sameWorkbook = fixtureTracker(fixture, 'conflict'), { clock, context } = fixture;
+    const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: context.database.authority.workbooks, clock });
+    const selected = library.catalog().find(entry => entry.name === 'Separations tracker');
+    assert.ok(selected);
+    const other = { ...selected, libraryId: randomUUID(), name: 'Other tracker' };
+    const eid = String(fixtureEidBase), base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
+    const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, workflow: 'ucpath-check' },
+      input: { ...base.input, parsed: { ...base.input.parsed, value: { emplId: eid, checkKind: 'job-row' } } } });
+    const ports: CrossCheckPorts = { clock, workbooks: () => ({ catalog: () => [other, selected],
+      read: id => library.read(id), createReferenceCapture: () => library.createReferenceCapture() }),
+      runs: { read: () => ({ ...run, lifecycle: { state: 'terminal', outcome: 'done', endedAt: run.updatedAt } }),
+        result: () => ({ state: 'found', fields: { eid, name: 'Fixtureworker, Second', date: '09/02/2026' } }),
+        observe: () => assert.fail(), cancel: async () => assert.fail() } };
+    const accepted = AssistantAcceptedTurnSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), ordinal: 1,
+      acceptedRevision: 2, acceptedAt: clock.now().toISOString(), profileId: randomUUID(), epoch: 1, proposalAnswer: null });
+    const start = vi.fn(async () => [run]);
+    const turn = { accepted, start, signal: new AbortController().signal, stopped: () => false, assertOwner() {}, assertCurrent() {}, progress() {} };
+    const prepare = (message: string) => {
+      const references = createAssistantReferenceTable(1);
+      const alternate = references.issue('S', other.libraryId, other.name);
+      const check = prepareSeparationsCrossCheck(ports, message, references);
+      assert.ok(check && 'execute' in check);
+      const token = references.issue('S', selected.libraryId, selected.name);
+      const execute = (entry: string) => check.execute({ workflow: 'separations-cross-check', entries: [entry] }, turn);
+      return { execute, alternate, token };
+    };
+    const unresolved = prepare(trackerMessage);
+    assert.match((await unresolved.execute(unresolved.token)).modelText, /conflicting EID/u);
+    const chosen = prepare(trackerMessage + ' using worksheet 1 data row 2');
+    await assert.rejects(chosen.execute(chosen.alternate), /ASSISTANT_PROPOSAL_REFUSED/u);
+    assert.equal(start.mock.calls.length, 0);
+    assert.equal((await chosen.execute(chosen.token)).modelText, 'Checked 1 rows against UCPath. 1 match. 0 differ. 0 not found.');
+    assert.equal(start.mock.calls.length, 1);
+    sameWorkbook();
+  });
+});
 
 it('refuses the 201st tracker row before creating any UCPath run or changing the workbook', async () => {
   await withServedAssistant(async fixture => {
@@ -116,16 +163,16 @@ it('serves one cross-check chip and stops admitted UCPath rows without starting 
 });
 
 it.each([
-  ['job row', { emplId: EXECUTOR_EID, checkKind: 'job-row' }, 'job-row', { 'job-row': job }, job],
-  ['transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
-    'read-transaction', { 'read-transaction': transaction }, transaction],
-  ['not-saved transaction', { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
-    'read-transaction', { 'read-transaction': notSavedTransaction }, notSavedTransaction],
-  ['emergency contacts', { emplId: EXECUTOR_EID, checkKind: 'emergency-contacts' },
-    'read-emergency-contacts', { 'find-contact-employee': personSearch, 'read-emergency-contacts': { contacts: persistedContacts } },
-    { state: 'contacts-on-file', contacts: [{ name: contact.name, relationship: contact.relationship,
-      phone: { type: 'Primary', number: contact.phone }, otherPhones: contact.otherPhones, address: contact.address }] }],
-] as const)('reads a settled UCPath %s through the served assistant', async (kind, input, nodeId, outputs, expected) => {
+  ['job row', { input: { emplId: EXECUTOR_EID, checkKind: 'job-row' }, nodeId: 'job-row', outputs: { 'job-row': job }, expected: job }],
+  ['transaction', { input: { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
+    nodeId: 'read-transaction', outputs: { 'read-transaction': transaction }, expected: transaction }],
+  ['not-saved transaction', { input: { emplId: EXECUTOR_EID, checkKind: 'transaction', transactionNumber: 'T009000001' },
+    nodeId: 'read-transaction', outputs: { 'read-transaction': notSavedTransaction }, expected: notSavedTransaction }],
+  ['emergency contacts', { input: { emplId: EXECUTOR_EID, checkKind: 'emergency-contacts' },
+    nodeId: 'read-emergency-contacts', outputs: { 'find-contact-employee': personSearch, 'read-emergency-contacts': { contacts: persistedContacts } },
+    expected: { state: 'contacts-on-file', contacts: [{ name: contact.name, relationship: contact.relationship,
+      phone: { type: 'Primary', number: contact.phone }, otherPhones: contact.otherPhones, address: contact.address }] } }],
+] as const)('reads a settled UCPath %s through the served assistant', async (kind, { input, nodeId, outputs, expected }) => {
   await withServedAssistant(async ({ context, transport, clock, origin }) => {
     const { database } = context;
     const { descriptor } = workflowModuleOf('ucpath-check');
@@ -183,7 +230,7 @@ it.each([
         }
         return { state: 'resolved', nodeId: checkpoint.nodeId, checkpoint };
       });
-      const built = buildRunResult(descriptor, running.run, evidence, clock);
+      const built = buildRunResult(descriptor, running.run, evidence, { clock });
       return database.runLifecycle.terminalizeSuccess({ result: built.record, authorization: {
         kind: 'done', runId, workflowId: descriptor.id, attempt: built.record.attempt, descriptorVersion: descriptor.version,
         contractFingerprint: descriptor.contractFingerprint, expectedVersion: running.run.version, claim, authorizedAt: now,

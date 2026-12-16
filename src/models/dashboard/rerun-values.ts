@@ -15,11 +15,10 @@ export const RerunValuesRequestSchema = z.strictObject({ runId: RunIdSchema, exp
 const CompletionStateSchema = z.enum(["completed", "failed", "unfinished"]);
 const NodeCompletionSchema = z.strictObject({
   nodeId: NodeIdSchema,
-  /** A child transaction node's prepare or commit phase; a Start row can show each on its own. */
   phase: OperationWritePhaseSchema.optional(),
   state: CompletionStateSchema,
   reason: z.enum(["checkpoint", "gate-result", "settled-transaction", "delegation-settled", "previewed", "prepared", "already-present",
-    "condition-skipped", "failure", "incomplete-execution", "operator-asserted", "step-omitted", "not-recorded"]),
+    "completed-execution", "condition-skipped", "failure", "incomplete-execution", "operator-asserted", "step-omitted", "not-recorded"]),
 });
 const StepCompletionSchema = z.strictObject({ key: z.string().min(1), state: CompletionStateSchema, nodes: z.array(NodeCompletionSchema).min(1) });
 const CandidateCoordinatesSchema = RerunValueMappingSchema.extend({
@@ -48,26 +47,19 @@ export const RerunValuesSnapshotSchema = z.strictObject({
     runId: RunIdSchema, version: PositiveIntSchema, workflow: WorkflowIdSchema,
     descriptorVersion: PositiveIntSchema, contractFingerprint: FingerprintSchema,
     outcome: RunOutcomeSchema.extract(["done", "failed", "interrupted", "cancelled"]),
-    /** How the source ran; a rerun keeps it, and is refused without a browser mode. */
     dryRun: z.boolean(), priority: RunPrioritySchema, browserMode: BrowserPresentationModeSchema.optional(),
   }),
-  /** The spreadsheets the source run was started with, one entry per picked worksheet. */
   spreadsheets: z.array(z.strictObject({ typeId: WorkbookIdSchema, libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema })).optional(),
   steps: z.array(StepCompletionSchema),
-  /** Completed steps an interrupted rerun can retain. Delegated results stay bound to their authenticated run. */
   retainedSteps: z.array(z.strictObject({ key: z.string().min(1), repeatable: z.boolean() })).optional(),
-  /** Each delegated child workflow a Start row shows: per node, or per phase of a transaction node, the least advanced child run of that workflow. */
   children: z.array(z.strictObject({ workflow: WorkflowIdSchema, steps: z.array(StepCompletionSchema) })).optional(),
-  /** The source's child runs that failed, were cancelled or were interrupted and no retry replaced, whatever the steps show. */
   failedMembers: z.array(RunIdSchema).min(1).optional(),
   values: z.array(ValueCandidateSchema),
-  /** The source run's typed facts per step, for a step it had typed (a child step's under its workflow); offered as typed by hand. */
   typed: StepOmissionsSchema.optional(),
   transactions: z.array(z.strictObject({
     stepKey: z.string().min(1), nodeId: NodeIdSchema, taskId: TaskIdSchema,
     writeIntentId: WriteIntentIdSchema, evidenceDigest: FingerprintSchema,
     disposition: DurableWriteDispositionSchema,
-    /** True only for the source run's own committed receipt; prior observations and other runs' linked proof are false. */
     filedBySource: z.boolean(),
   })),
 });

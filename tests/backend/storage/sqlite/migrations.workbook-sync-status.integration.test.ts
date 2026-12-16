@@ -7,7 +7,8 @@ import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../
 import { WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { IsoInstantSchema } from '../../../../src/rules/identity/ids.js';
-import { removeSchema36WorkbookSyncStatus, withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
+import { removeSchema36WorkbookSyncStatus } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { withCurrentWorkbookLayout } from "../../../support/fixtures/storage/historical-recent-schema.js";
 
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));

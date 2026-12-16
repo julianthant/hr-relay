@@ -7,7 +7,7 @@ Related contracts own [run transitions](workflow-model.md), [task declarations](
 
 ## 0. Execution model
 
-`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker.
+`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker through `worker-turn.ts`.
 Separate workers provide parallelism. The profile runtime owns Chromium, and each worker holds a scoped attachment for the system it uses.
 
 Delegated dry-run preparation uses the same admission, worker release, child claims and parent
@@ -68,8 +68,7 @@ attempts survive window recovery without an automatic enrollment retry.
 
 ### 2.1 Gates and parks
 
-`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")`
-before returning a parked outcome.
+`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")` before parking at a gate. `run-walk-child.ts` closes sessions before delegation.
 
 `WorkerSessionManager.closeAll` in `src/backend/runtime/workers/worker-sessions.ts` rejects new
 leases while closing. It waits behind each system's pending callbacks and attempts every owned
@@ -84,7 +83,7 @@ binds its process custody, then runs `runWorkerLoop`. The dashboard launches
 command without launch IPC refuses before claiming a run. `--drain` exits
 at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
 `--launch-command-id`, `--profile-id`, and `--session-generation`.
-`parseWorkerArgumentSyntax` validates the launch fields.
+`parseWorkerArgumentSyntax` in `src/backend/app/composition/worker-startup.ts` validates the launch fields.
 
 The worker qualifies its workflow and delegation graph from descriptors at startup. Candidate
 preparation loads the selected workflow’s task stores before the synchronous claim transaction.
@@ -251,11 +250,17 @@ open. A protected-settings change during preparation refuses as stale. These ses
 the whole-authority storage doctor while the active run is writing checkpoints or timeline events.
 Full workflow preflight remains required at start and worker claim; explicit storage doctor retains
 its fail-loud mixed-authority-snapshot check.
-Claim admission returns typed `PREFLIGHT_BLOCKED` and `PREFLIGHT_OBSERVATION_CHANGED` refusals
-without claiming the queued run. Standing workers stay alive and retry with exponential backoff from the configured idle cadence,
-capped at one minute; readiness still gates browser preparation and every claim. Drain workers exit with
-`stopped: preflight-refused` and retain the exact refusal in their report, including a blocked or
-changed-observation boot check. Standing workers defer boot readiness to the selected claim.
+Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED`, or
+`PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
+summary. A claim preparation refused as `PREFLIGHT_BLOCKED` with reason `unavailable` also logs one
+worker debug event whose code is the underlying cause's error code, without its message or stack.
+Preflight rereads protected settings for up to 400 ms while another process takes or releases the
+credential lock. A store that stays busy longer refuses as `unavailable`. The selected run's Logs
+name the timeout and point to Settings › Preflight while the run is still queued. Consecutive identical refusals from one worker share one run note. Standing
+workers defer boot readiness to the selected claim and retry refusals with
+exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser
+preparation and every claim. Drain workers exit with `stopped: preflight-refused` and retain the exact
+refusal in their report, including refusals during boot preflight.
 Other detector failures and unproved resource closure retain their failure behavior.
 The doctor preserves every consistency comparison. SQLite read locks and forward-generation
 changes between initial, corpus, run and final snapshots throw `StorageDoctorObservationChangedError`;
@@ -382,6 +387,12 @@ condition, not evidence that an operation succeeded.
 
 ### 5.5 Task deadline
 
+The [timeout scheduler](../../src/backend/runtime/scheduling/timeout-deadline-scheduler.ts) rounds
+a positive remaining delay up to the next whole millisecond. For waits longer than Node's
+2,147,483,647 ms timer limit, it checks the original monotonic deadline after each full interval
+and schedules only the time left. Cancellation clears the active timer. The scheduler rejects
+nonfinite delays and runs overdue deadlines asynchronously.
+
 `src/backend/runtime/execution/run-executor.ts` validates the injected `taskDeadlineMs` before
 execution. `src/backend/runtime/execution/run-execution-task.ts` races task invocations against the
 monotonic scheduler. `src/backend/runtime/writes/write-sequencer.ts`
@@ -467,9 +478,9 @@ outcomes with required `closure: "proved" | "unproved"`; other closure errors st
 Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
-`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners, then closes
-the database before releasing its runtime custody. Database closure failure retains custody;
-aggregated cleanup preserves the runtime error.
+`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
+`src/backend/app/composition/worker-closure.ts` closes the database before releasing runtime custody.
+Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
 
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
@@ -708,6 +719,8 @@ proved. Restart or Add retries refused cleanup. After a cleanup deadline, Retry 
 probe the exact browser generation that owned the attachment. If another worker is still using
 that browser, let it finish or stop it before retrying. The failed attachment stays retired, and
 its login turn stays held until both the browser resources and any signing-source work settle.
+Once a worker releases its tab, recovery through that lease has no effect on a later owner.
+If worker cleanup and native browser shutdown both fail, the shutdown error retains both failures.
 
 ### 11.2 Durable worker and browser controls
 
@@ -852,6 +865,12 @@ or `unknown` startup state. Replaying the command asks for capacity again throug
 admits one Start at a time per workflow, in separate lanes. Other committed commands that release
 a runnable run, including gate and parked-write resolutions, request capacity in its authenticated
 home workflow.
+
+If the last worker retired while a gate was open, releasing the gate requests a cold worker for
+the queued continuation. Cold capacity repeats launch preflight once after a detector timeout.
+A second timeout names the check in the waiting run's Logs and points to Settings › Preflight.
+Add workers uses the same launch retry before increasing the roster. A preflight refusal returns
+the named error to the command caller and leaves the roster as it was.
 
 ## Not built yet
 

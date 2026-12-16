@@ -2,7 +2,7 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import { PathControl } from "../../../ds/ui.js";
-import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
+import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 
 export function SettingsPathPicker({ field, label, value, disabled, onSelected }: {
   field: NativePathField; label: string; value: string; disabled: boolean; onSelected: (path: string) => void;

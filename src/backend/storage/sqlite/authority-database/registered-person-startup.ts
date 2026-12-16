@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -23,7 +23,7 @@ import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidenceP
   startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
 import { evidencePlanInputs } from "./evidence-schema-inspection.js";
-import { captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
+import { captureStartupReadiness, matchesStartupCheckpoint, startupReadinessCaptured, startupReadinessOf, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
 
@@ -56,25 +56,40 @@ function withRegisteredPersonSnapshot<T>(machine: RuntimeAdmission, path: string
 
 export function classifyStartupFailure(machine: RuntimeAdmission, profileId: string): StartupFailureClassification {
   const path = registeredPersonPath(machine, profileId);
-  if (!existsSync(path)) throw new Error("profile-startup-database-missing");
+  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return classifyMissingStartupDatabase(path);
+  let coreReadable = false;
   try {
-    return withRegisteredPersonSnapshot(machine, path, (database, version): StartupFailureClassification => {
-      const integrity = z.array(z.strictObject({ integrity_check: z.string() })).parse(database.prepare("PRAGMA integrity_check").all());
-      if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok") return { kind: "damaged" };
+    return withRegisteredPersonSnapshot(machine, path, (database, version) => {
       const meta = readMetaRow(database);
       if (meta.installation_id !== machine.locator.installationId || meta.profile_id !== profileId) throw new Error("profile-startup-foreign-binding");
-      const missingRunSearch = normalizedNativeSchema(database) === expectedNativeSchema(version, true);
-      try { inspectNativeAuthority(database, version, false, missingRunSearch); }
-      catch (error) {
-        if (hasUnprovedSourceClosure(error)) throw error;
-        return { kind: "version-skew", error: new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: error }) };
-      }
-      return missingRunSearch ? { kind: "missing-run-search-projection" } : { kind: "intact" };
+      const schema = normalizedNativeSchema(database);
+      coreReadable = true;
+      return classifyStartupInspection(database, version, schema);
     });
   } catch (error) {
-    if (isSqliteDamage(error)) return { kind: "damaged" };
+    if (!coreReadable && !(error instanceof AggregateError) && isSqliteDamage(error)) return { kind: "damaged" };
     throw error;
   }
+}
+
+function classifyMissingStartupDatabase(path: string): StartupFailureClassification {
+  requireDatabaseSourcePath(path);
+  if (["-wal", "-shm", "-journal"].some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false }) !== undefined)) {
+    throw new Error("profile-startup-missing-database-with-companions");
+  }
+  return { kind: "missing" };
+}
+
+function classifyStartupInspection(database: DatabaseSync, version: number, schema: string): StartupFailureClassification {
+  const missingRunSearch = schema === expectedNativeSchema(version, true);
+  const integrity = database.prepare("PRAGMA integrity_check(1)").get();
+  if (integrity?.integrity_check !== "ok") throw new Error("profile-startup-database-corrupt");
+  try { inspectNativeAuthority(database, version, false, missingRunSearch); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error) || isSqliteDamage(error)) throw error;
+    return { kind: "version-skew", error: new AuthorityFormatUnsupportedError("STORAGE_PROFILE_FORMAT_UNSUPPORTED", { cause: error }) };
+  }
+  return missingRunSearch ? { kind: "missing-run-search-projection" } : { kind: "intact" };
 }
 
 export function repairMissingRunSearchProjection(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, clock: Clock): void {
@@ -109,8 +124,8 @@ export function repairMissingRunSearchProjection(admission: RuntimeAdmission, op
 
 function inspectStartupEvidence(database: DatabaseSync, version: number, digest: string | undefined, cached: StartupInspectionCheckpoint | undefined) {
   const inspect = () => cached?.inspection === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached.inspection);
-  return digest !== undefined && cached?.inspection === undefined
-    ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
+  return digest !== undefined && !startupReadinessCaptured(cached)
+    ? captureStartupReadiness(database, inspect) : { result: inspect(), ...startupReadinessOf(cached ?? {}) };
 }
 
 function observeStartupImage(database: DatabaseSync, version: number, path: string) {
@@ -217,12 +232,12 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
     const cached = matchesStartupCheckpoint(prior, image?.file, image?.digest) ? prior : undefined;
     const receipt = startupReceiptDecision(database, { owner, image, cached });
     const proved = receipt?.inspection === undefined ? cached : { ...receipt.image, inspection: receipt.inspection };
-    const { result: inspection, rows } = inspectStartupEvidence(database, version, image?.digest, proved);
+    const { result: inspection, ...readiness } = inspectStartupEvidence(database, version, image?.digest, proved);
     machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
     const requiresContinuation = receipt?.requiresContinuation ?? stoppedStartupNeedsContinuation(database, machine, id);
     if (image !== undefined) {
-      checkpoint = { ...image, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: rows };
+      checkpoint = { ...image, inspection: AuthorityCopyInspectionSchema.parse(inspection), ...startupReadinessOf(readiness) };
       guarded = readonlyAuthorityImage(database);
       publishReceipt = receipt?.requiresContinuation === false && receipt.inspection === undefined;
       accepted = acceptedStartupReceipt(receipt, image.digest);

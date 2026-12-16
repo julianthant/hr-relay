@@ -1,1 +1,212 @@
-[]
+[
+  {
+    "path": "tests/backend/storage/sqlite/authority-database.native-admission.test.ts",
+    "title": "native selected configuration proof > refuses contradictory saved settings at inspection and open before credential effects: %s",
+    "line": "expect(()=>AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials)).toThrow(/settings.*failed native record validation/u);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3169#issuecomment-7716914832"
+  },
+  {
+    "path": "tests/scripts/bench/dashboard-checkpoint-screens.test.ts",
+    "title": "opens every %s screen once per pass and ends on the Queue",
+    "line": "expect(checkpointTraceFile(\"Run Detail with Logs\")).toBe(\"trace-run-detail-with-logs.json\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3192#issuecomment-7678177443"
+  },
+  {
+    "path": "tests/scripts/test/ci-files.test.ts",
+    "title": "CI file selection > refuses a pinned file Vitest no longer lists",
+    "line": "expect(() => selectCiFiles(portable, \"integration\", \"ubuntu\", 1, 1, durations)).toThrow(/does not list/u);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7643584426"
+  },
+  {
+    "path": "tests/scripts/test/ci-files.test.ts",
+    "title": "CI file selection > refuses a Windows-only proof with no eligible native or serial runner",
+    "line": ".toThrow(`No eligible Windows runner for ${orphan}`);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3078#issuecomment-7671996934"
+  },
+  {
+    "path": "tests/scripts/test/ci-files.test.ts",
+    "title": "CI file selection > selects the Windows native and serial proofs together on Windows",
+    "line": "expect(selectCiFiles(listed, \"integration\", \"windows\", 1, 1, durations).sort()).toEqual([",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3078#issuecomment-7671996934"
+  },
+  {
+    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
+    "title": "native immutable parked positive settlement > rolls back genuine audit and all proof effects after %s",
+    "line": "expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
+    "title": "native permanent confirmation publication > retains exact immutable publication and proof after authenticated terminal deletion, with no hidden run",
+    "line": "expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
+    "title": "native permanent confirmation publication > refuses ordinary confirmation checkpoint substitution before any mutation: %s",
+    "line": "expect(f.db.authority.runCheckpoints.get(checkpoint.workflowId,checkpoint.itemId,checkpoint.nodeId,checkpoint.attempt,checkpoint.claimGeneration)).toBeUndefined();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
+  },
+  {
+    "path": "tests/backend/storage/maintenance/upgrade.test.ts",
+    "title": "native authority backup > plans a fresh native root without creating authority and initializes only behind stopped admission",
+    "line": "await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:true}, clock, operation))).resolves.toMatchObject({state:\"planned\",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/backend/storage/maintenance/upgrade.test.ts",
+    "title": "native authority backup > plans a fresh native root without creating authority and initializes only behind stopped admission",
+    "line": "await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:false}, clock, operation))).resolves.toMatchObject({state:\"initialized\"});",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/backend/storage/sqlite/authority-inspection.integration.test.ts",
+    "title": "scans and refuses a tampered run while inspecting its predecessor for startup upgrade",
+    "line": ".rejects.toThrow(/run lifecycle JSON must contain exactly the non-envelope record/u);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends the exact content revision and selection identity for each parsed input",
+    "line": "expect(launchWorkbookReferences(['roster-type'], [entry], selections, 2, sources)).toEqual([",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends no reference for a workflow whose only spreadsheet need is the optional check",
+    "line": "expect(launchWorkbookReferences([], [entry], {}, 2, sources)).toEqual([]);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends no reference for a workflow whose only spreadsheet need is the optional check",
+    "line": "expect(launchWorkbookReferences([], [], {}, 1, [])).toEqual([]);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends each check pick with its declaration beside the required reference, for every parsed input",
+    "line": "expect(launchWorkbookReferences([], [entry], {}, 2, sources, undefined, check)).toEqual([1, 2].map(number => (",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends each check pick with its declaration beside the required reference, for every parsed input",
+    "line": "expect(launchWorkbookReferences(['roster-type'], [entry], selections, 1, sources, undefined, check)).toEqual([",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends each check pick with its declaration beside the required reference, for every parsed input",
+    "line": "expect(launchWorkbookReferences([], [entry], {}, 1, sources, undefined, { typeId: 'reference-check', picks: [] })).toEqual([]);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends each check pick with its declaration beside the required reference, for every parsed input",
+    "line": "expect(() => launchWorkbookReferences([], [entry], {}, 1, [], undefined, check)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends each check pick with its declaration beside the required reference, for every parsed input",
+    "line": "expect(() => launchWorkbookReferences([], [], {}, 1, sources, undefined, check)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "names the missing required reference when only a check spreadsheet is picked",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], {}, 1, sources, undefined, check)).toThrow(ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "refuses missing reference identities, unavailable spreadsheets",
+    "line": "expect(() => launchWorkbookReferences(['missing'], [entry], selections, 1, sources)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "refuses missing reference identities, unavailable spreadsheets",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [], selections, 1, sources)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "refuses missing reference identities, unavailable spreadsheets",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], { 'roster-type': { libraryId: 'deleted', sheetIds: ['people'] } }, 1, sources)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "refuses missing reference identities, unavailable spreadsheets",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [{ ...entry, state: { ...entry.state, origin: { kind: 'unavailable', code: 'WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE' } } }], selections, 1, sources)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "refuses missing reference identities, unavailable spreadsheets",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], selections, 1, [])).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends one reference per chosen worksheet and attaches a picked row only to its own sheet",
+    "line": "expect(launchWorkbookReferences(['roster-type'], [entry], several, 1, both)).toEqual(['people', 'staff'].map(sheetId => (",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends one reference per chosen worksheet and attaches a picked row only to its own sheet",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], several, 1, sources)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends one reference per chosen worksheet and attaches a picked row only to its own sheet",
+    "line": "expect(launchWorkbookReferences(['roster-type'], [entry], several, 1, both, { typeId: 'roster-type', rows: [row] })).toEqual([",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "sends one reference per chosen worksheet and attaches a picked row only to its own sheet",
+    "line": "{ typeId: 'roster-type', rows: [{ ...row, sheetId: 'unknown' }] })).toThrow(ERROR_CATALOG.WORKBOOK_INVALID.text);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "refuses eligibility computed for a stale content revision",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], selections, 1, stale)).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "pairs each selected physical row with its own ordinary entry and leaves single-source fresh references unselected",
+    "line": "expect(launchWorkbookReferences(['roster-type'], [entry], selections, 2, sources, { typeId: 'roster-type', rows })).toEqual(rows.map((selectedRow, index) => ({",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "pairs each selected physical row with its own ordinary entry and leaves single-source fresh references unselected",
+    "line": "expect(launchWorkbookReferences(['roster-type'], [entry], selections, 1, sources)[0]).not.toHaveProperty('selectedRow');",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "pairs each selected physical row with its own ordinary entry and leaves single-source fresh references unselected",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], selections, 1, sources, { typeId: 'roster-type', rows })).toThrow();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-start/run-start.references.test.ts",
+    "title": "names a required reference with no selection as a plain refusal, not a malformed workbook",
+    "line": "expect(() => launchWorkbookReferences(['roster-type'], [entry], {}, 1, sources)).toThrow('Add the reference spreadsheet this run looks people up in. One picked only as a check does not count.');",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7680895063"
+  },
+  {
+    "path": "tests/scripts/test/red-on-base.test.ts",
+    "title": "red-on-base workflow proof > runs the red-on-base proof only on fast task pushes on Ubuntu",
+    "line": "expect(expression(condition, {}, taskPush, kind)).toBe(false);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
+  }
+]

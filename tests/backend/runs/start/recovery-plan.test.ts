@@ -44,7 +44,7 @@ function fixture(outcome: "done" | "failed" | "interrupted" | "cancelled", issue
   } });
   return { run, command, repositories, writes: () => writes, audits: () => audits,
     plan: () => withCanonicalRunCommandScope(repositories, command,
-      () => planRunRecovery(repositories, descriptor, run, command.commandId)) };
+      () => planRunRecovery(repositories, descriptor, run, { sourceCommandId: command.commandId })) };
 }
 it.each(["failed", "interrupted"] as const)("plans explicit recovery of %s with exact immutable source coordinates", outcome => {
   const f = fixture(outcome);
@@ -79,6 +79,6 @@ it("keeps the public recovery command source-only and rejects caller-provided ch
 
 it("refuses a standalone planner with a parsed canonical command before product audits or mutations", () => {
   const f = fixture("failed");
-  assert.throws(() => planRunRecovery(f.repositories, descriptor, f.run, f.command.commandId), RunContinuationRefusedError);
+  assert.throws(() => planRunRecovery(f.repositories, descriptor, f.run, { sourceCommandId: f.command.commandId }), RunContinuationRefusedError);
   assert.equal(f.audits(), 0); assert.equal(f.writes(), 0);
 });

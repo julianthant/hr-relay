@@ -43,8 +43,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       }
       const backupDirectory = join(f.stateRoot, "backups", "authority");
       const originalPassword = store.read().entries.ucpathPassword?.value; assert.ok(originalPassword);
-      const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-test" }, clock,
-        undefined, undefined, undefined, store);
+      const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-test" }, { clock, credentials: store });
       let backup: Awaited<ReturnType<AuthorityBackupService["request"]>>;
       try {
         backup = await new AuthorityBackupService(f.admission, database.backup, { directory: backupDirectory }, clock)
@@ -73,7 +72,10 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
         processLockRoot: join(f.workspace, rebuildRuntimeIsolation.processLockRoot) };
       const projection = async (path: string, operation: Parameters<OfflineAuthorityRestoreService["restore"]>[1]) => {
         const admission = f.admission.stopped.stoppedRestoreProjection(path, operation);
-        try { const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection(admission, { path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-projection" }, clock); staged.close(); }
+        try {
+          const staged = AuthorityDatabase.stopped.openStoppedRestoreProjection({ admission, input: { path, busyTimeoutMs: 250, migrationOwner: "canonical-restore-projection" }, clock });
+          staged.close();
+        }
         finally { admission.release(); }
       };
       if (copy === "missing-owner") {

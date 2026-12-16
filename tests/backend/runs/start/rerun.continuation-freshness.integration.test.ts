@@ -9,7 +9,11 @@ import { DelegationEdgeIdSchema, EidSchema } from "../../../../src/rules/identit
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor, sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  absentProbeEvidence, WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST,
+  WRITE_FIXTURE_NODE_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -32,7 +36,7 @@ async function staleReadFixture(beforeReplay: "always-rerun" | "checkpoint", fai
   });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, dryRun, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, dryRun, { eid: WRITE_FIXTURE_EID }));
   const beforeRows = () => h.database.authority.runCheckpoints.listByItem(source.envelope.workflow, source.envelope.itemId).filter(row => row.nodeId === "before");
   const commits = () => h.world.events.filter(event => event.startsWith("commit-click:")).length;
   const intents = () => h.database.authority.writeIntents.listByBusinessKey("ucpath", WRITE_FIXTURE_KEY_DIGEST);
@@ -136,10 +140,10 @@ for (const [door, probe] of [["resume", "absent"], ["recover", "absent"], ["resu
       scenarioIds: [...staleRead.scenarios, ...writes.corpus.scenarioIds],
       tasks: [{ id: staleRead.id, effect: staleRead.effect }, ...writes.corpus.tasks],
     });
-  }, undefined, undefined, undefined, [staleChildDescriptor], undefined, true);
+  }, undefined, { childDescriptors: [staleChildDescriptor], durableSpans: true });
   cleanups.push(h.dispose);
   h.world.probeResults.push(probe === "present" ? { state: "present", proof: { transactionId: "T123456" } } : absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID }));
   const rows = (nodeId: string) => h.database.authority.runCheckpoints.listByItem(source.envelope.workflow, source.envelope.itemId).filter(row => row.nodeId === nodeId);
   const failures = (runId: string) => JSON.stringify(h.database.authority.failures.listByRun(runId));
   hooks.settled = () => rows(WRITE_FIXTURE_NODE_ID).length > 0;
@@ -199,7 +203,7 @@ for (const interrupted of [false, true]) it(`refuses a paused run whose complete
   });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID }));
 
   hooks.onSource = () => h.clock.advanceWall(1);
   hooks.onMapped = () => {

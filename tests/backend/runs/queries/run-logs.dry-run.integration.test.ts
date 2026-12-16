@@ -9,7 +9,8 @@ import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-revie
 import { makeWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
-import { WRITE_FIXTURE_RUN_ID, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
@@ -36,7 +37,7 @@ it("retains cancelled preview unavailability while a cancelled read-only child s
     assert.equal(run.lifecycle.outcome, "cancelled");
     assert.equal(run.envelope.dryRun, true);
     assert.ok(f.database.authority.runResults.get(runId));
-    const logs = buildRunLogsSection(detail, runId, projection.runFold(runId), run);
+    const logs = buildRunLogsSection(detail, runId, projection.runFold(runId), { authority: run });
     assert.ok(logs.section === "logs");
     assert.deepEqual(logs.payload.dryRunPreview, runId === parent.envelope.runId
       ? { state: "unavailable", reason: "preview-not-completed" } : undefined);
@@ -56,7 +57,7 @@ it("counts a transaction whose live probe finds the UCPath record as done and na
       timeline: h.database.authority.timelineEvents, projection: dashboard.projection,
       canonical: { database: h.database, reader: testRunService(h.database, h.clock), descriptors: { resolve: () => writeFixtureDescriptor } },
       descriptors: { resolve: () => writeFixtureDescriptor },
-    }, WRITE_FIXTURE_RUN_ID, undefined, run);
+    }, WRITE_FIXTURE_RUN_ID, undefined, { authority: run });
     assert.ok(section.section === "logs" && section.payload.dryRunPreview?.state === "available");
     const stage = section.payload.dryRunPreview.stages.find(entry => entry.id === "submit-write");
     assert.deepEqual(stage && { state: stage.state, detail: stage.detail, submitNotClicked: stage.submitNotClicked },

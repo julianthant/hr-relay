@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 
-type HoldDependency = <Args extends unknown[], Result>(
+export type HoldDependency = <Args extends unknown[], Result>(
   name: string, dependency: (...args: Args) => Promise<Result>,
 ) => (...args: Args) => Promise<Result>;
 

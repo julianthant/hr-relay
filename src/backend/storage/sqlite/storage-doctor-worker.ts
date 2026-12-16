@@ -49,7 +49,7 @@ export const IDLE_DOCTOR_WORKER_MS = 5_000;
 
 function startWorker(): Worker {
   const worker = new Worker(backendEntry(new URL("./storage-doctor-worker.js", import.meta.url)), {
-    name: "relay-storage-doctor", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
+    name: "relay-storage-doctor", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), resourceLimits: { maxYoungGenerationSizeMb: 24 },
   });
   const drop = () => { if (idleWorker?.worker === worker) idleWorker = undefined; };
   return worker.on("error", drop).on("exit", drop);

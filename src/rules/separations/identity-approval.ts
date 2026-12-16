@@ -1,4 +1,3 @@
-/** Separations identity authority: the typed operator result for a name-only selection and the fold that either verifies supplied-EID evidence or consumes that result. */
 import { z } from "zod";
 import { EidSchema, FingerprintSchema, type Fingerprint } from "../identity/ids.js";
 import { maskEidsInText, maskedEid } from "../redaction/redaction.js";
@@ -33,15 +32,12 @@ export const ApprovedIdentitySubjectSchema = z.strictObject({
   authority: z.literal("operator-approval"),
   emplId: EidSchema,
   chosenFrom: IdentityApprovalChoiceSchema,
-  /** The packet the approval was granted on, re-derived and proved identical. */
   evidenceDigest: FingerprintSchema,
-  /** The name UCPath displayed for the checked EID, carried onto the receipt. */
   ucpathName: z.string().min(1),
   nameTier: NameSimilarityTierSchema,
   approvalShape: IdentityApprovalShapeSchema,
 });
 
-/** Machine evidence is a different authority from an operator's choice. */
 const VerifiedIdentitySubjectSchema = z.strictObject({
   authority: z.literal("machine-verification"),
   source: IdentityEidSourceSchema.extract(["document-eid", "canonical-eid"]),
@@ -55,7 +51,6 @@ export const ResolvedIdentitySubjectSchema = z.discriminatedUnion("authority", [
   VerifiedIdentitySubjectSchema,
 ]);
 
-/** The literal tuple a contract's `errorCodes` needs, and the schema derived FROM it — one source, both shapes, so the literal types survive. */
 export const IDENTITY_APPROVAL_REFUSAL_CODES = [
   "identity-approval-rejected",
   "identity-approval-evidence-moved",
@@ -83,11 +78,8 @@ function choiceFor(packet: IdentityEvidencePacket, eid: string): IdentityApprova
   return packet.nameSearch.status === "resolved" && eid === packet.nameSearch.candidate.eid ? "name-search" : "manual";
 }
 
-/** The identity-authority check, run as a real node so every refusal has a durable code: the decision, the packet digest, that the EID was SHOWN, and that `chosenFrom` agrees. */
 export function verifyIdentityApproval(
-  packetInput: IdentityEvidencePacket,
-  result: IdentityApprovalResult | undefined,
-  reDerivedDigest?: Fingerprint,
+  packetInput: IdentityEvidencePacket, result: IdentityApprovalResult | undefined, reDerivedDigest?: Fingerprint,
 ): IdentityApprovalVerification {
   const packet = IdentityEvidencePacketSchema.parse(packetInput);
   const actualDigest = deriveIdentityEvidenceDigest(packet);
@@ -108,34 +100,41 @@ export function verifyIdentityApproval(
     });
   }
 
-  if (result === undefined) {
-    if (packet.emplIdSource === "name-resolved" || packet.emplIdSource === "operator-entered") {
-      return IdentityApprovalVerificationSchema.parse({
-        state: "refused",
-        code: "identity-approval-required",
-        reason: "a name-resolved or operator-entered EID requires an operator identity decision",
-      });
-    }
-    if (packet.emplIdSource === "document-eid" && packet.documentEidText !== packet.emplId) {
-      return IdentityApprovalVerificationSchema.parse({
-        state: "refused",
-        code: "identity-supplied-eid-unproved",
-        reason: "the supplied document EID does not match the UCPath read-back bound to this packet",
-      });
-    }
+  if (result === undefined) return verifySuppliedIdentity(packet, actualDigest);
+  return verifyDecision(packet, result, expectedDigest);
+}
+
+function verifySuppliedIdentity(packet: IdentityEvidencePacket, actualDigest: Fingerprint): IdentityApprovalVerification {
+  if (packet.emplIdSource === "name-resolved" || packet.emplIdSource === "operator-entered") {
     return IdentityApprovalVerificationSchema.parse({
-      state: "verified",
-      subject: {
-        authority: "machine-verification",
-        source: packet.emplIdSource,
-        emplId: packet.emplId,
-        evidenceDigest: actualDigest,
-        ucpathName: packet.ucpathName,
-        nameTier: packet.nameTier,
-      },
+      state: "refused",
+      code: "identity-approval-required",
+      reason: "a name-resolved or operator-entered EID requires an operator identity decision",
     });
   }
+  if (packet.emplIdSource === "document-eid" && packet.documentEidText !== packet.emplId) {
+    return IdentityApprovalVerificationSchema.parse({
+      state: "refused",
+      code: "identity-supplied-eid-unproved",
+      reason: "the supplied document EID does not match the UCPath read-back bound to this packet",
+    });
+  }
+  return IdentityApprovalVerificationSchema.parse({
+    state: "verified",
+    subject: {
+      authority: "machine-verification",
+      source: packet.emplIdSource,
+      emplId: packet.emplId,
+      evidenceDigest: actualDigest,
+      ucpathName: packet.ucpathName,
+      nameTier: packet.nameTier,
+    },
+  });
+}
 
+function verifyDecision(
+  packet: IdentityEvidencePacket, result: IdentityApprovalResult, expectedDigest: Fingerprint,
+): IdentityApprovalVerification {
   if (result.evidenceDigest !== expectedDigest) {
     return IdentityApprovalVerificationSchema.parse({
       state: "refused",
@@ -150,7 +149,6 @@ export function verifyIdentityApproval(
     return IdentityApprovalVerificationSchema.parse({
       state: "refused",
       code: "identity-approval-rejected",
-      // The packet's values carry full IDs (a typed one among them); the failure text reaches warnings.
       reason: maskEidsInText(`an operator rejected the identity for separation document ${packet.documentNumber}: `
         + `${result.reason}. What they were shown: ${
           disagreements.length === 0
@@ -162,6 +160,12 @@ export function verifyIdentityApproval(
         }.`),
     });
   }
+  return verifyApprovedChoice(packet, result);
+}
+
+function verifyApprovedChoice(
+  packet: IdentityEvidencePacket, result: Extract<IdentityApprovalResult, { decision: "approved" }>,
+): IdentityApprovalVerification {
   const actual = choiceFor(packet, result.eid);
   if (actual === undefined) {
     return IdentityApprovalVerificationSchema.parse({

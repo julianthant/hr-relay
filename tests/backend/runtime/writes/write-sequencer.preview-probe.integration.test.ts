@@ -8,8 +8,9 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { retainedRunProtectedBindings } from "../../../../src/models/write-safety/protected-input.js";
 import { WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import {
-  absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WriteFixtureCommit, WriteFixtureProofSchema, writeFixtureQueuedRun,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WriteFixtureCommit, WriteFixtureProofSchema,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();

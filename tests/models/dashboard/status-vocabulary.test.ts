@@ -6,7 +6,7 @@ import { dsStatusOf,PROPOSED_STATUS } from "../../../src/dashboard/surfaces/shar
 import { activityReportCaveats } from "../../../src/rules/activity/activity-stats.js";
 import {
 DISPLAY_STATUS_LABELS,
-displayStatusOf,
+queueDisplayOf,
 displayStatusProseLabelOf,
 } from "../../../src/models/dashboard/status-vocabulary.js";
 
@@ -16,7 +16,7 @@ describe("the Activity report's CSV export", () => {
   it("uses the shared display vocabulary and sentence treatment for all closed statuses", () => {
     const caveat = activityReportCaveats(FILLED).find((value) => value.startsWith("Error rate counts"));
     assert.ok(caveat);
-    assert.equal(DISPLAY_STATUS_LABELS[displayStatusOf("blocked")], PROPOSED_STATUS[dsStatusOf("blocked")].label);
+    assert.equal(DISPLAY_STATUS_LABELS[queueDisplayOf("blocked")], PROPOSED_STATUS[dsStatusOf("blocked")].label);
     assert.equal(DISPLAY_STATUS_LABELS.parked, "Write parked");
     assert.equal(DISPLAY_STATUS_LABELS.interrupted, "Interrupted");
     assert.equal(

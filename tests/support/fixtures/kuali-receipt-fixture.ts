@@ -225,7 +225,7 @@ function terminalKualiRun({ approvalCheckpoint, departmentCheckpoint, transactio
         checkpoint: transactionCheckpoint,
       },
     ],
-    manualClock(new Date(KUALI_CONFIRMED_AT)),
+    { clock: manualClock(new Date(KUALI_CONFIRMED_AT)) },
   );
   const result = built.record;
   const completedRun = RunRecordSchema.parse({

@@ -1,19 +1,16 @@
 import type { WorkerMemberView, WorkerProcessPort } from "../../../../src/backend/runtime/workers/worker-pool.js";
+import { WorkerBrowserObservationSchema, type WorkerBrowserObservation } from "../../../../src/models/run/worker-control.js";
 import { workerPoolMember, type WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
 import type { WorkerControlRequest, WorkerParentMessage, WorkerReplyOutcome } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import type { WorkerSpawnRequest } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 
 export interface ScriptedWorkerBehavior {
-  /** Sends `worker-ready` on the next turn after spawn. */
   readonly ready: boolean;
-  /** Exits with code 0 on `worker-stop`. */
   readonly exitOnStop: boolean;
-  /** Answers `worker-request` messages; false leaves them pending. */
   readonly answers?: boolean;
   readonly reply: (request: WorkerControlRequest) => WorkerReplyOutcome;
 }
 
-/** A child process that speaks the worker IPC protocol in-process; tests drive exits and crashes by hand. */
 export class ScriptedWorkerChild implements WorkerProcessPort {
   readonly sent: WorkerParentMessage[] = [];
   readonly kills: (string | undefined)[] = [];
@@ -60,7 +57,6 @@ export class ScriptedWorkerChild implements WorkerProcessPort {
 
   emit(message: unknown): void { this.#message?.(message); }
 
-  /** The OS exit event; a crash is any exit the parent did not ask for. */
   exit(code: number | null, signal: string | null): void {
     if (this.#exited) return;
     this.#exited = true;
@@ -85,8 +81,13 @@ export function scriptedWorkerSpawner(children: ScriptedWorkerChild[], behavior:
   };
 }
 
-/** A pool member view for a slot whose process the fixture treats as running in this process. */
 export function runningWorkerView(slot: WorkerSlotRecord, input: Partial<WorkerMemberView> = {}): WorkerMemberView {
   return { member: workerPoolMember(slot), lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 0, state: "running", directive: slot.paused ? "pause" : "run",
     pid: process.pid, startedAt: slot.createdAt, activity: { state: "idle" }, browsers: [], exit: undefined, held: undefined, ...input };
+}
+
+export function openWorkerBrowser(slot: WorkerSlotRecord): WorkerBrowserObservation {
+  return WorkerBrowserObservationSchema.parse({ workerId: slot.workerId, sessionId: "00000000-0000-4000-8000-0000000000b1", system: "ucpath",
+    configFingerprint: "a".repeat(64), signInFingerprint: "b".repeat(64), browserMode: "headless", acceptDownloads: false, exclusive: true,
+    health: "authenticated", observedAt: slot.createdAt, openedAt: slot.createdAt, profileRevision: 1 });
 }

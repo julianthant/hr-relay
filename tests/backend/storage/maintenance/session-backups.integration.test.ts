@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
@@ -51,7 +51,7 @@ afterEach(async () => {
 async function openAuthority(clock: ReturnType<typeof manualClock>) {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "session-backups" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { clock, credentials: boundProfileCredentials(bound.admission) });
   const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
   await writer.ready;
   const close = async () => {
@@ -306,6 +306,24 @@ describe("hourly in-session backup", () => {
       expect(f.events[0]).toMatchObject({ category: "worker", phase: "failed", area: "session-backup", reason: "session-backup-failed" });
     };
     const allFiles = (f: ReturnType<typeof startCase>) => readdirSync(f.directory).sort();
+    it.each([
+      ["database", ".session.sqlite", "symlink"],
+      ["manifest", ".session.sqlite.manifest.json", "symlink"],
+      ["database", ".session.sqlite", "hard link"],
+      ["manifest", ".session.sqlite.manifest.json", "hard link"],
+    ] as const)("keeps both pairs when the newest %s (%s) is a %s", async (_, suffix, kind) => {
+      const f = retainedFixture();
+      const names = f.names(suffix);
+      expect(names).toHaveLength(2);
+      const path = join(f.directory, names[1]), moved = path + ".original";
+      renameSync(path, moved);
+      if (kind === "symlink") symlinkSync(moved, path);
+      else linkSync(moved, path);
+      const files = allFiles(f);
+      await expect(f.sessionBackups.check()).resolves.toBe("failed");
+      expect(allFiles(f)).toEqual(files);
+      failedOnce(f);
+    });
     it.each([["backup", "mode"], ["manifest", "mode"], ["backup", "unsearchable folder"]] as const)(
       "retires nothing and reports failed when the newest pair's %s cannot be read (%s)", async (part, how) => {
         const f = retainedFixture();

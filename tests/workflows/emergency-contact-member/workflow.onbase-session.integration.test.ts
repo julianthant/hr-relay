@@ -80,7 +80,7 @@ async function withTwoWorkers(body: (w: Readonly<{ clock: ReturnType<typeof manu
   });
 }
 
-const file = (manager: WorkerSessionManager, signal: AbortSignal) => manager.withDriver(need, "prod", signal, async driver => { assert.equal(driver.system, "onbase"); });
+const file = (manager: WorkerSessionManager, signal: AbortSignal) => manager.withDriver(need, "prod", signal, { operation: async driver => { assert.equal(driver.system, "onbase"); } });
 function nextPoll(scheduler: ManualScheduler) {
   return vi.waitFor(() => {
     const [poll] = scheduler.pending();

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { isNativeRecordIntegrityFailure } from "./native-record-row.js";
 
@@ -13,28 +13,24 @@ export class AuthoritySchemaVersionError extends Error {
 }
 bindErrorOrigin(AuthoritySchemaVersionError, error => error.schemaVersion > CURRENT_AUTHORITY_SCHEMA_VERSION ? "profile-newer" : "unknown-error");
 
-/** A registered person database this build must not read or repair: newer, or an unsupported format. */
-export class AuthorityFormatUnsupportedError extends Error {
-  constructor(readonly code: "STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED", options?: ErrorOptions) {
-    super(ERROR_CATALOG[code].text, options);
+export class AuthorityFormatUnsupportedError extends CatalogedError<"STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED"> {
+  constructor(code: "STORAGE_PROFILE_NEWER_VERSION" | "STORAGE_PROFILE_FORMAT_UNSUPPORTED", options?: ErrorOptions) {
+    super(code, { disposition: "failed", retryable: false, wireText: "catalog" }, undefined, options);
     this.name = "AuthorityFormatUnsupportedError";
   }
 }
 bindErrorOrigin(AuthorityFormatUnsupportedError, error => error.code === "STORAGE_PROFILE_NEWER_VERSION" ? "profile-newer" : "profile-format-unsupported");
 
-export class AuthorityWriterBusyError extends Error {
-  readonly code = "DATABASE_WRITER_UNAVAILABLE";
+export class AuthorityWriterBusyError extends CatalogedError<"DATABASE_WRITER_UNAVAILABLE"> {
   constructor(options: ErrorOptions) {
-    super("authority-writer-busy: database is locked", options);
+    super("DATABASE_WRITER_UNAVAILABLE", { disposition: "unavailable", retryable: true, wireText: "catalog" }, "authority-writer-busy: database is locked", options);
     this.name = "AuthorityWriterBusyError";
   }
 }
 
-/** A copy's history and native connections kept showing different commits; a later read can pair them. */
-export class AuthoritySnapshotChangedError extends Error {
-  readonly code = "STORAGE_SNAPSHOT_CHANGED";
+export class AuthoritySnapshotChangedError extends CatalogedError<"STORAGE_SNAPSHOT_CHANGED"> {
   constructor() {
-    super("isolated-history-snapshot-changed");
+    super("STORAGE_SNAPSHOT_CHANGED", { disposition: "unavailable", retryable: true, wireText: "catalog" }, "isolated-history-snapshot-changed");
     this.name = "AuthoritySnapshotChangedError";
   }
 }
@@ -48,9 +44,8 @@ export function authorityIntegrityError(message: string): Error {
 }
 
 export type StartupFailureClassification = Readonly<{ kind: "damaged" }> | Readonly<{ kind: "missing-run-search-projection" }>
-  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" }>;
+  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" | "missing" }>;
 
-/** SQLite's own verdict: SQLITE_CORRUPT (11) or SQLITE_NOTADB (26), on the error or its direct cause. */
 export function isSqliteDamage(error: unknown): boolean {
   for (const value of [error, error instanceof Error ? error.cause : undefined]) {
     if (value instanceof Error && "errcode" in value && (value.errcode === 11 || value.errcode === 26)) return true;
@@ -58,12 +53,10 @@ export function isSqliteDamage(error: unknown): boolean {
   return false;
 }
 
-/** Combined failures can include a changed source or unproved closure, so cannot certify damage. */
 export function isAuthorityInspectionIntegrityFailure(error: unknown): boolean {
   return error instanceof Error && !(error instanceof AggregateError) && (integrityFailures.has(error) || isSqliteDamage(error));
 }
 
-// Imported readers use plain Errors for these stored-data contradictions.
 const importedIntegrityFailures = new Set([
   "run row is missing whole-record JSON",
   "run lifecycle JSON must contain exactly the non-envelope record",
@@ -130,7 +123,6 @@ function storedDataFailedValidation(error: unknown): boolean {
     if (failure instanceof AggregateError) return false;
     if ("errcode" in failure) return isSqliteDamage(failure);
     if ("code" in failure && typeof failure.code === "string") {
-      // Some validators wrap a failed SQL read as a record error. Check its cause before using the wrapper.
       if (/^(?:ERR_|E[A-Z0-9]+$)/u.test(failure.code)) return false;
       if (failure.code === "WORKBOOK_STORAGE_CORRUPT") confirmed = true;
     }
@@ -149,10 +141,9 @@ export function inspectStoredData<T>(inspect: () => T): T {
   }
 }
 
-export class CredentialContextRequiredError extends Error {
-  readonly code = "CREDENTIAL_CONTEXT_REQUIRED";
+export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_CONTEXT_REQUIRED"> {
   constructor() {
-    super(ERROR_CATALOG.CREDENTIAL_CONTEXT_REQUIRED.text);
+    super("CREDENTIAL_CONTEXT_REQUIRED", { disposition: "failed", retryable: false, wireText: "catalog" });
     this.name = "CredentialContextRequiredError";
   }
 }

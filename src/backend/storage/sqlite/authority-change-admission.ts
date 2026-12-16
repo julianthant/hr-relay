@@ -8,6 +8,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
 import { readIntPragma } from "./authority-connection.js";
 import { assertNativeSchema } from "./authority-inspection.js";
+import { isAdmissionInterruption, noteInterruption, refusalOf } from "./authority-change-interruption.js";
 import { type StoredRow, validatedRowByRow, storedRowContext, validateStoredRow, validateAuthorityFamilies, invariantViolations, validateAuthorityRecordSchemas, assertRunReferences } from "./authority-stored-rows.js";
 
 type Dependents = (database: DatabaseSync, key: DependencyKey) => readonly StoredRow[];
@@ -20,7 +21,6 @@ function selectRows(database: DatabaseSync, sql: string, ...values: SQLInputValu
 const COLUMN_KEY_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch"] as const;
 type ColumnKeys = Readonly<Partial<Record<typeof COLUMN_KEY_KINDS[number], string>>>;
 
-/** Rows of `table` whose column equals the key's value, for each key kind listed. */
 function byColumn(table: AuthorityTableName, columns: ColumnKeys): Dependents {
   return (database, key) => {
     const kind = COLUMN_KEY_KINDS.find(candidate => key.startsWith(`${candidate}:`));
@@ -29,7 +29,6 @@ function byColumn(table: AuthorityTableName, columns: ColumnKeys): Dependents {
   };
 }
 
-/** Rows of a run reference source whose JSON names the key's run, found through `run_references`. */
 function byRunReference(table: RunReferenceSource): Dependents {
   const join = currentRowKey(table).map((column, index) => `source.${column}=json_extract(reference.row_key,'$[${String(index)}]')`).join(" AND ");
   return (database, key) => key.startsWith("run:")
@@ -37,10 +36,6 @@ function byRunReference(table: RunReferenceSource): Dependents {
     : [];
 }
 
-/**
- * The rows of `table` whose validator reads a row emitting `key`. Most validators read only their own row; the rest read rows
- * owned by the same run, a command's audit or a chat. The keys each row emits are generated SQL in the capture triggers.
- */
 function tableDependents(database: DatabaseSync, table: AuthorityTableName, key: DependencyKey): readonly StoredRow[] {
   switch (table) {
     case "command_audits": return [...byColumn(table, { command: "command_id" })(database, key), ...byRunReference(table)(database, key)];
@@ -55,7 +50,6 @@ function tableDependents(database: DatabaseSync, table: AuthorityTableName, key:
   }
 }
 
-/** Parent runs read their delegated children's settlements, so a run key also reaches every ancestor. */
 function withAncestorRuns(database: DatabaseSync, runs: Set<string>): void {
   const pending = [...runs];
   for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
@@ -67,7 +61,6 @@ function withAncestorRuns(database: DatabaseSync, runs: Set<string>): void {
 const SourceKeySchema = z.tuple([RunReferenceSourceSchema, z.string()]);
 const RunIdRowsSchema = z.array(z.object({ run_id: z.string() }));
 
-/** The runs one source row references: its stored links must equal what its current image implies, or the store is refused. */
 function sourceRowRuns(database: DatabaseSync, table: RunReferenceSource, rowKey: string): readonly string[] {
   const stored = RunIdRowsSchema.parse(database.prepare(`SELECT run_id FROM ${RUN_REFERENCES_TABLE} WHERE table_name=? AND row_key=? ORDER BY run_id`).all(table, rowKey));
   const members = z.array(z.union([z.string(), z.number()])).parse(JSON.parse(rowKey));
@@ -77,17 +70,14 @@ function sourceRowRuns(database: DatabaseSync, table: RunReferenceSource, rowKey
   return stored.map(({ run_id }) => run_id);
 }
 
-/** The logged changes after `after`, strictly parsed, in commit order. */
 export function readAuthorityChanges(database: DatabaseSync, after: number, limit = -1): readonly ChangeEntry[] {
   return z.array(ChangeEntrySchema).parse(database.prepare(`SELECT seq,table_name,row_key,op,keys_json FROM ${CHANGE_LOG_TABLE} WHERE seq>? ORDER BY seq LIMIT ?`).all(after, limit));
 }
 
-/** The singleton fields a reader compares with the image it last validated; a missing singleton is refused. */
 export function readSingletonImage(database: DatabaseSync): SingletonImage {
   return SingletonImageSchema.parse(database.prepare("SELECT search_state,search_generation,profile_id FROM database_states WHERE id=1").get());
 }
 
-/** The newest sequence number the change log ever issued; entries above a reader's cursor must run contiguously up to it. */
 export function changeLogHighWater(database: DatabaseSync): number {
   return z.object({ seq: z.number().int().nonnegative() }).optional().parse(database.prepare("SELECT seq FROM sqlite_sequence WHERE name=?").get(CHANGE_LOG_TABLE))?.seq ?? 0;
 }
@@ -110,10 +100,8 @@ function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosur
   }
 }
 
-/** Change-log entries read per page; each page's closure is validated on its own, so one scoped check covers at most this many. */
 export const CHANGE_LOG_PAGE_ENTRIES = 1_000;
 
-/** One closure per unread change-log page, or `undefined` on a gap; with nothing unread, one empty closure re-checks the singleton. */
 function readAuthorityChangePages(database: DatabaseSync, after: number, high: number, observe?: (entry: ChangeEntry) => void) {
   const tail = z.strictObject({ first: z.number().nullable(), last: z.number().nullable() }).parse(database.prepare(`SELECT
     (SELECT seq FROM ${CHANGE_LOG_TABLE} WHERE seq>? ORDER BY seq LIMIT 1) AS first,
@@ -137,15 +125,9 @@ function readAuthorityChangePages(database: DatabaseSync, after: number, high: n
   return closures;
 }
 
-/** Entries kept for readers that fall behind; older ones are pruned, and a reader below the floor runs the whole-store check. */
 export const CHANGE_LOG_RETAINED_ENTRIES = 10_000;
 export const CHANGE_LOG_PRUNE_INTERVAL_MS = 60_000;
 
-/**
- * One connection's position in the change log. Every entry at or below `cursor` is validated or the connection's own;
- * `wholeStore` is set after a schema move or a gap, until a whole-store check passes; `failed` records the last refusal;
- * `settled` is the position a passing search-`none` admit reached, which a restart rebuild's commit settles to.
- */
 export type ChangeLogReader = { cursor: number; schemaCookie: number; singleton: SingletonImage; wholeStore: boolean;
   failed: "authority" | "projection-only" | undefined; settled: Readonly<{ cursor: number; dataVersion: number }> | undefined };
 
@@ -154,10 +136,17 @@ export function changeLogBaseline(database: DatabaseSync): ChangeLogReader {
     wholeStore: false, failed: undefined, settled: undefined };
 }
 
+type AdmissionCheck = Readonly<{ singletonKeys: readonly DependencyKey[]; search: "all" | "progress" | "none"; interrupt: () => void }>;
+type Admission = Readonly<{ search: AdmissionCheck["search"]; observed: number; observe?: (entry: ChangeEntry) => void; interrupt: () => void }>;
+
 export function admitChanges(database: DatabaseSync, reader: ChangeLogReader, search: "all" | "progress" | "none", observed: number,
   observe?: (entry: ChangeEntry) => void) {
+  return admitChangesInterruptibly(database, reader, { search, observed, observe, interrupt: () => undefined });
+}
+
+export function admitChangesInterruptibly(database: DatabaseSync, reader: ChangeLogReader, { search, observed, observe, interrupt }: Admission) {
+  const stop = noteInterruption(interrupt);
   const cookie = readIntPragma(database, "schema_version"), schemaMoved = cookie !== reader.schemaCookie;
-  // Entries may be missing while the schema differed, so a schema move is checked whole.
   if (schemaMoved) reader.wholeStore = true;
   const high = changeLogHighWater(database);
   const closures = reader.wholeStore ? undefined : readAuthorityChangePages(database, reader.cursor, high, observe);
@@ -165,17 +154,15 @@ export function admitChanges(database: DatabaseSync, reader: ChangeLogReader, se
   const singleton = readSingletonImage(database);
   const check = closures === undefined
     ? (value: typeof search) => { validateAuthorityStore(database, value); }
-    : (value: typeof search) => { validateAuthorityChangePages(database, closures, singletonChangeKeys(reader.singleton, singleton), value); };
+    : (value: typeof search) => { validateAuthorityChangePages(database, closures, { singletonKeys: singletonChangeKeys(reader.singleton, singleton), search: value, interrupt: stop }); };
   try { check(search); }
   catch (error) {
-    // The refusal is rethrown either way; this only names which half failed.
+    if (isAdmissionInterruption(error)) throw error;
     reader.failed = "authority";
-    if (search !== "none") { try { check("none"); reader.failed = "projection-only"; } catch { /* the authority rows fail on their own */ } }
+    if (search !== "none" && refusalOf(() => { check("none"); }) === undefined) reader.failed = "projection-only";
     throw error;
   }
   if (schemaMoved) {
-    // After the rows: a bad row reports its own refusal. Any schema difference refuses even when every row is valid, now and on
-    // every later read, since the cookie is recorded only once the whole schema matches.
     try { assertNativeSchema(database, CURRENT_AUTHORITY_SCHEMA_VERSION); }
     catch (error) { reader.failed = "authority"; throw error; }
     reader.schemaCookie = cookie;
@@ -190,18 +177,8 @@ export function admitChanges(database: DatabaseSync, reader: ChangeLogReader, se
   return closures !== undefined;
 }
 
-/**
- * How a reader re-validated a set of changes: `scoped` checked only their closure; `whole` ran the whole-store check because a
- * change reaches every row of a kind (a completed search publication or a profile change).
- */
 export type AuthorityChangeRoute = "scoped" | "whole";
 
-/**
- * Re-validates exactly the units a set of logged changes can affect: each changed row's current image, every row whose
- * validator reads a changed row, the families they belong to, the invariants and search coverage of their keys. Throws
- * whenever the whole-store check (`validateAuthorityStore`) would throw for the same store. `singletonKeys` are the keys of
- * the singleton's change since the reader last validated it (`singletonChangeKeys`).
- */
 export function validateAuthorityChanges(database: DatabaseSync, entries: readonly ChangeEntry[], singletonKeys: readonly DependencyKey[],
   search: "all" | "progress" | "none" = "all"): AuthorityChangeRoute {
   const pages = Array.from({ length: Math.max(1, Math.ceil(entries.length / CHANGE_LOG_PAGE_ENTRIES)) }, (_, page) => {
@@ -209,28 +186,45 @@ export function validateAuthorityChanges(database: DatabaseSync, entries: readon
     for (const entry of entries.slice(page * CHANGE_LOG_PAGE_ENTRIES, (page + 1) * CHANGE_LOG_PAGE_ENTRIES)) includeAuthorityChange(closure, entry);
     return closure;
   });
-  return validateAuthorityChangePages(database, pages, singletonKeys, search);
+  return validateAuthorityChangePages(database, pages, { singletonKeys, search, interrupt: () => undefined });
 }
 
-/**
- * Validates each page's closure on its own, so one scoped check never covers more than one page; this equals validating their
- * union, since every check reads current rows, except the build-prefix check, which is given every page's changed search rows.
- * A whole-store route covers the remaining pages.
- */
 function validateAuthorityChangePages(database: DatabaseSync, pages: readonly ReturnType<typeof authorityChangeClosure>[],
-  singletonKeys: readonly DependencyKey[], search: "all" | "progress" | "none"): AuthorityChangeRoute {
-  // The build-prefix check must see every changed search row: a row another page changed is not an unchanged prefix end.
+  check: AdmissionCheck): AuthorityChangeRoute {
   const searchRuns = new Set(pages.flatMap(page => [...page.searchRuns]));
-  return pages.some(page => validateAuthorityChangeClosure(database, { ...page, searchRuns }, singletonKeys, search) === "whole") ? "whole" : "scoped";
+  return pages.some(page => validateAuthorityChangeClosure(database, { ...page, searchRuns }, check) === "whole") ? "whole" : "scoped";
 }
 
 function validateAuthorityChangeClosure(database: DatabaseSync, closure: ReturnType<typeof authorityChangeClosure>,
-  singletonKeys: readonly DependencyKey[], search: "all" | "progress" | "none"): AuthorityChangeRoute {
-  return withoutNativeRecordReadMemo(() => validateStoredChanges(database, closure, singletonKeys, search));
+  check: AdmissionCheck): AuthorityChangeRoute {
+  return withoutNativeRecordReadMemo(() => validateStoredChanges(database, closure, check));
+}
+
+type ChangedRow = Readonly<{ table: AuthorityTableName; row: StoredRow }>;
+
+function closureUnits(database: DatabaseSync, changed: readonly ChangedRow[], keys: ReadonlySet<DependencyKey>,
+  interrupt: () => void): ReadonlyMap<AuthorityTableName, ReadonlyMap<string, StoredRow>> {
+  const units = new Map<AuthorityTableName, Map<string, StoredRow>>();
+  const addUnit = (table: AuthorityTableName, row: StoredRow) => {
+    const rows = units.get(table) ?? new Map<string, StoredRow>();
+    units.set(table, rows.set(canonicalJsonStringify(currentRowKey(table).map(column => row[column])), row));
+  };
+  const singleton = database.prepare("SELECT * FROM database_states WHERE id=1").get();
+  if (singleton === undefined) throw new Error("authority-singleton-missing");
+  addUnit("database_states", singleton);
+  for (const { table, row } of changed) addUnit(table, row);
+  for (const key of keys) {
+    interrupt();
+    for (const table of AuthorityTableNameSchema.options) {
+      if (validatedRowByRow(table)) for (const row of tableDependents(database, table, key)) addUnit(table, row);
+    }
+  }
+  return units;
 }
 
 function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeof authorityChangeClosure>,
-  singletonKeys: readonly DependencyKey[], search: "all" | "progress" | "none"): AuthorityChangeRoute {
+  { singletonKeys, search, interrupt }: AdmissionCheck): AuthorityChangeRoute {
+  interrupt();
   const keys = new Set<DependencyKey>([...closure.keys, ...singletonKeys]);
   const searchReady = z.object({ search_state: z.string() }).parse(database.prepare("SELECT search_state FROM database_states WHERE id=1").get()).search_state === "ready";
   if (keys.has("profile") || (keys.has("search-publication") && searchReady)) {
@@ -249,39 +243,32 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
     for (const { id } of z.array(z.object({ id: z.string() })).parse(database.prepare("SELECT id FROM runs WHERE workflow=? AND item_id=?").all(workflow, itemId))) runs.add(id);
   }
   withAncestorRuns(database, runs);
+  interrupt();
   for (const run of runs) keys.add(`run:${run}`);
-  const units = new Map<AuthorityTableName, Map<string, StoredRow>>();
-  const addUnit = (table: AuthorityTableName, row: StoredRow) => {
-    const rows = units.get(table) ?? new Map<string, StoredRow>();
-    units.set(table, rows.set(canonicalJsonStringify(currentRowKey(table).map(column => row[column])), row));
-  };
-  // The singleton has no capture triggers, since every write moves it: its one row is re-validated on every admit.
-  const singleton = database.prepare("SELECT * FROM database_states WHERE id=1").get();
-  if (singleton === undefined) throw new Error("authority-singleton-missing");
-  addUnit("database_states", singleton);
+  const changed: ChangedRow[] = [];
   for (const { table, rowKey } of closure.rows.values()) {
     const current = database.prepare(`SELECT * FROM ${table} WHERE ${currentRowKey(table).map(column => `${column}=?`).join(" AND ")}`).get(...rowKey);
-    if (current !== undefined) addUnit(table, current);
+    if (current !== undefined) changed.push({ table, row: current });
   }
-  for (const key of keys) for (const table of AuthorityTableNameSchema.options) {
-    if (validatedRowByRow(table)) for (const row of tableDependents(database, table, key)) addUnit(table, row);
-  }
-  for (const [table, rows] of units) {
+  for (const [table, rows] of closureUnits(database, changed, keys, interrupt)) {
     if (table === "run_search" && (search !== "all" || !searchReady)) continue;
-    for (const row of rows.values()) validateStoredRow(context, table, row);
+    for (const row of rows.values()) {
+      interrupt();
+      validateStoredRow(context, table, row);
+    }
   }
-  // Payloads are immutable and kept while named, so only the logged ones can have changed since the last check.
+  interrupt();
   validateAuthorityFamilies(context, true, new Set([...ofKind("family")].map(family => z.enum(["workbook", "assistant-preference", "settings"]).parse(family))), closure.payloads);
   const violations = invariantViolations(database, { run: runs, worker: ofKind("worker"), snapshot: ofKind("snapshot"), intent: ofKind("intent"), command: ofKind("command") });
   if (violations.length > 0) throw new Error("current composite authority is invalid");
   if (search === "none") return "scoped";
+  interrupt();
   const index = createRunSearchIndex(database);
   if (keys.has("search-publication")) index.validateCoverage();
   else index.validateCoverageOf(runs, closure.searchRuns);
   return "scoped";
 }
 
-/** The whole-store check a reader runs after another connection commits. */
 export function validateAuthorityStore(database: DatabaseSync, search: "all" | "progress" | "none" = "all"): void {
   withoutNativeRecordReadMemo(() => {
     validateAuthorityRecordSchemas(database, search === "all");

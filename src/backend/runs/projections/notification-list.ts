@@ -2,7 +2,7 @@ import { NotificationWireSchema, notificationSourceEventOf, notificationWireOf, 
 import { notificationStanding, type NotificationRecord, type NotificationStandingSources } from "../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema } from "../../../rules/notifications/notification-triggers.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { readStoredNotificationSummary } from "../queries/stored-run-read.js";
+import { readStoredNotificationSummary } from "../queries/stored-notification.js";
 
 type NotificationProjectionDependencies = {
   display(record: NotificationRecord): NotificationDisplayContext;
@@ -22,10 +22,9 @@ export function notificationProjection(record: ServedNotificationRecord, nowMs: 
   const standing = record.readOnlyHistory !== true && notificationStanding(record, deps.standing) ? true : undefined;
   const workflowId = event !== undefined && "workflowId" in event ? event.workflowId : undefined;
   const served = { ...record, summary: readStoredNotificationSummary(record.summary, id => deps.descriptors.resolve(id), workflowId, context) };
-  return notificationWireOf(served, nowMs, context, sourceEvent, record.readOnlyHistory, standing);
+  return notificationWireOf(served, nowMs, { context, sourceEvent, readOnlyHistory: record.readOnlyHistory, standing });
 }
 
-/** Group only retained source evidence; durable rows and their mutation revisions remain distinct. A cleared row is not listed. */
 export function compareNotificationRows(a: NotificationWire, b: NotificationWire): number {
   return b.occurredAt.localeCompare(a.occurredAt) || a.notificationId.localeCompare(b.notificationId);
 }

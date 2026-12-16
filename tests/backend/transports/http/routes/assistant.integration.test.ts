@@ -161,3 +161,15 @@ it("stages raw attachment bytes behind the opaque door with a counted reader and
   assert.equal(over.status, 422); assert.deepEqual(await over.json(), { state: "refused", code: "ASSISTANT_ATTACHMENT_TOO_LARGE" });
   assert.equal(seen[1]?.refused, "ASSISTANT_ATTACHMENT_TOO_LARGE");
 });
+
+it("rejects repeated activity search terms before reading history", async () => {
+  const app: DashboardApp = new Hono();
+  let reads = 0;
+  registerAssistantRoutes(app, {
+    async respond() { throw new Error("unexpected inference"); },
+    activity() { reads++; throw new Error("unexpected activity read"); },
+  });
+  const response = await app.request("/api/v1/assistant/activity?search=first&search=second");
+  assert.equal(response.status, 400);
+  assert.equal(reads, 0);
+});

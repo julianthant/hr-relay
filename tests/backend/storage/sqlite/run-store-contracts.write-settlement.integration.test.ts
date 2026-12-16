@@ -4,7 +4,11 @@ import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { absentProbeEvidence, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, WriteFixtureProofSchema, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  absentProbeEvidence, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
+  WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureProofSchema,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { AtomicWriteCommitStorageStepSchema, SequencedWriteCommitStepSchema } from "../../../support/helpers/synthetic-storage-admission.js";
 
 const {harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();

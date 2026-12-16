@@ -74,7 +74,19 @@ describe("F actual four-way baseline independence",()=>{
   assert.ok(readFileSync("src/backend/app/composition/worker/run-resources.ts","utf8").includes("/geocode-adapters.js\""));
   for (const paths of Object.values(scopes)) assert.ok(paths.length > 0);
   const all=Object.values(scopes).flat();assert.equal(new Set(all).size,all.length);for(const path of all)assert.ok(existsSync(path),path);
-  for(const [owner,files] of Object.entries(scopes))for(const file of files)for(const [peer,others] of Object.entries(scopes))if(owner!==peer)for(const other of others){const name=other.split("/").at(-1)?.replace(/\.tsx?$/u,"");assert.ok(name);assert.equal(readFileSync(file,"utf8").includes(`/${name}.js"`),false,`${owner} imports mutable ${peer}: ${file}`);}
+  function assertIndependent(owner: string, file: string) {
+    for (const [peer, others] of Object.entries(scopes)) {
+      if (owner === peer) continue;
+      for (const other of others) {
+        const name = other.split("/").at(-1)?.replace(/\.tsx?$/u, "");
+        assert.ok(name);
+        assert.equal(readFileSync(file, "utf8").includes(`/${name}.js"`), false, `${owner} imports mutable ${peer}: ${file}`);
+      }
+    }
+  }
+  for (const [owner, files] of Object.entries(scopes)) {
+    for (const file of files) assertIndependent(owner, file);
+  }
  });
 });
 

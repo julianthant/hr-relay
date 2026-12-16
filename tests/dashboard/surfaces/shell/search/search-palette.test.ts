@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
 import { afterEach, it, vi } from "vitest";
@@ -28,7 +28,6 @@ it("reopens the search palette with an empty query", async () => {
   assert.equal(input()?.value, "");
   await escape();
   assert.equal(input() === null, true);
-  // Radix returns focus in a timer after the dialog unmounts. A failing assert.equal on two jsdom nodes inspects them without bound.
   await vi.waitFor(() => assert.equal(document.activeElement === trigger(), true));
   await act(async () => trigger().click());
   assert.equal(input()?.value, "");
@@ -118,4 +117,83 @@ it("keeps cmdk's query state: ArrowDown to Spreadsheets, typing s, then Enter ac
   assert.equal(document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent?.startsWith("Start a run"), true);
   await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
   assert.deepEqual(actions, ["start"]);
+});
+
+it("marks a run without a dashboard page and keeps it from being chosen", async () => {
+  const onResult = vi.fn();
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(RailSearch, { data: { today: "2026-08-03", counts: {}, results: [{ ...run(1), workflow: "Check in UCPath", unopenable: true }], totalMatches: 1 }, workflows: [], onAction: () => {}, onWorkflow: () => {}, onResult }))));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
+  const item = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find(node => node.textContent?.includes("Check in UCPath"))!;
+  assert.match(item.textContent ?? "", /Can't open/u);
+  assert.equal(item.getAttribute("aria-disabled"), "true");
+  await act(async () => item.click());
+  assert.equal(onResult.mock.calls.length, 0);
+});
+
+async function openSearch(data: Partial<ComponentProps<typeof RailSearch>["data"]> = {}) {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const onAction = vi.fn();
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(RailSearch, {
+    data: { today: "2026-08-03", counts: {}, results: [], ...data }, workflows: [], onAction, onWorkflow: vi.fn(), onResult: vi.fn(),
+  }))));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
+  return onAction;
+}
+
+function filterButton(label: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Filter results"] button')].find(item => item.textContent === label);
+  assert.ok(button);
+  return button;
+}
+
+it("leaves Enter on a search filter to the button without launching the selected action", async () => {
+  const onAction = await openSearch();
+  const button = filterButton("Workflows");
+  const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  await act(async () => {
+    button.focus();
+    if (button.dispatchEvent(enter)) button.click();
+  });
+  assert.equal(onAction.mock.calls.length, 0);
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+});
+
+it("clears the active option when a filter removes every match", async () => {
+  await openSearch();
+  const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  assert.ok(document.getElementById(input.getAttribute("aria-activedescendant")!));
+  await act(async () => filterButton("Workflows").click());
+  assert.equal(document.querySelectorAll('[role="option"]').length, 0);
+  assert.equal(input.hasAttribute("aria-activedescendant"), false);
+  await act(async () => filterButton("All").click());
+  assert.ok(document.getElementById(input.getAttribute("aria-activedescendant")!));
+});
+
+it("only shows pending run reads on filters that include runs", async () => {
+  const more = vi.fn();
+  await openSearch({ loading: true, more });
+  const pending = () => document.querySelector('[aria-label="Loading runs"]');
+  assert.ok(pending());
+  await act(async () => filterButton("Workflows").click());
+  assert.equal(pending() === null, true);
+  assert.equal(document.querySelector('[role="dialog"] [role="status"]')?.textContent, "No matches");
+  await act(async () => { document.querySelector('[role="listbox"]')!.dispatchEvent(new Event("scroll")); });
+  assert.equal(more.mock.calls.length, 0);
+  await act(async () => filterButton("Runs").click());
+  assert.ok(pending());
+});
+
+it("reports each failed source without passing off unavailable results as empty", async () => {
+  await openSearch({ unavailable: "Search unavailable.", sheetsUnavailable: "Library unavailable." });
+  const notices = () => [...document.querySelectorAll('[role="dialog"] [role="status"]')].map(el => el.textContent).join(" ");
+  assert.equal(notices(), "Search unavailable. Library unavailable.");
+  await act(async () => filterButton("Spreadsheets").click());
+  assert.equal(notices(), "Library unavailable.");
+  await act(async () => filterButton("Runs").click());
+  assert.equal(notices(), "Search unavailable.");
+  await act(async () => filterButton("Workflows").click());
+  assert.equal(notices(), "No matches");
 });

@@ -1,3 +1,5 @@
+import { requireStoreWitness } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { stoppedProfileOwnsCredentialCommand } from "../../../../src/backend/storage/configuration/protected-settings-upgrade.js";
 import { removeSchema16PersonPreferences } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -9,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +28,7 @@ import { createBrowserRoots } from "../../../../src/backend/storage/browser-root
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { fixedLayoutEntries,fixedLayoutOutputPaths,readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
+import { assertFixedLayoutConfiguring, fixedLayoutEntries,fixedLayoutOutputPaths,readFixedLayoutIntent } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService, backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
@@ -34,14 +36,32 @@ import { SETTINGS_SCHEMA_HASH,derivePersistedSettingsFingerprint,deriveRawSettin
 import { SettingsCommandRequestSchema,deriveSettingsCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { boundProfileCredentials,createBoundProfileFixture,readAuthenticatedCredentialFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials,createBoundProfileFixture,prepareUnenrolledPredecessor,readAuthenticatedCredentialFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
 
 const hostFacts = { primaryDisplay: null };
+function restorePredecessorSchema(path: string, sourceVersion: number) {
+  const native = new DatabaseSync(path);
+  try {
+    native.exec("BEGIN EXCLUSIVE");
+    restoreSchema18WorkbookReferenceFixture(native);
+    removeEmptySchema18WorkbookCatalog(native);
+    removeEmptySchema17OcrReview(native);
+    if (sourceVersion < 16) removeSchema16PersonPreferences(native);
+    if (sourceVersion < 15) removeSchema15RunPause(native);
+    if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(native);
+    if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(native);
+    if (sourceVersion < 12) restorePreReadingArtifactRetention(native);
+    native.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(sourceVersion);
+    native.exec(`PRAGMA user_version=${sourceVersion}; COMMIT`);
+    assert.equal(inspectOpenDatabase(native, sourceVersion).schemaVersion, sourceVersion);
+  } finally { native.close(); }
+}
+
 async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 | 12 | 13 | 14 | 15 | 16 | typeof CURRENT_AUTHORITY_SCHEMA_VERSION = CURRENT_AUTHORITY_SCHEMA_VERSION) {
   const profile = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-fixture" }, systemClock,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "fixed-layout-fixture" },
+    { clock: systemClock, credentials: boundProfileCredentials(profile.admission) });
   const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, hostFacts, systemClock, { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
   const now = systemClock.now().toISOString();
   try {
@@ -81,26 +101,58 @@ async function predecessor(explicitBrowserRoot = false, sourceVersion: 10 | 11 |
     writeFileSync(join(profile.stateRoot, "files", "downloads", "preserved.txt"), "ordinary output bytes", { mode: 0o600 });
     const credentials = fixedLayoutEntries(join(profile.stateRoot, "credentials"));
     const keys = fixedLayoutEntries(join(profile.machine.stateRoot, "machine", "credential-keys"));
+    if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) prepareUnenrolledPredecessor(profile.machine, binding.profileId);
     await profile.closeController();
     if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-      const native = new DatabaseSync(profile.path);
-      try {
-        native.exec("BEGIN EXCLUSIVE");
-        restoreSchema18WorkbookReferenceFixture(native);
-        removeEmptySchema18WorkbookCatalog(native);
-        removeEmptySchema17OcrReview(native);
-        if (sourceVersion < 16) removeSchema16PersonPreferences(native);
-        if (sourceVersion < 15) removeSchema15RunPause(native);
-        if (sourceVersion < 14) removeEmptyExclusiveSessionLeaseFixture(native);
-        if (sourceVersion < 13) restoreEmptyPreMasterWorkbookFixture(native);
-        if (sourceVersion < 12) restorePreReadingArtifactRetention(native);
-        native.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(sourceVersion);
-        native.exec(`PRAGMA user_version=${sourceVersion}; COMMIT`);
-        assert.equal(inspectOpenDatabase(native, sourceVersion).schemaVersion, sourceVersion);
-      } finally { native.close(); }
+      restorePredecessorSchema(profile.path, sourceVersion);
     }
     return { profile, before, credentials, keys };
   } catch (error) { database.close(); await profile.close(); throw error; }
+}
+
+type LayoutFixture = Awaited<ReturnType<typeof predecessor>>;
+
+async function assertStoppedLayoutAccess(f: LayoutFixture, lifetime: RuntimeLifetimeLock, sourceVersion: number) {
+  const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
+  try {
+    if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
+      await assert.rejects(stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+        profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts }),
+        /fixed-layout-current-schema-required/u);
+    } else {
+      const source = await stopped.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure,
+        profileId: f.before.binding.profileId, restore: stopped.machine.maintenanceOperation(), clock: systemClock, hostFacts });
+      try {
+        assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
+        assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
+        assert.throws(() => source.upgrade.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
+      } finally { source.release(); }
+    }
+  } finally { stopped.release(); }
+}
+
+function assertLayoutReadback(f: LayoutFixture, profile: RuntimeAdmission, database: AuthorityDatabase, sourceVersion: number) {
+  assert.equal(database.getMeta().authorityGeneration, f.before.meta.authorityGeneration + 1);
+  const directory = join(profile.stateRoot, "backups", "authority");
+  const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"))
+    .map(name => StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))));
+  assert.deepEqual(manifests.map(manifest => manifest.schemaVersion).sort(),
+    sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION
+      ? [CURRENT_AUTHORITY_SCHEMA_VERSION]
+      : [sourceVersion, CURRENT_AUTHORITY_SCHEMA_VERSION]);
+  for (const manifest of manifests) {
+    assert.equal(manifest.installationId, f.before.binding.installationId); assert.equal(manifest.profileId, f.before.binding.profileId);
+    assert.equal(manifest.verification.quickCheck, "ok"); assert.equal(manifest.verification.foreignKeyViolations, 0);
+  }
+  const current = readSettings(database.authority), active = database.authority.runtimeConfig.get(); assert.ok(active);
+  assert.equal(current.revision, 3); assert.equal(current.settings.actor?.label, f.before.settings.settings.actor?.label);
+  assert.equal(current.settings.paths?.reportsDir, f.before.settings.settings.paths?.reportsDir);
+  const outputPaths = fixedLayoutOutputPaths(f.before.settings.settings, f.before.config.paths, f.profile.stateRoot, profile.stateRoot);
+  for (const key of ["downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath"] as const) assert.equal(current.settings.paths?.[key], outputPaths[key]);
+  const snapshot = database.authority.configSnapshots.get(active.configSnapshotId); assert.ok(snapshot);
+  assert.equal(snapshot.config.paths.stateRoot, profile.stateRoot); assert.equal(snapshot.config.paths.browserProfileRoot, join(profile.stateRoot, "browsers"));
+  assert.equal(readFileSync(join(snapshot.config.paths.downloadsDir, "preserved.txt"), "utf8"), "ordinary output bytes");
+  for (const prior of f.before.snapshots) assert.deepEqual(database.authority.configSnapshots.get(prior.configSnapshotId), prior);
 }
 
 it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCHEMA_VERSION], [false, 11], [true, 11], [false, 10], [false, 12], [false, 13], [true, 13], [false, 14], [true, 14], [false, 15], [false, 16]] as const)("converts the stopped default layout, retains identities/settings/key inodes, and keeps one listener (saved browser: %s, schema: %s)", async (explicitBrowser, sourceVersion) => {
@@ -118,26 +170,11 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
   });
   let machine: RuntimeAdmission | undefined, profile: RuntimeAdmission | undefined, database: AuthorityDatabase | undefined;
   try {
-    if (explicitBrowser) {
-      const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.profile.workspace, lifetime);
-      try {
-        if (sourceVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
-          await assert.rejects(stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts),
-            /fixed-layout-current-schema-required/u);
-        } else {
-          const source = await stopped.upgrade.forStoppedProfileLayout(profileBrowserClosure, f.before.binding.profileId, stopped.machine.maintenanceOperation(), systemClock, hostFacts);
-          try {
-            assert.throws(() => source.assertWritable(), /profile-stopped-upgrade-runtime-refused/u);
-            assert.throws(() => source.upgrade.assertProfileMigration(f.profile.path, CURRENT_AUTHORITY_SCHEMA_VERSION), /fixed-layout-schema-mutation-refused/u);
-            assert.throws(() => source.upgrade.assertReadyStoppedProfileUpgradeOwner(stopped), /owner-required/u);
-          } finally { source.release(); }
-        }
-      } finally { stopped.release(); }
-    }
+    if (explicitBrowser) await assertStoppedLayoutAccess(f, lifetime, sourceVersion);
     const locatorPath = join(f.profile.workspace, ".tracker", "control", "locator.json");
     writeFileSync(locatorPath, JSON.stringify({ schemaVersion: 2, installationId: f.before.binding.installationId, generation: 0, stateRootGeneration: 0, artifactRootGeneration: 0,
       stateRoot: join(f.profile.workspace, ".tracker", "data"), artifactRoot: join(f.profile.workspace, ".tracker", "data", "artifacts") }));
-    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts });
     assert.equal(lifetime.port, port); lifetime.assertWorkspace(target);
     await assertRuntimeLifetimeHeld(lifetime);
     assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
@@ -149,54 +186,85 @@ it.each([[false, CURRENT_AUTHORITY_SCHEMA_VERSION], [true, CURRENT_AUTHORITY_SCH
     assert.deepEqual(fixedLayoutEntries(join(machine.stateRoot, "machine", "credential-keys")), f.keys);
     profile = machine.profiles.admitProfile(f.before.binding.profileId);
     assert.deepEqual(fixedLayoutEntries(join(profile.stateRoot, "credentials")), f.credentials);
-    database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "fixed-layout-readback" }, systemClock,
-      undefined, undefined, undefined, createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
-    assert.equal(database.getMeta().authorityGeneration, f.before.meta.authorityGeneration + 1);
-    const directory = join(profile.stateRoot, "backups", "authority");
-    const manifests = readdirSync(directory).filter(name => name.endsWith(".manifest.json"))
-      .map(name => StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(directory, name), "utf8"))));
-    assert.deepEqual(manifests.map(manifest => manifest.schemaVersion).sort(), sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION ? [CURRENT_AUTHORITY_SCHEMA_VERSION] : [sourceVersion, CURRENT_AUTHORITY_SCHEMA_VERSION]);
-    for (const manifest of manifests) {
-      assert.equal(manifest.installationId, f.before.binding.installationId); assert.equal(manifest.profileId, f.before.binding.profileId);
-      assert.equal(manifest.verification.quickCheck, "ok"); assert.equal(manifest.verification.foreignKeyViolations, 0);
-    }
-    const current = readSettings(database.authority), active = database.authority.runtimeConfig.get(); assert.ok(active);
-    assert.equal(current.revision, 3); assert.equal(current.settings.actor?.label, f.before.settings.settings.actor?.label);
-    assert.equal(current.settings.paths?.reportsDir, f.before.settings.settings.paths?.reportsDir);
-    const outputPaths = fixedLayoutOutputPaths(f.before.settings.settings, f.before.config.paths, f.profile.stateRoot, profile.stateRoot);
-    for (const key of ["downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath"] as const) assert.equal(current.settings.paths?.[key], outputPaths[key]);
-    const snapshot = database.authority.configSnapshots.get(active.configSnapshotId); assert.ok(snapshot);
-    assert.equal(snapshot.config.paths.stateRoot, profile.stateRoot); assert.equal(snapshot.config.paths.browserProfileRoot, join(profile.stateRoot, "browsers"));
-    assert.equal(readFileSync(join(snapshot.config.paths.downloadsDir, "preserved.txt"), "utf8"), "ordinary output bytes");
-    for (const prior of f.before.snapshots) assert.deepEqual(database.authority.configSnapshots.get(prior.configSnapshotId), prior);
+    database = AuthorityDatabase.open(profile, { path: join(profile.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "fixed-layout-readback" },
+      { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
+    assertLayoutReadback(f, profile, database, sourceVersion);
     const owner = machine;
     assert.throws(() => RuntimeAdmission.issue.forFixedLayoutProfile(owner, { operationId: randomUUID(), profileId: f.before.binding.profileId }), /claim-unissued/u);
     database.close(); database = undefined; profile.release(); profile = undefined; machine.release(); machine = undefined;
     if (!explicitBrowser && sourceVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) {
       const sourceControl = join(f.profile.workspace, ".tracker", "control");
       mkdirSync(sourceControl, { mode: 0o700 });
-      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /fixed-layout-two-installations-present/u); }
+      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /fixed-layout-two-installations-present/u); }
       finally { rmSync(sourceControl, { recursive: true }); }
       const journalPath = join(target, ".tracker", "fixed-layout.json"), journal = readFileSync(journalPath);
       rmSync(journalPath);
-      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /fixed-layout-two-installations-present/u); }
+      try { await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /fixed-layout-two-installations-present/u); }
       finally { writeFileSync(journalPath, journal, { mode: 0o600 }); }
     }
-    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts });
     assert.equal(readFixedLayoutIntent(target)?.phase, "complete");
   } finally { publication.mockRestore(); database?.close(); profile?.release(); machine?.release(); await lifetime.close(); await f.profile.close(); rmSync(target, { recursive: true, force: true }); }
 });
+
+it.each(["another person", "generation +2", "invalid MAC", "rollback", "unrelated file"] as const)(
+  "refuses a changed layout after publishing settings: %s", async change => {
+    const f = await predecessor(), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-layout-witness-")));
+    const lifetime = await RuntimeLifetimeLock.acquire(0), binding = f.before.binding;
+    const control = join(target, ".tracker", "control"), stateRoot = join(target, ".tracker", "data");
+    const name = `stopped-store-${binding.profileId}`, witness = join(stateRoot, "machine", name + ".json"), pin = join(control, name + ".pin");
+    const activate = AuthorityDatabase.stopped.publishFixedLayoutActivation;
+    let changed = false;
+    const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(admission => {
+      const original = [readFileSync(witness), readFileSync(pin)] as const;
+      const result = activate(admission);
+      const journal = readFixedLayoutIntent(target);
+      assert.ok(journal);
+      assertFixedLayoutConfiguring(journal);
+      const image = requireStoreWitness({ control, stateRoot, binding });
+      if (change === "rollback") {
+        writeFileSync(witness, original[0]);
+        writeFileSync(pin, original[1]);
+      } else if (change === "invalid MAC") {
+        writeFileSync(witness, JSON.stringify({ value: image, mac: "0".repeat(64) }));
+      } else if (change === "unrelated file") {
+        writeFileSync(join(admission.stateRoot, "files", "downloads", "preserved.txt"), "changed");
+      } else {
+        const key = readFileSync(join(stateRoot, "machine", "profile-pepper"));
+        const next = change === "another person" ? { ...image, profileId: randomUUID() } : { ...image, generation: image.generation + 1 };
+        const signed = (role: string, value: unknown) => canonicalJsonStringify({ value,
+          mac: createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex") });
+        writeFileSync(witness, signed("witness", next));
+        writeFileSync(pin, signed("pin", { current: next }));
+        if (change === "generation +2") {
+          using db = new DatabaseSync(join(admission.stateRoot, "state.db"));
+          db.exec("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
+        }
+      }
+      changed = true;
+      return result;
+    });
+    try {
+      await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), { message: "fixed-layout-entry-changed" });
+      assert.equal(changed, true);
+    } finally {
+      publish.mockRestore();
+      await lifetime.close();
+      await f.profile.close();
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
 
 it("resumes configuring at the next startup using the recorded backup and transaction identity", async () => {
   const f = await predecessor(true), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-replay-")));
   let lifetime = await RuntimeLifetimeLock.acquire(0);
   const publish = vi.spyOn(AuthorityDatabase.stopped, "publishFixedLayoutActivation").mockImplementationOnce(() => { throw new Error("injected-before-layout-sql"); });
   try {
-    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /injected-before-layout-sql/u);
+    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /injected-before-layout-sql/u);
     publish.mockRestore();
     const pending = readFixedLayoutIntent(target); assert.equal(pending?.phase, "configuring"); assert.ok(pending);
     await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
-    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts });
     const complete = readFixedLayoutIntent(target); assert.ok(complete); assert.equal(complete.phase, "complete");
     assert.deepEqual(complete.profiles, pending.profiles);
     const plan = complete.profiles[0]; assert.ok(plan);
@@ -210,7 +278,7 @@ it("leaves the source untouched when its required backup fails", async () => {
   const f = await predecessor(), target = realpathSync(mkdtempSync(join(tmpdir(), "relay-fixed-refusal-"))), lifetime = await RuntimeLifetimeLock.acquire(0);
   const bytes = readFileSync(f.profile.path), backup = vi.spyOn(AuthorityBackupService.prototype, "request").mockRejectedValueOnce(new Error("injected-layout-backup-failure"));
   try {
-    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, hostFacts), /injected-layout-backup-failure/u);
+    await assert.rejects(prepareApplicationDataWorkspace(f.profile.workspace, target, lifetime, { hostFacts }), /injected-layout-backup-failure/u);
     assert.deepEqual(readFileSync(f.profile.path), bytes);
     assert.equal(readFixedLayoutIntent(target), undefined);
     assert.equal(existsSync(join(target, ".tracker", "data")), false);
@@ -229,7 +297,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
   let machine: RuntimeAdmission | undefined, runtime: ReturnType<typeof composeProfileRuntime> | undefined;
   let observedLayoutOwner = false;
   const openSource = AuthorityDatabase.stopped.openFixedLayoutSource.bind(AuthorityDatabase);
-  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation((owner, admission, clock) => {
+  const layout = vi.spyOn(AuthorityDatabase.stopped, "openFixedLayoutSource").mockImplementation(({ machine: owner, admission, clock }) => {
     assert.equal(admission.browserRegistry.hasCurrentBrowserRegistry(), true);
     const binding = admission.browserRegistry.captureBrowserRegistryContext();
     const row = createBrowserRoots(admission).inventory().roots.find(value => value.owner.kind === "signup" && value.owner.operationId === operation.operationId);
@@ -237,7 +305,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     assert.equal(row.launch.state, "closed"); assert.equal(row.native, undefined);
     assert.equal(existsSync(join(binding.machineRoot, row.directory)), true);
     observedLayoutOwner = true;
-    return openSource(owner, admission, clock);
+    return openSource({ machine: owner, admission, clock });
   });
   try {
     seedRegisteredSignupBrowser(profile.machine, operation);
@@ -256,7 +324,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
       source.exec("UPDATE database_states SET schema_version=10 WHERE id=1; PRAGMA user_version=10; COMMIT");
     }
     finally { source.close(); }
-    await prepareApplicationDataWorkspace(profile.workspace, target, lifetime, hostFacts);
+    await prepareApplicationDataWorkspace(profile.workspace, target, lifetime, { hostFacts });
     assert.equal(observedLayoutOwner, true);
     await upgradeRegisteredPersonStores(target, lifetime, hostFacts);
     const stateRoot = join(target, ".tracker", "data", "profiles", operation.profileId);

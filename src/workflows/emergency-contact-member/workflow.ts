@@ -11,7 +11,7 @@ export const EMERGENCY_CONTACT_SCENARIOS = ["emergency-contact/unambiguous-addit
   "emergency-contact/conflict-refused", "emergency-contact/dry-run", "emergency-contact/unknown", "emergency-contact/verified-save", "emergency-contact-member/reference-check"] as const;
 export const emergencyContactMemberWorkflow = defineWorkflow({
   id: "emergency-contact-member", version: 2, code: "em", label: "Emergency Contact member", icon: "Users", category: "documents",
-  summary: "Authenticates one approved OCR record, saves its ordered primary contact changes in UCPath and files its source page to OnBase.", requiredWorkbookFields: [], referenceCheck: defineReferenceCheck({ key: "eid", input: { eid: "record.assertedEid" }, manual: "review-on-own-start",
+  summary: "Relay verifies one approved record, saves primary contact changes in UCPath and optionally files the source page to OnBase. Dry runs preview changes without saving or filing.", requiredWorkbookFields: [], referenceCheck: defineReferenceCheck({ key: "eid", input: { eid: "record.assertedEid" }, manual: "review-on-own-start",
     writeReview: { source: "read-contacts", before: ["contact-plan"] }, outputs: {
     "map-contact": { eid: "emplId", fullName: "expectedName" },
     "read-contacts": { eid: "contacts.emplId", fullName: "contacts.displayedName" },

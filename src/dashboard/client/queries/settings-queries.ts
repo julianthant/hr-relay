@@ -9,16 +9,14 @@ import type { DashboardTransport } from "../transport.js";
 
 export interface SettingsQueries {
 
-  /** The closed server-owned editable leaves with current revision and provenance. */
-  /** `retry` is for the run-start checks, which ask a lost or late read again. */
-  editableSettings(options?: Readonly<{ retry?: boolean }>): Promise<EditableSettingsWire>;
+  editableSettings(options?: Readonly<{ retry?: boolean; signal?: AbortSignal }>): Promise<EditableSettingsWire>;
   pickSettingsPath(request: NativePathPickerRequest): Promise<NativePathPickerResponse>;
 }
 
 export function createSettingsQueries(transport: DashboardTransport): SettingsQueries { return Object.freeze({
 
-    async editableSettings(options?: Readonly<{ retry?: boolean }>): Promise<EditableSettingsWire> {
-      try { return EditableSettingsWireSchema.parse(await transport.requestJson("/api/v1/settings/editable", undefined, options)); }
+    async editableSettings(options?: Readonly<{ retry?: boolean; signal?: AbortSignal }>): Promise<EditableSettingsWire> {
+      try { return EditableSettingsWireSchema.parse(await transport.requestJson("/api/v1/settings/editable", options?.signal === undefined ? undefined : { signal: options.signal }, options)); }
       catch (cause) { throw new DashboardClientError({ kind: "schema", code: "SETTINGS_READ_UNAVAILABLE", message: "GET /api/v1/settings/editable: settings could not be read or verified", cause }); }
     },
     async pickSettingsPath(request: NativePathPickerRequest): Promise<NativePathPickerResponse> {

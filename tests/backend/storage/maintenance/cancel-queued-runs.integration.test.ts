@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { plantOldBuildArtifact } from "../../../support/helpers/storage/old-build-artifact.js";
+import { acquireSharedRuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { runOfflineQueuedRunCancellation } from "../../../../src/backend/storage/maintenance/cancel-queued-runs.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { readNative6RunRecord, updateNative6RunFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -52,13 +53,27 @@ it("plans without source writes, binds the exact capture, cancels with lifecycle
     const paths = [f.databasePath, f.protectedPath, f.artifact];
     const before = paths.map(path => readFileSync(path));
     const lockNames = readdirSync(f.processLockRoot), controlNames = readdirSync(join(f.workspace, ".tracker/control"));
-    const plan = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan", "--json"], f.lifetime);
+    const plan = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan", "--json"], { lifetime: f.lifetime });
     assert.equal(plan.report.state, "planned"); assert.deepEqual(plan.report.runIds, [f.runId]);
     for (const [index, path] of paths.entries()) assert.deepEqual(readFileSync(path), before[index]);
     assert.deepEqual(readdirSync(f.processLockRoot), lockNames); assert.deepEqual(readdirSync(join(f.workspace, ".tracker/control")), controlNames);
-    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", "0".repeat(64), "--apply"], f.lifetime), /capture-changed/u);
+    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", "0".repeat(64), "--apply"], { lifetime: f.lifetime }), /capture-changed/u);
     assert.deepEqual(readFileSync(f.databasePath), before[0]);
-    const applied = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", plan.report.captureDigest, "--apply", "--json"], f.lifetime);
+    let checked = false;
+    const closure: typeof profileBrowserClosure = {
+      ...profileBrowserClosure,
+      probeClosed(options) {
+        assert.ok(options.flatSource);
+        options.flatSource.operation.assertHeld();
+        assert.throws(() => acquireSharedRuntimeAdmission(f.workspace, f.lifetime),
+          { code: "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE", reason: "offline-maintenance-unissued" });
+        checked = true;
+        return profileBrowserClosure.probeClosed(options);
+      },
+    };
+    const applied = await runOfflineQueuedRunCancellation(closure, f.workspace, ["--capture", plan.report.captureDigest, "--apply", "--json"], { lifetime: f.lifetime });
+    assert.equal(checked, true);
+    f.lifetime.assertRuntimeAvailable();
     assert.equal(applied.report.state, "cancelled");
     const raw = new DatabaseSync(f.databasePath, { readOnly: true });
     try {
@@ -81,7 +96,7 @@ it("plans without source writes, binds the exact capture, cancels with lifecycle
 it("refuses previously claimed queued work without mutation", async () => {
   const f = await fixture(1), before = readFileSync(f.databasePath);
   try {
-    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], f.lifetime), /queued-run-cancellation-ineligible/u);
+    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], { lifetime: f.lifetime }), /queued-run-cancellation-ineligible/u);
     assert.deepEqual(readFileSync(f.databasePath), before);
   } finally { await f.close(); }
 });
@@ -89,7 +104,7 @@ it("refuses previously claimed queued work without mutation", async () => {
 it("refuses unknown writes without mutation", async () => {
   const f = await createHistoricalFlatProfileFixture({ unknownWrite: true }), before = readFileSync(f.databasePath);
   try {
-    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], f.lifetime));
+    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], { lifetime: f.lifetime }));
     assert.deepEqual(readFileSync(f.databasePath), before);
   } finally { await f.close(); }
 });
@@ -97,17 +112,17 @@ it("refuses unknown writes without mutation", async () => {
 it("refuses a changed native capture and retained old-build runtime evidence before applying", async () => {
   const f = await fixture();
   try {
-    const plan = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], f.lifetime);
+    const plan = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], { lifetime: f.lifetime });
     const raw = new DatabaseSync(f.databasePath);
     try {
       const current = readNative6RunRecord(raw, raw.prepare("SELECT * FROM runs").get());
       updateNative6RunFixture(raw, PredecessorRunRecordSchema.parse({ ...current, version: current.version + 1 }));
     } finally { raw.close(); }
     const before = readFileSync(f.databasePath);
-    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", plan.report.captureDigest, "--apply"], f.lifetime), /capture-changed/u);
+    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", plan.report.captureDigest, "--apply"], { lifetime: f.lifetime }), /capture-changed/u);
     assert.deepEqual(readFileSync(f.databasePath), before);
     plantOldBuildArtifact(f.processLockRoot);
-    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], f.lifetime), { code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
+    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], { lifetime: f.lifetime }), { code: "RUNTIME_OLD_BUILD_ARTIFACTS" });
     assert.deepEqual(readFileSync(f.databasePath), before);
   } finally { await f.close(); }
 });
@@ -128,7 +143,7 @@ it("rejects a checkpoint-bearing queued run without touching its original bytes"
       inspectNativeAuthority(raw, 6);
     } finally { raw.close(); }
     const before = readFileSync(f.databasePath);
-    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], f.lifetime), /queued-run-cancellation-ineligible/u);
+    await assert.rejects(() => runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan"], { lifetime: f.lifetime }), /queued-run-cancellation-ineligible/u);
     assert.deepEqual(readFileSync(f.databasePath), before);
   } finally { await f.close(); }
 });
@@ -138,7 +153,7 @@ it("dispatches the actual secure-bootstrap CLI plan and apply against an isolate
   try {
     cpSync(join(process.cwd(), "src"), join(f.workspace, "src"), { recursive: true });
     cpSync(join(process.cwd(), "fast-duo/src"), join(f.workspace, "fast-duo/src"), { recursive: true });
-    const isolationPath = join(f.workspace, "src/backend/app/config/runtime-isolation.ts"), isolation = readFileSync(isolationPath, "utf8");
+    const isolationPath = join(f.workspace, "src/backend/app/config/launch-workspace.ts"), isolation = readFileSync(isolationPath, "utf8");
     const fixedReturn = 'return posix.join(host.homeDirectory, "Library", "Application Support", namespace);';
     assert.ok(isolation.includes(fixedReturn));
     writeFileSync(isolationPath, isolation.replace(fixedReturn, `return ${JSON.stringify(f.workspace)};`));
@@ -166,10 +181,10 @@ it("plans and applies a safe 0644 native6 SQLite file without changing its mode"
   try {
     chmodSync(f.databasePath, 0o644);
     const before = readFileSync(f.databasePath), protectedBytes = readFileSync(f.protectedPath);
-    const plan = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan", "--json"], f.lifetime);
+    const plan = await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--plan", "--json"], { lifetime: f.lifetime });
     assert.deepEqual(readFileSync(f.databasePath), before);
     assert.equal(statSync(f.databasePath).mode & 0o777, 0o644);
-    assert.equal((await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", plan.report.captureDigest, "--apply", "--json"], f.lifetime)).report.state, "cancelled");
+    assert.equal((await runOfflineQueuedRunCancellation(profileBrowserClosure, f.workspace, ["--capture", plan.report.captureDigest, "--apply", "--json"], { lifetime: f.lifetime })).report.state, "cancelled");
     assert.equal(statSync(f.databasePath).mode & 0o777, 0o644);
     assert.deepEqual(readFileSync(f.protectedPath), protectedBytes);
     const raw = new DatabaseSync(f.databasePath, { readOnly: true });

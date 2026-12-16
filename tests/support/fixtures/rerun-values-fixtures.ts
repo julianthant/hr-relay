@@ -5,7 +5,9 @@ import type { RunCheckpointRecord } from "../../../src/models/workflow/checkpoin
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { createProfileFixtureSet } from "../helpers/admission-fixture.js";
 import { launchHarness as createLaunchHarness } from "./run-launch-fixtures.js";
-import { buildWriteFixtureRegistry, WriteFixturePrepare, WriteFixtureCommit, writeFixtureMemoDescriptor, WRITE_FIXTURE_NODE_ID } from "./write-sequencer-fixtures.js";
+import { buildWriteFixtureRegistry } from "./write-sequencer-fixtures.js";
+import { WriteFixturePrepare, WriteFixtureCommit, WRITE_FIXTURE_NODE_ID } from "./write-sequencer-contracts.js";
+import { writeFixtureMemoDescriptor } from "./write-sequencer-descriptors.js";
 import { z } from "zod";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { defineCanonicalInput } from "../../../src/models/workflow/canonical-input.js";
@@ -38,14 +40,14 @@ export function mappedReadDescriptor(mappings: readonly RerunValueMappingSpec[] 
     ? defineWorkflowDescriptor({ ...descriptor, flow: graphWithGate })
     : defineWorkflowDescriptor({ ...descriptor, flow: graphWithoutGate });
 }
-export async function rerunValuesHarness(profileFixture?: Parameters<typeof sourceBoundHarness>[4]) {
-  return await sourceBoundHarness(mappedReadDescriptor(), sourceBoundReadStores, undefined, undefined, profileFixture);
+export async function rerunValuesHarness(profileFixture?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["profileFixture"]) {
+  return await sourceBoundHarness(mappedReadDescriptor(), sourceBoundReadStores, undefined, { profileFixture });
 }
 export function rerunValuesDeps(h: Awaited<ReturnType<typeof sourceBoundHarness>>): RerunValuesDependencies {
   return { reader: h.lifecycle, database: h.database, descriptors: { resolve: () => h.descriptor } };
 }
 
-export async function valueShapeHarness(profileFixture?: Parameters<typeof sourceBoundHarness>[4]) {
+export async function valueShapeHarness(profileFixture?: NonNullable<Parameters<typeof sourceBoundHarness>[3]>["profileFixture"]) {
   const Input = z.strictObject({ eid: EidSchema, documentNumber: z.string().optional(), memo: z.string().optional() });
   const Output = z.strictObject({ eid: EidSchema, documentNumber: z.string().optional(), embedded: z.string(), missing: z.string().optional(), invalidEid: z.string() });
   const valueContract = defineTaskContract({ id: contract.id, title: "Read source values", effect: "read", input: Input, output: Output,
@@ -64,7 +66,7 @@ export async function valueShapeHarness(profileFixture?: Parameters<typeof sourc
       .build({ schema: Output, dependsOn: ["read"], derive: ({ outputs }) => outputs.read }),
   });
 
-  return await sourceBoundHarness(descriptor, () => defineTaskStoreRegistry([], { scenarioIds: [], tasks: [] }), undefined, undefined, profileFixture);
+  return await sourceBoundHarness(descriptor, () => defineTaskStoreRegistry([], { scenarioIds: [], tasks: [] }), undefined, { profileFixture });
 }
 
 export async function mappedTransactionHarness() {
@@ -129,8 +131,10 @@ type RerunFixtureScope = {
   disposers: (() => void | Promise<void>)[];
 };
 
-function launchWithProfile(profiles: RerunFixtureScope["profiles"], ...args: Parameters<typeof createLaunchHarness>) {
-  return createLaunchHarness(args[0], args[1], args[2], profiles.create);
+type LaunchArgs = Parameters<typeof createLaunchHarness>;
+function launchWithProfile(profiles: RerunFixtureScope["profiles"], { enqueue, initializeRuntime,
+  selection }: { enqueue?: LaunchArgs[0]; initializeRuntime?: LaunchArgs[1]; selection?: LaunchArgs[2] } = {}) {
+  return createLaunchHarness(enqueue, initializeRuntime, selection, { profileFixture: profiles.create });
 }
 
 async function startHarness({ profiles, disposers }: RerunFixtureScope, writes = false, attribution = false, dependency = false) {
@@ -138,7 +142,7 @@ async function startHarness({ profiles, disposers }: RerunFixtureScope, writes =
     const reads = sourceBoundReadStores(world, writes && !dependency ? 1 : 2), writeStores = buildWriteFixtureRegistry(world);
     return defineTaskStoreRegistry([...reads.stores, ...writeStores.stores], { scenarioIds: [...reads.corpus.scenarioIds, ...writeStores.corpus.scenarioIds],
       tasks: [...reads.corpus.tasks, ...writeStores.corpus.tasks] });
-  }, undefined, undefined, profiles.create);
+  }, undefined, { profileFixture: profiles.create });
   disposers.push(h.dispose);
   return h;
 }

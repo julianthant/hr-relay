@@ -1,7 +1,7 @@
 # Dashboard frontend
 
-The browser application starts at `app/main.tsx` and mounts `DashboardApp` from
-`app/dashboard-app.tsx`. The separate `kit.html` entry mounts `kit/main.tsx`.
+The browser application starts at `app/main.tsx`, which evaluates the module graph in stages, one task each,
+then imports `app/boot.tsx`. Boot mounts `DashboardApp` from `app/dashboard-app.tsx`. The separate `kit.html` entry mounts `kit/main.tsx`.
 
 ## Folder map
 
@@ -40,8 +40,8 @@ The browser application starts at `app/main.tsx` and mounts `DashboardApp` from
 
 Keep components, styles, and models beside their feature. Component `.tsx` files under `app/`
 and `surfaces/` export components only. Put hooks, calculations, constants, and vocabulary in
-sibling `.ts` models. `ds/ui.tsx` is the design-system barrel. Use `surfaces/shared/` only for
-behavior several features use.
+sibling `.ts` models. `ds/ui.tsx` is the design-system component barrel. Use `surfaces/shared/`
+only for behavior several features use.
 
 `client/index.ts` is the transport seam. `queries.ts` and `commands.ts` assemble implementations
 from their subfolders. Canonical wire contracts live under `src/models/dashboard/`; command rules
@@ -73,9 +73,9 @@ Archive page, version-bump controls, row context menus, or mobile Capture Mode.
 
 ## Commands and references
 
-`npm run dashboard` starts the BFF and Vite. `npm run web` starts Vite on port 5174 and needs a
-running BFF for dashboard data. `npm run web:build` builds dashboard and specimen assets.
-`http://localhost:5174/kit.html` shows the primitives.
+In a staging or development checkout, `npm run dashboard` starts the BFF and Vite.
+`npm run web` starts Vite alone and needs a running BFF for dashboard data. Open `/kit.html`
+at the Vite address to see the primitives. `npm run web:build` builds dashboard and specimen assets.
 
 Read [AGENTS.md](AGENTS.md) before edits, [DESIGN.md](../../DESIGN.md) for tokens and layout,
 [MOCKS.md](MOCKS.md) for the mock scene runner, and [dashboard surfaces](../../docs/reference/dashboard-surfaces.md)

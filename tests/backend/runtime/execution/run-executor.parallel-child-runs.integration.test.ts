@@ -23,7 +23,7 @@ import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.j
 import { readDelegationEvidence, readDelegationWait } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
-import { partition } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { partition } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { isQueueMember, isQueueTopLevel } from "../../../../src/models/dashboard/queue-parent.js";
 
 const world = createDelegationExecutionWorld({ root,modules });
@@ -538,7 +538,7 @@ it("reopens the unchanged singleton admission receipt without converting or re-a
   assert.ok(wait); assert.equal(wait.admissionCommandId, request.commandId); assert.equal(wait.nodeId, "child");
   stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
   f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "retained-singleton-wait" }, f.clock);
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "retained-singleton-wait" }, { clock: f.clock });
   try {
     assert.deepEqual(reopened.authority.dependencies.wait(parent.envelope.runId, workflows.root.descriptor), wait);
     assert.deepEqual(reopened.authority.lifecycleJournal.getCommand(command.commandId), command);

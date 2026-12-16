@@ -39,7 +39,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     const admission = machine.profiles.admitProfile(profileId);
     const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-close-retention" },
-      systemClock, undefined, undefined, undefined, credentials);
+      { clock: systemClock, credentials });
     const cleanup = new Error("owner-image-reader-close-refused");
     const closeValue: unknown = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).close?.value;
     if (!isDatabaseClose(closeValue)) throw new Error("database-close-missing");
@@ -58,18 +58,18 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
       }
       close.call(this);
     };
-    let failure: unknown;
-    try {
+    const observe = () => {
       if (mode === "doctor") {
         const stateRoot = dirname(path);
-        await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot, authorityPath: path,
+        return doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot, authorityPath: path,
           backupDirectory: join(stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, systemClock, credentials, database.backup);
-      } else {
-        await withActiveAuthorityObservation(path, database.backup, async () => {
-          withAuthorityDatabaseReadOnly(admission, path, () => 1);
-        });
       }
-    } catch (error) { failure = error; }
+      return withActiveAuthorityObservation(path, database.backup, async () => {
+        withAuthorityDatabaseReadOnly(admission, path, () => 1);
+      });
+    };
+    let failure: unknown;
+    try { await observe(); } catch (error) { failure = error; }
     finally { DatabaseSync.prototype.close = close; }
     if (mode === "reader" || failure !== undefined) {
       assert.ok(failure instanceof AuthoritySourceClosureUnprovedError || hasUnprovedSourceClosure(failure), String(failure));

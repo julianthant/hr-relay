@@ -1,7 +1,7 @@
 # Gallery guide
 
 The state gallery is the one place every dashboard state is drawn. It replaced the Playwright mock scenes
-(`npm run mocks`, `tests/mocks/`), which CI never ran and which had drifted from the UI.
+(`tests/mocks/`), which CI never ran and which had drifted from the UI.
 
 ## Where a state lives
 

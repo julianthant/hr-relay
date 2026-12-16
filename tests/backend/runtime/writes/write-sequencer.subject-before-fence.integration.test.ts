@@ -12,14 +12,21 @@ import {
 } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
+import { ContractFieldPathSchema, defineTaskContract } from "../../../../src/models/task/task-contract.js";
+import { deriveIdempotencyKeyDigest, WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode, type WriteFixtureWorld } from "../../../support/fixtures/write-sequencer-fixtures.js";
-
-/* ── behavioral ordering over the real sequencer ─────────────────────────── */
+import {
+  absentProbeEvidence, WriteFixtureCommit, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION,
+  WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import {
+  buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions,
+  type WriteFixtureWorld,
+} from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 interface OrderingHarness {
   readonly world: WriteFixtureWorld;
@@ -33,18 +40,18 @@ interface OrderingHarness {
   readonly dispose: () => void | Promise<void>;
 }
 
-async function orderingHarness(flushDiagnostics?: () => Promise<void>): Promise<OrderingHarness> {
+async function orderingHarness(flushDiagnostics?: () => Promise<void>, contract = WriteFixtureCommit): Promise<OrderingHarness> {
   const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "subject-fence-guard" },
-    clock,
+    { clock },
   );
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const world = createWriteFixtureWorld();
-  const registry = buildWriteFixtureRegistry(world);
+  const registry = buildWriteFixtureRegistry(world, contract);
   const sessions = writeFixtureSessions(world);
-  const manager = await writeFixtureSessionManager(sessions, registry, clock, duoCeremonyGatesOver(database, clock));
+  const manager = await writeFixtureSessionManager(sessions, registry, clock, { duoCeremony: duoCeremonyGatesOver(database, clock) });
   const sequencer = createWriteSequencer({
     lifecycle: testRunLifecycle(database, clock),
     stores: registry,
@@ -64,7 +71,7 @@ async function orderingHarness(flushDiagnostics?: () => Promise<void>): Promise<
       manager,
       context.run.envelope.configFingerprint,
       () => sequencer.executeTransaction(context),
-      "headless", { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint },
+      { browserMode: "headless", screenshotContext: { runId: context.run.envelope.runId, descriptorFingerprint: context.run.envelope.contractFingerprint } },
     );
   return {
     world, database, path: profile.path, clock, sessions, sequencer, execute,
@@ -139,9 +146,9 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
         );
       };
       h.world.onCommitClick = () => {
+        assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
         const fenced = h.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
         assert.ok(fenced && fenced.status === "attempting", "the fence is durable BEFORE the click");
-        // The minted capability is bound to the exact fenced proof digest.
         assertSequencerMintedMutationCapability(h.world.lastCapability, {
           intentGeneration: fenced.generation,
           bindingDigest: fenced.bindingProofDigest,
@@ -188,8 +195,6 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
       const first = h.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY);
       assert.ok(first && first.status === "committed");
 
-      // Same worker pool, a different person stages next; the probe's absent
-      // evidence must bind the OTHER key's digest or the sequencer refuses it.
       h.world.subjectEid = otherEid;
       const otherEvidence = absentProbeEvidence(WRITE_FIXTURE_NOW);
       otherEvidence.evidence.idempotencyKeyDigest = deriveIdempotencyKeyDigest(
@@ -208,6 +213,8 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
       const secondIntent = h.database.authority.writeIntents.findByPermanentKey(
         "ucpath", `${otherEid}|fixture-termination`);
       assert.ok(secondIntent && secondIntent.status === "committed");
+      assert.equal(secondIntent.idempotencyKeyDigest, otherEvidence.evidence.idempotencyKeyDigest);
+      assert.notEqual(first.idempotencyKeyDigest, secondIntent.idempotencyKeyDigest);
       assert.ok(first.status === "committed" && secondIntent.status === "committed");
       assert.notEqual(
         first.bindingProof.kind === "subject-match" ? first.bindingProof.expected.bindingDigest : undefined,
@@ -217,6 +224,50 @@ describe("prepare-end < subject-observed < fence-commit < mutation-call", () => 
     } finally {
       await h.dispose();
     }
+  });
+
+  it("matches EID whitespace but refuses an unsupported combined identity before fencing", async () => {
+    const eid = await orderingHarness();
+    try {
+      eid.world.subjectEid = "108 12345";
+      eid.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+      await eid.execute(runningContext(eid));
+      assert.equal(eid.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY)?.status, "committed");
+    } finally { await eid.dispose(); }
+
+    const { __sealed: _sealed, ...definition } = WriteFixtureCommit;
+    const combined = defineTaskContract({ ...definition, subject: {
+      kind: "person", expected: { fromInput: ContractFieldPathSchema.parse("eid"), identity: "eid-and-name" },
+      observe: WRITE_FIXTURE_OBSERVATION, requiredAt: "after-prepare-before-fence", match: "eid-and-name",
+    } });
+    const h = await orderingHarness(undefined, combined);
+    try {
+      h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+      const context = runningContext(h);
+      const node = { ...context.node, commit: { ...context.node.commit, uses: combined } };
+      await assert.rejects(h.execute({ ...context, node }), /no registered value format/u);
+      assert.equal(h.database.authority.writeIntents.findByPermanentKey("ucpath", WRITE_FIXTURE_KEY), undefined);
+      assert.deepEqual(h.world.events, ["probe", "prepare"]);
+    } finally { await h.dispose(); }
+  });
+
+  it("refuses a pooled probe carrying the previous person's absence digest", async () => {
+    const h = await orderingHarness();
+    try {
+      h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+      await h.execute(runningContext(h));
+      const otherEid = "10867890";
+      h.world.subjectEid = otherEid;
+      h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+      const other = writeFixtureQueuedRun({
+        runId: "55555555-5555-4555-8555-555555555555",
+        itemId: "66666666-6666-4666-8666-666666666666",
+      });
+      await assert.rejects(h.execute(runningContext(h, other, "write-fixture-worker-2", otherEid)),
+        error => error instanceof WriteSafetyAuthorityError && error.authorityReason.code === "prewrite-probe-foreign-absence");
+      assert.equal(h.database.authority.writeIntents.findByPermanentKey("ucpath", `${otherEid}|fixture-termination`), undefined);
+      assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+    } finally { await h.dispose(); }
   });
 
   it("rejects a forged or rebound mutation capability at the driver seam", () => {

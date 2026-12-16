@@ -14,11 +14,9 @@ function repositoryOccurrences(): readonly EnvironmentAccessOccurrence[] {
     .flatMap((path) => inventoryEnvironmentAccesses(path, readFileSync(resolve(REPO_ROOT, path), "utf8")));
 }
 
-/** Test-lane paths on either side, which own their own environment reads. */
 function isTestPath(path: string): boolean {
   return path.startsWith("tests/");
 }
-
 
 function isRebuildRuntimePath(path: string): boolean {
   return path.startsWith("src/");
@@ -41,10 +39,32 @@ function aggregateComputed(occurrences: readonly EnvironmentAccessOccurrence[]) 
   return result;
 }
 
-function auditOccurrences(occurrences: readonly EnvironmentAccessOccurrence[]): readonly string[] {
+const exactSpecs = new Map(RUNTIME_ENVIRONMENT_EXACT.map((spec) => [spec.key, spec]));
+const exactOwners = new Map(EXACT_ENVIRONMENT_READER_OWNERS.map((entry) => [entry.key, new Set(entry.paths)]));
+
+function auditOwner(path: string, key: string, violations: string[]) {
+  const exact = exactSpecs.get(key);
+  if (exact) {
+    if (exact.disposition === "test-only" && !exact.owners.includes(path)) {
+      violations.push(`${path}: undeclared production owner for test-only key ${key}`);
+    }
+    if (!exactOwners.get(key)?.has(path)) {
+      violations.push(`${path}: exact read of ${key} is not pinned to its owner`);
+    }
+    if (isRebuildRuntimePath(path) && exact.disposition === "retired-in-target") {
+      violations.push(`${path}: target runtime reads retired key ${key}`);
+    }
+    return;
+  }
+
+  const family = runtimeEnvironmentFamilyForKey(key);
+  if (!family?.owners.includes(path)) {
+    violations.push(`${path}: exact family read of ${key} is not pinned to its owner`);
+  }
+}
+
+function auditExactReads(occurrences: readonly EnvironmentAccessOccurrence[]): readonly string[] {
   const violations: string[] = [];
-  const exactSpecs = new Map(RUNTIME_ENVIRONMENT_EXACT.map((spec) => [spec.key, spec]));
-  const exactOwners = new Map(EXACT_ENVIRONMENT_READER_OWNERS.map((entry) => [entry.key, new Set(entry.paths)]));
 
   for (const occurrence of occurrences) {
     if (occurrence.accessKind !== "exact" || occurrence.key === undefined) continue;
@@ -54,26 +74,14 @@ function auditOccurrences(occurrences: readonly EnvironmentAccessOccurrence[]): 
     }
     if (occurrence.operation !== "read" || isTestPath(occurrence.path)) continue;
 
-    const exact = exactSpecs.get(occurrence.key);
-    if (exact) {
-      if (exact.disposition === "test-only" && !exact.owners.includes(occurrence.path)) {
-        violations.push(`${occurrence.path}: undeclared production owner for test-only key ${occurrence.key}`);
-      }
-      if (!exactOwners.get(occurrence.key)?.has(occurrence.path)) {
-        violations.push(`${occurrence.path}: exact read of ${occurrence.key} is not pinned to its owner`);
-      }
-      if (isRebuildRuntimePath(occurrence.path) && exact.disposition === "retired-in-target") {
-        violations.push(`${occurrence.path}: target runtime reads retired key ${occurrence.key}`);
-      }
-      continue;
-    }
-
-    const family = runtimeEnvironmentFamilyForKey(occurrence.key);
-    if (!family?.owners.includes(occurrence.path)) {
-      violations.push(`${occurrence.path}: exact family read of ${occurrence.key} is not pinned to its owner`);
-    }
+    auditOwner(occurrence.path, occurrence.key, violations);
   }
 
+  return violations;
+}
+
+function auditReaderOwners(occurrences: readonly EnvironmentAccessOccurrence[]): string[] {
+  const violations: string[] = [];
   const actualExactReaders = new Map<string, Set<string>>();
   for (const occurrence of occurrences) {
     if (occurrence.accessKind !== "exact" || occurrence.operation !== "read"
@@ -97,6 +105,11 @@ function auditOccurrences(occurrences: readonly EnvironmentAccessOccurrence[]): 
     violations.push(`exact reader ownership is missing keys: ${unexpectedExactOwnerKeys.sort().join(", ")}`);
   }
 
+  return violations;
+}
+
+function auditOccurrences(occurrences: readonly EnvironmentAccessOccurrence[]): readonly string[] {
+  const violations = [...auditExactReads(occurrences), ...auditReaderOwners(occurrences)];
   const productionComputed = occurrences.filter((occurrence) =>
     occurrence.accessKind !== "exact" && occurrence.operation === "read" && !isTestPath(occurrence.path)
   );

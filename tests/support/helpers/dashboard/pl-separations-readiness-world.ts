@@ -14,17 +14,13 @@ import { createMountedRerunWorld } from "./mounted-rerun-world.js";
 import { protectedSecretSource } from "../protected-secret-source.js";
 import { launchHarness } from "../../fixtures/run-launch-fixtures.js";
 
-export type ReadinessWorkflow = "person-lookup" | "separations";
+type ReadinessWorkflow = "person-lookup" | "separations";
 
-export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<typeof launchHarness>[3]) {
-  const controls = createMountedRerunWorld(profileFixture);
-  const fixtures: Awaited<ReturnType<typeof launchHarness>>[] = [];
-  let root: Root | undefined;
-
+function readinessSetup(fixtures: Awaited<ReturnType<typeof launchHarness>>[], profileFixture: NonNullable<Parameters<typeof launchHarness>[3]>["profileFixture"]) {
   async function setup(workflowId: ReadinessWorkflow) {
     const module = workflowModuleOf(workflowId);
     const h = await launchHarness("reject-active", undefined, { descriptor: module.descriptor,
-      protectedSecrets: protectedSecretSource({ profileName: "Fixture Operator" }) }, profileFixture);
+      protectedSecrets: protectedSecretSource({ profileName: "Fixture Operator" }) }, { profileFixture });
     fixtures.push(h);
     const workflow: RunStartWorkflow = { ...h.workflow, role: module.role };
     return { ...h, workflow,
@@ -62,7 +58,15 @@ export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<ty
       },
     };
   }
+  return setup;
+}
 
+export function createPlSeparationsReadinessWorld(profileFixture?: NonNullable<Parameters<typeof launchHarness>[3]>["profileFixture"]) {
+  const controls = createMountedRerunWorld(profileFixture);
+  const fixtures: Awaited<ReturnType<typeof launchHarness>>[] = [];
+  let root: Root | undefined;
+
+  const setup = readinessSetup(fixtures, profileFixture);
   type Harness = Awaited<ReturnType<typeof setup>>;
   async function mount(h: Harness, source?: RunRecord) {
     if (root !== undefined) { await act(async () => root?.unmount()); root = undefined; }
@@ -75,8 +79,8 @@ export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<ty
           children: createElement(RunStartDialog, { open: true, onOpenChange: next => closed.push(next),
             catalog: buildWorkflowCatalog([h.workflow], { [h.descriptor.id]: "served" }),
             panelWorkflowId: h.descriptor.id, actorId: "local-operator",
-            ...(source === undefined ? {} : { rerunSource: { runId: source.envelope.runId, expectedVersion: source.version } }),
-            onApplied: workflowId => applied.push(workflowId), onOpenIntake: () => assert.fail("typed launch cannot hand off to Intake") }) }) }) }) })));
+            ...(source === undefined ? {} : { rerun: { source: { runId: source.envelope.runId, expectedVersion: source.version } } }),
+            onApplied: workflowId => applied.push(workflowId) }) }) }) }) })));
     return { applied, closed };
   }
 
