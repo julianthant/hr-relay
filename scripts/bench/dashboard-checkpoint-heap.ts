@@ -67,17 +67,24 @@ function trackWorkers(): Set<HeapWorker> {
 
 type ProfileRequest = (deliver: (profile: unknown) => void) => void;
 
-function collectProfile(directory: string, entry: Capture, request: ProfileRequest, attempt = 1): void {
-  entry.data = { attempts: attempt };
-  let returned = false, retry = false;
-  const again = () => { collectProfile(directory, entry, request, attempt + 1); };
-  request(profile => {
-    if (attempt === profileAttempts || !hasOnlyMissingNodeSamples(profile)) saveProfile(directory, entry, profile);
-    else if (returned) again();
-    else retry = true;
-  });
-  returned = true;
-  if (retry) again();
+function collectProfile(directory: string, entry: Capture, request: ProfileRequest): void {
+  let attempts = 0, requesting = false, retry = false;
+  const ask = () => {
+    do {
+      attempts += 1;
+      entry.data = { attempts };
+      retry = false;
+      requesting = true;
+      request(receive);
+      requesting = false;
+    } while (retry);
+  };
+  const receive = (profile: unknown) => {
+    if (attempts === profileAttempts || !hasOnlyMissingNodeSamples(profile)) saveProfile(directory, entry, profile);
+    else if (requesting) retry = true;
+    else ask();
+  };
+  ask();
 }
 
 function startHeapSampling(directory: string, captures: Ledger) {
