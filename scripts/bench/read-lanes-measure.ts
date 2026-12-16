@@ -70,19 +70,19 @@ async function measureStartup(database: StorageDatabase, input: MeasureInput): P
   } finally { cold.stop(); await lanes.close(); }
 }
 
-async function measureReads(openStore: () => StorageDatabase, input: MeasureInput): Promise<Run> {
+async function measureReads(openAuthority: () => StorageDatabase, input: MeasureInput): Promise<Run> {
   const firstReads = async (database: StorageDatabase) => measureLaneFirstReads({ ...await bindReads(database, input), shape: input.shape });
   let startup: Omit<Run, "firstReads">;
   {
-    using database = openStore();
+    using database = openAuthority();
     startup = await measureStartup(database, input);
     if (!input.model) return RunSchema.parse({ ...startup, firstReads: await firstReads(database) });
   }
-  using reopened = openStore();
+  using reopened = openAuthority();
   return RunSchema.parse({ ...startup, firstReads: await firstReads(reopened) });
 }
 
-async function withMeasureAuthority<Value>(workspace: string, run: (openStore: () => StorageDatabase, admission: RuntimeAdmission) => Promise<Value>): Promise<Value> {
+async function withMeasureAuthority<Value>(workspace: string, run: (openAuthority: () => StorageDatabase, admission: RuntimeAdmission) => Promise<Value>): Promise<Value> {
   const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchAuthority }, { createCredentialStore }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("./bench-store.js"),
@@ -103,9 +103,9 @@ async function withMeasureAuthority<Value>(workspace: string, run: (openStore: (
   } finally { await lock.close(); }
 }
 
-async function measureCounts(openStore: () => StorageDatabase, admission: RuntimeAdmission) {
+async function measureCounts(openAuthority: () => StorageDatabase, admission: RuntimeAdmission) {
   const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
-  using database = openStore();
+  using database = openAuthority();
   const lanes = createDashboardReadHost({ database, admission, clock: systemClock, lanes: ["navigation", "model"] });
   try {
     if (lanes.model === undefined) throw new Error("read-lanes-model-missing");
@@ -114,6 +114,6 @@ async function measureCounts(openStore: () => StorageDatabase, admission: Runtim
 }
 
 export function measure(shape: Shape, workspace: string, mode: "lanes" | "model" | "counts") {
-  return withMeasureAuthority<Run | Awaited<ReturnType<typeof measureCounts>>>(workspace, (openStore, admission) => mode === "counts"
-    ? measureCounts(openStore, admission) : measureReads(openStore, { admission, shape, model: mode === "model" }));
+  return withMeasureAuthority<Run | Awaited<ReturnType<typeof measureCounts>>>(workspace, (openAuthority, admission) => mode === "counts"
+    ? measureCounts(openAuthority, admission) : measureReads(openAuthority, { admission, shape, model: mode === "model" }));
 }
