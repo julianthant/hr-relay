@@ -79,13 +79,12 @@ export function auditFeatures({ registry, violations }: Audit): void {
     }
     const check = registry.checks.find(({ id }) => id === feature.check);
     const expectedDependencies = providers.map(({ provider }) => RuntimeDependencyIdSchema.parse(`provider.${provider}`));
-    if (check !== undefined) {
-      for (const dependency of expectedDependencies) {
-        if (!check.dependencies.includes(dependency)) violations.push(`feature check ${check.id} omits provider dependency ${dependency}`);
-      }
-      for (const dependency of check.dependencies.filter((id) => id.startsWith("provider."))) {
-        if (!expectedDependencies.includes(dependency)) violations.push(`feature check ${check.id} includes unrelated provider dependency ${dependency}`);
-      }
+    if (check === undefined) continue;
+    for (const dependency of expectedDependencies) {
+      if (!check.dependencies.includes(dependency)) violations.push(`feature check ${check.id} omits provider dependency ${dependency}`);
+    }
+    for (const dependency of check.dependencies.filter((id) => id.startsWith("provider."))) {
+      if (!expectedDependencies.includes(dependency)) violations.push(`feature check ${check.id} includes unrelated provider dependency ${dependency}`);
     }
   }
 }

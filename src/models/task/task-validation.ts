@@ -52,6 +52,15 @@ export function assertCommon(contract: RuntimeTaskContract): void {
   for (const capability of contract.providers ?? []) ProviderCapabilityIdSchema.parse(capability);
   for (const scenario of contract.scenarios) ScenarioIdSchema.parse(scenario);
   const subject = SubjectBindingSpecSchema.parse(contract.subject);
+  const browser = assertNamespace(contract, id);
+  assertSubject(contract, id, subject, browser);
+  const allowedVerbs = EFFECT_VERBS[contract.effect];
+  if (!allowedVerbs.includes(taskVerb(id))) {
+    throw new Error(`${id} verb does not agree with effect ${contract.effect}`);
+  }
+}
+
+function assertNamespace(contract: RuntimeTaskContract, id: TaskId): ReturnType<typeof BrowserSystemIdSchema.safeParse> {
   const namespace = namespaceOf(id);
   const browser = BrowserSystemIdSchema.safeParse(namespace);
   const service = ServiceSystemIdSchema.safeParse(namespace);
@@ -67,11 +76,7 @@ export function assertCommon(contract: RuntimeTaskContract): void {
   if (!namespace.startsWith("workflow:") && contract.scenarios.length === 0) {
     throw new Error(`${id} requires scenarios at its derived declaration tier`);
   }
-  assertSubject(contract, id, subject, browser);
-  const allowedVerbs = EFFECT_VERBS[contract.effect];
-  if (!allowedVerbs.includes(taskVerb(id))) {
-    throw new Error(`${id} verb does not agree with effect ${contract.effect}`);
-  }
+  return browser;
 }
 
 function assertSubject(contract: RuntimeTaskContract, id: TaskId, subject: SubjectBindingSpec,
