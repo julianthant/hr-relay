@@ -77,7 +77,8 @@ const lanes = {
   "src/backend/storage/sqlite/read-model/model-lane.ts": { systems: [], runtime: [] },
 };
 
-it.each(Object.entries(lanes))("loads only passive declarations and pure rules into the model lane through %s", async (entry, allowed) => {
+async function expectLight(entry: keyof typeof lanes) {
+  const allowed = lanes[entry];
   const { files, packages } = await staticImports(entry);
   const under = (folder: string) => files.filter(file => file.startsWith(folder)).map(file => file.slice(folder.length, -".ts".length)).sort();
   expect(files.length).toBeGreaterThan(100);
@@ -86,4 +87,13 @@ it.each(Object.entries(lanes))("loads only passive declarations and pure rules i
   expect(files.filter(file => /\/(?:task-registry|task-store-loaders|session-provider|interpreter|duo-[^/]+-gate|write-recovery)\.ts$/u.test(file)
     && file.startsWith("src/backend/"))).toEqual([]);
   expect(packages.filter(name => name.startsWith("playwright"))).toEqual([]);
+}
+
+it("loads only passive declarations and pure rules into the model lane through the run view", async () => {
+  await expectLight("src/backend/app/composition/dashboard/run-detail.ts");
+});
+
+it("keeps the notification view and the lane itself free of system code", async () => {
+  await expectLight("src/backend/app/composition/dashboard/notification-model.ts");
+  await expectLight("src/backend/storage/sqlite/read-model/model-lane.ts");
 });
