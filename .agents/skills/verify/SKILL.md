@@ -33,8 +33,14 @@ No separate worker step: dashboard boot launches no worker; Run starts the workf
 
 ## Doctor (read-only; run first, and again whenever something looks off)
 
+Use a dedicated shell for all CLI checks and evidence. The CLI defaults to production. [Select the copy](../../../docs/guides/running-locally.md#cli-profile) before starting Doctor.
+
+- For staging or development, unset `RELAY_BRANCH_BINDING` and export `RELAY_RUNTIME_PROFILE=staging` or `RELAY_RUNTIME_PROFILE=development` to match the checkout.
+- For a branch, export `RELAY_RUNTIME_PROFILE=branch:<branch>` with the full branch name and set `RELAY_BRANCH_BINDING` in the environment to the matching registry entry’s `{ id, binding }` JSON.
+
+Run `npm run cli -- phase` first. Confirm the copy’s ports and browser session namespace before continuing. Stop on a mismatch. Repeat selection and this check if you change shells.
+
 ```bash
-npm run cli -- phase                       # state root, ports, namespace are Relay's, not legacy's
 npm run cli -- test-data check --json --subject <label>   # the subject is available (names only)
 playwright-cli list                        # sessions you do not own are left alone
 ```
@@ -58,7 +64,7 @@ Per the feature file: Run → workflow → input → Confirm (read the exact inp
 Under `$EVID/`:
 - `NN-<step>.png` screenshots: Confirm screen, Queue row, each Logs step list, the result;
 - `run.md`: workflow, subject label, run ID and trace ID, start/end time, terminal state, the Logs steps in order, the result as shown;
-- `explain.json`: `npm run cli -- explain run <runId> --json`; plus a Settings storage-section screenshot after the run.
+- `explain.json`: run `npm run cli -- explain run <runId> --json` in the same shell with the copy profile verified by Doctor; plus a Settings storage-section screenshot after the run.
 
 Proof standard: the run came from the real Run path; Logs show every declared step with its dry-run state (Previewed, Not clicked, Skipped with reason); `explain run` shows no write attempt or submit receipt; the source system's record is unchanged. Mock-served data, an empty grid or a log line alone proves nothing.
 
