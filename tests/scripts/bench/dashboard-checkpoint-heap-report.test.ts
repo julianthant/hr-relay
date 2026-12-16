@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { hasOnlyMissingNodeSamples, heapAttribution, HeapProfileSchema, heapSites } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { heapAttemptList, heapAttribution, HeapProfileSchema, heapSites, readHeapAttempt } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
 import { heapProfileWithMissingNodeSample, heapProfileWithUnsampledNode } from "../../support/fixtures/bench/v8-heap-sampling-profile.js";
 
 const checkout = "/checkout";
@@ -36,7 +36,22 @@ it("accepts a V8 heap profile whose node keeps its size after its samples were c
 
 it("refuses a V8 heap profile whose sample names a node missing from the tree and leaves it to the re-read", () => {
   expect(() => HeapProfileSchema.parse(heapProfileWithMissingNodeSample)).toThrow("invalid heap sample 32894");
-  expect(hasOnlyMissingNodeSamples(heapProfileWithMissingNodeSample)).toBe(true);
+  expect(readHeapAttempt(heapProfileWithMissingNodeSample).onlyMissingNodes).toBe(true);
+});
+
+it("places a missing-node sample against the highest ordinal and tree node ID", () => {
+  expect(readHeapAttempt(heapProfileWithMissingNodeSample).evidence).toEqual({
+    samples: 7, missingNodes: 1, maxOrdinal: 32894, maxTreeNodeId: 125068, earliestMissing: { ordinal: 32894, nodeId: 13 },
+  });
+});
+
+it("numbers each attempt, including one without missing nodes and one that is malformed", () => {
+  const attempts = [heapProfileWithMissingNodeSample, heapProfileWithUnsampledNode, {}].map(profile => readHeapAttempt(profile).evidence);
+  expect(heapAttemptList(attempts)).toBe([
+    "attempt 1: samples=7 missing-node=1 missing-ordinal=32894 max-ordinal=32894 missing-node-id=13 max-tree-node-id=125068",
+    "attempt 2: samples=6 missing-node=0",
+    "attempt 3: malformed",
+  ].join("; "));
 });
 
 it.each([
