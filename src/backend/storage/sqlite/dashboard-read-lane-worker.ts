@@ -97,7 +97,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   if ((gate.length !== GATE_LENGTH && gate.length !== GATE_LENGTH - 1) || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-lane-gate-invalid");
   const unloaded = notedLaneLoads(activity, readModules, { port, accept: input => { accept(input); } }), warmable = warmModulesFor(start.lane, warm, unloaded);
   const self = laneIndex(start.lane);
-  const { native, history } = openReadLane(lane, LANE_BUSY_TIMEOUT_MS);
+  const { native, history } = globalThis.relayLaneOpen?.(() => openReadLane(lane, LANE_BUSY_TIMEOUT_MS)) ?? openReadLane(lane, LANE_BUSY_TIMEOUT_MS);
   const resources: Readonly<{ close(): void; inTransaction(): boolean }>[] = [];
   const logs = readLaneLogSources(start, LANE_BUSY_TIMEOUT_MS, resource => { resources.push(resource); });
   let checkpoint: DatabaseSync | undefined;

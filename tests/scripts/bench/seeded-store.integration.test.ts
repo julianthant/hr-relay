@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { HOST_TIMINGS_FILE, HostTimingSchema } from "../../../scripts/bench/read-lanes-first-read.js";
 import { nativeStatePath, seededHistory, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { nativeTemplates } from "../../../scripts/bench/seeded-store-native.js";
 import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
@@ -28,12 +29,20 @@ const workerRoot = tmp();
 const seededStores = () => readdirSync(tmp()).filter(name => name.startsWith(STORE_PREFIX)).sort();
 const entry = (name: string) => join(import.meta.dirname, "../../../scripts/bench", name);
 
+function printHostTimings(file: string) {
+  if (!existsSync(file)) return;
+  for (const line of readFileSync(file, "utf8").trim().split("\n")) {
+    process.stdout.write(`first-read-host ${JSON.stringify(HostTimingSchema.parse(JSON.parse(line)))}\n`);
+  }
+}
+
 beforeEach(() => {
   const root = mkdtempSync(join(workerRoot, "seed-"));
   for (const key of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(key, root);
   return () => {
     vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
+    try { printHostTimings(join(root, HOST_TIMINGS_FILE)); }
+    finally { rmSync(root, { recursive: true, force: true }); }
   };
 });
 
