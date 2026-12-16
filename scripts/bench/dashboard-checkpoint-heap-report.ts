@@ -60,15 +60,18 @@ export const HeapProfileSchema = HeapProfileShape.superRefine((profile, context)
   }
 });
 
-export function readHeapAttempt(value: unknown): { onlyMissingNodes: boolean; evidence: HeapAttempt } {
+export function hasOnlyMissingNodeSamples(value: unknown): boolean {
   const shape = HeapProfileShape.safeParse(value);
-  if (!shape.success) return { onlyMissingNodes: false, evidence: null };
-  const samples = shape.data.samples.length;
-  const { duplicateNodes, missing, duplicates, maxOrdinal, maxTreeNodeId, earliestMissing } = inspectSamples(shape.data);
-  return {
-    onlyMissingNodes: duplicateNodes.size === 0 && duplicates === 0 && missing > 0 && missing < samples,
-    evidence: { samples, missingNodes: missing, maxOrdinal, maxTreeNodeId, earliestMissing },
-  };
+  if (!shape.success) return false;
+  const { duplicateNodes, missing, duplicates } = inspectSamples(shape.data);
+  return duplicateNodes.size === 0 && duplicates === 0 && missing > 0 && missing < shape.data.samples.length;
+}
+
+export function readHeapAttempt(value: unknown): HeapAttempt {
+  const shape = HeapProfileShape.safeParse(value);
+  if (!shape.success) return null;
+  const { missing, maxOrdinal, maxTreeNodeId, earliestMissing } = inspectSamples(shape.data);
+  return { samples: shape.data.samples.length, missingNodes: missing, maxOrdinal, maxTreeNodeId, earliestMissing };
 }
 
 function attemptFigures(attempt: HeapAttempt): string {
