@@ -13,7 +13,6 @@ import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identi
 import { capturedInstantClock } from "../../src/rules/time/clock.js";
 import { planCopySeed } from "../profiles/seed-copy.js";
 import { benchDatabase } from "./bench-sqlite.js";
-import { markG2 } from "./profile-launch.js";
 import type { SeededStoreSize } from "./seeded-store-options.js";
 import { insertRow, insertSettlement, publishFailures, settledRun, type SettledRun } from "./seeded-store-settlement.js";
 
@@ -85,8 +84,6 @@ export function insertNativeRuns(statePath: string, size: SeededStoreSize, now: 
     publishFailures(database, native, now.toISOString());
     rebuildNativeSearch(database, now.toISOString());
     database.exec("COMMIT");
-    markG2("optimize-start");
     optimizeAuthorityPlanner(database);
-    markG2("optimize-end");
   } finally { database.close(); }
 }
