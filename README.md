@@ -159,8 +159,13 @@ npm run web:build
 npm run dashboard:prod
 ```
 
-Open `http://127.0.0.1:3938` after the server starts. To see the dashboard with sample data, run
-`npm run preview -- --scenario everyday` and open the printed URL.
+I open production at `http://127.0.0.1:3938`. For a live dry run, I use my checkout's branch as
+its profile. To [create a branch copy](scripts/profiles/README.md#branch-profiles), I stop the
+development dashboard and run `npm run profile -- <branch>`. I can then run `npm run dashboard`
+in that branch's worktree alongside other branches, each with its own data and ports.
+
+For read-only sample data, I run `npm run dashboard -- --seeded` in any non-production checkout
+and open the printed URL. The seeded dashboard needs no sign-in or live connection.
 [Running Relay locally](docs/guides/running-locally.md) has the other commands.
 
 ## Documentation

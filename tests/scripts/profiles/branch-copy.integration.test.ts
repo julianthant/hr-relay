@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { importProfileLibrary } from "../../../scripts/profiles/profile-copy.js";
 import { runBranchCopy } from "../../../scripts/profiles/branch-copy.js";
 import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
-import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
+import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validateSeededStoreDirectory as validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { branchProfilePorts, BranchProfileSchema, runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 

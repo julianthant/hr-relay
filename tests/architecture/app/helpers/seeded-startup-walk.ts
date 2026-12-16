@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { REPO_ROOT } from "../../support/helpers/guard-files.js";
-import { calledName, MEMBER, moduleScope } from "./preview-startup-scope.js";
+import { calledName, MEMBER, moduleScope } from "./seeded-startup-scope.js";
 
-export const PREVIEW_ROOT = "src/backend/app/bootstrap/preview-dashboard.ts";
+export const SEEDED_ROOT = "src/backend/app/bootstrap/seeded-dashboard.ts";
 export const NODE_WORKER = "node:worker_threads Worker";
 const CONSTRUCTORS = new Set([
   "createCredentialStore", "createCanonicalCredentials", "createChatGptCredentialRepository", "createDuoCredentialStore",
@@ -129,7 +129,10 @@ function recordFlow(node: ts.Identifier, scope: Scope, effects: () => Effects): 
 
 function recordExport(path: string, node: ts.ExportDeclaration, facts: ModuleFacts): void {
   const [source] = relativeModule(path, node.moduleSpecifier);
-  if (source !== undefined) { facts.reexports.push(source); effectsFor(facts.blocks, AT_LOAD).loads.push(source); }
+  if (source !== undefined) {
+    facts.reexports.push(source);
+    effectsFor(facts.blocks, AT_LOAD).loads.push(source);
+  }
   const clause = node.exportClause;
   if ((node.moduleSpecifier !== undefined && source === undefined) || clause === undefined || !ts.isNamedExports(clause)) return;
   for (const element of clause.elements) {
@@ -138,7 +141,7 @@ function recordExport(path: string, node: ts.ExportDeclaration, facts: ModuleFac
 }
 
 function ownerFor(path: string, node: ts.Node, enclosing: string, properties: ModuleFacts["properties"]): string {
-  if (path === PREVIEW_ROOT) return AT_LOAD;
+  if (path === SEEDED_ROOT) return AT_LOAD;
   const name = functionName(node);
   const property = propertyName(node);
   if (property === undefined) return name ?? enclosing;
@@ -199,7 +202,10 @@ function follow(walk: Walk, path: string, facts: ModuleFacts, call: string): voi
   const name = member ? call.slice(MEMBER.length) : call;
   const imported = member ? undefined : facts.imports.get(name);
   const constructed = [name, ...(imported === undefined ? [] : exportNames(walk.modules, imported))].find(candidate => CONSTRUCTORS.has(candidate));
-  if (constructed !== undefined) { walk.violations.add(`${path}: ${constructed}`); return; }
+  if (constructed !== undefined) {
+    walk.violations.add(`${path}: ${constructed}`);
+    return;
+  }
   if (member) {
     walk.members.add(name);
     walk.members.add(`${name}#${path}`);
@@ -222,13 +228,14 @@ function active(walk: Walk, path: string, facts: ModuleFacts, owner: string): bo
   return true;
 }
 
-export function previewStartupViolations(read: ReadSource): string[] {
+export function seededStartupViolations(read: ReadSource): string[] {
   const walk: Walk = { modules: new Map(), reached: new Set(), globals: new Set(), members: new Set(), violations: new Set() };
   const load = (path: string): void => {
     if (walk.modules.has(path)) return;
-    walk.modules.set(path, moduleFacts(path, read(path))); walk.reached.add(`${path}#${AT_LOAD}`);
+    walk.modules.set(path, moduleFacts(path, read(path)));
+    walk.reached.add(`${path}#${AT_LOAD}`);
   };
-  load(PREVIEW_ROOT);
+  load(SEEDED_ROOT);
   let previousCount = 0;
   const progress = (): number => walk.modules.size + walk.reached.size + walk.globals.size + walk.members.size;
   while (previousCount !== progress()) {

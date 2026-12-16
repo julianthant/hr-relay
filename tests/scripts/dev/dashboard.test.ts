@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { ChildProcess,SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/con
 import { initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const viteRoot = fileURLToPath(new URL("../../../node_modules/vite", import.meta.url));
-const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => ChildProcess>() }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => Child>() }));
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(), spawn: mocks.spawn,
 }));
@@ -37,12 +37,15 @@ async function launch(checkout?: string) {
   vi.resetModules();
   const children: Child[] = [];
   mocks.spawn.mockReset().mockImplementation(() => {
-    const child = new Child(); children.push(child); return child as unknown as ChildProcess;
+    const child = new Child();
+    children.push(child);
+    return child;
   });
   const signals = new EventEmitter();
   const output: string[] = [];
   const module = await import("../../../scripts/dev/dashboard.js");
   const options = checkout === undefined ? {} : module.launchOptionsFromArguments([], checkout);
+  assert.ok(!("scenario" in options));
   const done = module.runDevDashboard({ ...options, signals, writeError: message => output.push(message) });
   return { children, signals, output, done };
 }
@@ -190,8 +193,8 @@ describe("dashboard launcher", () => {
     vi.resetModules();
     mocks.spawn.mockReset();
     const module = await import("../../../scripts/dev/dashboard.js");
-    assert.throws(() => module.runDevDashboard(module.launchOptionsFromArguments(args)),
-      { name: "PreviewRuntimeRefusedError", message: /requires --profile preview/u });
+    assert.throws(() => module.launchOptionsFromArguments(args),
+      { code: "ERR_PARSE_ARGS_UNKNOWN_OPTION" });
     assert.equal(mocks.spawn.mock.calls.length, 0);
   });
 
@@ -204,16 +207,17 @@ describe("dashboard launcher", () => {
     assert.equal(mocks.spawn.mock.calls.length, 0);
   });
 
-  it("accepts the preview launch", async () => {
+  it("rejects the retired preview profile before spawning", async () => {
     vi.resetModules();
-    const module = await import("../../../scripts/dev/dashboard.js");
-    const options = module.launchOptionsFromArguments([
-      "--profile", "preview", "--backend-port", "45100", "--lock-port", "45101", "--frontend-port", "45102", "--store-directory", "/preview-store",
-    ]);
-    assert.equal(options.profile, undefined);
-    assert.equal(options.preview?.backendPort, 45100);
-    assert.equal(options.preview?.frontendPort, 45102);
-    assert.equal(options.preview?.storeDirectory, "/preview-store");
+    mocks.spawn.mockReset();
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--profile", "preview"]), /The checkout branch selects the profile/u);
+    assert.equal(mocks.spawn.mock.calls.length, 0);
+  });
+
+  it.each(["--backend-only", "--web-only"])("rejects seeded with %s", async mode => {
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--seeded", mode]), { name: "SeededLaunchRefusedError" });
   });
 
   it("reports a spawn failure and waits for the owned backend", async () => {

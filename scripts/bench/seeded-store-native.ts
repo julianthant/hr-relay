@@ -63,6 +63,10 @@ function rebuildNativeSearch(database: DatabaseSync, now: string): void {
   const { authority_generation: generation } = readMetaRow(database);
   const search = createRunSearchIndex(database);
   search.installTracking();
+  search.register(WORKFLOW_MODULES.map(({ descriptor }) => ({
+    workflow: descriptor.id, version: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+    subjectProjection: descriptor.subjectProjection ?? null,
+  })), now);
   let result = search.rebuild({ restart: true, limit: 500 }, generation, now);
   while (result.state === "building") result = search.rebuild({ limit: 500 }, generation, now);
 }
