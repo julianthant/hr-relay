@@ -10,7 +10,7 @@ import { runViewSource } from "../../../../support/helpers/backend/run-view-sour
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-const ids = [41, 42].map(seed => runRecordOf({ seed }).envelope.runId);
+const ids: string[] = [41, 42].map(seed => runRecordOf({ seed }).envelope.runId);
 const [first = "", second = ""] = ids;
 const captures = { state: "absent", reason: "no-captures" } as const;
 const nextTurn = () => new Promise<void>(resolve => { setImmediate(resolve); });
