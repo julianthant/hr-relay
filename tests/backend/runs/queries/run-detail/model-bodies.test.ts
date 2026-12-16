@@ -143,6 +143,25 @@ it("lets the deadline fire when every answer immediately drops the other panel",
   expect(pins.held()).toBe(0);
 });
 
+it.each(["caller", "deadline"] as const)("refuses when the %s aborts between retries and the missing panel returns", async source => {
+  const { deadline } = heldDeadline();
+  const caller = new AbortController();
+  const [a, b] = ids.map((id): ViewKey => `run-panel:${id}`);
+  if (a === undefined || b === undefined) throw new Error("fixture panels missing");
+  let request = 0;
+  const { host, pins } = answeringHost((_key, acknowledged) => { request = acknowledged; });
+  const { opened, state } = openBatch(host.readModel, ids, caller.signal);
+  host.publish(live(1, request, [a]));
+  host.publish(live(2, request, [b], [a]));
+  for (let microtask = 0; microtask < 20; microtask++) await Promise.resolve();
+  expect(state.settled).toBe(false);
+  (source === "caller" ? caller : deadline).abort();
+  host.publish(live(3, request, [a]));
+  expect([a, b].map(key => host.readModel.body(key)?.seq)).toEqual([3, 2]);
+  await expect(opened).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+  expect(pins.held()).toBe(0);
+});
+
 it("returns only bodies of the generation that is live after a rebuild", async () => {
   const keys = ids.map((id): ViewKey => `run-panel:${id}`);
   const [a, b] = keys;
