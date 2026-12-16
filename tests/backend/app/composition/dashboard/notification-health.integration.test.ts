@@ -1,4 +1,5 @@
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -312,6 +313,65 @@ describe("canonical notification producers", () => {
       await observe();
       expect(lists).toHaveBeenCalledTimes(2);
     } finally { lists.mockRestore(); await f.close(); }
+  });
+  it("starts the first worker alongside discovery and proves its closure when stopped before publication", async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const reading = Promise.withResolvers<NotificationHealthReading>();
+    const owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
+    const closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+    const read = vi.fn(() => reading.promise);
+    try {
+      const pass = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, signal: controller.signal, read })();
+      await yieldTurn();
+      const child = owned.mock.calls[0]?.[0];
+      controller.abort();
+      reading.resolve({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false });
+      await pass;
+      expect(read).toHaveBeenCalledOnce();
+      expect(child).toBeDefined();
+      expect(closed).toHaveBeenCalledWith(child);
+      expect(f.inbox.list("local-operator")).toEqual([]);
+      expect(storedHealthConcerns(f.path)).toEqual([]);
+    } finally {
+      owned.mockRestore();
+      closed.mockRestore();
+      await f.close();
+    }
+  });
+  it("keeps the first health write through settlement when publication triggers stop", async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+    let started = false;
+    f.inbox.onPublication(() => {
+      started = write.mock.calls.length === 1;
+      controller.abort();
+    });
+    try {
+      await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, signal: controller.signal,
+        read: async () => ({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false }) })();
+      expect(started).toBe(true);
+      expect(controller.signal.aborted).toBe(true);
+      expect(f.db.authority.notificationHealth.get("disk-space")?.active).toBe(true);
+    } finally { write.mockRestore(); await f.close(); }
+  });
+  it("leaves a published warning visible when the prepared write fails", async () => {
+    const f = await fixture();
+    const failed = Promise.withResolvers<never>();
+    const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth").mockReturnValueOnce(failed.promise);
+    const published = Promise.withResolvers<void>();
+    f.inbox.onPublication(() => published.resolve());
+    try {
+      const pass = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
+        read: async () => ({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false }) })();
+      await published.promise;
+      failed.reject(new Error("witness-write-outcome-unknown"));
+      await expect(pass).rejects.toThrow("witness-write-outcome-unknown");
+      expect(write).toHaveBeenCalledOnce();
+      expect(f.inbox.list("local-operator")).toHaveLength(1);
+      expect(storedHealthConcerns(f.path)).toEqual([]);
+    } finally { write.mockRestore(); await f.close(); }
   });
   it("does not write health after stopping during heartbeat sampling", async () => {
     const f = await fixture();

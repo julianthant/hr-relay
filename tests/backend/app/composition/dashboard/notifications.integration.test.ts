@@ -26,6 +26,31 @@ describe("canonical notification producers", () => {
   });
 });
 
+it("prepares one worker before the next sample without recording health early and joins it on stop", async () => {
+  const f = await fixture();
+  const { observer } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock,
+    ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
+  const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await observer.observe();
+    const first = f.db.authority.notificationHealth.get("wal-growth");
+    f.clock.advanceWall(45_000);
+    await vi.advanceTimersByTimeAsync(45_000);
+    await observer.observe();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual(first);
+    await observer.stop();
+    await expect(write.mock.results[1].value).rejects.toThrow();
+    expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual(first);
+  } finally {
+    await observer.stop();
+    vi.useRealTimers();
+    write.mockRestore();
+    await f.close();
+  }
+});
+
 it.each([
   { scenario: "when the sample is nearly due", ageAtResume: 59_000, wallAdvance: 1000 },
   { scenario: "after a forward wall-clock correction", ageAtResume: 1000, wallAdvance: 60_000 },
