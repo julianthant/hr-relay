@@ -6,22 +6,37 @@ import { renderRun, type RunView } from "./run-views.js";
 
 export const WARMUP_QUIET_MS = 100;
 const WARMUP_CANDIDATES = 3;
+const WARMUP_STAGE_RUNS = 25;
+const WARMUP_SEARCH_RUNS = 200;
 
 export type WarmupStage = "next" | "later" | "done";
 type Warm = NonNullable<RunView["warm"]>;
 
+function busy({ offset, dirty, repin, rebuildStartedAt }: Replica) {
+  return offset !== undefined || rebuildStartedAt !== undefined || dirty.size > 0 || repin.size > 0;
+}
+
 export function createRunWarmup(replica: Replica, read: (render: () => unknown) => unknown): () => WarmupStage {
-  const tried = new Set<string>();
+  let candidates = 0, inspected = 0;
+  let source: ModelEntities | undefined;
+  let rows: ReturnType<ModelEntities["runs"]["entries"]> | undefined;
   let remaining: ViewKey[] | undefined;
   const choose = (warm: Warm, entities: ModelEntities): WarmupStage => {
-    if (tried.size === WARMUP_CANDIDATES) return "done";
-    for (const [id, entity] of entities.runs) {
-      if (tried.has(id) || !warm.suits(entity)) continue;
-      tried.add(id);
-      if (warm.small(id)) remaining = [`run-detail:${id}`, `run-panel:${id}`];
-      return "next";
+    if (candidates === WARMUP_CANDIDATES || inspected === WARMUP_SEARCH_RUNS) return "done";
+    rows ??= entities.runs.entries();
+    for (let count = 0; count < WARMUP_STAGE_RUNS; count++) {
+      const row = rows.next();
+      if (row.done === true) return "done";
+      inspected++;
+      const [id, entity] = row.value;
+      if (warm.suits(entity)) {
+        candidates++;
+        if (warm.small(id)) remaining = [`run-detail:${id}`, `run-panel:${id}`];
+        return "next";
+      }
+      if (inspected === WARMUP_SEARCH_RUNS) return "done";
     }
-    return "done";
+    return "next";
   };
   const advance = (warm: Warm, entities: ModelEntities): WarmupStage => {
     if (remaining === undefined) return choose(warm, entities);
@@ -32,10 +47,12 @@ export function createRunWarmup(replica: Replica, read: (render: () => unknown) 
     return remaining.length > 0 ? "next" : "done";
   };
   return () => {
-    const { runView, entities, offset, dirty, repin, reads, degraded, rebuildStartedAt } = replica;
+    const { runView, entities, reads, degraded } = replica;
     const warm = runView?.warm;
     if (warm === undefined || degraded || reads.size > 0) return "done";
-    if (entities === undefined || offset !== undefined || rebuildStartedAt !== undefined || dirty.size > 0 || repin.size > 0) return "later";
+    if (entities === undefined || busy(replica)) return "later";
+    source ??= entities;
+    if (source !== entities) return "done";
     replica.activity?.("run view warmup");
     try { return runView?.withSnapshot === undefined ? advance(warm, entities) : runView.withSnapshot(() => advance(warm, entities)); }
     catch {

@@ -142,6 +142,16 @@ it("inspects at most 25 runs a stage and 200 in all when no run qualifies", () =
   expect(work).toEqual([]);
 });
 
+it("does not search past 200 runs when the last one inspected has a long log", () => {
+  const long = ended(42), runs = [...queued(199), long, ended(43)];
+  const { replica, settle, inspected, work } = modelWorld(runs, { large: [long.envelope.runId] });
+  settle();
+  work.length = 0;
+  expect(warmAll(replica.warm).at(-1)).toBe("done");
+  expect(inspected).toHaveLength(200);
+  expect(work).toEqual([`small:${long.envelope.runId}`]);
+});
+
 it("continues a sparse search where it stopped and serves pending work between its stages", async () => {
   const runs = [...queued(60), ended(42)];
   const id = runs.at(-1)?.envelope.runId ?? "";

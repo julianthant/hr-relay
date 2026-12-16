@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
 import { RunDetailWireSchema, type RunCaptureAvailabilityWire, type RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import { ReadSupersededError } from "../../../storage/sqlite/dashboard-read-host.js";
@@ -43,6 +44,20 @@ export function modelDeadlineError(signal: AbortSignal, error?: unknown) {
   return pendingModels.get(signal)?.position().state === "rebuilding" ? new DashboardReadModelError() : undefined;
 }
 
+async function openTogether(model: ReadModel, keys: readonly ViewKey[], signal: AbortSignal) {
+  const openView = model.open.bind(model);
+  await Promise.all(keys.map(key => openView(key, signal)));
+  for (;;) {
+    const bodies = keys.flatMap(key => model.body(key)?.body ?? []);
+    if (bodies.length === keys.length) return bodies;
+    await nextTurn();
+    const retry = new AbortController();
+    const held = AbortSignal.any([signal, retry.signal]);
+    try { await Promise.all(keys.filter(key => model.body(key) === undefined).map(key => openView(key, held))); }
+    finally { retry.abort(); }
+  }
+}
+
 export async function openRunBodies(model: ReadModel | undefined, request: Request, facts: string, options: {
   signal: AbortSignal | undefined;
   unwrap: (body: string) => string | undefined;
@@ -58,13 +73,11 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
   setRunViewFacts(model, facts);
   if (options.signal !== undefined) pendingModels.set(options.signal, model);
   try {
-    const openView = model.open.bind(model);
-    await Promise.all(keys.map(key => openView(key, signal)));
+    const opened = await openTogether(model, keys, signal);
     const bodies = targets.map((target, index) => {
-      const key = keys[index];
-      const current = key === undefined ? undefined : model.body(key);
+      const current = opened[index];
       if (current === undefined) throw new Error("dashboard-model-open-body-missing");
-      const body = options.unwrap(current.body);
+      const body = options.unwrap(current);
       if (body === undefined) throw new Error("dashboard-run-model-reply-missing");
       const value: unknown = JSON.parse(body);
       if (request.kind === "detail") return verifiedDetail(RunDetailWireSchema.parse(value), target);
