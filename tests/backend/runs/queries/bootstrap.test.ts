@@ -88,7 +88,8 @@ describe("bootstrap storage authority contract", () => {
   });
 
   it("reads workbook compatibility on one read lane instead of the main thread", async () => {
-    const workflows = [{ id: "fixture-workflow", label: "Fixture", requiredWorkbookFields: ["employee-id"] }];
+    const workflows = [{ id: "roster-lookup", label: "Roster lookup", requiredWorkbookFields: ["eid"],
+      workbookReference: { id: "roster", keyFieldId: "eid", mode: "all" as const, writableFields: [] } }];
     const read = vi.fn(async () => ({ body: JSON.stringify(projectWorkbookCompatibility(workflows, [])) }));
     const compatibility = await laneWorkbookCompatibility({ read } as never)(workflows);
     assert.deepEqual(compatibility, projectWorkbookCompatibility(workflows, []));
