@@ -11,7 +11,7 @@ const ended = (seed: number) => runRecordOf({ seed, lifecycle: { state: "termina
 
 function modelWorld(runs: ReturnType<typeof runRecordOf>[], options: { large?: readonly string[]; fails?: boolean } = {}) {
   const { database, entries, readTable } = runViewSource(runs);
-  const work: string[] = [], frames: ModelFrame[] = [];
+  const work: string[] = [], frames: ModelFrame[] = [], inspected: string[] = [];
   const host = createReadModel(message => replica.request(message));
   const replica = createModelReplica({ database, history: database, emit: frame => {
     frames.push(frame);
@@ -21,7 +21,10 @@ function modelWorld(runs: ReturnType<typeof runRecordOf>[], options: { large?: r
     return [];
   } }, runView: {
     highWaterMark: () => 0,
-    warm: { suits: ({ run }) => run.lifecycle.state === "terminal", small(id) {
+    warm: { suits({ run }) {
+      inspected.push(run.envelope.runId);
+      return run.lifecycle.state === "terminal";
+    }, small(id) {
       work.push(`small:${id}`);
       return options.large?.includes(id) !== true;
     } },
@@ -37,7 +40,8 @@ function modelWorld(runs: ReturnType<typeof runRecordOf>[], options: { large?: r
     throw new Error("fixture model did not settle");
   };
   const commit = (id: string) => entries.push({ seq: entries.length + 1, table: "runs", op: "update", keys: [`run:${id}`], rowKey: ["fixture"] });
-  return { runs, work, frames, replica, model: host.readModel, settle, commit };
+  const breakLog = () => entries.push({ seq: entries.length + 2, table: "runs", op: "update", keys: [], rowKey: ["fixture"] });
+  return { runs, work, frames, inspected, replica, model: host.readModel, settle, commit, breakLog };
 }
 
 function warmAll(warm: () => WarmupStage) {
@@ -115,6 +119,57 @@ it("stops after a failed warmup render without publishing or rebuilding", () => 
   expect(warmAll(replica.warm)).toEqual(["next", "done"]);
   expect(frames).toHaveLength(published);
   expect(model.position().state).toBe("live");
+});
+
+const queued = (count: number) => Array.from({ length: count }, (_, index) => runRecordOf({ seed: 1_000 + index }));
+
+it("inspects at most 25 runs a stage and 200 in all when no run qualifies", () => {
+  const runs = queued(240);
+  const { replica, settle, inspected, work } = modelWorld(runs);
+  settle();
+  work.length = 0;
+  const perStage: number[] = [], stages: WarmupStage[] = [];
+  for (let index = 0; index < 8; index++) {
+    const before = inspected.length;
+    stages.push(replica.warm());
+    perStage.push(inspected.length - before);
+  }
+  expect(perStage).toEqual(Array.from({ length: 8 }, () => 25));
+  expect(stages).toEqual([...Array.from({ length: 7 }, () => "next"), "done"]);
+  expect(inspected).toEqual(runs.slice(0, 200).map(({ envelope }) => envelope.runId));
+  expect(replica.warm()).toBe("done");
+  expect(inspected).toHaveLength(200);
+  expect(work).toEqual([]);
+});
+
+it("continues a sparse search where it stopped and serves pending work between its stages", async () => {
+  const runs = [...queued(60), ended(42)];
+  const id = runs.at(-1)?.envelope.runId ?? "";
+  const { replica, model, settle, inspected, work } = modelWorld(runs);
+  settle();
+  work.length = 0;
+  expect(replica.warm()).toBe("next");
+  expect(inspected).toHaveLength(25);
+  const list = model.open("notification-list", AbortSignal.timeout(5_000));
+  expect(replica.warm()).toBe("later");
+  expect(inspected).toHaveLength(25);
+  settle();
+  await list;
+  expect(work).toEqual(["notification-list"]);
+  expect(warmAll(replica.warm)).toEqual(["next", "next", "next", "done"]);
+  expect(work).toEqual(["notification-list", `small:${id}`, `detail:${id}`, `panel:${id}`]);
+  expect(inspected).toEqual(runs.map(({ envelope }) => envelope.runId));
+});
+
+it("ends a search that began before the model rebuilt", () => {
+  const { replica, model, settle, inspected, breakLog } = modelWorld(queued(60));
+  settle();
+  expect(replica.warm()).toBe("next");
+  breakLog();
+  settle();
+  expect(model.position()).toMatchObject({ state: "live", generation: 2 });
+  expect(replica.warm()).toBe("done");
+  expect(inspected).toHaveLength(25);
 });
 
 function scheduled(stages: WarmupStage[] = ["next", "next", "done"]) {
