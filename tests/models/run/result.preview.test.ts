@@ -114,3 +114,20 @@ it("refuses child previews without the dry-run flag or an exact completion diges
   child.run.completion = { ...child.run.completion, resultDigest: FingerprintSchema.parse("b".repeat(64)) };
   assert.throws(() => resolveDelegationEvidenceOutput(evidence, target), /delegation-outcome-result-mismatch/u);
 });
+
+it("reports missing operation data before result and dependency digest mismatches", () => {
+  const [child] = previewEvidence().evidence.children;
+  assert.ok(child);
+  const digest = "0".repeat(64);
+  const parsed = RunResultRecordSchema.safeParse({
+    ...child.result,
+    operationSourceDigest: digest,
+    operationLineageDigest: digest,
+    resultDigest: digest,
+    dependencyDigest: digest,
+  });
+  assert.equal(parsed.success, false);
+  assert.deepEqual(parsed.error.issues.map(issue => issue.path), [
+    ["operationSourceDigest"], ["operationLineageDigest"], ["resultDigest"], ["dependencyDigest"],
+  ]);
+});

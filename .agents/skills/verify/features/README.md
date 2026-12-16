@@ -13,9 +13,16 @@ One file per feature. Each gives the entry point, how to drive it and what a pas
 | Sign-up | served | [sign-up.md](sign-up.md) |
 | Work Study | served | [work-study.md](work-study.md) |
 
+## Choose the checkout
+
+Follow [Launch](../SKILL.md#launch) in the ticket worktree. Create its branch profile if needed
+and use the sign-in launcher's printed session for live checks. Use `npm run dashboard -- --seeded`
+only for screens that need no real system.
+
 ## Staging pass
 
-Run this pass on the isolated staging copy before the `staging`-to-`main` pull request. Use the
+Run this pass from the isolated staging checkout before the `staging`-to-`main` pull request.
+Use [copy sign-in](../SKILL.md#sign-in) there and follow the
 feature guides to verify each outcome and record the run IDs on the copy.
 
 | Feature | Run mode |

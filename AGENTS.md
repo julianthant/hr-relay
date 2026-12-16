@@ -16,8 +16,8 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 
 ## Setup commands
 
-- Install with `npm ci`. In a staging or development checkout, start both services with `npm run dashboard`, the backend with `npm run backend`, or the web app with `npm run web`. A detached copy must record its branch via `npm run profile -- <branch>`.
-- Start production with `npm run dashboard:prod`. Use `npm run dashboard -- --seeded` in a task worktree and `npm run cli` for the CLI.
+- Install with `npm ci`. Let the checkout branch select the dashboard profile. For a live dry run, reuse the ticket branch's copy or create it with `npm run profile -- <branch>` while the development dashboard is stopped. Start the matching dashboard with `npm run dashboard` or start services separately with `npm run backend` and `npm run web`. Bare `npm run cli` defaults to production. [Select the copy](docs/guides/running-locally.md#cli-profile) before running CLI commands.
+- Use `npm run dashboard -- --seeded` for read-only sample data on any non-production branch. Start production with `npm run dashboard:prod` only in the dedicated production checkout at a release tag on `main`.
 - Before every push, run `node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD`. Add a [Red-On-Base-Exception trailer](docs/reference/guards-and-tests.md#ci-scheduling) for each listed case you did not write to fail first, including moves, splits, renames and harness-only changes. Rerun the planner after committing trailers.
 - Run `npm run names:check` before the first push and before opening a PR. Before every `fleet done --pushed` or `fleet done --prepare-metadata`, check the exact head you hand off. Set `draft` to the ticket's `pr-body.md` path and run `npm run names:check -- --draft "$draft" --branch "$(git branch --show-current)" --base development --title "$(sed -n '1s/^Title: //p' "$draft")"`. Resolve every flagged passage and rerun the check until it passes on that head. Confirm that `Closes #<n>` appears on its own line in the body. Draft mode skips that check. Run `npm run privacy:check` before publication.
 
@@ -153,7 +153,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Carry a gate result (copy proof, live dry run, timing) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The `staging` to `main` PR runs every suite, the native proofs and the coverage floors. Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
-- At the operator's request, update isolated copies with `npm run profile -- staging` and `npm run profile -- development`.
+- At the operator's request, run `npm run profile -- staging` or `npm run profile -- development` from another checkout to update the detached copy and record its branch.
 
 ## Security considerations
 

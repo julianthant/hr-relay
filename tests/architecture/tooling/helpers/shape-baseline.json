@@ -43,14 +43,7 @@
     "src/backend/storage/sqlite/workbook-library-repository.ts": 5,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 3,
     "src/backend/storage/sqlite/write-commit-contracts.ts": 1,
-    "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1,
-    "src/models/run/record.ts": 1,
-    "src/models/run/result.ts": 3,
-    "src/models/runtime/runtime-dependencies.ts": 1,
-    "src/models/runtime/runtime-environment.ts": 1,
-    "src/models/task/task-contract.ts": 1,
-    "src/models/validation/canonical-input-schema.ts": 1,
-    "src/models/workflow/rerun-values.ts": 1
+    "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1
   },
   "eslint/max-depth": {
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,
@@ -68,8 +61,7 @@
     "src/backend/storage/sqlite/restore-write-fences.ts": 1,
     "src/backend/storage/sqlite/run-search-index.ts": 3,
     "src/backend/storage/sqlite/run-summaries.ts": 3,
-    "src/backend/storage/sqlite/storage-recovery-status.ts": 3,
-    "src/models/runtime/runtime-dependencies.ts": 2
+    "src/backend/storage/sqlite/storage-recovery-status.ts": 3
   },
   "eslint/max-lines-per-function": {
     "src/backend/storage/sqlite/assistant-authorization.ts": 1,
@@ -112,13 +104,7 @@
     "src/backend/storage/sqlite/timeline-repository.ts": 1,
     "src/backend/storage/sqlite/transaction-history.ts": 1,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 4,
-    "src/backend/storage/sqlite/worker-slots.ts": 1,
-    "src/models/run/result.ts": 1,
-    "src/models/run/start-plan.ts": 1,
-    "src/models/runtime/runtime-dependencies.ts": 1,
-    "src/models/runtime/runtime-environment.ts": 1,
-    "src/models/task/task-contract.ts": 1,
-    "src/models/validation/canonical-input-schema.ts": 2
+    "src/backend/storage/sqlite/worker-slots.ts": 1
   },
   "eslint/max-nested-callbacks": {
     "src/backend/storage/sqlite/workbook-library-repository.ts": 3
@@ -145,8 +131,7 @@
     "src/backend/storage/sqlite/run-search-index.ts": 1,
     "src/backend/storage/sqlite/settings-record-conversion.ts": 1,
     "src/backend/storage/sqlite/storage-doctor.ts": 4,
-    "src/backend/storage/sqlite/worker-custody-migration.ts": 1,
-    "src/models/run/start-plan.ts": 1
+    "src/backend/storage/sqlite/worker-custody-migration.ts": 1
   },
   "import/max-dependencies": {
     "src/backend/storage/sqlite/authority-inspection.ts": 1,
@@ -161,8 +146,7 @@
     "src/backend/storage/sqlite/profile-local-databases.ts": 1,
     "src/backend/storage/sqlite/run-search-index.ts": 1,
     "src/backend/storage/sqlite/storage-doctor.ts": 1,
-    "src/backend/storage/sqlite/storage-records.ts": 1,
-    "src/models/trust/evidence-classification.ts": 1
+    "src/backend/storage/sqlite/storage-records.ts": 1
   },
   "react/jsx-max-depth": {},
   "react/no-unstable-nested-components": {},

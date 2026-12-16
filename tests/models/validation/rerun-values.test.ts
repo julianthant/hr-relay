@@ -77,3 +77,10 @@ describe("explicit Rerun mapping admission", () => {
   });
 
 });
+
+it("refuses a checkpoint value on a Rerun mapping", () => {
+  assert.equal(RerunValueMappingSchema.safeParse(eidMapping).success, true);
+  for (const patch of [{ value: "10812345" }, { checkpoint: { output: { eid: "10812345" } } }]) {
+    assert.equal(RerunValueMappingSchema.safeParse({ ...eidMapping, ...patch }).success, false);
+  }
+});
