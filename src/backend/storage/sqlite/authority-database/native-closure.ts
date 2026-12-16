@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { lstatSync, type BigIntStats } from "node:fs";
 import { platform } from "node:os";
 import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
@@ -156,20 +156,46 @@ copyOwnerImage().then(pages => { process.stdout.write(String(pages)); }, error =
 `;
 
 const OWNER_IMAGE_TIMEOUT_MS = 5_000;
+const OWNER_IMAGE_OUTPUT_LIMIT = 64 * 1024;
+type OwnerImageExit = Pick<SpawnSyncReturns<string>, "status" | "signal" | "stdout" | "error">;
 
-function backupOwnerImage(sourcePath: string, destination: string, owner: DirectoryIdentity, companions: readonly BigIntStats[]): void {
+function ownerImageArguments(sourcePath: string, destination: string, owner: DirectoryIdentity, companions: readonly BigIntStats[]): string[] {
   const expectedCompanions = companions.map(({ dev, ino }) => `${dev}:${ino}`).sort();
   if (new Set(expectedCompanions).size !== expectedCompanions.length) throw new Error("owner-image-companion-mismatch");
-  const args = ["--input-type=commonjs", "-e", ownerImageScript, sourcePath, destination, String(owner.device), String(owner.inode), JSON.stringify(expectedCompanions)];
-  const copy = spawnSync(process.execPath, args,
-    { encoding: "utf8", maxBuffer: 64 * 1024, env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" });
-  if (copy.error !== undefined || copy.status !== 0 || !/^\d+$/u.test(copy.stdout)) {
-    throw new Error("authority-image-backup-failed", { cause: copy.error ?? { status: copy.status, signal: copy.signal, output: copy.stdout } });
+  return ["--input-type=commonjs", "-e", ownerImageScript, sourcePath, destination, String(owner.device), String(owner.inode), JSON.stringify(expectedCompanions)];
+}
+
+function assertOwnerImageCopied({ status, signal, stdout, error }: OwnerImageExit): void {
+  if (error !== undefined || status !== 0 || !/^\d+$/u.test(stdout)) {
+    throw new Error("authority-image-backup-failed", { cause: error ?? { status, signal, output: stdout } });
   }
 }
 
-function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity" | "path" | "state">,
-  destination: string, companions?: readonly BigIntStats[]): ReturnType<AuthorityImageOwner["writeCommittedImage"]> {
+const ownerImageChildOptions = () => ({ env: workerBootstrapEnvironment(), timeout: OWNER_IMAGE_TIMEOUT_MS, killSignal: "SIGKILL" as const });
+
+function runOwnerImageChild(args: readonly string[], signal: AbortSignal | undefined): Promise<OwnerImageExit> {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, args, { ...ownerImageChildOptions(), stdio: ["ignore", "pipe", "ignore"], signal });
+    let stdout = "", failure: Error | undefined;
+    child.once("error", error => { failure ??= error; });
+    child.once("close", (status, closedSignal) => { resolve({ status, signal: closedSignal, stdout, error: failure }); });
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stdout.length + chunk.length <= OWNER_IMAGE_OUTPUT_LIMIT) { stdout += chunk; return; }
+      failure ??= new Error("owner-image-output-exceeded");
+      child.kill("SIGKILL");
+    });
+  });
+}
+
+type CommittedImageConnection = Pick<NativeClosure, "assertOpen" | "database" | "fileIdentity" | "path" | "state">;
+
+async function awaitOwnerImageChild(connection: CommittedImageConnection, args: readonly string[], signal: AbortSignal | undefined): Promise<void> {
+  assertOwnerImageCopied(await runOwnerImageChild(args, signal));
+  connection.assertOpen();
+}
+
+function writeCommittedImage(connection: CommittedImageConnection,
+  ...[destination, companions, background]: Parameters<AuthorityImageOwner["writeCommittedImage"]>): ReturnType<AuthorityImageOwner["writeCommittedImage"]> {
   connection.assertOpen();
   const database = connection.database();
   if (database.isTransaction) throw new Error("authority-image-inside-transaction");
@@ -183,8 +209,11 @@ function writeCommittedImage(connection: Pick<NativeClosure, "assertOpen" | "dat
   if (current === undefined || !sameDirectory(identity, { device: current.dev, inode: current.ino })) return undefined;
   const admittedCompanions = companions ?? ["-wal", "-shm"].map(suffix => lstatSync(sourcePath + suffix, { bigint: true, throwIfNoEntry: false }))
     .filter(status => status !== undefined);
-  backupOwnerImage(sourcePath, destination, identity, admittedCompanions);
-  return Object.freeze({ identity, startupProof, startupRows: proved?.readinessRows });
+  const args = ownerImageArguments(sourcePath, destination, identity, admittedCompanions);
+  const image = { identity, startupProof, startupRows: proved?.readinessRows };
+  if (background !== undefined) return Object.freeze({ ...image, copied: awaitOwnerImageChild(connection, args, background.signal) });
+  assertOwnerImageCopied(spawnSync(process.execPath, args, { ...ownerImageChildOptions(), encoding: "utf8", maxBuffer: OWNER_IMAGE_OUTPUT_LIMIT }));
+  return Object.freeze(image);
 }
 
 async function onlineBackupTo(connection: Pick<NativeClosure, "assertOpen" | "database">, destinationPath: string): Promise<number> {
@@ -220,7 +249,7 @@ export function bindBackup(session: SessionReader<"database" | "getMeta" | "nati
     getMeta: () => session().getMeta(),
     readUpgradePhases: () => session().withAuthorityReadSnapshot(() => readUpgradePhases(session().database)),
     getSourceDatabaseIdentity: (): string => getSourceDatabaseIdentity(session().nativeClosure),
-    writeCommittedImage: (destination: string, companions?: readonly BigIntStats[]) => writeCommittedImage(session().nativeClosure, destination, companions),
+    writeCommittedImage: (...request: Parameters<AuthorityImageOwner["writeCommittedImage"]>) => writeCommittedImage(session().nativeClosure, ...request),
     onlineBackupTo: async (destinationPath: string): Promise<number> => onlineBackupTo(session().nativeClosure, destinationPath),
   } as const;
 }
