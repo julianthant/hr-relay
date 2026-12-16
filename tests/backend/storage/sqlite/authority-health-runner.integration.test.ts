@@ -124,7 +124,6 @@ function preserveAuthority(f: Awaited<ReturnType<typeof fixture>>) {
 }
 
 describe("credential presence doctor", () => {
-
   it("reports the same presence facts through authority.health and fails unreadable closed", async () => {
     const f = await fixture();
     writeCredentials(f, { ucpathUserId: { set: "Protected Doctor Canary" } });
@@ -227,9 +226,10 @@ describe("live readiness with an attached owner", () => {
       ownerImageCause = /owner-image-(?:(?:source|companion|schema-cookie)-mismatch|source-handle-unproved)|authority-image-inside-transaction|database is locked|database is busy|disk I\/O error|unable to open database file|ETIMEDOUT|EAGAIN|ENOMEM|EACCES|EMFILE|ENFILE|ENOSPC|SIGKILL/u.exec(typeof detail === "string" ? detail : "")?.[0] ?? "unclassified";
       throw error;
     };
+    const observed = (image: ReturnType<typeof f.database.backup.writeCommittedImage>) => image && { ...image, copied: image.copied?.catch(classify) };
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, {
       writeCommittedImage(...args) {
-        try { const image = f.database.backup.writeCommittedImage(...args); return image && { ...image, copied: image.copied?.catch(classify) }; } catch (error) { return classify(error); }
+        try { return observed(f.database.backup.writeCommittedImage(...args)); } catch (error) { return classify(error); }
       },
     });
     await assert.rejects(inspectDoctorOffThread({ path: f.options.authorityPath, busyTimeoutMs: 100, preserved: Array.from({ length: 129 }, (_, index) => String(index)) }),

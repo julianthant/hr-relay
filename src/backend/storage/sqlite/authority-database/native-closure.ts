@@ -180,7 +180,10 @@ function runOwnerImageChild(args: readonly string[], signal: AbortSignal | undef
     child.once("error", error => { failure ??= error; });
     child.once("close", (status, closedSignal) => { resolve({ status, signal: closedSignal, stdout, error: failure }); });
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      if (stdout.length + chunk.length <= OWNER_IMAGE_OUTPUT_LIMIT) { stdout += chunk; return; }
+      if (stdout.length + chunk.length <= OWNER_IMAGE_OUTPUT_LIMIT) {
+        stdout += chunk;
+        return;
+      }
       failure ??= new Error("owner-image-output-exceeded");
       child.kill("SIGKILL");
     });

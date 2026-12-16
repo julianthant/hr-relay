@@ -135,7 +135,8 @@ function ownedObservation(sourcePath: string): ActiveObservation | undefined {
 export async function captureActiveAuthoritySnapshot(sourcePath: string, signal: AbortSignal | undefined): Promise<ReadonlySnapshot> {
   const scope = ownedObservation(sourcePath);
   if (scope?.owner !== undefined && scope.snapshot === undefined) {
-    const { owner } = scope; scope.owner = undefined;
+    const { owner } = scope;
+    scope.owner = undefined;
     scope.snapshot = await copyOwnerImageInBackground(prepareSnapshot(sourcePath), owner, signal);
     if (scope.snapshot !== undefined) scope.owner = owner;
   }
@@ -147,7 +148,9 @@ export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySna
   if (owned !== undefined) return owned;
   const scope = ownedObservation(sourcePath);
   if (scope?.owner !== undefined) {
-    const owner = scope.owner; scope.owner = undefined; scope.snapshot ??= copyOwnerImage(prepareSnapshot(sourcePath), owner);
+    const { owner } = scope;
+    scope.owner = undefined;
+    scope.snapshot ??= copyOwnerImage(prepareSnapshot(sourcePath), owner);
     if (scope.snapshot !== undefined) {
       scope.owner = owner; scope.snapshot.assertUnchanged();
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, startupProof: scope.snapshot.startupProof, startupRows: scope.snapshot.startupRows });

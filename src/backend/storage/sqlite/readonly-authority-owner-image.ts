@@ -30,7 +30,10 @@ function unchangedOwnerImage({ before, image }: ReturnType<typeof requestOwnerIm
 }
 
 function adoptOwnerImage({ snapshot, holdOwnerImage }: OwnerImageDraft, image: OwnerImage | undefined) {
-  if (image === undefined) { snapshot.dispose(); return undefined; }
+  if (image === undefined) {
+    snapshot.dispose();
+    return undefined;
+  }
   holdOwnerImage(image.identity);
   return Object.freeze({ ...snapshot, startupProof: image.startupProof, startupRows: image.startupRows });
 }

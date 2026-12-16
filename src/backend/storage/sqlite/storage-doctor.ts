@@ -37,10 +37,7 @@ export const StorageDoctorOptionsSchema = z.strictObject({
   busyTimeoutMs: z.number().int().positive(),
 });
 
-function authorityIdentityChanged(
-  initial: AuthorityIdentityRead,
-  final: AuthorityIdentityRead,
-): Error {
+function authorityIdentityChanged(initial: AuthorityIdentityRead, final: AuthorityIdentityRead): Error {
   if (initial.state === "unavailable" && initial.cause.code === "authority-locked"
     || final.state === "unavailable" && final.cause.code === "authority-locked") {
     return new StorageDoctorObservationChangedError({ cause: { initial, final } });
@@ -257,7 +254,11 @@ const liveReadinessFindings = (source: Awaited<ReturnType<typeof probeReadinessI
 });
 async function probeReadinessImage(read: () => ReturnType<typeof captureActiveAuthoritySnapshot>, signal: AbortSignal | undefined) {
   try { return { state: "available" as const, image: await read() }; }
-  catch (error) { const cause = foldedCause(error); signal?.throwIfAborted(); return { state: "unavailable" as const, cause }; }
+  catch (error) {
+    const cause = foldedCause(error);
+    signal?.throwIfAborted();
+    return { state: "unavailable" as const, cause };
+  }
 }
 
 async function readReadinessWorker(admission: RuntimeAdmission, request: ReadinessSnapshotRequest, signal?: AbortSignal) {
@@ -280,8 +281,7 @@ export async function doctorAuthorityStorage(admission: RuntimeAdmission, input:
       readinessProofTokens.set(admission, proofToken);
     }
     return report;
-  }
-  catch (error) {
+  } catch (error) {
     if (isAuthoritySourceChanged(error)) throw new StorageDoctorObservationChangedError({ cause: error });
     throw error;
   }
