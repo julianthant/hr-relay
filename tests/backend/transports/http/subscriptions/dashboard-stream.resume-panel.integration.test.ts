@@ -18,7 +18,10 @@ import { heldReader, manualTimers } from "./dashboard-stream.panel-reader.js";
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const worlds: DashboardWorld[] = [], hubs: DashboardStreamHub[] = [];
-afterEach(async () => { for (const hub of hubs.splice(0)) hub.close(); for (const world of worlds.splice(0)) await world.dispose(); });
+afterEach(async () => {
+  for (const hub of hubs.splice(0)) hub.close();
+  for (const world of worlds.splice(0)) await world.dispose();
+});
 
 type SyncModel = Exclude<StreamRow["model"], "run-panel">;
 type Change = Extract<DashboardStreamEnvelope, { type: "change" }>;
@@ -47,7 +50,10 @@ function rowSource<Value>(value: Value, held: boolean) {
         reads.push(read);
         return read.promise;
       },
-      onChange: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      onChange: (listener: () => void) => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
     },
   };
 }
@@ -55,8 +61,10 @@ function rowSource<Value>(value: Value, held: boolean) {
 async function harness(options: Readonly<{ pending: readonly SyncModel[]; maxPending?: number }>) {
   const world = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
   worlds.push(world);
-  queuedEventOf(world, { seed: 1 }); queuedEventOf(world, { seed: 2 });
-  claimRunOf(world, 1); claimRunOf(world, 2);
+  queuedEventOf(world, { seed: 1 });
+  queuedEventOf(world, { seed: 2 });
+  claimRunOf(world, 1);
+  claimRunOf(world, 2);
   const inbox = createNotificationInbox({ authority: world.database, clock: world.clock, ids: sequentialIdFactory("f"),
     runReader: world.runReader, actorId: "local-operator" });
   const status = rowSource(READY, options.pending.includes("notification-status"));
