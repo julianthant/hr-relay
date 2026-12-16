@@ -76,6 +76,16 @@ archive does not change with the mix. Every seeded report names its mix, as `see
 Figures from different mixes are not comparable. A figure without a mix comes from a store whose native
 runs were all unfinished.
 
+The builder indexes every native run for search with the workflow declarations the dashboard registers at
+startup, so a fresh store opens with nothing to backfill. A store whose `run_search` rows lack declarations
+makes the first launch write one change per run before any read. Figures from such a store do not compare
+with figures from a fresh one. Build a fresh store for each side of a comparison, with the same mix and
+sizes, from a checkout whose builder registers those declarations. `--base` and `--head` seed each side with
+its own code, so both SHAs need that builder.
+
+This describes the seeded store only. It clears no performance gate and does not show that a real store
+starts without a backfill, because a real store can hold runs whose declarations are missing or changed.
+
 `dashboard-checkpoint.ts` also takes `--seeded`; see [Dashboard checkpoint](#dashboard-checkpoint).
 
 A seeded G2 report records `freshCopy: false`, so the standalone G4 command refuses it as G2
