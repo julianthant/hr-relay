@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -41,7 +41,9 @@ it("rejects an invalid health batch without publishing its first record or advan
     const prior = requireStoreWitness(store, f.path);
     const at = systemClock.now().toISOString();
     const record = { concern: "disk-space" as const, active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] };
-    await assert.rejects(database.dashboard.writeNotificationHealth([record, { ...record, occurrence: -1 }]), /witness-write-outcome-unknown/u);
+    const unusedClosed = vi.fn();
+    await assert.rejects(database.dashboard.writeNotificationHealth([record, { ...record, occurrence: -1 }], undefined, unusedClosed), /witness-write-outcome-unknown/u);
+    assert.equal(unusedClosed.mock.calls.length, 0);
     assert.equal(database.authority.notificationHealth.get("disk-space"), undefined);
     assert.deepEqual(requireStoreWitness(store, f.path), prior);
   } finally { await f.close(); }
