@@ -30,7 +30,7 @@ function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: obj
   const abort = () => { if (!sent) fail(signal?.reason); };
   signal?.addEventListener("abort", abort, { once: true });
   const startup = setTimeout(() => fail(new Error("witness-write-startup-timeout")), 60_000);
-  void Promise.all([ready.promise, payload]).then(([, records]) => {
+  void Promise.all([ready.promise, Promise.resolve(payload)]).then(([, records]) => {
     if (failure !== undefined || !child.connected) return;
     admission.assertProfileRuntime();
     sent = true;
