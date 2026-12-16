@@ -48,6 +48,7 @@ async function openTogether(model: ReadModel, keys: readonly ViewKey[], signal: 
   const openView = model.open.bind(model);
   await Promise.all(keys.map(key => openView(key, signal)));
   for (;;) {
+    if (signal.aborted) throw new DashboardReadModelError(signal.reason);
     const bodies = keys.flatMap(key => model.body(key)?.body ?? []);
     if (bodies.length === keys.length) return bodies;
     await nextTurn();
