@@ -69,6 +69,20 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
     assert.equal(listing.mock.calls.length, 0);
 
     requestedRuns.length = 0;
+    const warmedHost = createReadModel(request => warmed.request(request));
+    const warmed = createModelReplica({ database, history: database, emit: warmedHost.publish,
+      runView: { ...runView, warm: { suits: () => true, small: () => true } } });
+    setRunViewFacts(warmedHost.readModel, JSON.stringify({ operatorName: "Fixture operator", workers: [] }));
+    for (let index = 0; index < 20; index++) if (!warmed.step()) break;
+    assert.deepEqual([warmed.warm(), warmed.warm(), warmed.warm()], ["next", "next", "done"]);
+    const [warmedRun] = requestedRuns;
+    assert.ok(warmedRun);
+    assert.equal(warmedHost.readModel.body(`run-panel:${warmedRun}`), undefined);
+    const afterWarmup = warmedHost.readModel.open(`run-detail:${runId}`, AbortSignal.timeout(5000));
+    warmed.step();
+    assert.deepEqual(served.parse(JSON.parse(await afterWarmup)), reply);
+
+    requestedRuns.length = 0;
     assert.deepEqual(await read(runId), reply);
     assert.deepEqual(requestedRuns, []);
     assert.equal((await read(peer.envelope.runId)).state, "served");

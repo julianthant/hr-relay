@@ -7,7 +7,8 @@ import { MatchIdentityOutputSchema, SeparationsMatchIdentity } from "../../../..
 import { taskImplFingerprint } from "../../../../../src/workflow-kit/fingerprints.js";
 import { deriveIdentityEvidenceDigest, IdentityApprovalResultSchema } from "../../../../../src/rules/separations/index.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
-import { laneReply, PANEL_SECTIONS } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { runDetailView } from "../../../../../src/backend/runs/projections/read-model/run-detail-view.js";
+import { laneReply, PANEL_SECTIONS, type RunDetailLaneResources } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { buildRunSection } from "../../../../../src/backend/runs/queries/run-sections.js";
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
 import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
@@ -227,4 +228,31 @@ it.each(PANEL_SECTIONS.filter(section => section !== "captures"))("observes abse
   replica.step();
   expect(host.readModel.body(key)?.seq).toBe(1);
   expect(() => buildRunSection(deps, runId, section)).toThrow("fixture-authority-read-outside-render");
+});
+
+it("warms only finished standalone runs with a short log and never an OCR run", () => {
+  const endedAt = "2026-12-07T10:13:37.000Z";
+  const lifecycle = { state: "terminal", outcome: "cancelled", endedAt } as const;
+  const pages: unknown[] = [];
+  let events = 0;
+  const timeline = { page(request: { limit: number }) {
+    pages.push(request);
+    return Array.from({ length: Math.min(events, request.limit) });
+  } };
+  const { warm } = runDetailView({ deps: { timeline } } as unknown as RunDetailLaneResources, () => { throw new Error("fixture-projection-unexpected"); });
+  if (warm === undefined) throw new Error("run view warmup missing");
+  const suits = (run: ReturnType<typeof runRecordOf>, edges: unknown[] = []) =>
+    warm.suits({ run, parent: run.envelope.parent, edges } as unknown as Parameters<typeof warm.suits>[0]);
+  expect(suits(runRecordOf({ seed: 61, lifecycle }))).toBe(true);
+  expect(suits(runRecordOf({ seed: 61 }))).toBe(false);
+  expect(suits(runRecordOf({ seed: 61, lifecycle, workflow: "ocr" }))).toBe(false);
+  expect(suits(runRecordOf({ seed: 62, lifecycle, parentSeed: 61 }))).toBe(false);
+  expect(suits(runRecordOf({ seed: 61, lifecycle }), [{}])).toBe(false);
+  expect(pages).toEqual([]);
+  const { runId } = runRecordOf({ seed: 61 }).envelope;
+  for (const [count, small] of [[0, false], [1, true], [50, true], [51, false], [5_000, false]] as const) {
+    events = count;
+    expect(warm.small(runId)).toBe(small);
+  }
+  expect(pages).toEqual(Array.from({ length: 5 }, () => ({ after: 0, runId, limit: 51 })));
 });
