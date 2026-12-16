@@ -19,10 +19,12 @@ export function compileRegisteredWorkflow(definition: AnyWorkflowDefinition) {
 
 const descriptorsOf = (registrations: readonly Readonly<{ definition: AnyWorkflowDefinition }>[]) =>
   registrations.map(({ definition }) => compileRegisteredWorkflow(definition).descriptor);
+globalThis.relayLaneMark?.("compile-start");
 const standalone = descriptorsOf([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS]);
 const children = descriptorsOf(CHILD_ONLY_WORKFLOWS);
 createWorkflowDescriptorRegistry(standalone, children);
 const readable = new Map<string, AnyWorkflowDescriptor>([...standalone, ...children].map(descriptor => [String(descriptor.id), descriptor]));
+globalThis.relayLaneMark?.("compiled");
 
 export function readableWorkflowDescriptor(workflowId: string): AnyWorkflowDescriptor | undefined {
   return readable.get(workflowId);

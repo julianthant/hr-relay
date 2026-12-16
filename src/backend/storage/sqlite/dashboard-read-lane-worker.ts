@@ -12,7 +12,7 @@ import { prebuildAll, proved, warmModulesFor, warmNext, type LaneWarmer, type La
 const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
-const LANE_FAILURE_EXIT_CODE = 71;
+const LANE_FAILURE_EXIT_CODE = 71, mark = (phase: string) => { globalThis.relayLaneMark?.(phase); };
 interface CacheEntry { readonly body: string; position: ReadPosition; beginSeq: number }
 interface ReadJob {
   readonly requests: LaneReadMessage[];
@@ -92,12 +92,12 @@ function runCheckpoint(lane: ServingLane["lane"], checkpoint: DatabaseSync | und
 }
 function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<string, () => Promise<unknown>>, warm: LaneWarmModules) {
   const { start: record, gate, activity, clock } = LaneDataSchema.parse(data);
-  const lane = admitReadLane(record);
+  mark("open-start"); const lane = admitReadLane(record);
   const { start } = lane;
   if ((gate.length !== GATE_LENGTH && gate.length !== GATE_LENGTH - 1) || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-lane-gate-invalid");
   const unloaded = notedLaneLoads(activity, readModules, { port, accept: input => { accept(input); } }), warmable = warmModulesFor(start.lane, warm, unloaded);
   const self = laneIndex(start.lane);
-  const { native, history } = openReadLane(lane, LANE_BUSY_TIMEOUT_MS);
+  const { native, history } = openReadLane(lane, LANE_BUSY_TIMEOUT_MS); mark("opened");
   const resources: Readonly<{ close(): void; inTransaction(): boolean }>[] = [];
   const logs = readLaneLogSources(start, LANE_BUSY_TIMEOUT_MS, resource => { resources.push(resource); });
   let checkpoint: DatabaseSync | undefined;
@@ -244,7 +244,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   }
   const idle = () => !loading && queues.every(queue => queue.length === 0);
   const warmer: LaneWarmer = { lane: start.lane, prebuilds, warmable, unloaded, enterRead: tryEnterRead, waitForGate, leaveRead, prebuild: selected => { prebuild(selected); },
-    loading: active => { loading = active; if (!active) schedule(); }, fail: () => process.exit(LANE_FAILURE_EXIT_CODE) };
+    loading: active => { mark(active ? "warm-start" : "warm-end"); loading = active; if (!active) schedule(); }, fail: () => process.exit(LANE_FAILURE_EXIT_CODE) };
   const step = () => {
     scheduled = false;
     if (closed) return;
@@ -283,7 +283,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     }
   } catch (error) { close(); throw error; }
   if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
-  send({ kind: "ready" });
+  mark("ready"); send({ kind: "ready" });
   prebuild(laneDefinitions);
   schedule();
 }
@@ -294,7 +294,7 @@ export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise
   const data: unknown = workerData;
   const { start, activity } = LaneDataSchema.parse(data);
   if (ReadLaneStartSchema.safeParse(start).data?.lane === "model") {
-    noteLaneActivity(activity, "loading model-lane.js");
-    void Promise.all([import("./read-model/model-lane.js"), loadNotifications?.()]).then(([lane, views]) => lane.runModelLane(port, data, views?.notificationView));
+    mark("lane-load-start"); noteLaneActivity(activity, "loading model-lane.js");
+    void Promise.all([import("./read-model/model-lane.js"), loadNotifications?.()]).then(([lane, views]) => { mark("open-start"); lane.runModelLane(port, data, views?.notificationView); mark("opened"); });
   } else runReadLane(port, data, readModules, warm);
 }
