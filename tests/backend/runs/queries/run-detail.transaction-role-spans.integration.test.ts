@@ -46,7 +46,8 @@ it.each([false, true])("serves sequencer transaction role spans through run deta
   const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot,
     projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => ({ version: writeFixtureSaveDescriptor.version,
-      contractFingerprint: writeFixtureSaveDescriptor.contractFingerprint, timeline: writeFixtureSaveDescriptor.timeline, dataOrigins: dataOriginViewsOf({ descriptor: writeFixtureSaveDescriptor }) }) } };
+      contractFingerprint: writeFixtureSaveDescriptor.contractFingerprint, timeline: writeFixtureSaveDescriptor.timeline,
+      dataOrigins: dataOriginViewsOf({ descriptor: writeFixtureSaveDescriptor }) }) } };
   const detail = buildRunDetail(deps, run.envelope.runId);
   const native = readTimelineRecords(w.timeline, 0, run.envelope.runId).records.filter(record => record.payload.kind === "span" && record.payload.event.t === "span.started" && record.payload.event.kind === "task");
   assert.deepEqual(detail.timeline.events.map(event => event.native), native.map(record => ({ eventId: record.eventId, order: record.cursor,

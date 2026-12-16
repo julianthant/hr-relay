@@ -70,12 +70,16 @@ async function openModelLane(port: MessagePort, input: unknown, notifications: N
 export async function runModelLane(port: MessagePort, input: unknown, notifications?: NotificationView): Promise<void> {
   const { gate, activity, send, model, withProvedSource, advance, close } = await openModelLane(port, input, notifications);
   const turns = laneTurns(gate);
+  const rest = () => {
+    turns.leave();
+    noteLaneActivity(activity, "idle");
+  };
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
   const warmup = scheduleWarmup({ after, stage: () => {
     if (closed || modelCloseRequested(activity)) return "done";
     if (!turns.enter()) return "later";
     try { return withProvedSource(model.warm); }
-    finally { turns.leave(); noteLaneActivity(activity, "idle"); }
+    finally { rest(); }
   } });
   function step() {
     work = undefined;
@@ -91,7 +95,7 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
     try {
       if (advance()) schedule();
       else warmup.idle();
-    } finally { turns.leave(); noteLaneActivity(activity, "idle"); }
+    } finally { rest(); }
   }
   function schedule() {
     warmup.pause();
