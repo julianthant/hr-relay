@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -194,6 +194,11 @@ it("writes the seeded G2 report outside the checkout and removes the store", asy
     expect(report).toMatch(/^read-lanes-g2-.*\.json$/u);
     expect(stdout).toContain('"seedMix": "development"');
     expect(others).toEqual([]);
+    assert(report !== undefined);
+    const trials = z.array(z.unknown());
+    const saved = z.object({ runs: z.object({ A: trials, B: trials }) }).parse(JSON.parse(readFileSync(join(directory, report), "utf8")));
+    expect(saved.runs.A).toHaveLength(1);
+    expect(saved.runs.B).toHaveLength(1);
     expect(seededStores()).toEqual(before.stores);
     expect(reports()).toEqual(before.reports);
   } finally { rmSync(directory, { recursive: true, force: true }); }
