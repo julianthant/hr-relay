@@ -199,8 +199,10 @@ export class DashboardStreamHub {
         if (entry.kind === "change" && (entry.day === day || entry.change.day?.operation === "advance-queue-revision")) handoff.push({ kind: "change", change: entry.change, rows: [], sync: [], reads: [] });
         if (entry.kind === "publication") handoff.push({ kind: "ready", envelope: publicationFor(entry.publication, day) });
       }
-      handoff.push({ kind: "change", change: unstampedChange({ cursor: this.#projection.takeCursor(), position: this.#projection.position() }),
-        ...this.#syncRows.readFor([subscriber]), reads: this.#runPanels.readOne(subscriber) });
+      const change = () => unstampedChange({ cursor: this.#projection.takeCursor(), position: this.#projection.position() });
+      const { rows, sync } = this.#syncRows.readFor([subscriber]);
+      handoff.push({ kind: "change", change: change(), rows, sync: [], reads: this.#runPanels.readOne(subscriber) });
+      if (sync.length > 0) handoff.push({ kind: "change", change: change(), rows: [], sync, reads: [] });
       subscriber.replay(resume.presentedCursor, handoff);
     }
     const initial: DashboardStreamEnvelope[] = [hello];
