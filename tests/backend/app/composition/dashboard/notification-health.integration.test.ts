@@ -3,7 +3,7 @@ import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admissio
 import { randomUUID } from "node:crypto";
 import { appendFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
@@ -313,6 +313,76 @@ describe("canonical notification producers", () => {
       await observe();
       expect(lists).toHaveBeenCalledTimes(2);
     } finally { lists.mockRestore(); await f.close(); }
+  });
+  it("reads WAL twice for freshness, once for occurrence and once for scheduling after settlement", async () => {
+    const f = await fixture();
+    const { observer } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db,
+      clock: f.clock, ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
+    const get = vi.spyOn(StatementSync.prototype, "get");
+    const reads = () => get.mock.calls.filter(args => args.some(value => value === "wal-growth")).length;
+    try {
+      await observer.observe();
+      expect(reads()).toBe(4);
+      expect(observer.healthDueAt()).toBe(f.clock.nowMs() + 60_000);
+      expect(f.db.authority.notificationHealth.get("wal-growth")).toMatchObject({
+        active: false, occurrence: 0, samples: [{ at: f.clock.now().toISOString(), bytes: expect.any(Number) }],
+      });
+      get.mockClear();
+      f.clock.advanceWall(59_999);
+      await observer.observe();
+      expect(reads()).toBe(2);
+      expect(observer.healthDueAt()).toBe(f.clock.nowMs() + 1);
+    } finally {
+      get.mockRestore();
+      await observer.stop();
+      await f.close();
+    }
+  });
+  it("closes the unused worker without publishing if WAL becomes fresh during discovery", async () => {
+    const f = await fixture();
+    const at = f.clock.now().toISOString();
+    const fresh = { concern: "wal-growth", observedAt: at, createdAt: at, occurrence: 1, active: false, samples: [] };
+    const closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+    try {
+      await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => {
+        await yieldTurn();
+        f.db.withAuthorityTransaction(repos => repos.notificationHealth.put(fresh));
+        return { freeBytes: 0, walBytes: 1, failedBackups: [], leaseExpired: false };
+      } })();
+      expect(closed).toHaveBeenCalledOnce();
+      expect(f.inbox.list("local-operator")).toEqual([]);
+      expect(storedHealthConcerns(f.path)).toEqual(["wal-growth"]);
+      expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual(fresh);
+    } finally {
+      closed.mockRestore();
+      await f.close();
+    }
+  });
+  it("assembles samples from the post-discovery WAL row and reads occurrence again after disk publication", async () => {
+    const f = await fixture();
+    const createdAt = f.clock.now().toISOString();
+    const bytes = 256 * 1024 ** 2;
+    f.clock.advanceWall(60_000);
+    const observedAt = f.clock.now().toISOString();
+    const samples = [{ at: createdAt, bytes }, { at: observedAt, bytes: bytes + 1 }];
+    const prior = { concern: "wal-growth", createdAt, observedAt, occurrence: 1, active: false, samples };
+    f.clock.advanceWall(60_000);
+    const at = f.clock.now().toISOString();
+    f.inbox.onPublication(({ event }) => {
+      if (event.kind === "storage-degraded" && event.concern === "disk-space") {
+        f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ ...prior, occurrence: 4, samples: [] }));
+      }
+    });
+    try {
+      await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => {
+        f.db.withAuthorityTransaction(repos => repos.notificationHealth.put(prior));
+        return { freeBytes: 0, walBytes: bytes + 2, failedBackups: [], leaseExpired: false };
+      } })();
+      expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual({
+        ...prior, observedAt: at, active: true, occurrence: 5, samples: [...samples, { at, bytes: bytes + 2 }],
+      });
+      expect(f.inbox.list("local-operator")).toHaveLength(2);
+    } finally { await f.close(); }
   });
   it("starts the first worker alongside discovery and proves its closure when stopped before publication", async () => {
     const f = await fixture();
