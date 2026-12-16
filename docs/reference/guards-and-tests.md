@@ -194,9 +194,18 @@ Project/file/suite and full behavior or refusal titles remain visible. Short uni
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
 `development.yml` (`Development`) runs the fast plan on every [working branch push](../engineering/branches-and-checks.md#workflows-and-checks).
 The [full-suite runner](#full-suite-runner) covers pushes to `development`.
-The fast plan combines lint, static and privacy in `checks`. It selects three unit shards, two
-architecture shards and the affected integration shards (at most eight). Browser-facing pushes
-also select smoke. The `development` gate requires checks, docs, every selected proof and
+The fast plan combines lint, static and privacy in `checks`. A coder push selects two unit shards,
+one architecture shard and at most one affected integration shard, with no smoke. A landing head
+is a pushed merge commit whose second parent is an ancestor of or equal to the pinned
+`development` commit. It selects two unit shards, two architecture shards and up to six affected
+integration shards. Browser-facing changes on landing heads also select smoke outside that cap.
+Path filters determine which suites run. The coder shard keeps every eligible changed integration
+test and every test the selector explicitly requires for the changed sources, even when their
+estimated total exceeds 300 seconds. Other affected files fill the remaining time in dependency
+order. A file that does not fit leaves room for a smaller one. Landing runs pack files in order
+with a 300-second target per shard. Both plans list files past the cap and native or serial
+exclusions in the run summary. The job deadline is 20 minutes.
+The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
 all development PRs and the closing line on Task PRs.
@@ -432,8 +441,8 @@ integration and architecture with the union of the exact CI selections.
 further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, CodeQL supersession, the Staging and Production queues,
-gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.fifo.workflow.test.ts` checks CodeQL supersession and the Staging and Production queues.
 `tests/scripts/test/ci-files.prefix.workflow.test.ts` checks that the `deps/`, `perf/` and `spike/`
 push workflows start only on their prefix, list only their own jobs and that Spike has no gate.
 `tests/scripts/test/ci-files.shared-workflow.test.ts` reads composite steps and checks portable and release

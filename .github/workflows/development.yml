@@ -134,7 +134,18 @@ jobs:
         id: affected
         run: |
           base=$(git merge-base origin/development HEAD)
-          plan=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD)
+          parents=$(git show -s --format=%P "$GITHUB_SHA")
+          read -r first second rest <<< "$parents"
+          cap=1
+          if [[ -n "$second" ]]; then
+            if git merge-base --is-ancestor "$second" origin/development; then
+              cap=6
+            else
+              status=$?
+              [[ $status == 1 ]] || exit "$status"
+            fi
+          fi
+          plan=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD "$cap")
           printf '%s' "$plan" | node -e '
             const { readFileSync, appendFileSync } = require("node:fs");
             const { pastCap, excluded, ...scheduled } = JSON.parse(readFileSync(0, "utf8"));
@@ -188,10 +199,11 @@ jobs:
         with:
           script: |
             const { execFileSync } = require('node:child_process');
+            const { landing, ...affected } = JSON.parse(process.env.AFFECTED);
             const input = {
               workflow: "fast", event: context.eventName, base: "development",
               head: context.ref.replace(/^refs\/heads\//u, ''), draft: false,
-              filters: JSON.parse(process.env.FILTERS), affected: JSON.parse(process.env.AFFECTED),
+              filters: JSON.parse(process.env.FILTERS), affected, landing,
             };
             core.setOutput('plan', execFileSync('node', [
               '--import', 'tsx', 'scripts/test/ci-plan.ts', 'plan', JSON.stringify(input),

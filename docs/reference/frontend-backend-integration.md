@@ -419,7 +419,9 @@ worker poll compares its result with the Queue's live-run facts at the admitted 
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
 resumable while every retained change above the presented cursor is still held; the server then
-replays them and closes with a `change` that carries no day part. Malformed envelopes and HTTP stream failures stop
+replays them and closes with a `change` that carries no day part. That change holds the open run's
+panel and the notification and Settings rows already read. Rows still being read follow in a second
+`change`, so a slow row does not hold the panel. Malformed envelopes and HTTP stream failures stop
 with visible error, except a retryable 503 such as `STORAGE_SNAPSHOT_CHANGED`, which reconnects like network loss;
 `GET /api/v1/dashboard` makes three attempts in total on the same refusal: the first and up to two retries, 250 ms apart.
 `GET /api/v1/preflight`, `GET /api/v1/workbooks/**`, and the Start run checks' `GET /api/v1/settings/editable` and
