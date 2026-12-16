@@ -76,10 +76,10 @@ function resolveValueLeaf(schema: z.core.$ZodType, path: readonly string[], manu
     const leaves = schema._zod.def.options.map((option) => resolveValueLeaf(option, path, manual));
     return unionLeaf(leaves, manual);
   }
-  return resolveChild(schema, path, manual);
+  return resolveMemberLeaf(schema, path, manual);
 }
 
-function resolveChild(schema: z.core.$ZodType, path: readonly string[], manual: boolean): z.core.$ZodType | undefined {
+function resolveMemberLeaf(schema: z.core.$ZodType, path: readonly string[], manual: boolean): z.core.$ZodType | undefined {
   const [key, ...rest] = path;
   if (key === undefined) return undefined;
   if (schema instanceof z.core.$ZodArray) {
