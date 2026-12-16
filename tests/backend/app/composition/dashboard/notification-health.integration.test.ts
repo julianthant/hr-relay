@@ -354,7 +354,10 @@ describe("canonical notification producers", () => {
       expect(started).toBe(true);
       expect(controller.signal.aborted).toBe(true);
       expect(f.db.authority.notificationHealth.get("disk-space")?.active).toBe(true);
-    } finally { write.mockRestore(); await f.close(); }
+    } finally {
+      write.mockRestore();
+      await f.close();
+    }
   });
   it("leaves a published warning visible when the prepared write fails", async () => {
     const f = await fixture();
@@ -371,7 +374,10 @@ describe("canonical notification producers", () => {
       expect(write).toHaveBeenCalledOnce();
       expect(f.inbox.list("local-operator")).toHaveLength(1);
       expect(storedHealthConcerns(f.path)).toEqual([]);
-    } finally { write.mockRestore(); await f.close(); }
+    } finally {
+      write.mockRestore();
+      await f.close();
+    }
   });
   it("does not write health after stopping during heartbeat sampling", async () => {
     const f = await fixture();
