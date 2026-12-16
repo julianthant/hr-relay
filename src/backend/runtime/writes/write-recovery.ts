@@ -25,16 +25,16 @@ import type { WorkflowDescriptorResolver } from "../../runs/commands/run-command
 import type { TransactionSessionHost, WriteSequencerHooks } from "./write-sequencer.js";
 import type { ProbeReadDeps } from "./idempotency-probe.js";
 import type { RunConfigFingerprintBinding } from "../workers/worker-sessions.js";
-import { requireParkedWriteCheckTarget } from "./parked-write-target.js";
 
 import {
+  requireParkedWriteCheckTarget,
   requireWriteResolutionBinding,
   type TransactionRuntimeNode,
   type WriteBindingRepositories,
   type WriteResolutionArm,
 } from "./write-resolution-binding.js";
 
-export { requireParkedWriteCheckTarget } from "./parked-write-target.js";
+export { requireParkedWriteCheckTarget };
 
 type ParkedCheckInput = Readonly<{
   repositories: AuthorityRepositories; descriptor: AnyWorkflowDescriptor | undefined; target: ParkedWriteCheckTarget;

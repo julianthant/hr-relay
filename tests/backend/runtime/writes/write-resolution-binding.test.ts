@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { requireParkedWriteCheckTarget } from "../../../../src/backend/runtime/writes/parked-write-target.js";
+import { requireParkedWriteCheckTarget } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import { requireParkedWriteCheckTarget as recoveryCheckTarget } from "../../../../src/backend/runtime/writes/write-recovery.js";
 
 type Input = Parameters<typeof requireParkedWriteCheckTarget>;

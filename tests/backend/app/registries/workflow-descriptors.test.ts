@@ -71,7 +71,7 @@ const lanes = {
       "ucpath/driver/smart-hr-template-ui-registry", "ucpath/driver/smart-hr-verification", "ucpath/driver/ui-person-org-detail",
       "ucpath/driver/ui-registry", "ucpath/driver/ui-registry-schema", "ucpath/termination-verdict", "ui-task-links",
     ],
-    runtime: ["build-id", "source-digest", "workers/worker-messages", "writes/parked-write-target", "writes/write-input-rebuild", "writes/write-resolution-binding"],
+    runtime: ["build-id", "source-digest", "workers/worker-messages", "writes/write-input-rebuild", "writes/write-resolution-binding"],
   },
   "src/backend/app/composition/dashboard/notification-model.ts": { systems: [], runtime: ["build-id", "source-digest"] },
   "src/backend/storage/sqlite/read-model/model-lane.ts": { systems: [], runtime: [] },

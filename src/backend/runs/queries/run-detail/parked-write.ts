@@ -1,11 +1,10 @@
 import { publicWriteTarget } from "../../commands/write-command-target.js";
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
-import { evaluateWriteResolutionBinding } from "../../../runtime/writes/write-resolution-binding.js";
+import { evaluateWriteResolutionBinding, requireParkedWriteCheckTarget } from "../../../runtime/writes/write-resolution-binding.js";
 import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
-import { requireParkedWriteCheckTarget } from "../../../runtime/writes/parked-write-target.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { readStoredRunTimeline } from "../stored-run-read.js";
 import { hasProtectedTransactionInput, publicTransactionKeyDigest } from "../../../../models/write-safety/protected-input.js";

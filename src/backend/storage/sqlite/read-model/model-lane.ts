@@ -57,8 +57,9 @@ async function openModelLane(port: MessagePort, input: unknown, notifications: N
     activity: phase => noteLaneActivity(activity, `read model ${phase}`),
     runView: runs.view, database: native, history, notifications, emit: frame => { outbox.push(frame); } });
   const withProvedSource = lane.withProvedSource;
+  const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   return { gate, activity, send, model, withProvedSource,
-    advance: () => provedModelStep({ withProvedSource, step: model.step, outbox, send: frame => { send({ kind: "model", frame }); } }),
+    advance: () => provedModelStep({ withProvedSource, step: model.step, outbox, send: sendFrame }),
     close: () => {
       runs.close();
       native.close();
