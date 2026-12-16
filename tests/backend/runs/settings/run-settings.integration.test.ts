@@ -27,6 +27,7 @@ afterEach(_afterEachFixture0);
       assert.deepEqual(selectActiveRunSettings(f.database.authority), oldActive);
     }
     const patch = { "paths.duoExtensionDir": { set: extension } };
+    assert.deepEqual(Object.keys(f.command(patch).payload.patch), ["paths.duoExtensionDir"]);
     const saved = f.save(patch); assert.equal(saved.state, "applied");
     if (saved.state !== "applied") return;
     assert.equal(saved.restartRequired, false);
@@ -58,7 +59,8 @@ async function fixture() { const f = await settingsFixture(); cleanups.push(f.cl
 it("independent connections observe complete before/after selections and exclude competing writers", async () => {
 try {
 
-  const f = await fixture(); const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1, migrationOwner: "contender" }, f.clock);
+  const f = await fixture();
+  const other = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 1, migrationOwner: "contender" }, { clock: f.clock });
   try {
     const old = f.create(); const original = selectActiveRunSettings(other.authority);
     f.database.withAuthorityTransaction(() => {
@@ -69,7 +71,7 @@ try {
     const selected = other.withAuthorityTransaction((repos) => selectActiveRunSettings(repos));
     const next = f.create(); assert.notEqual(selected.configSnapshotId, old.envelope.configSnapshotId);
     assert.equal(next.envelope.configSnapshotId, selected.configSnapshotId);
-    other.withAuthorityTransaction(() => {}); // Valid positive control after lock release.
+    assert.doesNotThrow(() => other.withAuthorityTransaction(() => {}));
   } finally { other.close(); }
 
 } finally {

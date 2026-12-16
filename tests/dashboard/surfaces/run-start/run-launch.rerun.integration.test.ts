@@ -1,15 +1,15 @@
+// @vitest-environment jsdom
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { launchDescriptor, launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 import { createMountedRerunWorld } from "../../../support/helpers/dashboard/mounted-rerun-world.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
 import { z } from "zod";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
-import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createPlSeparationsReadinessWorld } from "../../../support/helpers/dashboard/pl-separations-readiness-world.js";
 import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 
@@ -67,27 +67,26 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
   });
   it("names a cancelled run's receipt on Start whether its filing step runs again or is left off", async () => {
     const h = await launchHarness("reject-active", undefined, { descriptor: launchDescriptor("reject-active", { confirmAfterFiling: true }),
-      protectedSecrets: protectedSecretSource() }, profileFixtures.create);
+      protectedSecrets: protectedSecretSource() }, { profileFixture: profileFixtures.create });
     try {
       const queued = h.start(h.proposal()); h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
       let reads = 0;
-      // The third read is Confirm filing, after the write committed; the operator cancels there and it never finishes.
       h.world.onRead = () => { reads += 1; if (reads !== 3) return;
         const run = h.fresh(queued); h.lifecycle.transition({ commandId: h.ids.uuid(), runId: run.envelope.runId, expectedVersion: run.version,
           lifecycle: { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() } });
         throw new Error("fixture: the cancel stops Confirm filing"); };
       await h.execute(queued); delete h.world.onRead;
+      assert.equal(reads, 3);
+      assert.equal(h.world.events.filter(event => event.startsWith("read:")).length, 2);
       const source = h.fresh(queued);
       assert.ok(source.lifecycle.state === "terminal" && source.lifecycle.outcome === "cancelled", JSON.stringify(source.lifecycle));
       assert.equal(h.database.authority.writeIntents.listByRun(source.envelope.runId).filter(intent => intent.status === "committed").length, 1);
       const receipts = () => document.querySelector('[aria-label="Already submitted by this run"]')?.textContent ?? text();
-      // A served write step is required, so the default selection runs it again.
       await mount(h, source);
       assert.equal(checkbox("Confirm filing").matches(":checked"), true);
       await press("Next");
       assert.match(receipts(), /File transaction.*Runs again/u);
       await cleanup();
-      // A workflow whose write step can be left off: the default selection leaves the completed filing off and still names its receipt.
       const omittable = { ...h, workflow: { ...h.workflow, steps: h.workflow.steps.map(step => step.key !== "filing" ? step
         : { ...step, control: { state: "omittable" as const, form: { fields: [] }, forces: [] } }) } };
       await mount(omittable, source);
@@ -98,7 +97,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
   });
   it("leaves a filing the source only found already present out of its receipts", async () => {
     const h = await launchHarness("reject-active", undefined, { descriptor: launchDescriptor("reject-active", { confirmAfterFiling: true }),
-      protectedSecrets: protectedSecretSource() }, profileFixtures.create);
+      protectedSecrets: protectedSecretSource() }, { profileFixture: profileFixtures.create });
     try {
       const queued = h.start(h.proposal()); h.world.probeResults.push({ state: "present", proof: { transactionId: "T123456" } });
       let reads = 0;
@@ -343,7 +342,6 @@ describe("registered Person Lookup and Separations served launch", () => {
     assert.deepEqual(plan.submissions, [{ mode: "match", lastName: "Example", firstName: "Person", ssn: "123456789",
       crmCheck: false, includeCrmDates: false }]);
     assert.deepEqual(plan.selectedStepKeys, ["reference-check", "searching", "active-status"]);
-    // The harness keeps the dialog mounted after Start; the applied dialog returns to Input and echoes what was typed there.
     assert.equal(readiness.text().replace("Example, Person, x, 123456789", "").includes("123456789"), false);
   });
 });

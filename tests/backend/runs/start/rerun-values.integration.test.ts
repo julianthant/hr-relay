@@ -26,12 +26,11 @@ import { buildTerminalAuthorization } from "../../../../src/backend/runs/lifecyc
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_OBSERVATION } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_OBSERVATION } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 import { checkpointsDeps, createRerunValuesTestFixtures, failed, failedLaunch, firstCheckpoint, mappedReadWithFinishDescriptor as mappedReadDescriptor, request, rerunValuesDeps, snapshot, transactionDescriptor, valueShapeHarness } from "../../../support/fixtures/rerun-values-fixtures.js";
-
 const { disposers, profiles, launchHarness, harness } = createRerunValuesTestFixtures();
-
 describe("source-bound Rerun value read", () => {
   it.each(["fingerprint", "version", "steps"] as const)("offers earlier %s source values without treating them as current authority", async change => {
     const h = await harness(); const run = await failed(h); const before = snapshot(h, run);
@@ -116,12 +115,12 @@ describe("source-bound Rerun value read", () => {
     const sourceRef = { ...request(source), intent: "rerun" as const, selectedStepKeys: h.descriptor.timeline.map(step => step.key) };
     assert.throws(() => previewRerunWarnings(repositories, h.descriptor, sourceRef),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
-    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, stored.planned),
+    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, { planned: stored.planned }),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
     h.registerDescriptor(launchDescriptor("reject-active", { gateDependency: true }));
     assert.throws(() => previewRerunWarnings(repositories, h.descriptor, sourceRef),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
-    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, stored.planned),
+    assert.throws(() => buildRerunPlan(repositories, h.descriptor, sourceRef, { planned: stored.planned }),
       error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
   });
   it("leaves an earlier value rejected by the current input uncopied without coercing it", async () => {
@@ -162,7 +161,8 @@ describe("source-bound Rerun value read", () => {
   });
   it("requires repeat acknowledgment for an independent settled key when the failed source has no transaction checkpoint", async () => {
     const descriptor = launchDescriptor("reject-active", { readReplay: "always-rerun" });
-    const h = await launchHarness("reject-active", undefined, { descriptor, protectedSecrets: protectedSecretSource() }); disposers.push(h.dispose);
+    const h = await launchHarness({ enqueue: "reject-active", selection: { descriptor, protectedSecrets: protectedSecretSource() } });
+    disposers.push(h.dispose);
     const prior = await h.completeSource();
     const source = await failedLaunch(h, 4, true);
     assert.notEqual(source.envelope.runId, prior.envelope.runId);
@@ -203,14 +203,17 @@ describe("source-bound Rerun value read", () => {
     for (const incompatible of [false, true]) {
       const rows = checkpoints.flatMap(checkpoint => checkpoint.nodeId !== "read" ? [checkpoint]
         : incompatible ? [RunCheckpointRecordSchema.parse({ ...checkpoint, output: { ...checkpoint.output, schemaHash: "f".repeat(64) } })] : []);
+      const matchesCheckpoint = (row: RunCheckpointRecord, key: Parameters<typeof h.database.authority.runCheckpoints.get>[0]) =>
+        row.workflowId === key.workflowId && row.itemId === key.itemId && row.nodeId === key.nodeId
+        && row.attempt === key.attempt && row.claimGeneration === key.claimGeneration;
       const repositories = { ...h.database.authority,
         runCheckpoints: { ...h.database.authority.runCheckpoints, listByItem: () => rows,
           listByAttempt: (workflowId: string, itemId: string, nodeId: string, attempt: number) => rows.filter(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt),
-          get: (workflowId: string, itemId: string, nodeId: string, attempt: number, generation: number) => rows.find(row => row.workflowId === workflowId && row.itemId === itemId && row.nodeId === nodeId && row.attempt === attempt && row.claimGeneration === generation) } };
+          get: (key: Parameters<typeof h.database.authority.runCheckpoints.get>[0]) => rows.find(row => matchesCheckpoint(row, key)) } };
       const refuses = (error: unknown) => error instanceof RerunRefusedError
         && error.code === (incompatible ? "schema-mismatch" : "invalid-value");
       assert.throws(() => previewRerunWarnings(repositories, h.descriptor, rerunSource), refuses);
-      assert.throws(() => buildRerunPlan(repositories, h.descriptor, rerunSource, stored.planned, plan.rerun?.warningDigest), refuses);
+      assert.throws(() => buildRerunPlan(repositories, h.descriptor, rerunSource, { planned: stored.planned, acknowledgment: plan.rerun?.warningDigest }), refuses);
     }
   });
   it.each([false, true])("refuses a parked UNKNOWN source after descriptor advance %s", async older => {
@@ -335,7 +338,7 @@ describe("source-bound Rerun value read", () => {
       const reads = sourceBoundReadStores(world, undefined, () => cancel()), writeStores = buildWriteFixtureRegistry(world);
       return defineTaskStoreRegistry([...reads.stores, ...writeStores.stores], { scenarioIds: [...reads.corpus.scenarioIds, ...writeStores.corpus.scenarioIds],
         tasks: [...reads.corpus.tasks, ...writeStores.corpus.tasks] });
-    }, undefined, undefined, profiles.create);
+    }, undefined, { profileFixture: profiles.create });
     disposers.push(h.dispose);
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const queued = h.start(h.proposal());
@@ -479,7 +482,6 @@ describe("source-bound Rerun value read", () => {
     assert.deepEqual(readRerunValues(checkpointsDeps(h, [cp]), request(run)), { state: "refused", code: "target-deleted" });
     assert.equal(snapshot(h, run), before);
   });
-
   for (const kind of ["nested-schema", "proof-link"] as const) it(`refuses transaction ${kind} corruption`, async () => {
     const h = await harness(true); h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const run = await failed(h); const cp = firstCheckpoint(h, run);
@@ -489,7 +491,6 @@ describe("source-bound Rerun value read", () => {
     const altered = RunCheckpointRecordSchema.parse({ ...cp, output: { ...cp.output, value: { ...outcome, proof } } });
     assert.deepEqual(readRerunValues(checkpointsDeps(h, [altered]), request(run)), { state: "refused", code: "source-invalid" });
   });
-
   it("classifies a real failed source from its retained failure without exposing its diagnostic text", async () => {
     const h = await harness(true); h.world.subjectReadThrows = new Error("synthetic private diagnostic");
     const queued = h.start(h.proposal()); assert.equal((await h.execute(queued)).state, "failed"); const run = h.fresh(queued);
@@ -497,7 +498,6 @@ describe("source-bound Rerun value read", () => {
     assert.equal(result.snapshot.source.outcome, "failed"); assert.equal(result.snapshot.steps[0]?.state, "failed");
     assert.equal(JSON.stringify(result).includes("synthetic private diagnostic"), false);
   });
-
   it("refuses an otherwise eligible source while the same item has an attempting write", async () => {
     const h = await harness(); const run = await failed(h); const deps = rerunValuesDeps(h);
     const attempting = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, workflowId: h.descriptor.id,
@@ -540,7 +540,8 @@ describe("source-bound Rerun value read", () => {
   it("retains earlier same-run claims and chooses the latest execution independently of repository order", async () => {
     let pause = () => {};
     const h = await sourceBoundHarness(mappedReadDescriptor(), world => sourceBoundReadStores(world, 2, () => pause()),
-      undefined, undefined, profiles.create); disposers.push(h.dispose);
+      undefined, { profileFixture: profiles.create });
+    disposers.push(h.dispose);
     const source = h.start(h.proposal());
     pause = () => {
       pause = () => {};
@@ -565,7 +566,6 @@ describe("source-bound Rerun value read", () => {
       executions: () => [{ nodeId: "read", attempt: run.envelope.attempt, startedAt: h.clock.now().toISOString() }] }, request(run));
     assert.ok(interrupted.state === "available"); assert.equal(interrupted.snapshot.steps[0]?.state, "unfinished");
   });
-
 });
 
 describe("Rerun values of a typed step", () => {

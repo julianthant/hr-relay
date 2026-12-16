@@ -10,7 +10,9 @@ import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflo
 import { createWorkerSessionManagerTestWorld } from "../../../support/helpers/backend/worker-session-manager-world.js";
 import { createWriteSequencer, WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
@@ -46,7 +48,7 @@ function manager(factory: WorkerBrowserSessionFactory, events: WorkerSessionEven
 describe("Emergency Contact worker claim authentication", () => {
   it("replaces an expired browser from a prior claim but refuses a second acquisition in the current claim", async () => {
     const harness = world.sessionFactory();
-    const expired = new BrowserLoginError("ucpath", "verify-landing", "session expired", "about:blank", undefined, undefined, "positive-evidence");
+    const expired = new BrowserLoginError("ucpath", "verify-landing", "session expired", { observedUrl: "about:blank", check: "positive-evidence" });
     let expiredThrough = 0;
     const sessions = manager({ ...harness.factory, open: async input => {
       const resource = await harness.factory.open(input);
@@ -57,16 +59,16 @@ describe("Emergency Contact worker claim authentication", () => {
       } };
     } });
     try {
-      await sessions.withDriver(need, "prod", signal, async () => undefined);
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
       sessions.releaseRunConfigFingerprint();
       expiredThrough = 1;
       sessions.bindRunConfigFingerprint(world.RUN_FINGERPRINT, "headless", context);
-      await sessions.withDriver(need, "prod", signal, async () => undefined);
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
       assert.equal(harness.opens(), 2);
       assert.equal(harness.closes(), 1);
 
       expiredThrough = 2;
-      const lease = () => sessions.withDriver(need, "prod", signal, async () => assert.fail("expired browser reached the task"));
+      const lease = () => sessions.withDriver(need, "prod", signal, { operation: async () => assert.fail("expired browser reached the task") });
       await assert.rejects(lease(), error => error === expired);
       await assert.rejects(lease(), error => error === expired);
       assert.equal(harness.opens(), 2);
@@ -86,11 +88,11 @@ describe("Emergency Contact worker claim authentication", () => {
     } }, events);
     const crm = { ...need, system: "crm" } as const;
     try {
-      await sessions.withDriver(need, "prod", signal, async () => undefined);
-      await assert.rejects(sessions.withDriver(crm, "prod", signal, async (_driver, capture) => capture(), {
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
+      await assert.rejects(sessions.withDriver(crm, "prod", signal, { operation: async (_driver, capture) => capture(), screenshotOwner: {
         taskId: taskId("crm/search-onboarding-records"), nodeId: "lookup", attempt: 1, log: { warn: () => undefined },
-      }), { code: "BROWSER_SCREENSHOT_CAPTURE_FAILED" });
-      await sessions.withDriver(crm, "prod", signal, async () => undefined);
+      } }), { code: "BROWSER_SCREENSHOT_CAPTURE_FAILED" });
+      await sessions.withDriver(crm, "prod", signal, { operation: async () => undefined });
       const starts = events.filter(event => event.type === "browser-session:start").map(event => event.system);
       assert.deepEqual(starts, ["ucpath", "crm"]);
       assert.equal(harness.logins(), 2);
@@ -114,7 +116,7 @@ describe("Emergency Contact worker claim authentication", () => {
         } } };
       },
     });
-    const lease = () => sessions.withDriver(need, "prod", signal, async () => assert.fail("failed login cannot drive"));
+    const lease = () => sessions.withDriver(need, "prod", signal, { operation: async () => assert.fail("failed login cannot drive") });
     try {
       await assert.rejects(lease(), error => error === loginFailure);
       await assert.rejects(lease(), error => error === loginFailure);
@@ -122,7 +124,7 @@ describe("Emergency Contact worker claim authentication", () => {
       assert.equal(harness.opens(), 2);
       sessions.releaseRunConfigFingerprint();
       sessions.bindRunConfigFingerprint(world.RUN_FINGERPRINT, "headless", context);
-      await sessions.withDriver(need, "prod", signal, async () => undefined);
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
       assert.equal(harness.opens(), 3);
     } finally { sessions.releaseRunConfigFingerprint(); await sessions.closeAll("worker-stop"); }
   });
@@ -143,7 +145,7 @@ describe("Emergency Contact worker claim authentication", () => {
       },
     });
     try {
-      await assert.rejects(sessions.withDriver(need, "prod", signal, async () => assert.fail("refused login cannot drive")),
+      await assert.rejects(sessions.withDriver(need, "prod", signal, { operation: async () => assert.fail("refused login cannot drive") }),
         error => error === refusal && !(error instanceof DuoTerminalRefusalError) && refusal.code === "DUO_TERMINAL_REFUSAL");
       assert.deepEqual(turns, ["authenticate"]);
       assert.equal(harness.opens(), 1);
@@ -157,9 +159,9 @@ describe("Emergency Contact worker claim authentication", () => {
     const owner = { taskId: taskId("ucpath/save-emergency-contact"), nodeId: "update", attempt: 1, log: { warn: () => undefined } };
     try {
       await assert.rejects(sessions.withTransactionDriver(transaction, "prod", signal,
-        async (_driver, _ownership, capture) => capture("before-submit"), owner),
+        { operation: async (_driver, _ownership, capture) => capture("before-submit"), screenshotOwner: owner }),
       error => error instanceof AggregateError && error.cause instanceof Error && error.cause.message.includes("BROWSER_SCREENSHOT_CAPTURE_FAILED"));
-      await sessions.withDriver(need, "prod", signal, async () => undefined, owner);
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined, screenshotOwner: owner });
       assert.equal(harness.opens(), 1);
       assert.equal(harness.closes(), 0);
     } finally { sessions.releaseRunConfigFingerprint(); await sessions.closeAll("worker-stop"); }
@@ -216,7 +218,7 @@ describe("Emergency Contact worker claim authentication", () => {
   it("propagates a broken session's reset and capture errors without reacquiring in the claim", async () => {
     const harness = world.sessionFactory({ resetFailureAt: 1, screenshotFailure: true });
     const sessions = manager(harness.factory);
-    const read = () => sessions.withDriver(need, "prod", signal, async () => undefined);
+    const read = () => sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
     try {
       let failure: AggregateError | undefined;
       await assert.rejects(read(), error => {
@@ -237,7 +239,7 @@ describe("Emergency Contact worker claim authentication", () => {
     const observerError = new Error("parking observer failed");
     const sessions = manager(harness.factory, [], emergencyContactDescriptor, () => { throw observerError; });
     try {
-      await sessions.withDriver(need, "prod", signal, async () => undefined);
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
       await assert.rejects(sessions.closeAll("parked"), error => error === observerError);
       assert.deepEqual(sessions.activeSystems(), []);
       assert.equal(harness.closes(), 1);
@@ -248,8 +250,8 @@ describe("Emergency Contact worker claim authentication", () => {
     const harness = world.sessionFactory();
     const sessions = manager(harness.factory);
     try {
-      await sessions.withDriver(need, "prod", signal, async () => undefined);
-      await assert.rejects(sessions.withDriver({ ...need, session: "fresh" }, "prod", signal, async () => undefined),
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
+      await assert.rejects(sessions.withDriver({ ...need, session: "fresh" }, "prod", signal, { operation: async () => undefined }),
         /already acquired/);
       assert.equal(harness.opens(), 1);
       assert.equal(harness.closes(), 0);
@@ -260,9 +262,9 @@ describe("Emergency Contact worker claim authentication", () => {
     const harness = world.sessionFactory();
     const sessions = manager(harness.factory, [], personLookupDescriptor);
     try {
-      await assert.rejects(sessions.withDriver(need, "prod", signal, async () => { throw new Error("read failed"); }), /read failed/);
+      await assert.rejects(sessions.withDriver(need, "prod", signal, { operation: async () => { throw new Error("read failed"); } }), /read failed/);
       assert.equal(harness.closes(), 1);
-      await sessions.withDriver(need, "prod", signal, async () => undefined);
+      await sessions.withDriver(need, "prod", signal, { operation: async () => undefined });
       assert.equal(harness.opens(), 2);
     } finally { sessions.releaseRunConfigFingerprint(); await sessions.closeAll("worker-stop"); }
   });

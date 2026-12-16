@@ -1,34 +1,25 @@
 import assert from "node:assert/strict";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { z } from "zod";
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
 import { SectionUnavailableError, TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { readCommittedRunNotes } from "../../../../../src/backend/runs/queries/run-detail.js";
-import {
-  createDashboardStreamHub,
-  type DashboardStreamConnection,
-  type DashboardStreamHub,
-} from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { createDashboardStreamHub, type DashboardStreamConnection, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { CatalogedError } from "../../../../../src/models/failures/cataloged-error.js";
+import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { dashboardEventStreamBody } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
-import { NotePageSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
-import type { DashboardStreamEnvelope, RunPanel, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
+import type { DashboardStreamEnvelope, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
-import {
-  claimRunOf,
-  DAY,
-  queuedEventOf,
-  taskEventsOf,
-  traceOf,
-  uuidOf,
-  type DashboardWorld,
-} from "../../../../support/helpers/backend/dashboard-harness.js";
+import { claimRunOf, DAY, queuedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
+import { expectReadDiagnostic, heldReader, manualTimers, panelOf } from "./dashboard-stream.panel-reader.js";
+
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const worlds: DashboardWorld[] = [];
@@ -39,69 +30,6 @@ afterEach(async () => {
   for (const hub of hubs.splice(0)) hub.close();
   for (const w of worlds.splice(0)) await w.dispose();
 });
-type AvailablePanel = Extract<RunPanel, { state: "available" }>;
-function expectReadDiagnostic(diagnostics: unknown[], code: string, outcomeCode = "DASHBOARD_READ_FAILED"): void {
-  const [outcome] = diagnostics;
-  assert.ok(outcome && typeof outcome === "object" && "correlationId" in outcome && typeof outcome.correlationId === "string");
-  assert.match(outcome.correlationId, /^[0-9a-f-]{36}$/u);
-  const common = { category: "sse", phase: "failed", area: "run-panel", correlationId: outcome.correlationId };
-  expect(diagnostics).toEqual([expect.objectContaining({ ...common, code: outcomeCode, reason: "row-read-refused" }),
-    expect.objectContaining({ ...common, code, reason: "row-read-cause" })]);
-  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE_/u);
-}
-function panelOf(runId: string, rowRevision: number): AvailablePanel {
-  const detail = RunDetailWireSchema.parse({
-    runId, rowRevision, panelKind: "run",
-    header: { runId, traceId: traceOf(1), workflowId: "person-lookup", title: "10000001", status: "running", attempt: 1 },
-    timeline: { steps: [], events: [] }, gate: { state: "absent", reason: "no gate" },
-    outcome: { state: "absent", reason: "the run has not ended" },
-    context: { dataFacts: 0, evidenceFacts: 0, attempts: 1 }, availableSections: ["logs"],
-  });
-  const logs = NotePageSchema.parse({ runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } });
-  return { state: "available", detail, logs, logsPosition: 0, sections: [] };
-}
-interface HeldRead {
-  readonly runId: RunId;
-  readonly signal: AbortSignal;
-  resolve(rowRevision: number): void;
-  reject(error: unknown): void;
-}
-function heldReader() {
-  const reads: HeldRead[] = [];
-  return {
-    reads,
-    read(runId: RunId, signal: AbortSignal): Promise<AvailablePanel> {
-      return new Promise((resolve, reject) => {
-        reads.push({ runId, signal, resolve: (revision) => resolve(panelOf(runId, revision)), reject });
-      });
-    },
-  };
-}
-function manualTimers() {
-  const timers: { delayMs: number; task: () => void; cancelled: boolean }[] = [];
-  return {
-    timers,
-    schedule: (delayMs: number, task: () => void): (() => void) => {
-      const timer = { delayMs, task, cancelled: false };
-      timers.push(timer);
-      return () => { timer.cancelled = true; };
-    },
-    fire(): number {
-      const due = timers.splice(0).filter(timer => !timer.cancelled);
-      for (const timer of due) timer.task();
-      return due.length;
-    },
-    fireOldest(): void {
-      const index = timers.findIndex(timer => !timer.cancelled);
-      const [timer] = index === -1 ? [] : timers.splice(index, 1);
-      if (timer === undefined) assert.fail("no live timer to fire");
-      timer.task();
-    },
-    live(): number {
-      return timers.filter(timer => !timer.cancelled).length;
-    },
-  };
-}
 type Gap = ReturnType<typeof BackfillGapObservationSchema.parse>;
 async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnType<typeof heldReader> }> = {}) {
   const w = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
@@ -619,6 +547,21 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(timers.live(), 1, "the failed read is read again");
   });
 
+  it("streams the catalog refusal when its private diagnostic is empty", async () => {
+    const { w, hub, reader, timers } = await harness();
+    seedTwoRuns(w);
+    const connection = await hub.connect({ day: DAY, run: R });
+    reader.reads[0]?.reject(new CatalogedError("DASHBOARD_READ_MODEL_UNAVAILABLE", {
+      disposition: "unavailable", retryable: true, wireText: "catalog",
+    }, ""));
+    const [snapshot] = await take(connection, 2);
+    assert.deepEqual(snapshotOf(snapshot).rows[0]?.value, { state: "refused", error: {
+      state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE",
+      message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true,
+    } });
+    assert.equal(timers.live(), 1);
+  });
+
   it.each([false, true])("settles an empty panel rejection and names a nested schema cause when present (%s)", async schema => {
     const { w, hub, reader, timers, diagnostics } = await harness();
     seedTwoRuns(w);
@@ -628,6 +571,7 @@ describe("dashboard stream run panel rows", () => {
     const refused = snapshotOf(snapshot).rows[0]?.value;
     if (refused?.state !== "refused") assert.fail("expected the failed read to be refused");
     assert.equal(refused.error.code, "DASHBOARD_READ_FAILED");
+    assert.equal(refused.error.retryable, true);
     expectReadDiagnostic(diagnostics, schema ? "SCHEMA_INVALID" : "ROW_REFUSAL_UNDESCRIBED");
     assert.equal(timers.live(), 1, "the failed read is read again");
   });

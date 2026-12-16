@@ -179,7 +179,8 @@ it("converts a complete supported inline-key predecessor only through stopped co
     try {
       unchanged(before); assert.equal(entry.getPassword(), null);
       assert.throws(() => maintenance.profiles.admitProfile(f.profileId));
-      const report = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+      const report = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } },
+        { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
       assert.equal(report.state, "upgraded"); assert.equal(report.runtimeAccess, "onboarding-incomplete");
       const child = maintenance.stopped.forStoppedIncompleteProfileInventory(f.profileId);
       try {
@@ -221,7 +222,8 @@ for (const change of ["key", "keyId", "filename", "inode", "witness", "registry"
       try {
         await assert.rejects(async () => {
           maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
-          await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createNativeBrowserProbe);
+          await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } },
+            { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
         });
         assert.equal(native.mock.calls.length, 0); unchanged(before); assert.equal(entry.getPassword(), null); assert.equal(statSync(path).ino, identity.ino);
       } finally { native.mockRestore(); maintenance?.release(); }

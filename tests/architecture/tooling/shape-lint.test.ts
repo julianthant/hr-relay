@@ -18,6 +18,7 @@ import {
 } from "./helpers/shape-lint.js";
 
 const BASELINE_PATH = "tests/architecture/tooling/helpers/shape-baseline.json";
+const SHAPE_ARMS_PATH = "tests/architecture/tooling/helpers/shape-arms.ts";
 const RULE = "import/no-default-export";
 const FILE = "src/example.ts";
 const MOVED = "src/moved.ts";
@@ -32,6 +33,12 @@ function configuredRules(source: string): Set<string> {
   ));
 }
 
+function priorArmRules(commit: string): Set<string> {
+  if (git(["ls-tree", "--name-only", commit, "--", SHAPE_ARMS_PATH]).length === 0) return new Set();
+  const source = git(["show", `${commit}:${SHAPE_ARMS_PATH}`]).toString("utf8");
+  return new Set(Object.values(SHAPE_ARM_RULES).filter((rule) => source.includes(`"${rule}"`)));
+}
+
 function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
   const commit = developmentRatchetBase(git);
   if (git(["ls-tree", "--name-only", commit, "--", BASELINE_PATH]).length === 0) {
@@ -40,12 +47,12 @@ function developmentShapeBaseline(): ReturnType<typeof parseShapeBaseline> {
 
   const base = parseShapeBaseline(git(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8"));
   const priorRules = configuredRules(git(["show", `${commit}:${SHAPE_LINT_CONFIG}`]).toString("utf8"));
+  for (const rule of priorArmRules(commit)) priorRules.add(rule);
   const currentRules = configuredRules(readFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), "utf8"));
   const introduced = [...currentRules, ...Object.values(SHAPE_ARM_RULES)]
     .filter((rule) => !priorRules.has(rule) && !Object.hasOwn(base, rule));
   if (introduced.length === 0) return base;
 
-  // New rules freeze findings from development under the candidate config.
   const measured = measureDevelopmentShape(commit);
   for (const rule of introduced) base[rule] = measured[rule] ?? {};
   return base;
@@ -59,6 +66,25 @@ describe("shape lint", () => {
       violations.push(...auditShapeRatchet(baseline, developmentShapeBaseline(), BASELINE_PATH));
     }
     assert.deepEqual(violations, [], violations.join("\n"));
+  });
+
+  it("rejects missing ready time or RSS disguised as zero (#2604 ac39355ca3)", () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-failure-defaults-"));
+    try {
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
+      copyFileSync(join(REPO_ROOT, SHAPE_LINT_CONFIG), join(root, SHAPE_LINT_CONFIG));
+      for (const dir of ["scripts/bench", "scripts/test", "src", "tests", "electron"]) mkdirSync(join(root, dir), { recursive: true });
+      writeFileSync(join(root, "scripts/bench/start.ts"), "const ready = run.readyMs ?? 0; const rss = run.addedRssBytes || (0);");
+      writeFileSync(join(root, "scripts/test/run.ts"), "const results = report?.rows ?? ([] as string[]);");
+      writeFileSync(join(root, "scripts/bench/checked.ts"), 'if (!Number.isFinite(run.readyMs)) throw Error("readyMs"); const ready = run.readyMs;');
+      writeFileSync(join(root, "tests/control.ts"), "const count = values.get(key) ?? 0;");
+      assert.deepEqual(auditShapeBaseline(runShapeLint(root), {}), [
+        "shape/failure-default: scripts/bench/start.ts has no baseline entry (found 2). Reject missing measurements or results explicitly.",
+        "shape/failure-default: scripts/test/run.ts has no baseline entry (found 1). Reject missing measurements or results explicitly.",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("reports each enabled shape rule through the frozen-count audit", () => {
@@ -97,6 +123,11 @@ describe("shape lint", () => {
       "tests/complexity.test.ts": `function f(flag: boolean) { ${"if (flag) return true; ".repeat(15)}return false; }`,
       "src/complexity-at-limit.ts": `function f(flag: boolean) { ${"if (flag) return true; ".repeat(14)}return false; }`,
       "tests/params.test.ts": "export function f(a: number, b: number, c: number, d: number, e: number) {}",
+      "electron/rest.ts": "export function f(a: number, ...tail: [number, number, number, number?]) {}",
+      "scripts/rest.ts": "export function f(a: number, ...[b, c, d, e]: [number, number, number, number?]) {}",
+      "src/inferred.ts": "export function f(...[a, , , , e]) {}",
+      "tests/tail.ts": "export type Tail = [number, number, number, number?];",
+      "tests/rest.ts": 'import type { Tail } from "./tail.js";\nexport function f(a: number, ...\n  args\n  : Tail) {}',
       "src/params-at-limit.ts": "export function f(a: number, b: number, c: number, d: number) {}",
       "tests/long-callback.test.ts": longTest,
       "tests/long-callback.test.tsx": longTest,
@@ -122,6 +153,10 @@ describe("shape lint", () => {
         "import/no-default-export: src/default-export.ts has no baseline entry (found 1).",
         "shape/generic-file-name: docs/español/types.md has no baseline entry (found 1).",
         "shape/generic-file-name: tests/utils.test.ts has no baseline entry (found 1).",
+        "shape/rest-tuple-params: electron/rest.ts#f has no baseline entry (found 1). Use an options object for more than four positional parameters.",
+        "shape/rest-tuple-params: scripts/rest.ts#f has no baseline entry (found 1). Use an options object for more than four positional parameters.",
+        "shape/rest-tuple-params: src/inferred.ts#f has no baseline entry (found 1). Use an options object for more than four positional parameters.",
+        "shape/rest-tuple-params: tests/rest.ts#f has no baseline entry (found 1). Use an options object for more than four positional parameters.",
         "shape/value-exports: src/value-exports.ts has no baseline entry (found 1).",
         "unicorn/filename-case: scripts/BadName.ts has no baseline entry (found 1).",
         "vitest/no-focused-tests: tests/focused.test.ts has no baseline entry (found 1).",
@@ -136,7 +171,6 @@ describe("shape lint", () => {
     const root = mkdtempSync(join(tmpdir(), "relay-react-shape-"));
     const hooks = "useState(); ";
     const props = "a: string; b: string; c: string; d: string; e: string; f: string; g: string; h: string; i: string; j: string;";
-    // Oxlint measures JSX ancestors, so the outer element starts at depth zero.
     const view = (depth: number) => `${"<div>".repeat(depth)}<div />${"</div>".repeat(depth)}`;
     const fixtures = {
       "hook-budget.tsx": `export function Panel() { ${hooks.repeat(8)}React.useState(); return <div />; }`,

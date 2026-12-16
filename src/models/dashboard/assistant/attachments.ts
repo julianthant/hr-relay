@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AssistantInputItem } from "./messages.js";
-import { FailureCode } from "./shared.js";
+import { FailureCode } from "./vocabulary.js";
 
 export const ASSISTANT_ATTACHMENTS_PER_SEND = 10;
 

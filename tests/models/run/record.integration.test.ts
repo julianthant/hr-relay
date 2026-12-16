@@ -46,7 +46,7 @@ describe("cross-date search authority read", () => {
     const databasePath = profile.path;
     const database = AuthorityDatabase.open(
       { path: databasePath, busyTimeoutMs: 1_000, migrationOwner: "search-malformed-test" },
-      manualClock(new Date("2026-08-28T16:00:00.000Z")),
+      { clock: manualClock(new Date("2026-08-28T16:00:00.000Z")) },
     );
     const raw = new DatabaseSync(databasePath);
     try {
@@ -270,7 +270,7 @@ const LATER = "2026-07-31T17:05:00.000Z";
 const MUCH_LATER = "2026-07-31T18:00:00.000Z";
 
 const { openDatabase, claimOne, cleanup: cleanupClaims } =
-  createRunClaimFixtures(CLOCK, roots, databases, WORKER_START_REQUEST, WORKER_ID, profileFixtures.create);
+  createRunClaimFixtures(CLOCK, roots, databases, { request: WORKER_START_REQUEST, workerId: WORKER_ID, profileFixture: profileFixtures.create });
 
 
 

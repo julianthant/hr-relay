@@ -6,7 +6,7 @@ import { it } from "vitest";
 import { z } from "zod";
 import { CommandAuditRecordSchema } from "../../../../src/rules/commands/commands.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
-import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
 const retainedCorruptionOwners = new Set<object>();
@@ -22,9 +22,9 @@ it("refuses a missing genuine permanent successful start audit on nonmatching re
     assert.equal(result.state, "applied");
     const run = h.database.authority.runs.listByWorkflow(h.descriptor.id)[0];
     assert.ok(run);
-    const unrelated = h.start(h.proposal(undefined, undefined, false, "10101010"));
+    const unrelated = h.start(h.proposal(undefined, undefined, false, { eid: "10101010" }));
     h.database.close();
-    const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, h.clock);
+    const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, { clock: h.clock });
     held.database = database;
     const raw = new DatabaseSync(h.authorityPath);
     held.raw = raw;
@@ -83,7 +83,7 @@ it("refuses a missing genuine permanent successful start audit on nonmatching re
     for (const openMode of ["current-runtime", "storage-doctor-read-only-no-migrate"] as const) {
       assert.throws(() => {
         const unexpected = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250,
-          migrationOwner: "permanent-start-proof", ...(openMode === "current-runtime" ? {} : { openMode }) }, h.clock);
+          migrationOwner: "permanent-start-proof", ...(openMode === "current-runtime" ? {} : { openMode }) }, { clock: h.clock });
         unexpected.close();
       }, /run-search-retained-actor-source-missing/u);
     }

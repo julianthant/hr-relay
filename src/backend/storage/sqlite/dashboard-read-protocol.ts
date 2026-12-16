@@ -1,8 +1,10 @@
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { channel } from "node:diagnostics_channel";
 import { z } from "zod";
 import type { AuthorityTableName } from "../../../models/config/authority.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
+import { ModelFrameSchema } from "./read-model/model-protocol.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -123,6 +125,7 @@ type ReadCauseCode = z.infer<typeof ReadCauseCodeSchema>;
 
 export const ReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
+  z.strictObject({ kind: z.literal("model"), frame: ModelFrameSchema }),
   z.strictObject({ kind: z.literal("read"), ids: ReadIdsSchema, body: z.string(), position: ReadPositionSchema, cached: z.boolean(),
     beginSeq: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("read-failed"), ids: ReadIdsSchema, message: z.string().min(1),
@@ -133,9 +136,11 @@ export const ReplySchema = z.discriminatedUnion("kind", [
 ]);
 export type LaneReply = z.infer<typeof ReplySchema>;
 
-export class ReadSupersededError extends Error {
-  readonly code = "READ_SUPERSEDED";
-  constructor() { super("read-superseded"); this.name = "ReadSupersededError"; }
+export class ReadSupersededError extends CatalogedError<"READ_SUPERSEDED"> {
+  constructor() {
+    super("READ_SUPERSEDED", { disposition: "refused", retryable: false, wireText: "catalog" }, "read-superseded");
+    this.name = "ReadSupersededError";
+  }
 }
 export class ReadLaneStartError extends Error {
   constructor(cause: unknown, readonly exited: Promise<void>) {
@@ -144,9 +149,11 @@ export class ReadLaneStartError extends Error {
   }
 }
 
-export class ReadLaneRestartedError extends Error {
-  readonly code = "READ_LANE_RESTARTED";
-  constructor(cause?: unknown) { super("read-lane-restarted", { cause }); this.name = "ReadLaneRestartedError"; }
+export class ReadLaneRestartedError extends CatalogedError<"READ_LANE_RESTARTED"> {
+  constructor(cause?: unknown) {
+    super("READ_LANE_RESTARTED", { disposition: "refused", retryable: true, wireText: "catalog" }, "read-lane-restarted", { cause });
+    this.name = "ReadLaneRestartedError";
+  }
 }
 export class ReadLaneClosedError extends Error {
   readonly code = "read-lane-closed";

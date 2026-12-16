@@ -4,7 +4,6 @@ import { RuntimeCapabilitySchema, type RuntimeCapability } from "../../../models
 import type { InstanceSelection } from "../../../models/run/envelope.js";
 import { resolveInstances } from "./plan.js";
 
-/** The admitted graph owns dependencies; caller-supplied capability lists never authorize a run. */
 export function workflowPreflightScope(descriptor: AnyWorkflowDescriptor, input: Readonly<{
   configSnapshotId: string; configFingerprint: string; descriptorFingerprint?: string;
   resolvedInstance?: InstanceSelection;
@@ -14,16 +13,7 @@ export function workflowPreflightScope(descriptor: AnyWorkflowDescriptor, input:
   }
   const projection = workflowProjections(descriptor);
   const capabilities = new Set<RuntimeCapability>(["executor.run"]);
-  const workflows = new Set([descriptor]);
-  for (const workflow of workflows) {
-    const instances = resolveInstances(workflow, workflow === descriptor ? input.resolvedInstance : undefined);
-    for (const [system, instance] of Object.entries(instances)) {
-      capabilities.add(RuntimeCapabilitySchema.parse(`system.${system}.${instance}`));
-    }
-    for (const node of descriptorRuntimeNodes(workflow)) {
-      if (node.kind === "child-run") workflows.add(workflowDelegatedDescriptor(workflow, node.target.id));
-    }
-  }
+  addRuntimeCapabilities(capabilities, descriptor, input.resolvedInstance);
   if ((descriptor.protectedInputs ?? []).some(declaration => declaration.name === "timekeeperName")) capabilities.add("workflow.kuali-fill");
   for (const contract of projection.contracts) {
     if (contract.id.startsWith("sharepoint/")) capabilities.add("workflow.sharepoint-download");
@@ -38,4 +28,17 @@ export function workflowPreflightScope(descriptor: AnyWorkflowDescriptor, input:
     configSnapshotId: input.configSnapshotId, configFingerprint: input.configFingerprint,
     descriptorFingerprint: descriptor.contractFingerprint, requestedCapabilities: [...capabilities].sort(),
   });
+}
+
+function addRuntimeCapabilities(capabilities: Set<RuntimeCapability>, descriptor: AnyWorkflowDescriptor, selected?: InstanceSelection) {
+  const workflows = new Set([descriptor]);
+  for (const workflow of workflows) {
+    const instances = resolveInstances(workflow, workflow === descriptor ? selected : undefined);
+    for (const [system, instance] of Object.entries(instances)) {
+      capabilities.add(RuntimeCapabilitySchema.parse(`system.${system}.${instance}`));
+    }
+    for (const node of descriptorRuntimeNodes(workflow)) {
+      if (node.kind === "child-run") workflows.add(workflowDelegatedDescriptor(workflow, node.target.id));
+    }
+  }
 }

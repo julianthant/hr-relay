@@ -153,6 +153,11 @@ describe("the Run dialog's Checks section", () => {
     for (let wait = 0; wait < 6; wait += 1) await h.settle();
     assert.equal(reruns, 2);
     assert.equal(dialog.disabled("Start run"), false);
+    await dialog.rerender({ hidden: true });
+    evidence = stale;
+    await dialog.rerender({ hidden: false });
+    for (let wait = 0; wait < 6; wait += 1) await h.settle();
+    assert.equal(reruns, 2, "only a Fix visit earns one more preparation in the open dialog");
   });
 
   it("says on a failed check with no Fix button what is wrong and what to do, in one sentence", async () => {
@@ -173,11 +178,16 @@ describe("the Run dialog's Checks section", () => {
     await slow.type(h.TYPED);
     await slow.press("Next");
     const section = document.body.querySelector('section[aria-label="Checks"]');
+    const announcement = section?.querySelector('[role="status"]');
+    assert.ok(announcement?.textContent?.includes("Checking"));
     assert.equal(section?.querySelectorAll('[aria-label="Checking"]').length, 1);
     assert.equal(section?.querySelectorAll('.ds-run-row, [data-slot="skeleton"]').length, 0);
     assert.equal(h.buttons().find(button => h.buttonName(button) === "Start run")?.getAttribute("aria-busy"), "true");
     await act(async () => { pending.resolve(h.readiness([PASSING])); });
     assert.equal(section?.querySelector('[aria-label="Checking"]') === null, true);
+    assert.equal(section?.querySelectorAll('[role="status"]').length, 1);
+    assert.equal(announcement?.textContent, "All checks passed");
+    assert.equal(section?.textContent?.match(/Ready to start/gu)?.length, 1, "the announcement does not repeat the visible line");
   });
 
   it("draws a failed check's fix as the row's one button, with its whole summary readable", async () => {
@@ -314,6 +324,7 @@ describe("asking for a re-check", () => {
     await pick(h.WORKFLOWS[0].label);
     await reachChecks(dialog);
     assert.match(dialog.text(), /This workflow has no readiness report yet/u);
+    assert.doesNotMatch(dialog.text(), /Ready to start/u, "Separations' checks never stand for this workflow's");
     await dialog.rerender({ hidden: true });
     await dialog.rerender({ hidden: false });
     assert.deepEqual(reruns, [h.WORKFLOW_ID, separations.id], "an already checked workflow gets no second automatic check");
@@ -380,7 +391,6 @@ describe("a refused re-check through the real client", () => {
       preflightScopes: real.preflightScopes?.bind(real), rerunPreflight: real.rerunPreflight.bind(real) });
     return { reports, client };
   }
-  /** Opens the dialog and lets its evidence read settle, so the count after it is what reaching Checks adds. */
   async function openSettled(client: Parameters<typeof h.openDialog>[0], reports: readonly unknown[]) {
     const dialog = await h.openDialog(client);
     await dialog.type(h.TYPED);

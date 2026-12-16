@@ -35,7 +35,8 @@ import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER 
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture, unregisterBoundProfile } from "../../../support/helpers/admission-fixture.js";
 import { childCrashWriteModules, childCrashWriteRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
-import { createWriteFixtureWorld, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { createWriteFixtureWorld } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
@@ -76,7 +77,7 @@ async function prepare(arm: "read" | "write" | "preview" = "read") {
   copyFileSync(join(process.cwd(), "package.json"), join(profile.workspace, "package.json"));
   copyFileSync(join(process.cwd(), "package-lock.json"), join(profile.workspace, "package-lock.json"));
   const openAuthority = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 500,
-    migrationOwner: "child-crash-test" }, systemClock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    migrationOwner: "child-crash-test" }, { clock: systemClock, credentials: boundProfileCredentials(profile.admission) });
   const database = openAuthority();
   let logFault: Error | undefined;
   const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => { logFault ??= error; } });
@@ -215,6 +216,41 @@ async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<voi
   await owned.reconcile();
 }
 
+function assertCommandsRefused(
+  kernel: ReturnType<typeof commands>["kernel"],
+  runs: readonly { envelope: { runId: string }; version: number }[],
+) {
+  for (const run of runs) {
+    for (const type of ["retry", "cancel"] as const) {
+      const result = kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+        requestedAt: systemClock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
+      assert.equal(result.state, "rejected"); assert.ok(result.state === "rejected"); assert.equal(result.code, "invalid-state");
+    }
+  }
+}
+
+async function closeCrashFixture(
+  f: Awaited<ReturnType<typeof prepare>>,
+  children: Awaited<ReturnType<typeof launch>>[],
+  primary: { error: unknown } | undefined,
+  { proved, mode }: { proved: boolean; mode: "read" | "preview" | "write" },
+) {
+  const failures: unknown[] = primary === undefined ? [] : [primary.error];
+  for (const child of children) { try { await killOwned(child); } catch (error) { failures.push(error); } }
+  try { await f.closeLogs(); } catch (error) { failures.push(error); }
+  if (proved && failures.length === 0) {
+    try {
+      if (mode === "write") {
+        unregisterBoundProfile(f.profile.admission);
+        f.profile.admission.release();
+        f.profile.machine.release();
+        assert.equal(existsSync(f.profile.path), true);
+      } else await f.profile.close();
+    } catch (error) { failures.push(error); }
+  } else failures.push(new Error(mode === "preview" ? "child-preview-crash-fixture-custody-retained" : "child-crash-fixture-custody-retained"));
+  if (failures.length > 0) throw new AggregateError(failures, mode === "preview" ? "child-preview-crash-cleanup-unproved" : "child-crash-fixture-cleanup-unproved");
+}
+
 it("reports a stalled settlement flush by name after preserving the run's durable result", async () => {
   const f = await prepare();
   try {
@@ -304,13 +340,7 @@ it("recovers an actual process killed during delegated preview preparation witho
       closureProved = true;
     } finally { retained.close(); }
   } catch (error) { primary = { error }; }
-  const failures: unknown[] = primary === undefined ? [] : [primary.error];
-  for (const child of children) { try { await killOwned(child); } catch (error) { failures.push(error); } }
-  try { await f.closeLogs(); } catch (error) { failures.push(error); }
-  if (closureProved && failures.length === 0) {
-    try { await f.profile.close(); } catch (error) { failures.push(error); }
-  } else failures.push(new Error("child-preview-crash-fixture-custody-retained"));
-  if (failures.length > 0) throw new AggregateError(failures, "child-preview-crash-cleanup-unproved");
+  await closeCrashFixture(f, children, primary, { proved: closureProved, mode: "preview" });
 });
 
 it("reconciles an actual child OS crash after its committed read checkpoint without repeating it", async ({ onTestFailed }) => {
@@ -375,16 +405,7 @@ it("reconciles an actual child OS crash after its committed read checkpoint with
       closureProved = true;
     } finally { result.close(); }
   } catch (error) { primary = { error }; }
-  {
-    const failures: unknown[] = primary === undefined ? [] : [primary.error];
-    for (const child of children) { try { await killOwned(child); } catch (error) { failures.push(error); } }
-    try { await f.closeLogs(); } catch (error) { failures.push(error); }
-    if (closureProved && failures.length === 0) {
-      try { await f.profile.close(); } catch (error) { failures.push(error); }
-    }
-    else failures.push(new Error("child-crash-fixture-custody-retained"));
-    if (failures.length !== 0) throw new AggregateError(failures, "child-crash-fixture-cleanup-unproved");
-  }
+  await closeCrashFixture(f, children, primary, { proved: closureProved, mode: "read" });
 });
 
 it("parks a real attempting child after its owned OS process dies without retry or manufactured settlement", async ({ onTestFailed }) => {
@@ -438,13 +459,7 @@ it("parks a real attempting child after its owned OS process dies without retry 
       assert.equal(database.getMeta().authorityGeneration, generation);
       assert.deepEqual(database.authority.lifecycleJournal.findAuditByCommand(commandId), audit);
       const root = database.authority.runs.get(f.rootRunId); assert.ok(root?.lifecycle.state === "queued");
-      for (const run of [parked, root]) {
-        for (const type of ["retry", "cancel"] as const) {
-          const result = kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: LOCAL_OPERATOR_ACTOR_ID,
-            requestedAt: systemClock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
-          assert.equal(result.state, "rejected"); assert.ok(result.state === "rejected"); assert.equal(result.code, "invalid-state");
-        }
-      }
+      assertCommandsRefused(kernel, [parked, root]);
       assert.equal(database.authority.runs.listChildren(f.rootRunId).length, 1);
       assert.equal(database.authority.runResults.get(f.rootRunId), undefined);
       assert.equal(database.authority.runResults.get(message.runId), undefined);
@@ -469,18 +484,5 @@ it("parks a real attempting child after its owned OS process dies without retry 
       retainedUnknownProved = true;
     } finally { database.close(); }
   } catch (error) { primary = { error }; }
-  {
-    const failures: unknown[] = primary === undefined ? [] : [primary.error];
-    for (const child of children) { try { await killOwned(child); } catch (error) { failures.push(error); } }
-    try { await f.closeLogs(); } catch (error) { failures.push(error); }
-    if (retainedUnknownProved && failures.length === 0) {
-      try {
-        unregisterBoundProfile(f.profile.admission);
-        f.profile.admission.release();
-        f.profile.machine.release();
-        assert.equal(existsSync(f.profile.path), true);
-      } catch (error) { failures.push(error); }
-    } else failures.push(new Error("child-crash-fixture-custody-retained"));
-    if (failures.length !== 0) throw new AggregateError(failures, "child-crash-fixture-cleanup-unproved");
-  }
+  await closeCrashFixture(f, children, primary, { proved: retainedUnknownProved, mode: "write" });
 });

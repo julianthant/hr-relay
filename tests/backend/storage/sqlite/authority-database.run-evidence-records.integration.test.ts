@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
-import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, GATE_RESULT, HASH_B, LATER, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { CONFIG_SNAPSHOT, GATE_RESULT, HASH_B, LATER, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 const world = createAuthorityAccountingTestWorld();

@@ -18,7 +18,7 @@ import { detachBoundFixtureWorkers } from "../../../support/helpers/synthetic-da
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { atomicWriteCheckpoint, currentAtomicWriteFixture, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
-import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
 
 const capture = (database: DatabaseSync) => captureRestoreWriteFenceProof(read => read(database));
 
@@ -213,7 +213,7 @@ it("matches a schema-56 backup's evidence in timeline_events across the log cuto
   try {
     const commit = currentAtomicWriteFixture(ATOMIC_WRITE_COMMIT);
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 500, migrationOwner: "restore-fence-cutover" },
-      manualClock(new Date("2026-09-08T12:00:00.000Z")));
+      { clock: manualClock(new Date("2026-09-08T12:00:00.000Z")) });
     try {
       seedAtomicWriteOwner(database, commit, profile.path);
       fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
@@ -236,4 +236,26 @@ it("matches a schema-56 backup's evidence in timeline_events across the log cuto
     predecessor.exec("UPDATE timeline_events SET recorded_at='2099-01-01T00:00:00.000Z' WHERE kind='operation-confirmed'");
     assert.throws(() => proof.assertPreservedBy(predecessor), /restore-would-weaken-write-evidence:run_evidence/u);
   } finally { await profile.close(); }
+});
+
+it("preserves the exact digest and a late parked write across text and numeric keyset pages", () => {
+  using db = authority();
+  const run = db.prepare("INSERT INTO runs VALUES (?,?,?)"), event = db.prepare("INSERT INTO timeline_events VALUES (?,NULL,?)");
+  for (let i = 0; i < 550; i++) {
+    run.run(String(i), "queued", JSON.stringify({ lifecycle: { state: "queued" } }));
+    event.run(i, "{}");
+  }
+  const writeIntentId = WRITE_ATTEMPT.writeIntentId;
+  run.run("z", "parked-write", JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId } }));
+  event.run(1000, JSON.stringify({ t: "transaction.fenced" }));
+  using proof = captureRestoreWriteFenceProof(read => read({
+    prepare(sql) {
+      if (/ FROM (?:runs|timeline_events)\b/u.test(sql)) assert.match(sql, / LIMIT (?:0|256)$/u);
+      return db.prepare(sql);
+    },
+  }));
+  assert.deepEqual(readUnresolvedRestoreWrites(db), [writeIntentId]);
+  assert.equal(proof.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  db.exec("DELETE FROM timeline_events WHERE cursor=1000");
+  assert.throws(() => proof.assertPreservedBy(db), /restore-would-weaken-write-evidence/u);
 });

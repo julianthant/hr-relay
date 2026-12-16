@@ -90,7 +90,7 @@ it("refuses current-revision approval of a parked parent whose retained review h
   assert.ok(claimed.lifecycle.state === "running");
   const checkpoint = repositories.runCheckpoints.listByAttempt("ocr", f.run.envelope.itemId, "read-result", 1).at(-1); assert.ok(checkpoint);
   const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
-    checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration)));
+    checkpointLookupKey(checkpoint)));
   assert.ok(publication?.payload.kind === "checkpoint-recorded");
   const { cursor: _cursor, ...event } = publication;
   repositories.timelineEvents.append({ ...event,

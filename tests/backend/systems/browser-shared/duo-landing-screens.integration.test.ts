@@ -47,7 +47,7 @@ async function landing(body: string, duoWebAuthn: boolean) {
   const { context } = await contextFor({ url: "about:blank" });
   const config = { ...CONFIG, features: { ...CONFIG.features, duoWebAuthn } };
   const settled = await context.duoCeremony.withCeremony(token => waitForAuthenticatedLanding(
-    "ucpath", { ...context, config, page }, token, url => url === APP, 3_000,
+    "ucpath", { ...context, config, page }, token, { landed: url => url === APP, timeoutMs: 3_000 },
   )).then(() => undefined, (error: unknown) => error);
   return { settled, url: page.url(), close: () => browserContext.close() };
 }
@@ -165,10 +165,10 @@ it.each([
           await context.duoCeremony.withCeremony(async token => {
             ceremonies += 1;
             await context.page.goto(DUO, { waitUntil: "load" });
-            await waitForAuthenticatedLanding("ucpath", context, token, url => url === APP, 3_000);
+            await waitForAuthenticatedLanding("ucpath", context, token, { landed: url => url === APP, timeoutMs: 3_000 });
           });
           return "logged-in";
-        } } }, undefined, undefined, DuoLoadFactory).open({ ...input, duoCeremony: gate });
+        } } }, { factory: DuoLoadFactory }).open({ ...input, duoCeremony: gate });
       try {
         await assert.rejects(resource.authentication.authenticate("ucpath", {}), (error: unknown) => {
           assert.ok(error instanceof BrowserLandingStallError);

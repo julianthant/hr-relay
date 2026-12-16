@@ -197,7 +197,7 @@ export function intakeSurfaces(): (parserFor?: ParserFactory) => Promise<Surface
     const clock = manualClock(new Date(NOW));
     const database = AuthorityDatabase.open(
       { path: join(root, "state.db"), busyTimeoutMs: 250, migrationOwner: "intake-surface-test" },
-      clock,
+      { clock },
     );
     openDatabases.push(database);
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

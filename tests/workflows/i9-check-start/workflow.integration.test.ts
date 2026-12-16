@@ -61,7 +61,7 @@ describe.each([
         family: "run", type: "resolve-workbook-reference-row", source: "run-detail", target,
         payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } });
     };
-    if (multiSheet === "blank-pps-id") {
+    const assertInvalidHistoryRow = () => {
       const refused = choose("history");
       assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
       assert.match(refused.message, /retention roster row is invalid/u);
@@ -69,7 +69,8 @@ describe.each([
       assert.deepEqual(stillParked?.lifecycle, parked.lifecycle);
       assert.equal(stillParked?.version, parked.version);
       assert.equal(authority.gateResults.get(`${parked.envelope.runId}:worksheet-row-choice`), undefined);
-    }
+    };
+    if (multiSheet === "blank-pps-id") assertInvalidHistoryRow();
     const result = choose("archive");
     assert.equal(result.state, "applied", JSON.stringify(result));
     const continued = rerun ? rerunAfterWorksheetChoice(f, f.root.descriptor, parked) : undefined;
@@ -366,22 +367,25 @@ describe("I-9 Check Start omissions", () => {
     expect(receipt.output.find(fact => fact.id === receiptEntry))
       .toMatchObject({ state: "satisfied", value: { value: publication ? "publication" : "retention-results-unavailable" } });
 
-    const reader = f.canonical.lifecycle;
-    const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
-    const stateRoot = f.harness.authority.stateRoot;
-    const projection = createOperatorProjection({ database, timeline: logs.timeline, stateRoot, clock, reader, appVersion: "0.1.0",
-      descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
-    projection.ingestFromTimeline();
-    const deps = createOperatorRunDetail({ database, timeline: logs.timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
-    const detail = buildRunDetail(deps, runId);
-    const publicationStep = detail.timeline.steps?.find(entry => entry.key === "publication");
-    assert.ok(publicationStep);
-    expect(publicationStep.typedValues?.title).toBe(publication ? "Operator-entered values" : undefined);
-    const section = buildRunLogsWhole(deps, runId, projection.runFold(runId), run);
-    const log = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
-    const publicationStage = log.timeline.find(stage => stage.id === "publication");
-    const line = log.steps.find(entry => entry.id === publicationStage?.stepId);
-    assert.ok(line, JSON.stringify(log.timeline));
-    expect(logPlainText([line])).toContain(publication ? "Done outside Relay" : "Required evidence unavailable");
+    const assertPublicationTimeline = () => {
+      const reader = f.canonical.lifecycle;
+      const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
+      const stateRoot = f.harness.authority.stateRoot;
+      const projection = createOperatorProjection({ database, timeline: logs.timeline, stateRoot, clock, reader, appVersion: "0.1.0",
+        descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
+      projection.ingestFromTimeline();
+      const deps = createOperatorRunDetail({ database, timeline: logs.timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+      const detail = buildRunDetail(deps, runId);
+      const publicationStep = detail.timeline.steps?.find(entry => entry.key === "publication");
+      assert.ok(publicationStep);
+      expect(publicationStep.typedValues?.title).toBe(publication ? "Operator-entered values" : undefined);
+      const section = buildRunLogsWhole(deps, runId, projection.runFold(runId), run);
+      const log = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+      const publicationStage = log.timeline.find(stage => stage.id === "publication");
+      const line = log.steps.find(entry => entry.id === publicationStage?.stepId);
+      assert.ok(line, JSON.stringify(log.timeline));
+      expect(logPlainText([line])).toContain(publication ? "Done outside Relay" : "Required evidence unavailable");
+    };
+    assertPublicationTimeline();
   });
 });

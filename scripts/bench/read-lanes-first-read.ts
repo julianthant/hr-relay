@@ -1,3 +1,4 @@
+import { runBench, trials } from "./bench-result.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { DashboardReadLanes, LaneReadDefinition } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -13,8 +14,6 @@ export const G2_LIMITS = { readyMs: READY_LIMIT_MS, addedRssMiB: ADDED_RSS_LIMIT
 const FIRST_READ_CATALOG = [
   { id: "../../../runs/queries/bootstrap.js", group: "navigation", name: "authority-meta" },
   { id: "./activity.js", group: "navigation", name: "activity" },
-  { id: "./notification-sources.js", group: "navigation", name: "notification-source-scan" },
-  { id: "./notification-wiring.js", group: "navigation", name: "notifications" },
   { id: "./queue.js", group: "navigation", name: "dashboard-queue-day" },
   { id: "./run-detail.js", group: "navigation", name: "run-detail" },
   { id: "./settings.js", group: "navigation", name: "settings-store-part" },
@@ -28,7 +27,7 @@ type LaneName = (typeof FIRST_READ_CATALOG)[number]["name"];
 type ReadLanes = { read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options?: Parameters<DashboardReadLanes["read"]>[2]): Promise<unknown> };
 type ReadHost = ReadLanes & Pick<DashboardReadLanes, "ready" | "close">;
 type RunHistory = { authority: { runs: { listPage(page: { offset: number; limit: number }): readonly { envelope: { runId: string } }[] } } };
-type Ctx = { runId: string; day: string; signingKey: string; actor: string };
+type Ctx = { runId: string; day: string; signingKey: string };
 type Probe = { id: string; group: LaneGroup; read: (lanes: ReadLanes, ctx: Ctx) => Promise<void> };
 
 export function firstReadLaneIds(): readonly string[] {
@@ -50,7 +49,23 @@ function loaderLanes(source = readFileSync(ENTRY_URL, "utf8")): readonly { id: s
   return lanes;
 }
 
-export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
+function firstReadGroup(shape: "A" | "B"): LaneGroup {
+  return shape === "A" ? "navigation" : "search";
+}
+
+export function g2Limiters(shape: "A" | "B", runs: readonly { readyMs: number; addedRssBytes: number; firstReads: Readonly<Record<string, number>> }[]): string[] {
+  if (!runs.length) throw new Error("read-lanes-startup-samples-missing");
+  const group = firstReadGroup(shape);
+  const expected = loaderLanes().filter(lane => lane.group === group);
+  if (!expected.length) throw new Error("read-lanes-first-read-missing");
+  for (const { id } of expected) {
+    runBench(`read-lanes-first-read-missing: ${id}`, { samples: trials(runs.length) }, { samples: runs.map(run => run.firstReads[id]) });
+  }
+  for (const run of runs) {
+    if (!Number.isFinite(run.readyMs)) throw new Error("read-lanes-readyMs-missing");
+    if (!Number.isFinite(run.addedRssBytes)) throw new Error("read-lanes-addedRssBytes-missing");
+    if (Object.keys(run.firstReads).length !== expected.length) throw new Error("read-lanes-first-read-unknown");
+  }
   return [
     ...(runs.some(run => run.readyMs > READY_LIMIT_MS) ? ["ready-time"] : []),
     ...(runs.some(run => run.addedRssBytes > ADDED_RSS_LIMIT_BYTES) ? ["added-rss"] : []),
@@ -60,13 +75,10 @@ export function g2Limiters(runs: readonly { readyMs: number; addedRssBytes: numb
 
 export function collectFirstReads(results: Readonly<Record<string, readonly { firstReads: Readonly<Record<string, number>> }[]>>): Record<string, number[]> {
   const samples: Record<string, number[]> = {};
-  for (const runs of Object.values(results)) {
-    for (const run of runs) {
-      for (const [id, ms] of Object.entries(run.firstReads)) {
-        const lane = samples[id] ?? [];
-        lane.push(ms);
-        samples[id] = lane;
-      }
+  for (const run of Object.values(results).flat()) {
+    for (const [id, ms] of Object.entries(run.firstReads)) {
+      if (Object.hasOwn(samples, id)) samples[id].push(ms);
+      else samples[id] = [ms];
     }
   }
   return samples;
@@ -91,15 +103,14 @@ export function summarizeFirstReads(input: { firstReads: Readonly<Record<string,
 }
 
 export async function measureLaneFirstReads(input: { openHost: () => ReadHost; shape: "A" | "B"; history: RunHistory }): Promise<Record<string, number>> {
-  const group = input.shape === "A" ? "navigation" : "search";
+  const group = firstReadGroup(input.shape);
   const probes = (await measuredProbes()).filter(probe => probe.group === group);
   const expected = loaderLanes().filter(lane => lane.group === group).map(lane => lane.id);
   if (probes.map(probe => probe.id).join("\n") !== expected.join("\n")) throw new Error("read-lanes-first-read-catalog");
   const run = input.history.authority.runs.listPage({ offset: 0, limit: 1 })[0];
   if (run === undefined) throw new Error("read-lanes-first-read-run-required");
   const { searchPartitionDay } = await import("../../src/models/dashboard/search-calendar.js");
-  const { LOCAL_OPERATOR_ACTOR_ID } = await import("../../src/rules/identity/ids.js");
-  const ctx = { runId: run.envelope.runId, day: searchPartitionDay(new Date(systemClock.nowMs())), signingKey: "ab".repeat(32), actor: LOCAL_OPERATOR_ACTOR_ID };
+  const ctx = { runId: run.envelope.runId, day: searchPartitionDay(new Date(systemClock.nowMs())), signingKey: "ab".repeat(32) };
   const reads: Record<string, number> = {};
   for (const probe of probes) {
     const lanes = input.openHost();
@@ -133,9 +144,8 @@ function measuredProbes(): Promise<readonly Probe[]> {
 }
 
 async function loadMeasuredProbes(): Promise<readonly Probe[]> {
-  const [activity, sources, queue, detail, calendar, patterns, host] = await Promise.all([
+  const [activity, queue, detail, calendar, patterns, host] = await Promise.all([
     import("../../src/backend/app/composition/dashboard/activity.js"),
-    import("../../src/backend/app/composition/dashboard/notification-sources.js"),
     import("../../src/backend/app/composition/dashboard/queue.js"),
     import("../../src/backend/app/composition/dashboard/run-detail.js"),
     import("../../src/backend/runs/queries/calendar.js"),
@@ -151,8 +161,6 @@ async function loadMeasuredProbes(): Promise<readonly Probe[]> {
     switch (row.name) {
       case "authority-meta": return bindRow(row, stub(row.id, row.name, row.group, "interactive"));
       case "activity": return bindRow(row, activity.activityLaneRead);
-      case "notification-source-scan": return bindRow(row, sources.notificationSourceScan);
-      case "notifications": return bindRow(row, stub(row.id, row.name, row.group, "interactive"));
       case "dashboard-queue-day": return bindRow(row, queue.queueDayRead);
       case "run-detail": return bindRow(row, detail.runDetailLane);
       case "settings-store-part": return bindRow(row, stub(row.id, row.name, row.group, "interactive"));
@@ -173,8 +181,6 @@ function argsFor(name: LaneName, ctx: Ctx): unknown {
   switch (name) {
     case "authority-meta": return {};
     case "activity": return { signingKey: ctx.signingKey, request: { kind: "report", from: ctx.day, to: ctx.day } };
-    case "notification-source-scan": return {};
-    case "notifications": return { kind: "list", actor: ctx.actor };
     case "dashboard-queue-day": return { day: ctx.day };
     case "run-detail": return { kind: "panel", runId: ctx.runId, captures: { state: "absent", reason: "bench" } };
     case "settings-store-part": return { hostFacts: { primaryDisplay: null } };

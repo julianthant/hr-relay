@@ -14,6 +14,7 @@ import { WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-r
 import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 import { DashboardEnvironmentSchema } from "../../../src/models/dashboard/environment.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { testProcessImport } from "../../support/compiled-process.js";
 import { scenarioProbePath } from "./scenario-probe.js";
 
 const run = promisify(execFile);
@@ -27,7 +28,7 @@ const ReadbackSchema = z.strictObject({
   rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: DisplayNameSchema })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
   search: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), dryRun: z.boolean(), subject: z.string() })),
-  marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
+  loginCleared: z.boolean().nullable(), marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
 });
 
 function needsYouSentences(notices: readonly unknown[]) {
@@ -40,7 +41,7 @@ function needsYouSentences(notices: readonly unknown[]) {
 async function seedAndRead(name: string) {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-scenario-")));
   try {
-    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", "tsx", scenarioProbePath, name, directory], {
+    const { stdout } = await run(process.execPath, ["--conditions=development", "--import", testProcessImport(), scenarioProbePath, name, directory], {
       env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
     });
     const result = stdout.split("\n").find(line => line.startsWith("scenario-result "));
@@ -51,7 +52,8 @@ async function seedAndRead(name: string) {
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
-  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate } = await seedAndRead(name);
+  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, loginCleared } = await seedAndRead(name);
+  expect(loginCleared).toBe(name === "signed-out" ? null : true);
   expect(marker).toBe(name);
   expect(environment).toEqual({ kind: "installed", profile: "development" });
   expect(NotificationWireSchema.array().parse(notices)).not.toContainEqual(expect.objectContaining({ trigger: "verified-done" }));

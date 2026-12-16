@@ -6,7 +6,7 @@ import { RerunValueMappingSchema } from "../../../src/models/workflow/rerun-valu
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { eidMapping,mappedReadDescriptor } from "../../support/fixtures/rerun-values-fixtures.js";
-import { writeFixtureDescriptor } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../../support/fixtures/write-sequencer-descriptors.js";
 
 describe("explicit Rerun mapping admission", () => {
   it("retains frozen explicit coordinates without inventing a mapping for any other field", () => {

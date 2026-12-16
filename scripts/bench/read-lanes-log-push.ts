@@ -8,10 +8,11 @@ import type { TimelineEventRecord } from "../../src/models/events/timeline.js";
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 
 export const G4LogRunSchema = z.strictObject({ runId: RunIdSchema, day: z.iso.date() });
+const BatchMarkerSchema = z.uuid().transform(id => id.replaceAll(/\d{3}/gu, "$&_"));
 const G4LogPushRequestSchema = z.strictObject({
   type: z.literal("g4-log-push"),
   runId: RunIdSchema,
-  batch: z.uuid(),
+  batch: BatchMarkerSchema,
   count: z.literal(LOG_BATCH_SIZE),
 });
 export type G4LogPushRequest = z.infer<typeof G4LogPushRequestSchema>;
@@ -146,7 +147,8 @@ export async function readG4LogPush({ page, session, run, timeout }: {
   page: Page; session: string; run: z.infer<typeof G4LogRunSchema>; timeout: number;
 }, send: (request: G4LogPushRequest) => Promise<number>) {
   const batch = randomUUID();
-  const expected = Array.from({ length: LOG_BATCH_SIZE }, (_, index) => `${batch}:${String(index)}`);
+  const marker = BatchMarkerSchema.parse(batch);
+  const expected = Array.from({ length: LOG_BATCH_SIZE }, (_, index) => `${marker}:${String(index)}`);
   const retries: number[] = [];
   await page.exposeFunction("relayG4EmitLogBatch", (header: unknown) => {
     if (requireG4LogPanel(header) === "retry") {
@@ -162,7 +164,7 @@ export async function readG4LogPush({ page, session, run, timeout }: {
   const pushed = seen.frames.flatMap(raw => {
     const envelope = DashboardStreamEnvelopeSchema.parse(raw);
     if (envelope.type !== "run-notes" || envelope.runId !== run.runId) throw new Error("read-lanes-g4-log-stream-run-mismatch");
-    return envelope.notes.map(note => note.message).filter(message => message.startsWith(`${batch}:`));
+    return envelope.notes.map(note => note.message).filter(message => message.startsWith(`${marker}:`));
   });
   if (pushed.length !== expected.length || pushed.some((message, index) => message !== expected[index])) {
     throw new Error("read-lanes-g4-log-stream-batch-mismatch");

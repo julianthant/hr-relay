@@ -2,16 +2,8 @@ import { admitFixtureSlot, testWorkerLifetime } from "../../fixtures/run-lifecyc
 
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "../admission-fixture.js";
 
-
-
-import {
-CONFIG_SNAPSHOT,
-NOW
-} from "../../fixtures/phase1c-contract-fixtures.js";
-import {
-WORKER_START_REQUEST as BASE_WORKER_START_REQUEST,
-WORKFLOW_ID
-} from "../../fixtures/phase1f-run-fixtures.js";
+import { CONFIG_SNAPSHOT, NOW } from "../../fixtures/phase1c-contract-fixtures.js";
+import { type WORKER_START_REQUEST, WORKFLOW_ID } from "../../fixtures/phase1f-run-fixtures.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
 
 import type { Clock } from "../../../../src/rules/time/clock.js";
@@ -20,9 +12,11 @@ export function createRunClaimFixtures(
   CLOCK: Clock,
   roots: string[],
   databases: AuthorityDatabase[],
-  WORKER_START_REQUEST: typeof BASE_WORKER_START_REQUEST,
-  WORKER_ID: string,
-  profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture,
+  { workerId: WORKER_ID, profileFixture = createBoundProfileFixture }: {
+    request: typeof WORKER_START_REQUEST;
+    workerId: string;
+    profileFixture?: () => Promise<BoundProfileStorageFixture>;
+  },
 ) {
   const profiles: BoundProfileStorageFixture[] = [];
   async function openDatabase(): Promise<AuthorityDatabase> {
@@ -30,7 +24,7 @@ export function createRunClaimFixtures(
     const root = profile.stateRoot; roots.push(root);
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      CLOCK,
+      { clock: CLOCK },
     );
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     for (const poolIndex of [1, 2]) database.withAuthorityTransaction(repositories => {

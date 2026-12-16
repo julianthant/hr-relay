@@ -59,13 +59,13 @@ describe("gate correction plan", () => {
 
   it("refuses a source that is not parked at the gate", async () => {
     const { h } = await parkedAtGate();
-    const queued = h.start(h.proposal(undefined, undefined, true, "10812346"));
+    const queued = h.start(h.proposal(undefined, undefined, true, { eid: "10812346" }));
     assert.throws(() => h.planner.plan(correction(h, queued)), refusedWith("invalid-state"));
   });
 
   it("enters the declared field only through its gate correction", async () => {
     const { h } = await parkedAtGate();
-    assert.throws(() => h.proposal(undefined, undefined, true, "10812346", "typed"), refusedWith("invalid-value"));
+    assert.throws(() => h.proposal(undefined, undefined, true, { eid: "10812346", memo: "typed" }), refusedWith("invalid-value"));
   });
 
   it("refuses a source with an uncertain write on its item", async () => {
@@ -76,7 +76,7 @@ describe("gate correction plan", () => {
     assert.ok(stored !== undefined && rerun !== undefined);
     const uncertain = { ...h.database.authority, writeIntents: { ...h.database.authority.writeIntents,
       listAttemptingByItem: () => [{ writeIntentId: "attempting" }] } } as unknown as AuthorityRepositories;
-    assert.throws(() => buildRerunPlan(uncertain, h.descriptor, rerun.source, stored.planned), refusedWith("invalid-state"));
+    assert.throws(() => buildRerunPlan(uncertain, h.descriptor, rerun.source, { planned: stored.planned }), refusedWith("invalid-state"));
   });
 });
 

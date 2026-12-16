@@ -1,7 +1,7 @@
 
 import { z } from "zod";
 import { DataObservationOriginsSchema } from "../../models/events/data-observation-origin.js";
-import { WorkerExecutionSpanKindSchema, TransactionSubjectMatchSchema } from "../../models/events/types.js";
+import { WorkerExecutionSpanKindSchema, TransactionSubjectMatchSchema } from "../../models/events/span-wire.js";
 import { DiagnosticSafetyVersionSchema } from "../../models/trust/failure.js";
 import {
   BrowserSessionIdSchema,

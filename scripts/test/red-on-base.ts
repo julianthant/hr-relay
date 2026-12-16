@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import ts from "typescript";
-import { proveRedOnBase } from "./red-on-base-proof.js";
+import { printTrailerPlan, proveRedOnBase } from "./red-on-base-proof.js";
 import type { ProofCase, ProofFile } from "./red-on-base-proof.js";
 import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
@@ -19,7 +19,7 @@ type RedOnBasePlan = {
   run: { file: string; cases: string[] }[];
   excluded: { file: string; reason: ExclusionReason }[];
 };
-type TestCase = ProofCase & { syntax: string };
+type TestCase = ProofCase & { syntax: string; args: readonly ts.Expression[] };
 type CaseSyntax = [ts.SyntaxKind, string | CaseSyntax[]];
 type Git = (...args: string[]) => string;
 
@@ -77,7 +77,7 @@ function caseTitle(title: ts.Expression, source: ts.SourceFile): string {
   return ts.isTemplateExpression(title) ? text.slice(1, -1) : text;
 }
 
-function readCases(file: string, text: string): Omit<ProofFile, "cases"> & { cases: TestCase[] } {
+function readCases(file: string, text: string) {
   const source = readSource(file, text);
   const cases: TestCase[] = [];
   function visit(node: ts.Node): void {
@@ -88,22 +88,46 @@ function readCases(file: string, text: string): Omit<ProofFile, "cases"> & { cas
         start: node.getStart(source),
         end: title.getStart(source),
         syntax: JSON.stringify(caseSyntax(node, source)),
+        args: node.arguments.slice(1),
       });
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  return { file, lines: source.getLineStarts(), cases };
+  return { source, cases };
+}
+
+function observeHandlers(source: ts.SourceFile, cases: TestCase[]): ProofFile {
+  const inserts = cases.flatMap(test => test.args.filter(arg => !ts.isSpreadElement(arg)).flatMap(arg => [
+    { at: arg.getStart(source), text: 'globalThis[Symbol.for("relay.proof.handler")](' },
+    { at: arg.end, text: ")" },
+  ])).sort((a, b) => a.at - b.at);
+  let text = "";
+  let offset = 0;
+  for (const insert of inserts) {
+    text += source.text.slice(offset, insert.at) + insert.text;
+    offset = insert.at;
+  }
+  text += source.text.slice(offset);
+  const adjusted = readSource(source.fileName, text);
+  const position = (at: number) => inserts.reduce((n, edit) => n + (edit.at <= at ? edit.text.length : 0), at);
+  return {
+    file: source.fileName, text, lines: adjusted.getLineStarts(),
+    cases: cases.map(({ title, start, end }) => ({ title, start: position(start), end: position(end) })),
+  };
 }
 
 function changedCases(before: TestCase[], after: TestCase[]): TestCase[] {
   const remaining = new Map<string, number>();
-  for (const { syntax } of before) remaining.set(syntax, (remaining.get(syntax) ?? 0) + 1);
+  for (const { syntax } of before) {
+    const prior = remaining.get(syntax);
+    remaining.set(syntax, prior === undefined ? 1 : prior + 1);
+  }
   const changed: TestCase[] = [];
   for (const test of after) {
     const { syntax } = test;
-    const count = remaining.get(syntax) ?? 0;
-    if (count > 0) {
+    const count = remaining.get(syntax);
+    if (count !== undefined && count > 0) {
       remaining.set(syntax, count - 1);
     } else {
       changed.push(test);
@@ -140,7 +164,7 @@ function proofPlan(git: Git, before: string, after: string) {
     const current = readCases(file, git("show", `${after}:${file}`));
     const cases = changedCases(prior, current.cases);
     if (cases.length === 0) continue;
-    if (reason === undefined) run.push({ ...current, cases });
+    if (reason === undefined) run.push(observeHandlers(current.source, cases));
     else excluded.push({ file, reason });
   }
   return { run, excluded, changed };
@@ -153,10 +177,16 @@ export function planRedOnBase(root: string, base: string, head: string): RedOnBa
 }
 
 if (isDirectExecution(import.meta.url)) {
-  const [base, head, ...extra] = process.argv.slice(2);
+  const trailers = process.argv[2] === "--trailers";
+  const [base, head, ...extra] = process.argv.slice(trailers ? 3 : 2);
   const root = process.cwd();
-  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base <base-ref> <head-ref> | --prove <summary-path>");
-  if (base === "--prove") {
+  if (!base || !head || extra.length > 0) throw new Error("Usage: red-on-base [--trailers] <base-ref> <head-ref> | --prove <summary-path>");
+  if (trailers) {
+    const git = gitAt(root);
+    const before = resolveCommit(git, base);
+    const after = resolveCommit(git, head);
+    printTrailerPlan({ git, before, after, ...proofPlan(git, before, after) });
+  } else if (base === "--prove") {
     const git = gitAt(root);
     const after = resolveCommit(git, "HEAD");
     const before = git("merge-base", "origin/development", after).trim();

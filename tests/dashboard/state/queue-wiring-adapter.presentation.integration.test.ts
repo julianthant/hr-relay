@@ -12,7 +12,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { useQueueWiring } from "../../../src/dashboard/state/queue-wiring-adapter.js";
-import { groupQueueAttempts } from "../../../src/dashboard/surfaces/queue/queue-model.js";
+import { groupQueueAttempts } from "../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { createRunQueueProjectionTestWorld } from "../../support/helpers/backend/run-queue-projection-world.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 import { seedPersonLookupPresentation } from "../../support/fixtures/person-lookup-presentation.js";
@@ -80,7 +80,7 @@ it("mounts a real multi-submission Lookup start as one presentation without chan
       onWells: () => undefined, setBatchGrouping: async () => undefined,
       runQueueAction: () => undefined });
     return createElement(QueuePanel, { surfaces: current.surfaces, state: current.viewState, handlers: current.queueHandlers,
-      actionsOf: current.actionsOf, outcomes: current.outcomes, workflowLabelOf: () => "Person Lookup", panelLabel: "Person Lookup", day: snapshot.day });
+      actionsOf: current.actionsOf, outcomes: current.outcomes, workflowLabelOf: () => "Person Lookup", panel: { panelLabel: "Person Lookup", day: snapshot.day } });
   }
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);

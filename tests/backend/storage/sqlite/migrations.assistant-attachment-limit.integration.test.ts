@@ -19,8 +19,11 @@ it("upgrades an existing chat to ten attachments and retains its earlier files a
     const before = open();
     let saved: { chat: string; message: string; attachments: ReturnType<ReturnType<typeof assistantM1HistoryFixture>["history"]["turnAttachments"]> };
     try {
-      for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7 && migration.version <= previousVersion)
-        for (const statement of migration.statements) before.exec(statement);
+      for (const statement of SQLITE_MIGRATIONS
+        .filter(migration => migration.version > 7 && migration.version <= previousVersion)
+        .flatMap(migration => migration.statements)) {
+        before.exec(statement);
+      }
       before.prepare("UPDATE database_states SET schema_version=?").run(previousVersion);
       before.exec(`PRAGMA user_version=${String(previousVersion)}`);
       const storage = assistantM1HistoryFixture({ now, acceptedAt: now, profileId }, before), chat = storage.create();

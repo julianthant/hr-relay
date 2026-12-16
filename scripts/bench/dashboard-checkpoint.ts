@@ -1,6 +1,4 @@
-import { mkdtempSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { benchDirectory } from "./profile-launch.js";
 import { parseArgs } from "node:util";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { CHECKPOINT_OPTIONS, checkpointCounts, checkpointMode } from "./dashboard-checkpoint-options.js";
@@ -15,7 +13,7 @@ Profiles every dashboard screen on one private clone of the stopped copy, or wit
 Development store: one first-use launch, --runs timed restarts, one relaunch and one profiled restart. Each quit hands
 its backup to the detached finisher, as the installed app does, every launch starts after the previous finisher has exited, and every launch and finisher share one lifetime lock port.
 Prints the checkpoint table and writes the report, the backend, read-lane and finisher CPU profiles, the backend heap
-profiles and one browser trace per screen to the output directory.
+profiles and one browser CPU profile per screen to the output directory.
 With --base and --head, builds each commit in its own temporary worktree, seeds one store per commit at the same size,
 interleaves --runs pairs of timed launches and prints one before/after table.`;
 
@@ -24,7 +22,7 @@ if (values.help === true) process.stdout.write(`${usage}\n`);
 else {
   const mode = checkpointMode(positionals, values), { runs, warmReads } = checkpointCounts(values);
   const shape = values.tsx === true ? "tsx" : "bundle";
-  const output = values.output ?? mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-report-"));
+  const output = values.output ?? benchDirectory("relay-checkpoint-report-");
   process.env[RUNTIME_PROFILE_ENV] = mode.kind === "copy" ? mode.profile : "development";
   if (mode.kind !== "copy") delete process.env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
   const stop = new AbortController();

@@ -74,5 +74,5 @@ guides and error messages point at those paths.
 It then checks that named `npm run` scripts, `docs/` index rows and codebase-map paths exist. The
 [guards reference](reference/guards-and-tests.md#5-guard-registration-and-removal) owns those rules.
 
-CI runs the same command in the `docs` job on every task push and on every non-task pull request
-into `development`. A pull request cannot merge while it fails.
+CI runs the same command in the `docs` job on every working branch push.
+A failed `docs` job blocks the pull request from merging into `development`.

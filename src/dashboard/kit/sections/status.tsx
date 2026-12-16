@@ -1,18 +1,15 @@
 import { TriangleAlert } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
-  DS_STATUS,
-  DS_STATUS_ORDER,
   Panel,
   PanelFooter,
   PanelHeader,
   StatusDot,
   StatusPill,
   Tooltip,
-  dsFocus,
-  dsIcon,
-  dsText,
 } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { DS_STATUS, DS_STATUS_ORDER } from "../../ds/primitives/status-model.js";
 import { Section } from "./section.js";
 import { QUEUE_SAMPLE } from "./specimens.js";
 

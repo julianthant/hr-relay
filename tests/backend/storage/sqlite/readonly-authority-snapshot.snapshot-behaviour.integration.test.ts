@@ -32,6 +32,15 @@ function inventory(directory: string) {
   return files.map(file => ({ name: file.name, bytes: Buffer.from(file.bytes, "base64") }));
 }
 
+function assertStateBytesUnchanged(before: ReturnType<typeof inventory>, after: ReturnType<typeof inventory>): void {
+  for (const name of ["state.db", "state.db-wal"]) {
+    const original = before.find(file => file.name === name);
+    const current = after.find(file => file.name === name);
+    assert.equal(original === undefined, current === undefined, name);
+    if (original !== undefined && current !== undefined) assert.ok(original.bytes.equals(current.bytes), `${name} changed`);
+  }
+}
+
 function imageOwnerOf(owner: DatabaseSync, stats: { dev: number | bigint; ino: number | bigint }) {
   return {
     writeCommittedImage: (destination: string) => {
@@ -49,7 +58,7 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "readonly-snapshot-test" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     database.close();
     const baseline = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration;
     if (liveWal) {
@@ -64,7 +73,7 @@ it.each([false, true])("inspects committed WAL: %s without creating or changing 
     const expectedGeneration = baseline + (liveWal ? 1 : 0);
     assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(admission, path).authorityGeneration, expectedGeneration);
     assert.equal(AuthorityDatabase.stopped.inspectAuthorityReadIdentityReadOnly(admission, path).authorityGeneration, expectedGeneration);
-    assert.equal(AuthorityDatabase.stopped.inspectTimelineReadOnly(admission, path, () => {}).authorityGeneration, expectedGeneration);
+    assert.equal(AuthorityDatabase.stopped.inspectTimelineReadOnly({ admission, path, visit: () => {} }).authorityGeneration, expectedGeneration);
     assert.equal(AuthorityDatabase.stopped.inspectSpanRunAuthorityReadOnly(admission, path, []).authorityGeneration, expectedGeneration);
     assert.equal(inspectAuthorityBackupReadOnly(admission, path).authorityGeneration, expectedGeneration);
     await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
@@ -215,19 +224,14 @@ it("with an owner open, a doctor pass leaves live authority names and bytes unch
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-bytes" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     try {
       const before = inventory(admission.stateRoot);
       await doctorAuthorityStorage(admission, { stateRootTrustAnchor: workspace, stateRoot: admission.stateRoot,
         authorityPath: path, backupDirectory: join(admission.stateRoot, "backups", "authority"), busyTimeoutMs: 250 }, undefined, credentials, database.backup);
       const after = inventory(admission.stateRoot);
       assert.deepEqual(after.map(file => file.name), before.map(file => file.name));
-      for (const name of ["state.db", "state.db-wal"]) {
-        const original = before.find(file => file.name === name);
-        const current = after.find(file => file.name === name);
-        assert.equal(original === undefined, current === undefined, name);
-        if (original !== undefined && current !== undefined) assert.ok(original.bytes.equals(current.bytes), `${name} changed`);
-      }
+      assertStateBytesUnchanged(before, after);
     } finally { database.close(); }
   } catch (error) { failures.push(error); } finally {
     try { await fixture.close(); } catch (error) { failures.push(error); }
@@ -241,7 +245,7 @@ it("refuses an owner image inside a transaction and the doctor reports an owner 
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-transaction" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     try {
       database.withAuthorityTransaction(() => {
         assert.throws(() => database.backup.writeCommittedImage(join(workspace, "owner-image-in-transaction.db")), /authority-image-inside-transaction/u);
@@ -265,7 +269,7 @@ it("reads the file now at the path when another database replaced it after the o
   const failures: unknown[] = [];
   try {
     const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "owner-image-rename" },
-      undefined, undefined, undefined, undefined, credentials);
+      { credentials });
     try {
       const checkpoint = new DatabaseSync(path);
       try { checkpoint.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { checkpoint.close(); }

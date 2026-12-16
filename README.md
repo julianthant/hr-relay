@@ -96,7 +96,7 @@ I build Relay with a team of coding agents. I decide what gets built and I sign 
 that touches a real record. The agents write, review and merge the code. Between late October and
 early December 2026 they merged more than 1,100 pull requests.
 
-![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder writes the ticket's change and renews a 15-minute lease. It pushes and hands the round back to the loop. Task CI runs on every push, and a red run goes back to the coder. On a green commit the loop starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. On a PUSH the loop merges development, opens a pull request that merges itself into development, and cleans up after the merge. When development is pushed to staging, a full run covers every suite. A red full run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
+![I tell the orchestrator what I want. The orchestrator opens a planner, and the planner writes the tickets on GitHub. A framework named fleet has three parts that stay in sync. Tracking is the only part that reads GitHub, about every three seconds, and it streams every project to the roadmap page. The ticket store holds tickets, stages and leases. The loop checks about once a minute, starts a coder on each ready ticket and restarts one whose lease has died. The coder writes the ticket's change and renews a 15-minute lease. It pushes and hands the round back to the loop. Task CI runs on every push, and a red run goes back to the coder. On a green commit the loop starts a reviewer agent, a different model, which judges that commit and answers FIX or PUSH. On a PUSH the loop merges development, opens a pull request that merges itself into development, and cleans up after the merge. After each merge into development, the full-suite runner runs every test file. A red run goes to the orchestrator, which files a fix ticket for each failure. A green one lets me preview staging and release to main. The release is tagged and signed, and the Electron app receives the update request.](docs/images/agent-loop.svg)
 
 - **I say what I want.** I tell the orchestrator, which is an agent. It opens a planner, and the
   planner writes the tickets.
@@ -111,8 +111,10 @@ early December 2026 they merged more than 1,100 pull requests.
   tests, and only the integration tests the change affects.
 - **A reviewer on a different model.** The loop starts it on a green commit. The reviewer judges that exact commit and answers PUSH or FIX. A new commit needs a new verdict unless Fleet carries the PUSH forward under the range-diff rule in `AGENTS.md`.
 - **Nobody merges by hand.** A pull request merges itself when its required checks pass.
-- **A full run before staging.** Every suite runs when `development` is pushed to staging. If it
-  is red, the orchestrator files a fix ticket for each failure.
+- **Every test after each merge.** The full-suite runner runs every test file on each `development`
+  merge. If it is red, the orchestrator files a fix ticket for each failure.
+- **Every suite before a release.** The pull request into `main` runs every suite, the native macOS
+  proofs, the coverage floors, CodeQL and `npm audit`.
 - **A release reaches the app.** On my go, staging goes to `main`. The release is tagged and
   signed, and the Electron app receives the update request.
 - **The rules are tests.** About 100 architecture guards cap file size, function shape, duplication
@@ -148,14 +150,17 @@ an older script, the sweep, starts the coders.
 Relay is built around my team's systems and needs UC San Diego accounts to do anything real, so
 most people will read it instead of running it. It needs Node.js 26.14.0 or later.
 
+I run production from a [dedicated worktree](scripts/release/README.md#move-production-to-its-own-checkout)
+at a release tag on `main`.
+
 ```bash
 npm install
 npm run web:build
 npm run dashboard:prod
 ```
 
-Open `http://127.0.0.1:3938` after the server starts. To see the dashboard with sample data, run
-`npm run preview -- --scenario everyday` and open the printed URL.
+Open `http://127.0.0.1:3938` after the server starts. To see sample data in a non-production checkout, run
+`npm run dashboard -- --seeded` and open the printed URL.
 [Running Relay locally](docs/guides/running-locally.md) has the other commands.
 
 ## Documentation

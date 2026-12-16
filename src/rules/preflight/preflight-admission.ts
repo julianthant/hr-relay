@@ -48,45 +48,61 @@ export interface PreflightAdmission {
 
 const SCOPE_CAPACITY = 256;
 
-export function createPreflightAdmission(input: Readonly<{
+type ScopeEntries = Map<string, {
+  report?: PreflightReport;
+  completedAt?: number;
+  observationIdentity?: string;
+  pending: number;
+  authority: ReturnType<typeof createPreflightAuthority>;
+}>;
+
+function reserveScope(entries: ScopeEntries, clock: Clock, freshnessMs: number) {
+  if (entries.size < SCOPE_CAPACITY) return;
+  const now = clock.monotonicMs();
+  for (const [cachedKey, cached] of entries) {
+    if (cached.pending === 0 && (cached.completedAt === undefined || now - cached.completedAt >= freshnessMs)) {
+      entries.delete(cachedKey);
+      break;
+    }
+  }
+  if (entries.size >= SCOPE_CAPACITY) throw new PreflightAdmissionRefusal("unavailable", "Preflight scope capacity reached. Try again after earlier checks finish or expire.");
+}
+
+type AdmissionInput = Readonly<{
   clock: Clock;
   scheduler: PreflightDeadlineScheduler;
   runners(scope: PreflightAdmissionScope): readonly PreflightRunner[];
   validate(scope: PreflightAdmissionScope): void;
   observationIdentity?(scope: PreflightAdmissionScope): string;
   freshnessMs?: number;
-}>): PreflightAdmission {
+}>;
+
+const key = (scope: PreflightAdmissionScope): string => canonicalJsonStringify(PreflightAdmissionScopeSchema.parse(scope));
+
+function readEvidence(input: AdmissionInput, entries: ScopeEntries, scope: PreflightAdmissionScope, freshnessMs: number) {
+  input.validate(scope);
+  const entry = entries.get(key(scope));
+  if (entry === undefined || entry.pending > 0 || entry.report === undefined || entry.completedAt === undefined) {
+    throw new PreflightEvidenceMissingError();
+  }
+  if (entry.observationIdentity !== input.observationIdentity?.(scope)) throw new PreflightAdmissionRefusal("stale", "Run prerequisites changed; re-check readiness.");
+  const age = input.clock.monotonicMs() - entry.completedAt;
+  if (age < 0) throw new PreflightAdmissionRefusal("stale", "Preflight evidence is dated in the future; re-check readiness.");
+  if (age >= freshnessMs) throw new PreflightEvidenceExpiredError(entry.report);
+  return PreflightReportWireSchema.parse(entry.report);
+}
+
+export function createPreflightAdmission(input: AdmissionInput): PreflightAdmission {
   const freshnessMs = z.number().positive().parse(input.freshnessMs ?? 60_000);
-  const entries = new Map<string, { report?: PreflightReport; completedAt?: number; observationIdentity?: string; pending: number; authority: ReturnType<typeof createPreflightAuthority> }>();
-  const key = (scope: PreflightAdmissionScope): string => canonicalJsonStringify(PreflightAdmissionScopeSchema.parse(scope));
-  const read = (scope: PreflightAdmissionScope): PreflightReport => {
-    input.validate(scope);
-    const entry = entries.get(key(scope));
-    if (entry === undefined || entry.pending > 0 || entry.report === undefined || entry.completedAt === undefined) {
-      throw new PreflightEvidenceMissingError();
-    }
-    if (entry.observationIdentity !== input.observationIdentity?.(scope)) throw new PreflightAdmissionRefusal("stale", "Run prerequisites changed; re-check readiness.");
-    const age = input.clock.monotonicMs() - entry.completedAt;
-    if (age < 0) throw new PreflightAdmissionRefusal("stale", "Preflight evidence is dated in the future; re-check readiness.");
-    if (age >= freshnessMs) throw new PreflightEvidenceExpiredError(entry.report);
-    return PreflightReportWireSchema.parse(entry.report);
-  };
+  const entries: ScopeEntries = new Map();
+  const read = (scope: PreflightAdmissionScope) => readEvidence(input, entries, scope, freshnessMs);
   return Object.freeze({
     async prepare(scope: PreflightAdmissionScope, signal: AbortSignal): Promise<PreflightReport> {
       input.validate(scope);
       const scopeKey = key(scope);
       let entry = entries.get(scopeKey);
       if (entry === undefined) {
-        if (entries.size >= SCOPE_CAPACITY) {
-          const now = input.clock.monotonicMs();
-          for (const [cachedKey, cached] of entries) {
-            if (cached.pending === 0 && (cached.completedAt === undefined || now - cached.completedAt >= freshnessMs)) {
-              entries.delete(cachedKey);
-              break;
-            }
-          }
-          if (entries.size >= SCOPE_CAPACITY) throw new PreflightAdmissionRefusal("unavailable", "Preflight scope capacity reached. Try again after earlier checks finish or expire.");
-        }
+        reserveScope(entries, input.clock, freshnessMs);
         entry = { pending: 0, authority: createPreflightAuthority({ ...scope, runners: input.runners(scope), clock: input.clock, scheduler: input.scheduler }) };
         entries.set(scopeKey, entry);
       }

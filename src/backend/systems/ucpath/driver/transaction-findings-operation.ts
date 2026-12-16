@@ -5,191 +5,44 @@ import { EidSchema } from "../../../../rules/identity/ids.js";
 import type { Eid, ElementId } from "../../../../rules/identity/ids.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpath/read-exact-transaction.js";
-import { UCPATH_SS_SMART_HR_SEARCH_READY, UCPATH_SS_SMART_HR_SEARCH_EID_INPUT,
-  UCPATH_SS_SMART_HR_SEARCH_BUTTON, UcpathSsSmartHrSettlementDiagnosticSchema,
-  UcpathTransactionScanSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { UcpathTransactionScanSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSsSmartHrSettlementDiagnostic, UcpathTransactionScan } from "../../../../models/ui/ucpath-smart-hr-termination.js";
-import { UCPATH_SS_SMART_HR_RECEIPT_DISPLAY, UCPATH_SS_SMART_HR_APPROVAL_STATUS_DISPLAY,
-  UcpathApprovalStatusSchema } from "../../../../models/ui/ucpath-ss-smart-hr.js";
-import { resolveUcpathFindingIndexedElement, resolveUcpathFindingElement, ucpathFindingElementById, waitForUcpathFindingState, resolveUcpathElement, ucpathElementById, waitForUcpathState } from "./registry-locators.js";
 import {
-  UCPATH_SS_SMART_HR_FINDINGS_LIST_READY, UCPATH_SS_SMART_HR_FINDINGS_DETAIL_READY,
-  UCPATH_SS_SMART_HR_RESULT_TRANSACTION_ID, UCPATH_SS_SMART_HR_RESULT_EID,
-  UCPATH_SS_SMART_HR_RESULT_NAME, UCPATH_SS_SMART_HR_RESULT_DRILL_IN,
-  UCPATH_SS_SMART_HR_RESULT_COUNTER, UCPATH_SS_SMART_HR_RESULTS_VIEW_ALL,
-  UCPATH_SS_SMART_HR_DETAIL_REQUESTED, UCPATH_SS_SMART_HR_DETAIL_NAME,
-  UCPATH_SS_SMART_HR_DETAIL_ACTION, UCPATH_SS_SMART_HR_DETAIL_START_DATE,
-  UCPATH_SS_SMART_HR_RETURN_TO_LIST, UcpathTransactionFindingsSchema,
+  UCPATH_SS_SMART_HR_RECEIPT_DISPLAY,
+  UCPATH_SS_SMART_HR_APPROVAL_STATUS_DISPLAY,
+  UcpathApprovalStatusSchema,
+} from "../../../../models/ui/ucpath-ss-smart-hr.js";
+import {
+  resolveUcpathFindingIndexedElement,
+  resolveUcpathFindingElement,
+  ucpathFindingElementById,
+  waitForUcpathFindingState,
+  resolveUcpathElement,
+} from "./registry-locators.js";
+import {
+  UCPATH_SS_SMART_HR_FINDINGS_LIST_READY,
+  UCPATH_SS_SMART_HR_FINDINGS_DETAIL_READY,
+  UCPATH_SS_SMART_HR_RESULT_TRANSACTION_ID,
+  UCPATH_SS_SMART_HR_RESULT_EID,
+  UCPATH_SS_SMART_HR_RESULT_NAME,
+  UCPATH_SS_SMART_HR_RESULT_DRILL_IN,
+  UCPATH_SS_SMART_HR_RESULT_COUNTER,
+  UCPATH_SS_SMART_HR_RESULTS_VIEW_ALL,
+  UCPATH_SS_SMART_HR_DETAIL_REQUESTED,
+  UCPATH_SS_SMART_HR_DETAIL_NAME,
+  UCPATH_SS_SMART_HR_DETAIL_ACTION,
+  UCPATH_SS_SMART_HR_DETAIL_START_DATE,
+  UCPATH_SS_SMART_HR_RETURN_TO_LIST,
+  UcpathTransactionFindingsSchema,
 } from "../../../../models/ui/ucpath-transaction-findings.js";
 import type { UcpathTransactionFindings, UcpathTransactionFinding } from "../../../../models/ui/ucpath-transaction-findings.js";
-const SEARCH_URL = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/UC_EXTENSIONS.UC_SS_TBH.GBL";
-const DRIVER_ANCHOR = Object.freeze({
-  searchEmplIdOperator: '[id="UC_SS_TBH_DVW_EMPLID$op"]',
-  searchCriteriaBanner: "#PTS_CRITTEXT_DISP",
-  searchResultRow: 'tr[id^="trPTS_CFG_CL_STD_RSL"]',
-  errorBanner: ".PSERROR, #ALERTMSG, .ps_alert-error",
-});
+import {
+  DRIVER_ANCHOR, NO_RESULTS_MARKER, SCAN_BOUND_MS, NOT_INDETERMINATE_SETTLEMENT,
+  FindingReadRefusal, failureReason, searchFindings,
+} from "./transaction-search.js";
 
-const EQUALS_OPERATOR = "2";
-/** PeopleSoft's standard empty-result sentence; see the module note. */
-const NO_RESULTS_TEXT = "no matching values were found";
-const NO_RESULTS_MARKER = new RegExp(NO_RESULTS_TEXT, "iu");
 const TRANSACTION_ID = /^T\d{6,}$/u;
-const SCAN_BOUND_MS = 45_000;
 const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
-// Bound synchronous diagnostic DOM reads to avoid extending a distressed-page scan indefinitely.
-const SETTLEMENT_DIAGNOSTIC_BOUND_MS = 1_000;
-
-const NOT_INDETERMINATE_SETTLEMENT = Object.freeze({
-  state: "not-attempted" as const,
-  cause: "not-indeterminate-settlement" as const,
-});
-const SETTLEMENT_CAPTURE_FAILED = Object.freeze({
-  state: "capture-failed" as const,
-  cause: "page-evaluation-failed" as const,
-});
-
-type SsSmartHrSettlementObservation = Readonly<{
-  resultRowCount: number;
-  resultRowVisible: boolean;
-  noResultsCount: number;
-  noResultsVisible: boolean;
-  receiptCount: number;
-  receiptVisible: boolean;
-}>;
-
-const hasVisibleSsSmartHrSettlementSignal = (selectors: Readonly<{
-  resultRow: string;
-  receipt: string;
-  noResultsText: string;
-}>): boolean => {
-  // This callback crosses into the browser. A named inner function acquires
-  // tsx's __name helper, which exists only in the Node realm.
-  for (const node of [
-    ...document.querySelectorAll(selectors.resultRow),
-    ...document.querySelectorAll(selectors.receipt),
-  ]) {
-    const style = window.getComputedStyle(node);
-    const bounds = node.getBoundingClientRect();
-    if (style.visibility !== "hidden"
-      && style.display !== "none"
-      && bounds.width > 0
-      && bounds.height > 0) return true;
-  }
-  const visibleBodyText = document.body?.innerText.toLowerCase() ?? "";
-  return visibleBodyText.includes(selectors.noResultsText);
-};
-
-async function observeSsSmartHrSettlement(
-  assertCurrent: () => void,
-  resultRows: Locator,
-  noResults: Locator,
-  receipt: Locator,
-): Promise<SsSmartHrSettlementObservation> {
-  assertCurrent();
-  const [
-    resultRowCount,
-    resultRowVisible,
-    noResultsCount,
-    noResultsVisible,
-    receiptCount,
-    receiptVisible,
-  ] = await Promise.all([
-    resultRows.count(),
-    resultRows.first().isVisible(),
-    noResults.count(),
-    noResults.first().isVisible(),
-    receipt.count(),
-    receipt.first().isVisible(),
-  ]);
-  assertCurrent();
-  return {
-    resultRowCount,
-    resultRowVisible,
-    noResultsCount,
-    noResultsVisible,
-    receiptCount,
-    receiptVisible,
-  };
-}
-
-
-
-const captureSsSmartHrSettlementDiagnostic = (selectors: Readonly<{
-  criteriaBanner: string;
-  resultRow: string;
-  errorRegion: string;
-  searchButton: string;
-}>): unknown => {
-  const banner = document.querySelector(selectors.criteriaBanner);
-  const bannerText = banner?.textContent?.trim();
-  const bannerClassification = banner === null
-    ? "absent"
-    : bannerText !== undefined && /no matching values were found/iu.test(bannerText)
-      ? "no-match"
-      : bannerText !== undefined && /\b\d+\s+results?\b/iu.test(bannerText)
-        ? "positive-count"
-        : "other";
-  const searchButton = document.querySelector(selectors.searchButton);
-  const searchStyle = searchButton === null ? undefined : window.getComputedStyle(searchButton);
-  const searchBounds = searchButton?.getBoundingClientRect();
-  return {
-    state: "captured",
-    banner: bannerClassification,
-    oldRowCount: document.querySelectorAll(selectors.resultRow).length,
-    route: window.location.pathname.includes("/c/UC_EXTENSIONS.UC_SS_TBH.GBL")
-      ? "ss-smart-hr-search"
-      : "other",
-    iframeCount: document.querySelectorAll("iframe").length,
-    errorRegionCount: [...document.querySelectorAll(selectors.errorRegion)]
-      .filter((node) => node.textContent?.trim().length !== 0).length,
-    searchVisible: searchStyle !== undefined
-      && searchStyle.visibility !== "hidden"
-      && searchStyle.display !== "none"
-      && searchBounds !== undefined
-      && searchBounds.width > 0
-      && searchBounds.height > 0,
-    searchEnabled: searchButton instanceof HTMLButtonElement
-      || searchButton instanceof HTMLInputElement
-      ? !searchButton.disabled
-      : searchButton !== null && searchButton.getAttribute("aria-disabled") !== "true",
-  };
-};
-
-async function evaluateSsSmartHrSettlementDiagnostic(
-  assertCurrent: () => void,
-  page: Page,
-  selectors: Readonly<{
-    criteriaBanner: string;
-    resultRow: string;
-    errorRegion: string;
-    searchButton: string;
-  }>,
-): Promise<unknown> {
-  let cancelBound = (): void => undefined;
-  const diagnosticTimedOut = new Promise<never>((_resolve, reject) => {
-    const handle = setTimeout(() => {
-      reject(new Error(
-        `the SS Smart HR settlement diagnostic did not settle within `
-        + `${String(SETTLEMENT_DIAGNOSTIC_BOUND_MS)}ms`,
-      ));
-    }, SETTLEMENT_DIAGNOSTIC_BOUND_MS);
-    cancelBound = (): void => { clearTimeout(handle); };
-  });
-  try {
-    assertCurrent();
-    const result = await Promise.race([
-      page.evaluate(captureSsSmartHrSettlementDiagnostic, selectors),
-      diagnosticTimedOut,
-    ]);
-    assertCurrent();
-    return result;
-  } finally {
-    cancelBound();
-  }
-}
-
-// PeopleSoft renders editable values as inputs and read-only values as spans with the same record-field ID.
 export async function textOf(assertCurrent: () => void, locator: Locator): Promise<string> {
   assertCurrent();
   const isFormControl = await locator.evaluate(
@@ -204,11 +57,6 @@ export async function textOf(assertCurrent: () => void, locator: Locator): Promi
 }
 
 type FindingBinding = Readonly<{ transactionId: string; emplId: Eid; displayedName: string; index: number }>;
-
-class FindingReadRefusal extends Error {
-  // Only the operator reason goes to Logs. The existing findings read uses the original message.
-  constructor(readonly operatorReason: string, message = operatorReason) { super(message); }
-}
 
 async function visibleText(assertCurrent: () => void, locator: Locator): Promise<string> {
   assertCurrent();
@@ -378,150 +226,23 @@ async function readFindingDetail(assertCurrent: () => void, page: Page, binding:
   const action = await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_ACTION));
   const startDate = await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_START_DATE));
   await detail.assertIdentity();
-  // This read verified the bound detail; candidate selectors still await historical live certification.
   return { transactionId: detail.transactionId, emplId: binding.emplId, displayedName: detail.displayedName,
     approvalStatus: UcpathApprovalStatusSchema.parse(status), submittedAt: requested, action, startDate, detailVerified: true };
 }
 
-type FindingSearch =
-  | Readonly<{ state: "empty" | "rows" | "single-detail" }>
-  | Readonly<{ state: "unreadable"; reason: string; diagnostic: UcpathSsSmartHrSettlementDiagnostic }>;
-
-const failureReason = (error: unknown): string =>
-    "the SS Smart HR transaction scan failed: "
-    + (error instanceof Error ? error.message : String(error));
-
-async function searchFindings(assertCurrent: () => void, page: Page, emplId: Eid): Promise<FindingSearch> {
-  assertCurrent();
-  await page.goto(SEARCH_URL, { waitUntil: "domcontentloaded", timeout: SCAN_BOUND_MS });
-  assertCurrent();
-  recordBrowserAction("opened", "ucpath.smart-hr.search");
-  assertCurrent();
-  await waitForUcpathState(assertCurrent, page, UCPATH_SS_SMART_HR_SEARCH_READY);
-  assertCurrent();
-  await resolveUcpathElement(page, UCPATH_SS_SMART_HR_SEARCH_EID_INPUT).fill(emplId);
-  assertCurrent();
-  recordBrowserAction("typed", UCPATH_SS_SMART_HR_SEARCH_EID_INPUT, emplId);
-  assertCurrent();
-  await page.locator(DRIVER_ANCHOR.searchEmplIdOperator).selectOption(EQUALS_OPERATOR);
-  assertCurrent();
-  recordBrowserAction("selected", "ucpath.smart-hr.search-operator", EQUALS_OPERATOR);
-  const autoDrilledReceipt = resolveUcpathElement(
-    page,
-    UCPATH_SS_SMART_HR_RECEIPT_DISPLAY,
-  );
-  const resultRows = page.locator(DRIVER_ANCHOR.searchResultRow);
-  const noResults = page.getByText(NO_RESULTS_MARKER);
-  assertCurrent();
-  const beforeSearch = await observeSsSmartHrSettlement(assertCurrent,
-    resultRows,
-    noResults,
-    autoDrilledReceipt,
-  );
-  if (
-    beforeSearch.resultRowCount !== 0
-    || beforeSearch.noResultsCount !== 0
-    || beforeSearch.receiptCount !== 0
-  ) {
-    throw new FindingReadRefusal(
-      "the SS Smart HR page exposed settlement markers before the current search was submitted "
-      + `(result rows: ${String(beforeSearch.resultRowCount)}, no-results markers: `
-      + `${String(beforeSearch.noResultsCount)}, transaction-id controls: `
-      + `${String(beforeSearch.receiptCount)}); refusing stale response authority`,
-    );
-  }
-  const receiptRecipe = ucpathElementById(UCPATH_SS_SMART_HR_RECEIPT_DISPLAY).locator;
-  if (receiptRecipe.kind !== "css") {
-    throw new Error("the SS Smart HR receipt settlement signal requires its proven CSS anchor");
-  }
-  assertCurrent();
-  await resolveUcpathElement(page, UCPATH_SS_SMART_HR_SEARCH_BUTTON).click();
-  assertCurrent();
-  recordBrowserAction("clicked", UCPATH_SS_SMART_HR_SEARCH_BUTTON);
-  try {
-    assertCurrent();
-    await page.waitForFunction(hasVisibleSsSmartHrSettlementSignal, {
-      resultRow: DRIVER_ANCHOR.searchResultRow,
-      receipt: receiptRecipe.selector,
-      noResultsText: NO_RESULTS_TEXT,
-    }, { timeout: SCAN_BOUND_MS, polling: 50 });
-  } catch (error) {
-    assertCurrent();
-    if (!(error instanceof Error && error.name === "TimeoutError")) {
-      throw error;
-    }
-    // Only an actual visible-signal timeout permits the diagnostic; page/context failures retain their unreadable outcome.
-    const settlementError = new Error(
-      "the SS Smart HR search rendered neither a result row, an auto-drilled transaction detail, "
-      + `nor PeopleSoft's no-results marker within ${String(SCAN_BOUND_MS)}ms`,
-      { cause: error },
-    );
-    let diagnostic: UcpathSsSmartHrSettlementDiagnostic;
-    try {
-      const searchButton = ucpathElementById(UCPATH_SS_SMART_HR_SEARCH_BUTTON).locator;
-      if (searchButton.kind !== "css") {
-        throw new Error(
-          "the SS Smart HR Search button diagnostic requires its proven CSS anchor",
-          { cause: error },
-        );
-      }
-      assertCurrent();
-      diagnostic = UcpathSsSmartHrSettlementDiagnosticSchema.parse(
-        await evaluateSsSmartHrSettlementDiagnostic(assertCurrent, page, {
-          criteriaBanner: DRIVER_ANCHOR.searchCriteriaBanner,
-          resultRow: DRIVER_ANCHOR.searchResultRow,
-          errorRegion: DRIVER_ANCHOR.errorBanner,
-          searchButton: searchButton.selector,
-        },
-      ));
-    } catch {
-      assertCurrent();
-      diagnostic = SETTLEMENT_CAPTURE_FAILED;
-    }
-    assertCurrent();
-    return { state: "unreadable", reason: failureReason(settlementError), diagnostic };
-  }
-  assertCurrent();
-  const afterSearch = await observeSsSmartHrSettlement(assertCurrent,
-    resultRows,
-    noResults,
-    autoDrilledReceipt,
-  );
-  if (afterSearch.resultRowCount > 0 && !afterSearch.resultRowVisible) {
-    throw new FindingReadRefusal("the SS Smart HR search exposed result rows but none were visible");
-  }
-  if (afterSearch.noResultsCount > 0) {
-    if (afterSearch.noResultsCount !== 1 || !afterSearch.noResultsVisible) {
-      throw new FindingReadRefusal(
-        `the SS Smart HR search exposed ${String(afterSearch.noResultsCount)} no-results markers; `
-        + "exactly one visible marker is required",
-      );
-    }
-  }
-  if (afterSearch.receiptCount > 0) {
-    if (afterSearch.receiptCount !== 1 || !afterSearch.receiptVisible) {
-      throw new FindingReadRefusal(
-        `the SS Smart HR auto-drilled detail exposed ${String(afterSearch.receiptCount)} `
-        + "transaction-id controls; exactly one visible control is required",
-      );
-    }
-  }
-  const settledStates = [
-    ...(afterSearch.resultRowCount > 0 ? ["rows" as const] : []),
-    ...(afterSearch.noResultsCount > 0 ? ["empty" as const] : []),
-    ...(afterSearch.receiptCount > 0 ? ["single-detail" as const] : []),
-  ];
-  const [state] = settledStates;
-  if (state === undefined || settledStates.length !== 1) {
-    throw new FindingReadRefusal(
-      `the SS Smart HR search settled in ${String(settledStates.length)} states `
-      + `(result rows: ${String(afterSearch.resultRowCount)}, no-results markers: `
-      + `${String(afterSearch.noResultsCount)}, transaction-id controls: `
-      + `${String(afterSearch.receiptCount)}); `
-      + "exactly one is required",
-    );
-  }
-  return { state };
+function unreadableFindings(
+  input: Readonly<{ emplId: Eid }>,
+  observedAt: string,
+  reason: string,
+  diagnostic: UcpathSsSmartHrSettlementDiagnostic,
+): UcpathTransactionFindings {
+  return UcpathTransactionFindingsSchema.parse({
+    state: "unreadable",
+    emplId: input.emplId,
+    reason,
+    diagnostic,
+    observedAt,
+  });
 }
 
 export async function readTransactionFindingsOnPage(
@@ -530,20 +251,9 @@ export async function readTransactionFindingsOnPage(
   input: Readonly<{ emplId: Eid }>,
   observedAt: string,
 ): Promise<UcpathTransactionFindings> {
-  const unreadable = (
-    reason: string,
-    diagnostic: UcpathSsSmartHrSettlementDiagnostic,
-  ): UcpathTransactionFindings =>
-    UcpathTransactionFindingsSchema.parse({
-      state: "unreadable",
-      emplId: input.emplId,
-      reason,
-      diagnostic,
-      observedAt,
-    });
   try {
     const search = await searchFindings(assertCurrent, page, input.emplId);
-    if (search.state === "unreadable") return unreadable(search.reason, search.diagnostic);
+    if (search.state === "unreadable") return unreadableFindings(input, observedAt, search.reason, search.diagnostic);
     if (search.state === "empty") {
       assertCurrent();
       return UcpathTransactionFindingsSchema.parse({
@@ -575,9 +285,23 @@ export async function readTransactionFindingsOnPage(
     });
   } catch (error) {
     assertCurrent();
-    return unreadable(failureReason(error), NOT_INDETERMINATE_SETTLEMENT);
+    return unreadableFindings(input, observedAt, failureReason(error), NOT_INDETERMINATE_SETTLEMENT);
   }
 }
+
+function exactResult(
+  { status, requested }: Awaited<ReturnType<typeof readTransactionDisplay>>,
+): UcpathExactTransactionRead {
+  const state = status === "Error" || status === "Pushed Back" ? "not-saved"
+    : status === "Withdrawn" ? "withdrawn" : status === "Denied" ? "denied" : "saved";
+  const parsed = UcpathExactTransactionResult.safeParse({ state, status, savedDate: requested });
+  if (parsed.success) return parsed.data;
+  return exactUnreadable(parsed.error.issues.some(issue => issue.path[0] === "status")
+    ? "the SS Smart HR transaction detail showed an unsupported approval status"
+    : "the SS Smart HR transaction detail showed an invalid Requested timestamp");
+}
+
+const exactUnreadable = (reason: string) => ({ state: "unreadable" as const, reason, diagnostic: NOT_INDETERMINATE_SETTLEMENT });
 
 export async function readExactTransactionOnPage(
   assertCurrent: () => void,
@@ -585,7 +309,6 @@ export async function readExactTransactionOnPage(
   input: UcpathExactTransactionInput,
 ): Promise<UcpathExactTransactionRead> {
   const { emplId, transactionNumber } = UcpathExactTransactionInput.parse(input);
-  const unreadable = (reason: string) => ({ state: "unreadable" as const, reason, diagnostic: NOT_INDETERMINATE_SETTLEMENT });
   let pageFailureReason = "the SS Smart HR search could not settle";
   try {
     const search = await searchFindings(assertCurrent, page, emplId);
@@ -596,25 +319,18 @@ export async function readExactTransactionOnPage(
     const { reported, bindings } = await readFindingList(assertCurrent, page, emplId);
     const match = bindings.find(row => row.transactionId === transactionNumber);
     if (match === undefined) {
-      return reported === 300 ? unreadable(SEARCH_CAP_REASON) : { state: "transaction-not-found" };
+      return reported === 300 ? exactUnreadable(SEARCH_CAP_REASON) : { state: "transaction-not-found" };
     }
     pageFailureReason = "the SS Smart HR transaction detail could not be read";
     const detail = await openFindingDetail(assertCurrent, page, match);
     const { status, requested } = await readTransactionDisplay(assertCurrent, page);
     await detail.assertIdentity();
-    const state = status === "Error" || status === "Pushed Back" ? "not-saved"
-      : status === "Withdrawn" ? "withdrawn" : status === "Denied" ? "denied" : "saved";
-    const parsed = UcpathExactTransactionResult.safeParse({ state, status, savedDate: requested });
-    if (parsed.success) return parsed.data;
-    return unreadable(parsed.error.issues.some(issue => issue.path[0] === "status")
-      ? "the SS Smart HR transaction detail showed an unsupported approval status"
-      : "the SS Smart HR transaction detail showed an invalid Requested timestamp");
+    return exactResult({ status, requested });
   } catch (error) {
     assertCurrent();
-    return unreadable(error instanceof FindingReadRefusal ? error.operatorReason : pageFailureReason);
+    return exactUnreadable(error instanceof FindingReadRefusal ? error.operatorReason : pageFailureReason);
   }
 }
-
 
 export async function scanTerminationTransactionsOnPage(
   assertCurrent: () => void,

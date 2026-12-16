@@ -22,24 +22,9 @@ export interface ProbeReadDeps extends BoundedTaskDeps {
   readonly retainCallback?: (settlement: Promise<unknown>) => void;
 }
 
-/** The runtime probe verdict — the exact output of `probeVerdictSchema(proofSchema)`. */
 export type RuntimeProbeVerdict = z.output<ReturnType<typeof probeVerdictSchema>>;
 
-
-export async function executeIdempotencyProbe(
-  deps: ProbeReadDeps,
-  input: Readonly<{
-    commitContract: AnyCommitTaskContract;
-    commitInput: unknown;
-    transactionId?: string;
-    parkedRecheck?: boolean;
-    instance: string;
-    signal: AbortSignal;
-    screenshotOwner?: Readonly<{ nodeId: string; attempt: number; log: Pick<TaskLogger, "warn"> }>;
-    onRecord?: (taskId: TaskId, batch: BoundedTaskRecordBatch) => void;
-    onTaskSignal?: (signal: AbortSignal) => void;
-  }>,
-): Promise<z.output<ReturnType<typeof probeVerdictSchema>>> {
+function selectProbe(input: Parameters<typeof executeIdempotencyProbe>[1]) {
   const { commitContract } = input;
   const completion = commitContract.writeSafety.completion;
   if (input.transactionId !== undefined && !acceptsRecheckTransactionId(completion)) {
@@ -49,6 +34,12 @@ export async function executeIdempotencyProbe(
     && completion.verify.taskId === "ucpath/verify-paypath-work-study";
   const useVerifier = completion.kind !== "receipt" && (input.transactionId !== undefined || payPathRecheck);
   const probeRef = useVerifier ? completion.verify : commitContract.writeSafety.idempotency.probe;
+  return { probeRef, payPathRecheck };
+}
+
+function prepareProbe(deps: ProbeReadDeps, input: Parameters<typeof executeIdempotencyProbe>[1]) {
+  const { commitContract } = input;
+  const { probeRef, payPathRecheck } = selectProbe(input);
   const probeTask = taskIndexOf(deps.stores).get(probeRef.taskId);
   if (probeTask === undefined) throw new Error(`no store implements idempotency probe ${probeRef.taskId}`);
   if (probeTask.contract.effect !== "read") {
@@ -70,24 +61,41 @@ export async function executeIdempotencyProbe(
     );
   }
   const proofSchema = commitContract.writeSafety.completion.proofSchema;
-  const raw = await deps.sessions.withDriver(need, input.instance, input.signal, async (driver, captureScreenshot) => {
-    const invocation = beginBoundedTask(deps, probeRef.taskId, input.signal, (innerSignal, recordData) => {
+  return { probeTask, probeRef, need, probeInput, proofSchema, payPathRecheck };
+}
+
+export async function executeIdempotencyProbe(
+  deps: ProbeReadDeps,
+  input: Readonly<{
+    commitContract: AnyCommitTaskContract;
+    commitInput: unknown;
+    transactionId?: string;
+    parkedRecheck?: boolean;
+    instance: string;
+    signal: AbortSignal;
+    screenshotOwner?: Readonly<{ nodeId: string; attempt: number; log: Pick<TaskLogger, "warn"> }>;
+    onRecord?: (taskId: TaskId, batch: BoundedTaskRecordBatch) => void;
+    onTaskSignal?: (signal: AbortSignal) => void;
+  }>,
+): Promise<z.output<ReturnType<typeof probeVerdictSchema>>> {
+  const { probeTask, probeRef, need, probeInput, proofSchema, payPathRecheck } = prepareProbe(deps, input);
+  const raw = await deps.sessions.withDriver(need, input.instance, input.signal, { operation: async (driver, captureScreenshot) => {
+    const invocation = beginBoundedTask(deps, probeRef.taskId, input.signal, { run: (innerSignal, recordData) => {
       input.onTaskSignal?.(innerSignal);
       const run = RunnableTaskSchema.parse(probeTask.impl.run);
       return run({
         input: probeInput,
         ctx: { ...taskCtx(probeRef.taskId, innerSignal, recordData, deps.log), driver },
       });
-    }, input.onRecord === undefined ? undefined : (batch) => input.onRecord?.(probeRef.taskId, batch));
+    }, onRecord: input.onRecord === undefined ? undefined : (batch) => input.onRecord?.(probeRef.taskId, batch) });
     deps.retainCallback?.(invocation.settlement);
     const { raw: output } = await invocation.bounded;
     if (input.screenshotOwner !== undefined) await captureScreenshot();
     return output;
-  }, input.screenshotOwner === undefined ? undefined : { ...input.screenshotOwner, taskId: probeRef.taskId });
+  }, screenshotOwner: input.screenshotOwner === undefined ? undefined : { ...input.screenshotOwner, taskId: probeRef.taskId } });
   try {
     const verdict = probeVerdictSchema(proofSchema).parse(probeTask.contract.output.parse(raw));
     if (payPathRecheck && verdict.state === "present") {
-      // shortcut: SS Smart HR lacks position and attempt identity, upgrade when UCPath exposes both.
       return { state: "unknown", reason: "SS Smart HR does not identify the reviewed position and fenced PayPath Save",
         observedAt: IsoInstantSchema.parse(deps.clock.now().toISOString()) };
     }

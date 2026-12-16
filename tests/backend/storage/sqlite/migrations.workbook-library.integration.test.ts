@@ -8,7 +8,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { hostFacts, readyBoundEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
 const statementDigests = [
@@ -86,8 +86,9 @@ it.each([59, 60])("opens a stopped schema-%i profile with the original workbook 
         PRAGMA user_version=${version};
         COMMIT`);
     }
+    prepareUnenrolledPredecessor(profile.machine, profile.admission.profileBinding.profileId);
     const upgrade = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
-      profile.admission.profileBinding.profileId, hostFacts, systemClock);
+      profile.admission.profileBinding.profileId, { hostFacts, clock: systemClock });
     assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: version, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertWorkbookSchema(profile.path);
     using database = new DatabaseSync(profile.path, { readOnly: true });
@@ -103,7 +104,7 @@ it.each([59, 60])("refuses schema %i with an early workbook run-versions table",
       predecessor.exec(`UPDATE database_states SET schema_version=${version}; PRAGMA user_version=${version}`);
     }
     await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, profile.machine,
-      profile.admission.profileBinding.profileId, hostFacts, systemClock), /authority-native-schema-shape-mismatch/u);
+      profile.admission.profileBinding.profileId, { hostFacts, clock: systemClock }), /authority-native-schema-shape-mismatch/u);
     using database = new DatabaseSync(profile.path, { readOnly: true });
     assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, version);
     assertWorkbookSchema(profile.path);
@@ -123,14 +124,14 @@ it("opens an upgraded pre-master workbook with current content and creation evid
       predecessor.prepare("INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)").run(...args);
       predecessor.prepare("INSERT INTO workbook_library_history(workbook_id,version,created_at,saved_at,payload_json) VALUES(?,?,?,?,?)").run(...args);
     }
-    const upgrade = await upgradeReadyProfileStorage(profileBrowserClosure, profile.machine, profile.claim, { plan: false, hostFacts }, systemClock);
+    const upgrade = await upgradeReadyProfileStorage(profileBrowserClosure, profile.machine, profile.claim, { input: { plan: false, hostFacts }, clock: systemClock });
     assert.deepEqual(upgrade, { state: "upgraded", fromSchemaVersion: 12, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     assertWorkbookSchema(profile.path);
 
     const admission = profile.machine.profiles.admitProfile(profile.claim);
     try {
-      using database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "workbook-migration-test" }, systemClock,
-        undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: profile.stateRoot }));
+      using database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "workbook-migration-test" },
+        { clock: systemClock, credentials: createCredentialStore({ admission, stateRoot: profile.stateRoot }) });
       const workbooks = database.authority.workbooks;
       assert.deepEqual(workbooks.read(record.libraryId), record);
       assert.deepEqual(workbooks.creation(record.libraryId), record);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { GATE_DECISIONS, GateDecisionDeclarationSchema, gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
+import { GateDecisionArmSchema, GATE_DECISIONS, GateDecisionDeclarationSchema, gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
 
 describe("gate resolution declarations", () => {
   it("declares the private workbook source and exact pending input binding for every roster proof", () => {
@@ -24,4 +24,13 @@ describe("gate resolution declarations", () => {
         { source: "workbook-reference", boundNodeId: "document-rows", boundOutputPath: "referenceDigest" });
     }
   });
+});
+
+it("requires option labels and permits concise hints", () => {
+  const arm = gateDecisionFor("separations", "identity-approval").arms[0];
+  const { hint: _hint, ...plain } = arm;
+  assert.deepEqual(GateDecisionArmSchema.parse(plain), plain);
+  assert.equal(GateDecisionArmSchema.parse({ ...plain, hint: "Check identity" }).hint, "Check identity");
+  assert.throws(() => GateDecisionArmSchema.parse({ ...plain, hint: "" }));
+  assert.throws(() => GateDecisionArmSchema.parse({ ...plain, label: "" }));
 });

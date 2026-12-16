@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { ObservedDataPointSchema } from "../../../../src/backend/logs/span-emitter.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
-import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../../src/models/events/span-wire.js";
 import { RedactedFieldSchema } from "../../../../src/rules/redaction/redaction.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 

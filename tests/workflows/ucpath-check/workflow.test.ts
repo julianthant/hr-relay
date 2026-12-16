@@ -13,7 +13,7 @@ import { searchPersonOrgAssignmentsTask, searchPersonOrgTask } from "../../../sr
 import { readExactTransactionTask } from "../../../src/backend/systems/ucpath/tasks/read-exact-transaction.js";
 import { readContactsWithOtherPhonesTask } from "../../../src/backend/systems/ucpath/tasks/read-contacts-with-other-phones.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../src/models/events/data-observation-origin.js";
-import { SpanEventWireSchema } from "../../../src/models/events/types.js";
+import { SpanEventWireSchema } from "../../../src/models/events/span-wire.js";
 import { UcpathReadExactTransaction } from "../../../src/models/systems/ucpath/read-exact-transaction.js";
 import { UcpathReadContactsWithOtherPhones } from "../../../src/models/systems/ucpath/read-contacts-with-other-phones.js";
 import { SearchPersonOrg, SearchPersonOrgAssignments, SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";

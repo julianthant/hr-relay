@@ -1,5 +1,5 @@
 /** The action vocabulary's pure half — the pill shell and the placement folds. */
-import { cn } from "../../../lib/utils.js";
+import { cn } from "../../../lib/class-names.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
 import type { CommandSettlement } from "../../../app/commands/command-result.js";
 import {
@@ -7,7 +7,7 @@ import {
   type ActionDescriptorWire,
   type ActionIntent,
 } from "../../../../models/dashboard/actions.js";
-import { dsFocus, dsMotion, dsRadius, dsText } from "../../../ds/ui.js";
+import { dsFocus, dsMotion, dsRadius, dsText } from "../../../ds/theme/tokens.js";
 
 /** The wire's seven intents, as colour only. These are NOT `Button` variants
  * a descriptor's intent is chosen by the server for a command, and mapping four */

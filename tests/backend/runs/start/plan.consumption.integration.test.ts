@@ -13,9 +13,7 @@ import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { PersonLookupCanonicalInput,PersonLookupInput } from "../../../../src/workflows/person-lookup/workflow.js";
 import { CONFIG_SNAPSHOT,HASH_B,NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import {
-defineAuthoredDryRunDescriptor
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { defineAuthoredDryRunDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
@@ -26,7 +24,7 @@ const roots: string[] = [];
 const databases: AuthorityDatabase[] = [];
 const profiles: { close(): Promise<void> }[] = [];
 
-const { openDatabase, plannerDeps, baseRequest } = createPersonLookupStartFixtures(roots, databases, profiles, CLOCK, PLAN_TTL_MS);
+const { openDatabase, plannerDeps, baseRequest } = createPersonLookupStartFixtures({ databases, profiles }, CLOCK, PLAN_TTL_MS);
 
 afterEach(async () => {
   while (databases.length > 0) databases.pop()?.close();

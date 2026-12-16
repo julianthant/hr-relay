@@ -7,7 +7,6 @@ import {
 } from "../../../../models/ui/kuali-separation-finalization.js";
 import { kualiDriver } from "../driver-declaration.js";
 
-
 export const stageSeparationFinalizationTask = defineTask(
   kualiDriver,
   KualiStageSeparationFinalization,
@@ -16,24 +15,13 @@ export const stageSeparationFinalizationTask = defineTask(
     async run({ input, ctx }) {
       const staging = await ctx.driver.stageSeparationFinalization(input).catch((error: unknown) => {
         if (error instanceof KualiDepartmentOptionNotOfferedError) {
-
-          return ctx.fail("department-option-not-offered", error.message, {
-            subject: input.emplId,
-            cause: error,
-          });
+          return ctx.fail("department-option-not-offered", error.message, { subject: input.emplId, cause: error });
         }
         if (error instanceof KualiCommentsChangedError) {
-
-          return ctx.fail("comments-changed-since-read", error.message, {
-            subject: input.emplId,
-            cause: error,
-          });
+          return ctx.fail("comments-changed-since-read", error.message, { subject: input.emplId, cause: error });
         }
         if (error instanceof KualiFinalizationStageNotPersistedError) {
-          return ctx.fail("stage-not-persisted", error.message, {
-            subject: input.emplId,
-            cause: error,
-          });
+          return ctx.fail("stage-not-persisted", error.message, { subject: input.emplId, cause: error });
         }
         throw error;
       });

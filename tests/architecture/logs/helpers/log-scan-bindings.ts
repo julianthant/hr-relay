@@ -1,7 +1,5 @@
-import { normalize as normalizePath } from "node:path";
 import ts from "typescript";
 
-/** The name an expression would be reported under, or undefined when it has none. */
 export function bindingName(expression: ts.Expression): string | undefined {
   if (ts.isIdentifier(expression)) return expression.text;
   if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
@@ -10,7 +8,6 @@ export function bindingName(expression: ts.Expression): string | undefined {
   if (ts.isNonNullExpression(expression) || ts.isParenthesizedExpression(expression)
     || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) return bindingName(expression.expression);
   if (ts.isCallExpression(expression)) return bindingName(expression.expression);
-  // `dependency.secretNames ?? []` still describes `secretNames`.
   if (ts.isBinaryExpression(expression)
     && expression.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return bindingName(expression.left);
   return undefined;
@@ -44,6 +41,24 @@ function lexicalScope(node: ts.Node): ts.Node {
   return ancestor ?? node.getSourceFile();
 }
 
+function destructuredBinding(node: ts.BindingElement, name: ts.Identifier): AliasBinding {
+  const property = node.propertyName;
+  const pattern = node.parent;
+  const declaration = ts.isObjectBindingPattern(pattern) && ts.isVariableDeclaration(pattern.parent)
+    ? pattern.parent
+    : undefined;
+  return {
+    name: name.text,
+    node,
+    scope: lexicalScope(node),
+    ...(declaration?.initializer === undefined ? {} : { sourceExpression: declaration.initializer }),
+    sourceName: property !== undefined
+      && (ts.isIdentifier(property) || ts.isStringLiteralLike(property))
+      ? property.text
+      : name.text,
+  };
+}
+
 export function aliasBindings(source: ts.SourceFile): readonly AliasBinding[] {
   const bindings: AliasBinding[] = [];
   function visit(node: ts.Node): void {
@@ -74,21 +89,7 @@ export function aliasBindings(source: ts.SourceFile): readonly AliasBinding[] {
         sourceExpression: node.right,
       });
     } else if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) {
-      const property = node.propertyName;
-      const pattern = node.parent;
-      const declaration = ts.isObjectBindingPattern(pattern) && ts.isVariableDeclaration(pattern.parent)
-        ? pattern.parent
-        : undefined;
-      bindings.push({
-        name: node.name.text,
-        node,
-        scope: lexicalScope(node),
-        ...(declaration?.initializer === undefined ? {} : { sourceExpression: declaration.initializer }),
-        sourceName: property !== undefined
-          && (ts.isIdentifier(property) || ts.isStringLiteralLike(property))
-          ? property.text
-          : node.name.text,
-      });
+      bindings.push(destructuredBinding(node, node.name));
     }
     ts.forEachChild(node, visit);
   }
@@ -113,83 +114,52 @@ export function bindingForIdentifier(
     })[0];
 }
 
+export function unwrapExpression(raw: ts.Expression): ts.Expression {
+  return ts.isNonNullExpression(raw) || ts.isParenthesizedExpression(raw)
+    || ts.isAsExpression(raw) || ts.isSatisfiesExpression(raw) ? raw.expression : raw;
+}
+
+export interface BindingContext {
+  bindings: readonly AliasBinding[];
+  staticText: (expression: ts.Expression) => string | undefined;
+}
+
+export function objectValues(
+  expression: ts.ObjectLiteralExpression,
+  property: string | undefined,
+  staticText: BindingContext["staticText"],
+  spread: (expression: ts.Expression) => readonly ts.Expression[],
+): ts.Expression[] {
+  const values: ts.Expression[] = [];
+  for (const member of expression.properties) {
+    if (ts.isSpreadAssignment(member)) {
+      values.push(...spread(member.expression));
+    } else if (ts.isPropertyAssignment(member)) {
+      const memberName = propertyNameText(member.name, staticText);
+      if (property === undefined || memberName === undefined || memberName === property) values.push(member.initializer);
+    } else if (ts.isShorthandPropertyAssignment(member) && (property === undefined || member.name.text === property)) {
+      values.push(member.name);
+    }
+  }
+  return values;
+}
 
 export function objectPropertyValues(
   raw: ts.Expression,
   property: string,
-  bindings: readonly AliasBinding[],
+  context: BindingContext,
   resolving: ReadonlySet<ts.Node>,
-  staticText?: (expression: ts.Expression) => string | undefined,
 ): readonly ts.Expression[] | undefined {
-  const expression = ts.isNonNullExpression(raw) || ts.isParenthesizedExpression(raw)
-    || ts.isAsExpression(raw) || ts.isSatisfiesExpression(raw)
-    ? raw.expression
-    : raw;
+  const expression = unwrapExpression(raw);
   if (ts.isObjectLiteralExpression(expression)) {
-    const values: ts.Expression[] = [];
-    for (const member of expression.properties) {
-      if (ts.isSpreadAssignment(member)) {
-        const spreadValues = objectPropertyValues(
-          member.expression,
-          property,
-          bindings,
-          resolving,
-          staticText,
-        );
-        if (spreadValues !== undefined) values.push(...spreadValues);
-      } else if (ts.isPropertyAssignment(member)) {
-        const memberName = propertyNameText(member.name, staticText);
-        if (memberName === undefined || memberName === property) values.push(member.initializer);
-      } else if (ts.isShorthandPropertyAssignment(member)
-        && member.name.text === property) {
-        values.push(member.name);
-      }
-    }
+    const values = objectValues(expression, property, context.staticText, (spread) =>
+      objectPropertyValues(spread, property, context, resolving) ?? []);
     return values.length === 0 ? undefined : values;
   }
   if (!ts.isIdentifier(expression)) return undefined;
-  const binding = bindingForIdentifier(expression, bindings);
+  const binding = bindingForIdentifier(expression, context.bindings);
   if (binding?.sourceExpression === undefined || resolving.has(binding.node)) return undefined;
-  const next = new Set(resolving);
-  next.add(binding.node);
-  return objectPropertyValues(binding.sourceExpression, property, bindings, next, staticText);
-}
-
-type DiagnosticSinkKind = "all-arguments" | "second-argument";
-const DIAGNOSTIC_SINK_WRAPPERS = new Set(["call", "apply", "bind"]);
-
-function sinkMemberName(
-  expression: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-): string | undefined {
-  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
-  const argument = expression.argumentExpression;
-  return argument !== undefined && (ts.isStringLiteralLike(argument) || ts.isNumericLiteral(argument))
-    ? argument.text
-    : undefined;
-}
-
-function directDiagnosticSinkKind(
-  expression: ts.Expression,
-  contextAliases: ReadonlySet<string>,
-  sinkContainers: ReadonlySet<string>,
-  debugFactories: ReadonlySet<string>,
-): DiagnosticSinkKind | undefined {
-  if (ts.isIdentifier(expression) && expression.text === "Error") return "all-arguments";
-  if (!ts.isPropertyAccessExpression(expression) && !ts.isElementAccessExpression(expression)) {
-    return undefined;
-  }
-  const receiver = expression.expression;
-  if (ts.isIdentifier(receiver) && sinkContainers.has(receiver.text)
-    || ts.isPropertyAccessExpression(receiver) && sinkContainers.has(receiver.name.text)) {
-    return "all-arguments";
-  }
-  const receiverName = bindingName(receiver);
-  if (sinkMemberName(expression) === "reportError"
-    || sinkMemberName(expression) === "emit" && (receiverName === "debugEvents"
-      || ts.isCallExpression(receiver) && receiverName !== undefined && debugFactories.has(receiverName))) return "all-arguments";
-  if (sinkMemberName(expression) === "fail" && receiverName !== undefined
-    && contextAliases.has(receiverName)) return "second-argument";
-  return undefined;
+  return objectPropertyValues(binding.sourceExpression, property, context, new Set([...resolving, binding.node]));
 }
 
 export function diagnosticContextAliases(source: ts.SourceFile): ReadonlySet<string> {
@@ -215,226 +185,6 @@ export function diagnosticContextAliases(source: ts.SourceFile): ReadonlySet<str
     visit(source);
   }
   return aliases;
-}
-
-export function diagnosticSinkAliases(
-  source: ts.SourceFile,
-  contextAliases: ReadonlySet<string>,
-  bindings: readonly AliasBinding[],
-  staticText: (expression: ts.Expression) => string | undefined,
-  debugFactories: ReadonlySet<string>,
-): (expression: ts.Expression) => DiagnosticSinkKind | undefined {
-  const aliases = new Map<ts.Symbol | string, DiagnosticSinkKind>();
-  const containers = new Set(["log", "console", "logger"]);
-  let checker: ts.TypeChecker | undefined;
-  const options: ts.CompilerOptions = { noLib: true, noResolve: true, types: [] };
-  const bindingKey = (name: ts.Identifier): ts.Symbol | string => {
-    const sourceChecker = checker ??= ts.createProgram([source.fileName], options, {
-      ...ts.createCompilerHost(options),
-      getSourceFile: (file) => normalizePath(file) === normalizePath(source.fileName) ? source : undefined,
-    }).getTypeChecker();
-    const symbol = ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
-      ? sourceChecker.getShorthandAssignmentValueSymbol(name.parent) : sourceChecker.getSymbolAtLocation(name);
-    return symbol ?? name.text;
-  };
-  const unpackedValues = (
-    raw: ts.Expression,
-    property: string | undefined,
-    resolving: ReadonlySet<ts.Node>,
-  ): readonly ts.Expression[] => {
-    const expression = ts.isNonNullExpression(raw) || ts.isParenthesizedExpression(raw)
-      || ts.isAsExpression(raw) || ts.isSatisfiesExpression(raw)
-      ? raw.expression
-      : raw;
-    if (ts.isObjectLiteralExpression(expression)) {
-      const values: ts.Expression[] = [];
-      for (const member of expression.properties) {
-        if (ts.isSpreadAssignment(member)) {
-          values.push(...unpackedValues(member.expression, property, resolving));
-        } else if (ts.isPropertyAssignment(member)) {
-          const memberName = propertyNameText(member.name, staticText);
-          if (property === undefined || memberName === undefined || memberName === property) {
-            values.push(member.initializer);
-          }
-        } else if (ts.isShorthandPropertyAssignment(member)
-          && (property === undefined || member.name.text === property)) {
-          values.push(member.name);
-        }
-      }
-      return values;
-    }
-    if (ts.isArrayLiteralExpression(expression)) {
-      if (property !== undefined && /^\d+$/u.test(property)
-        && !expression.elements.some((element) => ts.isSpreadElement(element))) {
-        const selected = expression.elements[Number(property)];
-        return selected !== undefined && ts.isExpression(selected) ? [selected] : [];
-      }
-      return expression.elements.flatMap((element) => ts.isSpreadElement(element)
-        ? unpackedValues(element.expression, undefined, resolving)
-        : ts.isExpression(element) ? [element] : []);
-    }
-    if (ts.isIdentifier(expression)) {
-      const binding = bindingForIdentifier(expression, bindings);
-      if (binding?.sourceExpression === undefined || resolving.has(binding.node)) return [];
-      return unpackedValues(
-        binding.sourceExpression,
-        property,
-        new Set([...resolving, binding.node]),
-      );
-    }
-    if (ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)) {
-      const receiverProperty = ts.isPropertyAccessExpression(expression)
-        ? expression.name.text
-        : expression.argumentExpression === undefined
-          ? undefined
-          : staticText(expression.argumentExpression);
-      const receivers = unpackedValues(expression.expression, receiverProperty, resolving);
-      return property === undefined
-        ? receivers
-        : receivers.flatMap((receiver) => unpackedValues(receiver, property, resolving));
-    }
-    if (ts.isConditionalExpression(expression)) {
-      return [
-        ...unpackedValues(expression.whenTrue, property, resolving),
-        ...unpackedValues(expression.whenFalse, property, resolving),
-      ];
-    }
-    return property === undefined ? [expression] : [];
-  };
-  const mergeKinds = (
-    expressions: readonly ts.Expression[],
-    resolving: ReadonlySet<ts.Expression>,
-  ): DiagnosticSinkKind | undefined => {
-    const kinds = expressions.map((expression) => resolveKind(expression, resolving))
-      .filter((kind): kind is DiagnosticSinkKind => kind !== undefined);
-    if (kinds.includes("all-arguments")) return "all-arguments";
-    return kinds.includes("second-argument") ? "second-argument" : undefined;
-  };
-  const resolveKind = (
-    raw: ts.Expression,
-    resolvingExpressions: ReadonlySet<ts.Expression> = new Set(),
-  ): DiagnosticSinkKind | undefined => {
-    const expression = ts.isNonNullExpression(raw) || ts.isParenthesizedExpression(raw)
-      || ts.isAsExpression(raw) || ts.isSatisfiesExpression(raw)
-      ? raw.expression
-      : raw;
-    if (resolvingExpressions.has(expression)) return undefined;
-    const resolving = new Set([...resolvingExpressions, expression]);
-    const direct = directDiagnosticSinkKind(expression, contextAliases, containers, debugFactories)
-      ?? (ts.isIdentifier(expression) && aliases.size > 0 ? aliases.get(bindingKey(expression)) : undefined);
-    if (direct !== undefined) return direct;
-    if ((ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression))
-      && DIAGNOSTIC_SINK_WRAPPERS.has(sinkMemberName(expression) ?? "")) {
-      return resolveKind(expression.expression, resolving) === undefined
-        ? undefined
-        : "all-arguments";
-    }
-    if (ts.isCallExpression(expression)
-      && (ts.isPropertyAccessExpression(expression.expression)
-        || ts.isElementAccessExpression(expression.expression))
-      && sinkMemberName(expression.expression) === "bind") {
-      return resolveKind(expression.expression.expression, resolving) === undefined
-        ? undefined
-        : "all-arguments";
-    }
-    if (ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)) {
-      const property = ts.isPropertyAccessExpression(expression)
-        ? expression.name.text
-        : expression.argumentExpression === undefined
-          ? undefined
-          : staticText(expression.argumentExpression);
-      return mergeKinds(unpackedValues(expression.expression, property, new Set()), resolving);
-    }
-    if (ts.isIdentifier(expression)) {
-      const binding = bindingForIdentifier(expression, bindings);
-      if (binding?.sourceExpression !== undefined) {
-        const values = binding.sourceName === undefined
-          ? [binding.sourceExpression]
-          : unpackedValues(binding.sourceExpression, binding.sourceName, new Set([binding.node]));
-        return mergeKinds(values, resolving);
-      }
-    }
-    if (ts.isConditionalExpression(expression)) {
-      return mergeKinds([expression.whenTrue, expression.whenFalse], resolving);
-    }
-    return undefined;
-  };
-  let changed = true;
-  const remember = (name: ts.Identifier, kind: DiagnosticSinkKind | undefined): void => {
-    if (kind === undefined) return;
-    const key = bindingKey(name);
-    const previous = aliases.get(key);
-    if (previous === kind || previous === "all-arguments") return;
-    aliases.set(key, kind);
-    changed = true;
-  };
-  while (changed) {
-    changed = false;
-    function visit(node: ts.Node): void {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
-        && node.initializer !== undefined) {
-        if (ts.isCallExpression(node.initializer) && ts.isIdentifier(node.initializer.expression)
-          && debugFactories.has(node.initializer.expression.text) && !containers.has(node.name.text)) {
-          containers.add(node.name.text);
-          changed = true;
-        }
-        const sourceName = bindingName(node.initializer);
-        if (sourceName !== undefined && containers.has(sourceName)
-          && !containers.has(node.name.text)) {
-          containers.add(node.name.text);
-          changed = true;
-        }
-        remember(node.name, resolveKind(node.initializer));
-      }
-      if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name)
-        && node.initializer !== undefined) {
-        const sourceName = bindingName(node.initializer);
-        for (const element of node.name.elements) {
-          if (!ts.isIdentifier(element.name) || element.dotDotDotToken !== undefined) continue;
-          const property = element.propertyName === undefined
-            ? element.name.text
-            : propertyNameText(element.propertyName, staticText);
-          const kind = sourceName !== undefined && containers.has(sourceName)
-            ? "all-arguments"
-            : property === "fail" && sourceName !== undefined && contextAliases.has(sourceName)
-              ? "second-argument"
-              : mergeKinds(
-                unpackedValues(node.initializer, property, new Set()),
-                new Set(),
-              );
-          remember(element.name, kind);
-        }
-      }
-      if (ts.isVariableDeclaration(node) && ts.isArrayBindingPattern(node.name)
-        && node.initializer !== undefined) {
-        for (const [index, element] of node.name.elements.entries()) {
-          if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue;
-          remember(element.name, mergeKinds(
-            unpackedValues(
-              node.initializer,
-              element.dotDotDotToken === undefined ? String(index) : undefined,
-              new Set(),
-            ),
-            new Set(),
-          ));
-        }
-      }
-      if (ts.isBinaryExpression(node)
-        && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
-        && ts.isIdentifier(node.left)) {
-        const sourceName = bindingName(node.right);
-        if (sourceName !== undefined && containers.has(sourceName)
-          && !containers.has(node.left.text)) {
-          containers.add(node.left.text);
-          changed = true;
-        }
-        remember(node.left, resolveKind(node.right));
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(source);
-  }
-  return resolveKind;
 }
 
 export function propertyNameText(

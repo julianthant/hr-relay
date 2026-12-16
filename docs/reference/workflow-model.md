@@ -179,7 +179,7 @@ Each workflow's `index.ts` declares its definition, workflow task store and step
 `src/workflows/registry.ts` lists the registrations by hand: `PUBLIC_WORKFLOWS` in Run picker order,
 `ASSISTANT_ONLY_WORKFLOWS` for Assistant starts, and `CHILD_ONLY_WORKFLOWS` for workflows admitted
 through declared delegation edges.
-`src/backend/app/registries/workflow-registry.ts` composes each entry against the shared task-store
+`src/backend/app/registries/workflow-bindings.ts` composes each entry against the shared task-store
 inventory, so a missing or unbound store or contract fails at startup.
 
 `WORKFLOW_MODULES` contains public and Assistant-only standalone workflows. It derives `DESCRIPTORS`,
@@ -215,6 +215,9 @@ harnesses for `identity-check`, `kronos-timecard`, `kuali-extraction`, `kuali-fi
 `ucpath-transaction`. Its `job-summary` group has no harness folder.
 The `workflow-layout` guard in `tests/architecture/workflow-kit/workflow-layout.test.ts` checks
 registered and retained modules against their role, owning composition, and declared groups.
+It also checks that each private helper is reachable from its step and that only files in that
+step folder import it. See [Files and registration](../guides/workflow-authoring.md#3--files-and-registration)
+for the step helper rules.
 The hand-kept `CHILD_ONLY_WORKFLOWS` list in `src/workflows/registry.ts` includes OCR and OCR Page;
 `STEP_PROOF_MODULES` collects their retained harnesses from each registration's proofs. These source audits cover both inventories without exposing
 children or proofs as public starts.
@@ -274,9 +277,11 @@ The checks have distinct owners:
 
 | Check | Enforcement module |
 | --- | --- |
-| Group membership, exact entry references, duplicate ids, cycles, omission dependencies | `src/workflow-kit/workflow-definition.ts` |
-| Graph dependencies, node kinds, branch targets, transaction options, gate declarations | `src/workflow-kit/flow.ts` |
-| Contract effects, schemas, timeline completeness, result and display paths | `src/workflow-kit/workflow.ts` |
+| Group membership, exact entry references, duplicate ids, cycles, omission dependencies | `src/workflow-kit/workflow-entry-graph.ts` |
+| Graph construction, dependencies, node kinds, branch targets, transaction options, gate declarations | `src/workflow-kit/flow-builder.ts` |
+| Contract effects and schemas | `src/workflow-kit/workflow-validation.ts` |
+| Timeline completeness | `src/workflow-kit/workflow-projections.ts` |
+| Result and display paths | `src/workflow-kit/workflow-sources.ts` |
 | Exact store and contract-object resolution | `composeWorkflowModule` in `src/workflow-kit/workflow-definition.ts` |
 | Module roles, short codes, implementation bindings | `src/workflow-kit/validation/workflow-module-audit.ts` |
 | Descriptor import closure and registry conformance | `tests/architecture/workflow-kit/descriptor-coverage.test.ts` |
@@ -620,7 +625,8 @@ Missing context is refused, not replaced with an empty object or contract exampl
 
 ### 5.5 Freshness and provenance
 
-`src/models/workflow/checkpoint.ts` owns `reachableCommits`, `auditCheckpointFreshness`, and
+`src/models/workflow/checkpoint.ts` re-exports three checks from `checkpoint-freshness.ts`
+called `reachableCommits`, `auditCheckpointFreshness`, and
 `assertCheckpointFreshness`. The walk follows static dependency edges and branch or parallel
 targets. It checks each replayed fact that can reach a transaction scheduled in this run.
 A derived fact ages from `originalObservedAt`, not the time its transformation ran.
@@ -772,10 +778,10 @@ cannot replace the stored result.
 
 ### 5.8 Whole-step omission
 
-`group(step, { omission })` declares a typed form and `produces` map beside that step's entries.
-`validateOmissions` in `workflow-definition.ts` permits producers only for task entries. It
+`group(step, { manual })` declares a typed form and `produces` map beside that step's entries.
+`validateOmissions` in `workflow-entry-graph.ts` permits producers only for task entries. It
 refuses an outside entry that depends on an omitted member the form cannot rebuild.
-`src/models/workflow/step-omission.ts` owns `planStepOmissions`.
+`src/models/workflow/step-omission.ts` exports `planStepOmissions` from `omission-plan.ts`.
 
 An omitted step executes no entry, including gates and transactions. Mandatory verification
 belongs outside an omittable step. Rebuilt task outputs are complete schema-valid operator

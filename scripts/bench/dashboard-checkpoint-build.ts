@@ -6,5 +6,5 @@ export const CHECKPOINT_BUILD_ENTRY = "scripts/bench/dashboard-checkpoint-build.
 
 if (isDirectExecution(import.meta.url)) {
   const [shape, pin] = z.tuple([z.enum(["bundle", "tsx"]), z.coerce.number().int().positive()]).parse(process.argv.slice(2));
-  process.stdout.write(`\n${JSON.stringify(await checkpointServe(shape, "private", pin))}\n`);
+  process.stdout.write(`\n${JSON.stringify(await checkpointServe(shape, pin))}\n`);
 }

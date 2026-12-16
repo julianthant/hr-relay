@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { afterEach, describe, it } from "vitest";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { NoteWireSchema, projectNoteForOperator } from "../../../../src/models/events/types.js";
+import { NoteWireSchema, projectNoteForOperator } from "../../../../src/models/events/span-wire.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { localDatePart, manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";

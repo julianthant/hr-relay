@@ -1,3 +1,4 @@
+import { runtimeBranch } from "../../app/config/launch-workspace.js";
 import { copySigninFixtureWorkspace, disposableProfileWorkspace, runtimeProfile } from "../../app/config/runtime-isolation.js";
 import type { RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { Entry } from "@napi-rs/keyring";
@@ -34,7 +35,7 @@ function keyBytes(secret: string): Buffer {
 }
 
 function assertKeychainWritable(): void {
-  if (disposableProfileWorkspace !== undefined) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_READ_ONLY");
+  if (disposableProfileWorkspace !== undefined || runtimeBranch !== undefined) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_READ_ONLY");
 }
 
 export const osCredentialSecretStore: CredentialSecretStore = {
@@ -48,7 +49,6 @@ function keychainMutationFailed(cause: unknown): never {
   throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_UNCERTAIN", hasUnprovedSourceClosure(cause) ? { cause } : undefined);
 }
 
-/** A bound copy sign-in fixture keeps its keys inside its own workspace, so fixture runs never touch the OS keychain. */
 export function fixtureCredentialSecretStore(workspace: string): CredentialSecretStore {
   const directory = join(workspace, ".tracker", "fixture-keychain");
   const file = (name: string) => join(directory, createHash("sha256").update(name).digest("hex"));
@@ -64,11 +64,7 @@ export function selectedCredentialSecretStore(): CredentialSecretStore {
   return fixture === undefined ? osCredentialSecretStore : fixtureCredentialSecretStore(fixture);
 }
 
-export function createCredentialKeyCustody(store: CredentialSecretStore = {
-  get: name => selectedCredentialSecretStore().get(name),
-  set: (name, secret) => { selectedCredentialSecretStore().set(name, secret); },
-  delete: name => { selectedCredentialSecretStore().delete(name); },
-}, profile: RuntimeProfile = runtimeProfile) {
+function keyReader(store: CredentialSecretStore, profile: RuntimeProfile) {
   const account = (binding: Binding) => `${profile === "production" ? "" : profile + ":"}${binding.installationId}:${binding.profileId}`;
   function get(binding: Binding): string | null {
     try { return store.get(account(binding)); }
@@ -82,6 +78,15 @@ export function createCredentialKeyCustody(store: CredentialSecretStore = {
     if (digest(keyBytes(key)) !== metadata.data.keyDigest) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_MISMATCH");
     return { schemaVersion: 1 as const, installationId: metadata.data.installationId, profileId: metadata.data.profileId, keyId: metadata.data.keyId, key };
   }
+  return { account, get, read };
+}
+
+export function createCredentialKeyCustody(store: CredentialSecretStore = {
+  get: name => selectedCredentialSecretStore().get(name),
+  set: (name, secret) => { selectedCredentialSecretStore().set(name, secret); },
+  delete: name => { selectedCredentialSecretStore().delete(name); },
+}, profile: RuntimeProfile = runtimeProfile) {
+  const { account, get, read } = keyReader(store, profile);
   function assertAbsent(identity: z.infer<typeof IdentitySchema>): void {
     IdentitySchema.parse(identity);
     if (get(identity) !== null) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_MISMATCH");

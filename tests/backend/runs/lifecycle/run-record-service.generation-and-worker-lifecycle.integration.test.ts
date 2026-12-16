@@ -27,9 +27,37 @@ import { plan1Parent, Plan1Input } from "../../../support/fixtures/plan1-operati
 
 const {fixture, created, runningRun, raceConnection, closeRaceConnections, failureTerminalRequest, cleanup } = createRunRecordServiceTestWorld();
 
+const lifecycleClasses = [
+  ["run-record-service.ts", "RunRecordService"],
+  ["run-delegation.ts", "RunDelegation"],
+  ["run-admission.ts", "RunAdmission"],
+  ["run-interrupts.ts", "RunInterrupts"],
+  ["run-history.ts", "RunHistory"],
+  ["run-journal.ts", "RunJournal"],
+] as const;
+
 afterEach(cleanup);
 
 describe("canonical run-record service", () => {
+
+  it("keeps raw lifecycle and history writes off the service instance", async () => {
+    const { service } = await fixture();
+    assert.equal("operationPort" in service, false);
+    assert.equal("historyWrites" in service, false);
+    const baseKeys = new Set<string | symbol>([
+      "constructor", "dependencies", "hooks", "read", "withRunTreeSnapshot", "list", "create", "assertCurrentExecution",
+      "delegationRetryExecution", "admitDelegation", "createCanonical", "claimNext", "transition", "renewClaim", "pause",
+      "resumePaused", "changePause", "acknowledgePause", "workerTransition", "recoverCrash", "terminalize", "requeue",
+      "retry", "recover", "continueDelegations", "delete", "clearHistory", "clearHistoryResult", "replayHistoryDeletion",
+      "purge", "deleteTree", "runtimeMatches", "inspectJournal", "recordLifecycleEvent", "recordJournal", "replayRun",
+      "replayDeletion", "replayPurge",
+    ]);
+    const unexpected = [];
+    for (let layer: object | null = service; layer !== null && layer !== Object.prototype; layer = Reflect.getPrototypeOf(layer)) {
+      unexpected.push(...Reflect.ownKeys(layer).filter(key => !baseKeys.has(key)));
+    }
+    assert.deepEqual(unexpected, []);
+  });
 
   it("refuses a new claim without an admitted slot before journal or publication", async () => {
     const { service, request, runtimeConfig, database, published } = await fixture();
@@ -158,72 +186,75 @@ describe("canonical run-record service", () => {
     });
     if (settledRetry.state !== "applied") throw new Error("coverage retry setup refused");
 
-    const workerRun = created(service, {
-      ...request,
-      commandId: commandId(),
-      matchKey: "coverage-worker",
-      descriptorVersion: personLookupDescriptor.version,
-      contractFingerprint: personLookupDescriptor.contractFingerprint,
-    });
-    const claim = measure("claimNext", 1, () => service.claimNext({
-      commandId: commandId(), workflow: WORKFLOW_ID, workerId: WORKER_ID, runtimeConfig,
+    function coverWorkerLifecycle() {
+      const workerRun = created(service, {
+        ...request,
+        commandId: commandId(),
+        matchKey: "coverage-worker",
+        descriptorVersion: personLookupDescriptor.version,
+        contractFingerprint: personLookupDescriptor.contractFingerprint,
+      });
+      const claim = measure("claimNext", 1, () => service.claimNext({
+        commandId: commandId(), workflow: WORKFLOW_ID, workerId: WORKER_ID, runtimeConfig,
+        }));
+      if (claim.state !== "applied" || claim.run.envelope.runId !== workerRun.envelope.runId) {
+        throw new Error("coverage claim refused or selected the wrong run");
+      }
+      measure("assertCurrentExecution", 0, () => service.assertCurrentExecution({ runId: claim.run.envelope.runId,
+        claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration } }));
+      const activeClaim = runClaim(claim.run);
+      assert.ok(activeClaim);
+      const beforeRetryRead = database.authority.runs.get(claim.run.envelope.runId);
+      assert.equal(measure("delegationRetryExecution", 0, () => service.delegationRetryExecution({ runId: claim.run.envelope.runId,
+        claim: { workerId: activeClaim.workerId, claimGeneration: activeClaim.claimGeneration } })), undefined);
+      assert.deepEqual(database.authority.runs.get(claim.run.envelope.runId), beforeRetryRead);
+      const childNode = descriptorRuntimeNodes(plan1Parent.descriptor).find(node => node.kind === "child-run");
+      assert.ok(childNode?.kind === "child-run");
+      const input = Plan1Input.parse({ emplId: "10800000", text: "same", mode: "ok" });
+      const plan = planDelegationFanOut({ edgeId: childNode.edgeId, target: childNode.target, cardinality: childNode.cardinality,
+        join: childNode.join, policy: childNode.policy, bound: input, deriveChildItemId: () => source.envelope.itemId });
+      measure("admitDelegation", 0, () => assert.throws(() => service.admitDelegation({
+        descriptor: plan1Parent.descriptor, owner: childNode, run: source,
+        claim: { workerId: activeClaim.workerId, claimGeneration: activeClaim.claimGeneration },
+        leaves: [{ node: childNode, scope: { input, outputs: {} } }], signal: new AbortController().signal,
+      }, [plan]), (error: unknown) => {
+        assert.ok(error instanceof RunLifecycleRefusedError);
+        assert.deepEqual(error.outcome, { state: "refused", refusal: { reason: "lost" } });
+        return true;
       }));
-    if (claim.state !== "applied" || claim.run.envelope.runId !== workerRun.envelope.runId) {
-      throw new Error("coverage claim refused or selected the wrong run");
+      const renewed = measure("renewClaim", 1, () => service.renewClaim({
+        commandId: commandId(), runId: workerRun.envelope.runId,
+        claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration },
+      }));
+      if (renewed.state !== "applied") throw new Error("coverage renew refused");
+      const validating = measure("workerTransition", 1, () => service.workerTransition({
+        commandId: commandId(), runId: workerRun.envelope.runId,
+        claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration },
+        lifecycle: { state: "validating", workerId: WORKER_ID, claimedAt: NOW, heartbeatAt: NOW },
+      }));
+      if (validating.state !== "applied") throw new Error("coverage worker transition refused");
+      const running = service.workerTransition({
+        commandId: commandId(), runId: workerRun.envelope.runId,
+        claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration },
+        lifecycle: {
+          state: "running", workerId: WORKER_ID, claimedAt: NOW, heartbeatAt: NOW,
+          currentNodeId: "crm-dates",
+        },
+      });
+      if (running.state !== "applied") throw new Error("coverage running transition refused");
+      const terminalized = measure("terminalize", 1, () => service.terminalize(
+        failureTerminalRequest(running.run, commandId()),
+        personLookupDescriptor,
+      ));
+      if (terminalized.state !== "applied") throw new Error("coverage terminalize refused");
+      const directRecoveryCommandId = commandId();
+      measure("recover", 0, () => assert.throws(() => service.recover({ commandId: directRecoveryCommandId,
+        runId: terminalized.run.envelope.runId, expectedVersion: terminalized.run.version, runtimeConfig }, personLookupDescriptor),
+        RunContinuationRefusedError));
+      assert.equal(database.authority.lifecycleJournal.getCommand(directRecoveryCommandId), undefined);
+      assert.deepEqual(database.authority.runs.get(terminalized.run.envelope.runId), terminalized.run);
     }
-    measure("assertCurrentExecution", 0, () => service.assertCurrentExecution({ runId: claim.run.envelope.runId,
-      claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration } }));
-    const activeClaim = runClaim(claim.run);
-    assert.ok(activeClaim);
-    const beforeRetryRead = database.authority.runs.get(claim.run.envelope.runId);
-    assert.equal(measure("delegationRetryExecution", 0, () => service.delegationRetryExecution({ runId: claim.run.envelope.runId,
-      claim: { workerId: activeClaim.workerId, claimGeneration: activeClaim.claimGeneration } })), undefined);
-    assert.deepEqual(database.authority.runs.get(claim.run.envelope.runId), beforeRetryRead);
-    const childNode = descriptorRuntimeNodes(plan1Parent.descriptor).find(node => node.kind === "child-run");
-    assert.ok(childNode?.kind === "child-run");
-    const input = Plan1Input.parse({ emplId: "10800000", text: "same", mode: "ok" });
-    const plan = planDelegationFanOut({ edgeId: childNode.edgeId, target: childNode.target, cardinality: childNode.cardinality,
-      join: childNode.join, policy: childNode.policy, bound: input, deriveChildItemId: () => source.envelope.itemId });
-    measure("admitDelegation", 0, () => assert.throws(() => service.admitDelegation({
-      descriptor: plan1Parent.descriptor, owner: childNode, run: source,
-      claim: { workerId: activeClaim.workerId, claimGeneration: activeClaim.claimGeneration },
-      leaves: [{ node: childNode, scope: { input, outputs: {} } }], signal: new AbortController().signal,
-    }, [plan]), (error: unknown) => {
-      assert.ok(error instanceof RunLifecycleRefusedError);
-      assert.deepEqual(error.outcome, { state: "refused", refusal: { reason: "lost" } });
-      return true;
-    }));
-    const renewed = measure("renewClaim", 1, () => service.renewClaim({
-      commandId: commandId(), runId: workerRun.envelope.runId,
-      claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration },
-    }));
-    if (renewed.state !== "applied") throw new Error("coverage renew refused");
-    const validating = measure("workerTransition", 1, () => service.workerTransition({
-      commandId: commandId(), runId: workerRun.envelope.runId,
-      claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration },
-      lifecycle: { state: "validating", workerId: WORKER_ID, claimedAt: NOW, heartbeatAt: NOW },
-    }));
-    if (validating.state !== "applied") throw new Error("coverage worker transition refused");
-    const running = service.workerTransition({
-      commandId: commandId(), runId: workerRun.envelope.runId,
-      claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration },
-      lifecycle: {
-        state: "running", workerId: WORKER_ID, claimedAt: NOW, heartbeatAt: NOW,
-        currentNodeId: "crm-dates",
-      },
-    });
-    if (running.state !== "applied") throw new Error("coverage running transition refused");
-    const terminalized = measure("terminalize", 1, () => service.terminalize(
-      failureTerminalRequest(running.run, commandId()),
-      personLookupDescriptor,
-    ));
-    if (terminalized.state !== "applied") throw new Error("coverage terminalize refused");
-    const directRecoveryCommandId = commandId();
-    measure("recover", 0, () => assert.throws(() => service.recover({ commandId: directRecoveryCommandId,
-      runId: terminalized.run.envelope.runId, expectedVersion: terminalized.run.version, runtimeConfig }, personLookupDescriptor),
-      RunContinuationRefusedError));
-    assert.equal(database.authority.lifecycleJournal.getCommand(directRecoveryCommandId), undefined);
-    assert.deepEqual(database.authority.runs.get(terminalized.run.envelope.runId), terminalized.run);
+    coverWorkerLifecycle();
 
     const recoverable = created(service, { ...request, commandId: commandId(), matchKey: "coverage-requeue" });
     const recoveryClaim = service.claimNext({
@@ -259,19 +290,23 @@ describe("canonical run-record service", () => {
     }, lifetime)), { state: "refused", refusal: { reason: "lost" } });
     assert.equal(database.authority.lifecycleJournal.getCommand(recoveryCommandId), undefined);
 
-    const sourceText = readFileSync(join(process.cwd(), "src/backend/runs/lifecycle/run-record-service.ts"), "utf8");
-    const sourceFile = ts.createSourceFile("run-record-service.ts", sourceText, ts.ScriptTarget.Latest, true);
-    const serviceClass = sourceFile.statements.find((statement): statement is ts.ClassDeclaration =>
-      ts.isClassDeclaration(statement) && statement.name?.text === "RunRecordService");
-    assert.ok(serviceClass !== undefined);
-    const publicMethods = serviceClass.members
-      .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member)
-        && !member.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.PrivateKeyword))
-      .map((method) => {
-        assert.ok(ts.isIdentifier(method.name), "service public method names remain static identifiers");
-        return method.name.text;
-      })
-      .sort();
+    const publicMethods = lifecycleClasses.flatMap(([file, name], index) => {
+      const sourceText = readFileSync(join(process.cwd(), "src/backend/runs/lifecycle", file), "utf8");
+      const sourceFile = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true);
+      const serviceClass = sourceFile.statements.find((statement): statement is ts.ClassDeclaration =>
+        ts.isClassDeclaration(statement) && statement.name?.text === name);
+      assert.ok(serviceClass !== undefined);
+      const base = serviceClass.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword);
+      assert.equal(base?.types[0].expression.getText(sourceFile), lifecycleClasses[index + 1]?.[1]);
+      return serviceClass.members
+        .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member) && !ts.isPrivateIdentifier(member.name)
+          && !member.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.PrivateKeyword
+            || kind === ts.SyntaxKind.ProtectedKeyword || kind === ts.SyntaxKind.AbstractKeyword))
+        .map((method) => {
+          assert.ok(ts.isIdentifier(method.name), "service public method names remain static identifiers");
+          return method.name.text;
+        });
+    }).sort();
     assert.deepEqual([...covered].sort(), publicMethods);
   });
 

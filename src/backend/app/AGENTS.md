@@ -7,9 +7,9 @@ for the process or resource you need.
 | --- | --- |
 | Start the CLI runtime | `composition/runtime-composition.ts` dispatches registered composers and owns the process lifetime. `bootstrap/secure-env-bootstrap.ts` is the executable bootstrap. |
 | Assemble the dashboard or worker | `composition/dashboard/compose.ts` exposes the dashboard runtime and application factories. `composition/worker-compose.ts` exposes the worker runtime. |
-| Serve a seeded dashboard preview | `bootstrap/preview-dashboard.ts` opens the admitted temporary store read-only and mounts the preview's existing dashboard read routes. |
+| Serve a seeded dashboard | `bootstrap/seeded-dashboard.ts` opens the admitted temporary store read-only and mounts the dashboard read routes. |
 | Bind profile and stopped storage | `composition/storage-compose.ts` binds selected profile storage, profile runtime, and stopped storage commands. `composition/startup-person-stores.ts` and `composition/shutdown-backup.ts` bind the respective maintenance ports. |
-| Resolve paths and configuration | `config/launch-workspace.ts` checks host workspace paths and preview launch values. `config/runtime-isolation.ts` binds the installed profile and `config/resolve.ts` resolves runtime config. |
+| Resolve paths and configuration | `config/launch-workspace.ts` checks host workspace paths and seeded launch values. `config/runtime-isolation.ts` binds the installed profile and `config/resolve.ts` resolves runtime config. |
 | Admit launch and test input | `preflight/runtime-admission.ts` checks runtime launch and `dry-run/manifests.ts` validates rehearsal inputs. |
 | Register workflow, task, and test contracts | Use the [registry guide](registries/AGENTS.md) for exact import paths and bindings. |
 

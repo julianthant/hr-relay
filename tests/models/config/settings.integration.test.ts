@@ -31,7 +31,7 @@ import { derivePersistedSettingsFingerprint } from "../../../src/models/config/s
 
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { deriveSettingsCommandFingerprint } from "../../../src/rules/commands/commands.js";
-import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-command-fixtures.js";
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { HASH_A } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { NOW } from "../../support/fixtures/phase1c-contract-fixtures.js";
@@ -89,7 +89,7 @@ const databases: AuthorityDatabase[] = [];
 const LATER = "2026-07-31T17:05:00.000Z";
 
 const { openDatabase, cleanup: cleanupClaims } =
-  createRunClaimFixtures(CLOCK, roots, databases, WORKER_START_REQUEST, WORKER_ID);
+  createRunClaimFixtures(CLOCK, roots, databases, { request: WORKER_START_REQUEST, workerId: WORKER_ID });
 
 const _afterEachFixture0 = cleanupClaims;
 

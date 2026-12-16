@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { AuthorityRestoreEvent, AuthorityRestoreStage, AuthorityRestoreTransition } from "../../../../src/backend/storage/admission/installation.js";
 import {
   AUTHORITY_RESTORE_EVENTS,
   AuthorityRestoreJournalSchema,
   authorityRestoreStageOf,
   authorityRestoreTransition,
-  type AuthorityRestoreEvent,
-  type AuthorityRestoreStage,
-  type AuthorityRestoreTransition,
-} from "../../../../src/backend/storage/admission/installation.js";
+} from "../../../../src/backend/storage/admission/installation-recovery.js";
 
 const installationId = "00000000-0000-4000-8000-000000000001", profileId = "00000000-0000-4000-8000-000000000002";
 const operationId = "11111111-1111-4111-8111-111111111111", digest = "a".repeat(64), file = { byteSize: 1, sha256: digest };

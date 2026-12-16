@@ -1,3 +1,4 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { createHash,randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -72,6 +73,13 @@ function preCustodyFingerprint(raw: DatabaseSync): string {
 
 function readTriggers(raw: DatabaseSync) {
   return raw.prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger' ORDER BY name").all();
+}
+
+function restoreCustodySchema(raw: DatabaseSync, version: SourceVersion) {
+  if (version === 23) restoreSchema23WorkerCustodyFixture(raw);
+  else restoreSchema22WorkerCustodyFixture(raw);
+  if (version === 20) restoreSchema20CompletionFixture(raw);
+  else raw.exec(`UPDATE database_states SET schema_version=${String(version)}; PRAGMA user_version=${String(version)}`);
 }
 
 async function predecessorStore(version: SourceVersion, variant: Variant) {
@@ -159,6 +167,7 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
   h.authority.closeDatabase();
   await h.manager.closeAll("worker-stop");
   profile.admission.release();
+  prepareUnenrolledPredecessor(profile.machine, profileId);
   const raw = new DatabaseSync(path);
   try {
     const freshTriggers = readTriggers(raw);
@@ -170,10 +179,7 @@ async function predecessorStore(version: SourceVersion, variant: Variant) {
       assert.notEqual(childDigest, previousDigest);
       assert.equal(rebindPredecessorResultDigest(raw, previousDigest, childDigest).length, 2);
     }
-    if (version === 23) restoreSchema23WorkerCustodyFixture(raw);
-    else restoreSchema22WorkerCustodyFixture(raw);
-    if (version === 20) restoreSchema20CompletionFixture(raw);
-    else raw.exec(`UPDATE database_states SET schema_version=${String(version)}; PRAGMA user_version=${String(version)}`);
+    restoreCustodySchema(raw, version);
     raw.exec("COMMIT");
     const inspection = inspectNativeAuthority(raw, version);
     assert.equal(inspection.schemaVersion, version);
@@ -201,7 +207,26 @@ function read(path: string) {
   };
 }
 
-const upgrade = (s: Awaited<ReturnType<typeof predecessorStore>>) => upgradeProfileAtStartup(profileBrowserClosure, s.profile.machine, s.profileId, hostFacts, systemClock);
+const upgrade = (s: Awaited<ReturnType<typeof predecessorStore>>) => upgradeProfileAtStartup(profileBrowserClosure, s.profile.machine, s.profileId, { hostFacts, clock: systemClock });
+
+function assertCurrentStore(s: Awaited<ReturnType<typeof predecessorStore>>, version: SourceVersion) {
+  const admission = s.profile.machine.profiles.admitProfile(s.profileId);
+  try {
+    const database = ProfileAuthorityDatabase.open(admission, { path: s.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" },
+      { clock: systemClock, credentials: createProfileCredentialStore({ admission, stateRoot: s.stateRoot }) });
+    try {
+      const raw = new DatabaseSync(s.path, { readOnly: true });
+      try { assert.equal(inspectNativeAuthority(raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION); } finally { raw.close(); }
+      if (version >= 22) {
+        const run = database.authority.runs.get(s.keptRunId);
+        assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled");
+        assert.equal(database.authority.runResults.get(s.keptRunId)?.runId, s.keptRunId);
+      }
+      assert.match(JSON.stringify(readSettings(database.authority).settings), /Synthetic operator/u);
+      assert.equal(database.authority.workbooks.types().find(type => type.id === "custody-roster")?.name, "Custody roster");
+    } finally { database.close(); }
+  } finally { admission.release(); }
+}
 
 it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-crash closure from a verified backup and reads the kept store back strictly", async version => {
   const s = await predecessorStore(version, "converted");
@@ -265,22 +290,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   if (version >= 22) assert.deepEqual(after.run(s.keptRunId), keptRun);
   else assert.equal(after.count("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", s.keptRunId), 1);
 
-  const admission = s.profile.machine.profiles.admitProfile(s.profileId);
-  try {
-    const database = ProfileAuthorityDatabase.open(admission, { path: s.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, systemClock,
-      undefined, undefined, undefined, createProfileCredentialStore({ admission, stateRoot: s.stateRoot }));
-    try {
-      const raw = new DatabaseSync(s.path, { readOnly: true });
-      try { assert.equal(inspectNativeAuthority(raw).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION); } finally { raw.close(); }
-      if (version >= 22) {
-        const run = database.authority.runs.get(s.keptRunId);
-        assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled");
-        assert.equal(database.authority.runResults.get(s.keptRunId)?.runId, s.keptRunId);
-      }
-      assert.match(JSON.stringify(readSettings(database.authority).settings), /Synthetic operator/u);
-      assert.equal(database.authority.workbooks.types().find(type => type.id === "custody-roster")?.name, "Custody roster");
-    } finally { database.close(); }
-  } finally { admission.release(); }
+  assertCurrentStore(s, version);
 });
 
 it.each([...([20, 21, 22, 23] as const).map(version => ({ version, variant: "attempting-write" as const })), ...([22, 23] as const).map(version => ({ version, variant: "kept-reference" as const }))])(

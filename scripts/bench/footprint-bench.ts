@@ -1,24 +1,25 @@
-import { execFile, execFileSync, fork } from "node:child_process";
-import { arch, availableParallelism, loadavg, release } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { runBench, trials } from "./bench-result.js";
+import { benchGit, freeLockPort } from "./profile-launch.js";
+import { arch, availableParallelism, release } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 import { z } from "zod";
-import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
-import { systemClock } from "../../src/rules/time/clock.js";
-import type { OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
-import type { Page } from "playwright";
-import { CloneDashboardReadySchema, serveCloneDashboard } from "./footprint-serve.js";
-import { assertBenchRunsParked, withBenchProfileClone } from "./profile-clone.js";
+import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import { serveCloneDashboard } from "./footprint-serve.js";
+import { assertBenchRunsParked, withBenchClone } from "./profile-clone.js";
+import { checkpoints, spreadPercent, within, type Measured } from "./footprint-processes.js";
+import { trial, type Trial } from "./footprint-trial.js";
+
+export { classifyProcesses, parseFootprints, roleChargeDrift, settleBlocker, spreadPercent, UnstableProcessSampleError } from "./footprint-processes.js";
+export { dashboardDayUrl } from "./footprint-trial.js";
 
 const profile = "development";
-
 const usage = `npm run web:build
 node --import tsx scripts/bench/footprint-bench.ts [--built]
 --built builds the backend and starts the bundled dashboard entry with plain node; without it the backend runs from source through tsx.
 Requires macOS, installed Chromium, and custody of the stopped, enrolled isolated development copy
-(prepared with npm run profile:development). Runs three fresh copies. Opens one dashboard window
+(prepared with npm run profile -- development). Runs three fresh copies. Opens one dashboard window
 per trial on the day of the recorded Logs run: idle 120 s, read Queue, Logs, Search and
 Settings, then idle five minutes.
 The idle checkpoint records the private-charge spread by role over the preceding 30 s.
@@ -29,206 +30,46 @@ Uses one already-recorded run for the Logs read. Starts no workflows.
 Saved output paths that leave the clone are reset to its defaults.
 RSS sums include shared pages. Private charge is macOS phys_footprint (kernel task accounting).
 The tables exclude the harness and its measurement utilities.`;
-const timeoutMs = 30_000;
-const initialIdleMs = 120_000;
-const settleWindowMs = 30_000;
-const settleTimeoutMs = 180_000;
-const settlePollMs = 5_000;
-const exec = promisify(execFile);
-const checkpoints = ["idle after ready", "after dashboard reads", "five minutes after reads"] as const;
 
-type ProcessRow = { pid: number; parent: number; rssBytes: number; command: string };
-type Classified = Omit<ProcessRow, "parent" | "command"> & { role: string; browserPid?: number };
-type Measured = Classified & { privateBytes: number };
-type Sample = { checkpoint: typeof checkpoints[number]; processes: Measured[]; load: number[]; roleDrift?: ReadonlyMap<string, number> };
-type ChargeReading = { atMs: number; processes: readonly Omit<Measured, "rssBytes">[] };
-type Trial = { readyMs: number; backendReadyMs: number; startLoad: number[]; samples: Sample[]; failure?: string };
-
-export class UnstableProcessSampleError extends Error {}
-class IncompleteTrialError extends Error {}
-
-function within(root: string, path: string): boolean {
-  const from = relative(root, path);
-  return isAbsolute(path) && !isAbsolute(from) && from !== ".." && !from.startsWith("../");
-}
-
-export function classifyProcesses(ps: string, backendPid: number, dashboardDirectory: string, workspace: string): Classified[] {
-  const rows = ps.split("\n").flatMap(line => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/u.exec(line);
-    return match !== null && !match[4].startsWith("Z") ? [{ pid: Number(match[1]), parent: Number(match[2]), rssBytes: Number(match[3]) * 1024, command: match[5] }] : [];
-  });
-  const byPid = new Map(rows.map(row => [row.pid, row]));
-  const descendant = (row: ProcessRow, ancestor: number): boolean => {
-    let current: ProcessRow | undefined = row;
-    while (current !== undefined && current.pid > 1) {
-      if (current.pid === ancestor) return true;
-      current = byPid.get(current.parent);
-    }
-    return false;
-  };
-  const browsers = rows.flatMap(row => {
-    const directory = / --user-data-dir=(\S+)/u.exec(row.command)?.[1];
-    if (directory === undefined || / --type=/u.test(row.command) || !/Chromium|Chrome for Testing|chrome-headless-shell/u.test(row.command)) return [];
-    if (directory === dashboardDirectory) return [{ row, directory, name: "dashboard Chromium" }];
-    if (descendant(row, backendPid) && within(workspace, directory)) return [{ row, directory, name: "workflow Chromium" }];
-    return [];
-  });
-  if (!byPid.has(backendPid) || !browsers.some(browser => browser.name === "dashboard Chromium")) throw new Error("footprint-root-process-missing");
-  return rows.flatMap<Classified>(row => {
-    const crashHandler = /(?:chrome_crashpad_handler| --type=crashpad-handler)(?:\s|$)/u.test(row.command);
-    const database = crashHandler ? / --database=(\S+)/u.exec(row.command)?.[1] : undefined;
-    const browser = browsers.find(root => descendant(row, root.row.pid)
-      || database !== undefined && within(root.directory, database));
-    const { pid, rssBytes } = row;
-    if (browser !== undefined) {
-      const leaf = pid === browser.row.pid ? "browser" : crashHandler ? "crash handler"
-        : / --utility-sub-type=([\w.]+)/u.exec(row.command)?.[1] ?? / --type=([\w-]+)/u.exec(row.command)?.[1];
-      if (leaf === undefined) throw new UnstableProcessSampleError(`footprint-unclassified-Chromium-process ${String(pid)}`);
-      return [{ pid, rssBytes, browserPid: browser.row.pid, role: `${browser.name} (${leaf})` }];
-    }
-    if (!descendant(row, backendPid)) {
-      if (database !== undefined && within(workspace, database)) throw new Error("footprint-orphaned-Chromium-crash-handler");
-      return [];
-    }
-    const worker = /\/secure-env-bootstrap\.[jt]s cli worker ([\w-]+) /u.exec(row.command)?.[1];
-    const settings = /\/profile-settings-processes\.[jt]s .* (editor|ordinary-command)(?:\s|$)/u.exec(row.command)?.[1];
-    const role = pid === backendPid ? "dashboard backend"
-      : worker !== undefined ? `workflow worker (${worker})`
-      : settings !== undefined ? `profile settings (${settings})`
-      : /\/backup-inspection-worker\.[jt]s(?:\s|$)/u.test(row.command) ? "backup inspection"
-        : /\/caffeinate(?:\s|$)/u.test(row.command) ? "keep-awake"
-        : /\/esbuild(?:\s|$)/u.test(row.command) ? "TypeScript loader service" : undefined;
-    if (role === undefined) throw new UnstableProcessSampleError(`footprint-unclassified-process ${String(pid)}`);
-    return [{ pid, rssBytes, role }];
-  });
-}
-
-export function parseFootprints(output: string, expectedPids: readonly number[]): Map<number, number> {
-  const charges = new Map<number, number>();
-  let pid: number | undefined;
-  for (const line of output.split("\n")) {
-    const header = /\[(\d+)\]:\s+\d+-bit\s+Footprint:/u.exec(line);
-    if (header !== null) pid = Number(header[1]);
-    const measure = /^\s*phys_footprint:\s+(\d+) B\s*$/u.exec(line);
-    if (measure === null) continue;
-    if (pid === undefined || charges.has(pid)) throw new Error("footprint-unbound-private-charge");
-    charges.set(pid, Number(measure[1]));
-  }
-  if (charges.size !== expectedPids.length || expectedPids.some(expected => !charges.has(expected))) throw new Error("footprint-incomplete-footprints");
-  return charges;
-}
-
-export function spreadPercent(values: readonly number[]): number {
-  const low = Math.min(...values), high = Math.max(...values);
-  return low === high ? 0 : (high - low) / low * 100;
-}
-
-export function roleChargeDrift(
-  preceding: readonly (readonly Pick<Measured, "role" | "privateBytes">[])[],
-  checkpoint: readonly Pick<Measured, "role" | "privateBytes">[],
-): Map<string, number> {
-  if (preceding.length === 0) throw new IncompleteTrialError("footprint-idle-drift-coverage-missing");
-  const charges = [...preceding, checkpoint].map(rows => {
-    const byRole = new Map<string, number>();
-    for (const row of rows) byRole.set(row.role, (byRole.get(row.role) ?? 0) + row.privateBytes);
-    return byRole;
-  });
-  const roles = new Set(charges.flatMap(byRole => [...byRole.keys()]));
-  return new Map([...roles].map(role => [role, spreadPercent(charges.map(byRole => byRole.get(role) ?? 0))]));
-}
-
-type ProcessIdentity = Pick<Classified, "pid" | "role" | "browserPid">;
-
-function processLabel(row: ProcessIdentity): string {
-  return `${row.role} (PID ${row.pid}${row.browserPid === undefined ? "" : `, Chromium root PID ${row.browserPid}`})`;
-}
-
-function inventoryChanges(first: readonly ProcessIdentity[], second: readonly ProcessIdentity[]): string[] {
-  const missingFrom = (rows: readonly ProcessIdentity[], other: readonly ProcessIdentity[]) =>
-    rows.filter(row => !other.some(current =>
-      current.pid === row.pid && current.role === row.role && current.browserPid === row.browserPid));
-  return [
-    ...missingFrom(first, second).map(row => `removed ${processLabel(row)}`),
-    ...missingFrom(second, first).map(row => `added ${processLabel(row)}`),
-  ];
-}
-
-export function settleBlocker(window: readonly ChargeReading[]): { kind: "duration" | "charge" | "inventory"; detail: string } | undefined {
-  const first = window[0], latest = window.at(-1);
-  if (first === undefined || latest === undefined || latest.atMs - first.atMs < settleWindowMs) {
-    return { kind: "duration", detail: "fewer than 30 seconds of readings" };
-  }
-  for (const reading of window.slice(1)) {
-    const changes = inventoryChanges(first.processes, reading.processes);
-    if (changes.length > 0) return { kind: "inventory", detail: changes.join(", ") };
-  }
-  const drifting = first.processes.flatMap(row => {
-    const values = window.flatMap(reading => reading.processes.filter(current => current.pid === row.pid).map(current => current.privateBytes));
-    const spread = spreadPercent(values);
-    return spread < 2 ? [] : [`${processLabel(row)} ${Math.min(...values)}–${Math.max(...values)} bytes (${spread.toFixed(2)}%)`];
-  });
-  return drifting.length > 0 ? { kind: "charge", detail: drifting.join(", ") } : undefined;
-}
-
-async function processes(backendPid: number, dashboardDirectory: string, workspace: string, signal: AbortSignal) {
-  const { stdout } = await exec("/bin/ps", ["-axww", "-o", "pid=,ppid=,rss=,stat=,command="],
-    { timeout: 5000, maxBuffer: 8 * 1024 * 1024, signal });
-  return classifyProcesses(stdout, backendPid, dashboardDirectory, workspace);
-}
-
-async function measure(rows: Classified[], signal: AbortSignal): Promise<Measured[]> {
-  const pids = rows.map(row => row.pid);
-  const { stdout } = await exec("/usr/bin/footprint", ["--noCategories", "-f", "bytes", ...pids.map(String)], { timeout: 15_000, signal }).catch(() => {
-    throw new Error("footprint-kernel-sample-failed");
-  });
-  const charges = parseFootprints(stdout, pids);
-  return rows.map(row => ({ ...row, privateBytes: z.int().nonnegative().parse(charges.get(row.pid)) }));
-}
-
-async function admitCopy(workspace: string, retainClone: () => void) {
+async function admitCopy(workspace: string, retainClone: () => void, outside: readonly string[]) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
-  const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
-  const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
-  const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
-  const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
-  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
-  const { rebaseCloneSettings } = await import("../verify/disposable-clone-settings.js");
+  const { benchAdmission, benchReader } = await import("./bench-store.js");
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
-    await upgradeRegisteredPersonStores(workspace, lock, host);
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const registry = machine.readProfileRegistry();
       const row = registry.profiles.find(person => person.profileId === registry.activeProfileId);
       if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready"
         || row.registration.onboardingCompletion === undefined) throw new Error("footprint-development-sign-in-required");
       const person = machine.profiles.admitProfile(row.profileId);
-      try {
-        if (![person.stateRoot, person.artifactRoot].every(root => within(workspace, root))) throw new Error("footprint-clone-root-refused");
-        const path = join(person.stateRoot, "state.db");
-        const existing = openReadOnlyDatabase(path, 250);
-        let logTarget: { runId: string; day: string };
-        try {
-          assertBenchRunsParked(existing);
-          const latest = existing.prepare(`SELECT id AS runId, local_day AS day FROM runs
-            WHERE state = 'terminal' AND outcome = 'done' AND parent_id IS NULL
-            ORDER BY enqueued_at DESC, id DESC LIMIT 1`).get();
-          if (latest === undefined) throw new Error("footprint-dashboard-log-target-missing");
-          logTarget = z.strictObject({ runId: z.uuid(), day: z.iso.date() }).parse(latest);
-        } finally { existing.close(); }
-
-        const outside = rebaseCloneSettings({ person, workspace, host, owner: "footprint" });
-        if (outside.length > 0) process.stderr.write(`Clone output paths reset: ${outside.join(", ")}\n`);
-        return { profileId: row.profileId, logTarget };
-      } finally { person.release(); }
+      return inspectPerson(person, row.profileId);
     } finally { machine.release(); }
   } finally {
     await lock.close().catch((error: unknown) => {
       retainClone();
       throw error;
     });
+  }
+
+  function inspectPerson(person: ReturnType<typeof benchAdmission>, profileId: string) {
+    try {
+      if (![person.stateRoot, person.artifactRoot].every(root => within(workspace, root))) throw new Error("footprint-clone-root-refused");
+      const path = join(person.stateRoot, "state.db");
+      const existing = benchReader(path, 250);
+      let logTarget: { runId: string; day: string };
+      try {
+        assertBenchRunsParked(existing);
+        const latest = existing.prepare(`SELECT id AS runId, local_day AS day FROM runs
+          WHERE state = 'terminal' AND outcome = 'done' AND parent_id IS NULL
+          ORDER BY enqueued_at DESC, id DESC LIMIT 1`).get();
+        if (latest === undefined) throw new Error("footprint-dashboard-log-target-missing");
+        logTarget = z.strictObject({ runId: z.uuid(), day: z.iso.date() }).parse(latest);
+      } finally { existing.close(); }
+
+      if (outside.length > 0) process.stderr.write(`Clone output paths reset: ${outside.join(", ")}\n`);
+      return { profileId, logTarget };
+    } finally { person.release(); }
   }
 }
 
@@ -238,292 +79,37 @@ let builtServe = "";
 async function buildServe() {
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
-  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid] }));
-  builtServe = join(serveBuild, await buildBackend(serveBuild, { "footprint-serve": "scripts/bench/footprint-serve.ts" },
-    undefined, workers), "footprint-serve.js");
-}
-
-export function dashboardDayUrl(origin: string, day: string): URL {
-  const url = new URL(origin);
-  url.searchParams.set("day", day);
-  return url;
-}
-
-async function readDashboard(page: Page, origin: string, target: { runId: string; day: string }): Promise<void> {
-  const { CrossDateSearchPageSchema } = await import("../../src/models/dashboard/search.js");
-  const { EditableSettingsWireSchema } = await import("../../src/models/dashboard/settings-editor.js");
-  const responseFor = (path: string, parameter?: readonly [string, string]) => page.waitForResponse(response => {
-    const url = new URL(response.url());
-    return url.origin === origin && url.pathname === path && response.request().method() === "GET"
-      && (parameter === undefined || url.searchParams.get(parameter[0]) === parameter[1]);
-  }).then(response => {
-    if (!response.ok()) throw new Error("footprint-dashboard-read-http-failed");
-    return response;
-  });
-  const open = async (url: URL, topics: string) => {
-    await Promise.all([
-      responseFor("/events/v1", ["topics", topics]),
-      page.goto(url.href, { waitUntil: "domcontentloaded" }),
-    ]);
-  };
-  const url = dashboardDayUrl(origin, target.day);
-  const dayTopic = `dashboard-day:${target.day}`;
-  await open(url, dayTopic);
-  await page.getByRole("region", { name: "Queue", exact: true }).locator("[data-queue-scroll]").waitFor();
-  process.stderr.write("Queue read verified\n");
-
-  url.searchParams.set("run", target.runId);
-  await open(url, `${dayTopic},run:${target.runId}`);
-  await page.getByRole("region", { name: "Selected run logs" }).getByRole("button", { name: "Search logs", exact: true }).waitFor();
-  process.stderr.write("Logs read verified\n");
-
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Search Relay" });
-  const searchField = dialog.getByRole("combobox", { name: "Search Relay" });
-  const [search] = await Promise.all([
-    responseFor("/api/v1/search", ["q", target.runId]),
-    searchField.fill(target.runId),
-  ]);
-  if (!CrossDateSearchPageSchema.parse(await search.json()).results.some(result => result.runId === target.runId)) {
-    throw new Error("footprint-dashboard-search-target-missing");
-  }
-  process.stderr.write("Search response verified; closing palette\n");
-  await searchField.fill("");
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
-  process.stderr.write("Search read verified\n");
-
-  const [settings] = await Promise.all([
-    responseFor("/api/v1/settings/editable"),
-    page.getByRole("button", { name: "Settings", exact: true }).press("Enter"),
-  ]);
-  EditableSettingsWireSchema.parse(await settings.json());
-  await page.getByRole("navigation", { name: "Settings sections" }).waitFor();
-  process.stderr.write("Settings read verified\n");
-}
-
-async function trial(workspace: string, { profileId, logTarget }: Awaited<ReturnType<typeof admitCopy>>,
-  built: boolean, signal: AbortSignal, retainClone: () => void): Promise<Trial> {
-  const { createDashboardClient } = await import("../../src/dashboard/client/index.js");
-  const { operatorCredentials, resumeKey } = await import("../profiles/copy-signin.js");
-  const { DEFAULT_BROWSER_LAUNCHER } = await import("../../src/backend/runtime/browser/native-browser.js");
-  const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");
-  const { FrontendBootstrapWireSchema } = await import("../../src/models/dashboard/bootstrap.js");
-  const credentials = operatorCredentials();
-  const ready = Promise.withResolvers<number>();
-  const startLoad = loadavg(), start = systemClock.monotonicMs();
-  const child = fork(built ? builtServe : fileURLToPath(import.meta.url), built ? [workspace] : ["--serve", workspace], {
-    execArgv: built ? [] : ["--import", "tsx"], env: { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: profile, [DISPOSABLE_PROFILE_WORKSPACE_ENV]: workspace },
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
-  });
-  const closed = new Promise<boolean>(resolve => child.once("close", (code, exitSignal) => resolve(code === 0 && exitSignal === null)));
-  child.once("error", () => ready.reject(new Error("footprint-backend-start-failed")));
-  const startup = AbortSignal.any([signal, AbortSignal.timeout(SHUTDOWN_BACKUP_WAIT_MS + timeoutMs)]);
-  const expire = () => ready.reject(new Error("footprint-backend-readiness-timeout"));
-  startup.addEventListener("abort", expire, { once: true });
-  child.on("message", (message: unknown) => {
-    const parsed = CloneDashboardReadySchema.safeParse(message);
-    if (parsed.success) ready.resolve(parsed.data.port);
-  });
-  const stopped = new AbortController();
-  void closed.then(() => stopped.abort(new Error("footprint-backend-exited")));
-  const active = AbortSignal.any([signal, stopped.signal]);
-  let browser: OwnedBrowserProcess | undefined;
-  const dashboardDirectory = join(workspace, "dashboard-browser");
-  const shutdown = async () => {
-    startup.removeEventListener("abort", expire);
-    if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) child.kill("SIGTERM");
-    const browserClosed = browser === undefined || await browser.stop(timeoutMs, true).then(() => true, () => false);
-    const wait = new AbortController();
-    const backendClosed = await Promise.race([closed, delay(SHUTDOWN_BACKUP_WAIT_MS + timeoutMs, false, { signal: wait.signal })]);
-    wait.abort();
-    if (!browserClosed || !backendClosed && child.pid !== undefined) {
-      retainClone();
-      throw new Error(!browserClosed ? "footprint-dashboard-Chromium-closure-unproved" : "footprint-backend-clean-shutdown-unproved");
-    }
-  };
-  try {
-    const port = await Promise.race([ready.promise, closed.then(() => { throw new Error("footprint-backend-closed-before-ready"); })]);
-    startup.removeEventListener("abort", expire);
-    const backendReadyMs = systemClock.monotonicMs() - start;
-    const pid = z.int().positive().parse(child.pid);
-    const origin = `http://127.0.0.1:${String(port)}`;
-    let proof: string | undefined;
-    const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
-      const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.any([active, AbortSignal.timeout(timeoutMs)]) });
-      if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
-      return response;
-    } });
-    const before = await client.readProfileSession();
-    if (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true) {
-      throw new Error("footprint-development-session-refused");
-    }
-    const signedIn = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
-    if (signedIn.state !== "active" || signedIn.profileId !== profileId || signedIn.duoState !== "ready" || proof === undefined) {
-      throw new Error("footprint-development-sign-in-refused");
-    }
-    const context = await DEFAULT_BROWSER_LAUNCHER.launch({
-      profileDirectory: dashboardDirectory, headless: false, nativeOnly: true,
-      extensionDirectory: "", acceptDownloads: false, downloadsPath: dashboardDirectory,
-      viewport: { width: 1280, height: 800 }, timeoutMs, ownedProcess(owned) { browser = owned; },
-    });
-    context.setDefaultTimeout(timeoutMs);
-    await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-    await context.routeWebSocket(/.*/u, socket => {
-      if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
-      else void socket.close({ code: 1008 });
-    });
-    await context.addInitScript(({ owner, key, value }) => {
-      if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
-    }, { owner: origin, key: resumeKey, value: proof });
-    const page = context.pages()[0] ?? await context.newPage();
-    let browserFailure: string | undefined;
-    page.on("crash", () => { browserFailure = "footprint-dashboard-page-crashed"; });
-    page.on("pageerror", () => { browserFailure ??= "footprint-dashboard-page-error"; });
-    const [bootstrap] = await Promise.all([
-      page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/bootstrap" && response.ok()),
-      page.waitForResponse(response => new URL(response.url()).pathname === "/events/v1" && response.ok()),
-      page.goto(dashboardDayUrl(origin, logTarget.day).href, { waitUntil: "domcontentloaded", timeout: timeoutMs }),
-    ]);
-    FrontendBootstrapWireSchema.parse(await bootstrap.json());
-    await page.getByRole("complementary", { name: "Workspace" }).waitFor();
-    const readyAt = systemClock.monotonicMs();
-    const readyMs = readyAt - start;
-    process.stderr.write("Dashboard ready; starting the 120-second idle window\n");
-    const assertWindow = () => {
-      if (browserFailure !== undefined) throw new IncompleteTrialError(browserFailure);
-      if (context.pages().length !== 1 || page.isClosed() || new URL(page.url()).origin !== origin) {
-        throw new IncompleteTrialError("footprint-dashboard-window-lost");
-      }
-    };
-    const sample = async (checkpoint: Sample["checkpoint"], signal: AbortSignal): Promise<Sample> => {
-      signal.throwIfAborted();
-      assertWindow();
-      const inventory = await processes(pid, dashboardDirectory, workspace, signal);
-      if (inventory.some(row => row.role.startsWith("workflow Chromium"))) throw new Error("footprint-unexpected-workflow-browser");
-      const load = loadavg();
-      const [measured] = await Promise.allSettled([measure(inventory, signal)]);
-      const after = await processes(pid, dashboardDirectory, workspace, signal);
-      const changes = inventoryChanges(inventory, after);
-      if (changes.length > 0) throw new UnstableProcessSampleError(changes.join(", "));
-      if (measured.status === "rejected") throw measured.reason;
-      assertWindow();
-      return { checkpoint, processes: measured.value, load };
-    };
-    const idleSample = async (): Promise<Sample> => {
-      const idleAt = readyAt + initialIdleMs;
-      const readings: Measured[][] = [];
-      for (let at = idleAt - settleWindowMs; at < idleAt; at += settlePollMs) {
-        await delay(Math.max(0, at - systemClock.monotonicMs()), undefined, { signal: active });
-        const remaining = idleAt - systemClock.monotonicMs();
-        if (remaining <= 0) break;
-        const deadline = AbortSignal.timeout(Math.ceil(remaining));
-        try {
-          const reading = await sample(checkpoints[0], AbortSignal.any([active, deadline]));
-          if (!deadline.aborted) readings.push(reading.processes);
-        } catch (error) {
-          active.throwIfAborted();
-          if (!deadline.aborted && !(error instanceof UnstableProcessSampleError)) throw error;
-          process.stderr.write("Idle drift reading unavailable: process inventory changed or sample ran past the fixed checkpoint\n");
-        }
-      }
-      await delay(Math.max(0, Math.ceil(idleAt - systemClock.monotonicMs())), undefined, { signal: active });
-      const atMs = systemClock.monotonicMs() - readyAt;
-      try {
-        const reading = await sample(checkpoints[0], AbortSignal.any([active, AbortSignal.timeout(timeoutMs)]));
-        const plannedReadings = Math.ceil(settleWindowMs / settlePollMs) + 1;
-        process.stderr.write(`Fixed idle sample started at ${atMs.toFixed(0)} ms with ${String(readings.length + 1)} of ${String(plannedReadings)} drift readings\n`);
-        return { ...reading, roleDrift: roleChargeDrift(readings, reading.processes) };
-      } catch (error) {
-        if (!(error instanceof UnstableProcessSampleError)) throw error;
-        process.stderr.write(`Fixed idle sample unavailable: ${error.message}\n`);
-        throw new IncompleteTrialError("footprint-fixed-idle-inventory-unstable");
-      }
-    };
-    const settledSample = async (checkpoint: Sample["checkpoint"]): Promise<Sample> => {
-      const started = systemClock.monotonicMs();
-      const deadline = AbortSignal.timeout(settleTimeoutMs);
-      const signal = AbortSignal.any([active, deadline]);
-      const window: ChargeReading[] = [];
-      let lastInventory = "none observed";
-      let lastCharge = "none observed";
-      try {
-        for (;;) {
-          try {
-            const reading = await sample(checkpoint, signal);
-            signal.throwIfAborted();
-            const atMs = systemClock.monotonicMs();
-            window.push({ atMs, processes: reading.processes });
-            while (window[1] !== undefined && window[1].atMs <= atMs - settleWindowMs) window.shift();
-            const blocker = settleBlocker(window);
-            if (blocker === undefined) {
-              process.stderr.write(`Checkpoint settled: ${checkpoint} after ${(atMs - started).toFixed(0)} ms\n`);
-              return reading;
-            }
-            if (blocker.kind === "inventory") lastInventory = blocker.detail;
-            if (blocker.kind === "charge") lastCharge = blocker.detail;
-          } catch (error) {
-            if (!(error instanceof UnstableProcessSampleError)) throw error;
-            lastInventory = error.message;
-            window.length = 0;
-          }
-          await delay(settlePollMs, undefined, { signal });
-        }
-      } catch (error) {
-        active.throwIfAborted();
-        if (!deadline.aborted) {
-          if (error instanceof IncompleteTrialError) process.stderr.write(`Checkpoint failed: ${checkpoint} (${error.message})\n`);
-          throw error;
-        }
-        process.stderr.write(`Checkpoint did not settle: ${checkpoint} within ${String(settleTimeoutMs)} ms\n`);
-        process.stderr.write(`Last inventory instability: ${lastInventory}\nLast private-charge drift: ${lastCharge}\n`);
-        throw new IncompleteTrialError("footprint-checkpoint-settle-timeout");
-      }
-    };
-
-    const samples: Sample[] = [];
-    try {
-      samples.push(await idleSample());
-      process.stderr.write("Idle sample captured; opening dashboard reads\n");
-      await readDashboard(page, origin, logTarget);
-      const idleUntil = systemClock.monotonicMs() + 300_000;
-      process.stderr.write("Dashboard reads complete; starting the five-minute idle window\n");
-      samples.push(await settledSample(checkpoints[1]));
-      await delay(Math.max(0, idleUntil - systemClock.monotonicMs()), undefined, { signal: active });
-      samples.push(await settledSample(checkpoints[2]));
-    } catch (error) {
-      if (!(error instanceof IncompleteTrialError)) throw error;
-      return { readyMs, backendReadyMs, startLoad, samples, failure: error.message };
-    }
-    return { readyMs, backendReadyMs, startLoad, samples };
-  } finally {
-    await shutdown();
-  }
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid], lockPort: await freeLockPort() }));
+  builtServe = join(serveBuild, await buildBackend(serveBuild, { entries: { "footprint-serve": "scripts/bench/footprint-serve.ts" },
+    starts: workers }), "footprint-serve.js");
 }
 
 function totals(rows: readonly Measured[]) {
-  return { rssBytes: rows.reduce((sum, row) => sum + row.rssBytes, 0),
-    privateBytes: rows.reduce((sum, row) => sum + row.privateBytes, 0) };
+  return { rssBytes: rows.reduce((sum, row) => sum + row.rssBytes, 0), privateBytes: rows.reduce((sum, row) => sum + row.privateBytes, 0) };
 }
 
 function metrics(run: Pick<Trial, "readyMs" | "samples">): Map<string, number> {
-  const values = new Map([["start to ready (ms)", run.readyMs]]);
+  const pending = new Set(checkpoints), values = new Map([["start to ready (ms)", run.readyMs]]);
   for (const { checkpoint, processes: rows } of run.samples) {
-    const groups = new Map<string, Measured[]>([["total", rows]]);
-    for (const row of rows) {
-      groups.set(row.role, [...groups.get(row.role) ?? [], row]);
-    }
+    if (!pending.delete(checkpoint) || !rows.length) throw new Error(`FAIL footprint-sample-missing: ${checkpoint}`);
+    const groups = Map.groupBy(rows, row => row.role).set("total", rows);
     for (const [group, measurements] of groups) {
       for (const [metric, bytes] of Object.entries(totals(measurements))) values.set(`${checkpoint} / ${group} / ${metric}`, bytes);
     }
   }
+  if (pending.size || !Number.isFinite(run.readyMs)) throw new Error(`FAIL footprint-sample-missing: ${[...pending].join(", ") || "readyMs"}`);
   return values;
 }
 
 export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "samples">[]) {
+  runBench("footprint-sample-missing", { readyMs: trials(3) }, { readyMs: runs.map(run => run.readyMs) });
   const tables = runs.map(metrics), keys = new Set(tables.flatMap(table => [...table.keys()]));
   const measures = [...keys].map(key => {
-    const ordered = tables.map(table => table.get(key) ?? 0).sort((a, b) => a - b);
+    const { samples } = runBench(`footprint-sample-missing: ${key}`, { samples: trials(3) }, {
+      samples: tables.map(table => table.get(key)),
+    });
+    const ordered = samples.sort((a, b) => a - b);
+
     const spread = spreadPercent(ordered);
     const gate = key.endsWith(" / total / privateBytes") ? (spread > 10 ? "FAIL" : "PASS") : "reported";
     return { key, ordered, spread, gate };
@@ -533,11 +119,11 @@ export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "s
 
 function printTrial(index: number, run: Trial) {
   process.stdout.write(`\nTrial ${String(index)} | ready ${run.readyMs.toFixed(1)} ms | backend ready ${run.backendReadyMs.toFixed(1)} ms | starting load ${run.startLoad.join(", ")}\n`);
-  for (const { checkpoint, processes: rows, load, roleDrift } of run.samples) {
-    const trees = new Set(rows.flatMap(row => row.browserPid ?? []));
+  for (const { checkpoint, processes: rows, load, roleDrift = new Map<string, number>() } of run.samples) {
+    const trees = new Set(rows.flatMap(row => row.browserPid === undefined ? [] : [row.browserPid]));
     process.stdout.write(`\n${checkpoint} | load (1m, 5m, 15m) ${load.join(", ")}\nPID\tChromium root\tRole\tRSS bytes\tPrivate charge bytes\tIdle role drift (%)\n`);
     for (const row of rows) process.stdout.write(`${row.pid}\t${row.browserPid ?? ""}\t${row.role}\t${row.rssBytes}\t${row.privateBytes}\t${roleDrift?.get(row.role)?.toFixed(2) ?? ""}\n`);
-    for (const [role, drift] of roleDrift ?? []) {
+    for (const [role, drift] of roleDrift) {
       if (!rows.some(row => row.role === role)) process.stdout.write(`\t\t${role}\t0\t0\t${drift.toFixed(2)}\n`);
     }
     for (const pid of trees) {
@@ -552,7 +138,7 @@ function printTrial(index: number, run: Trial) {
 async function runBenchmark(built: boolean) {
   if (process.platform !== "darwin") throw new Error("footprint-mac-required");
   const repo = fileURLToPath(new URL("../..", import.meta.url));
-  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  const git = (...args: string[]) => benchGit(["-C", repo, ...args]);
   const commit = git("rev-parse", "HEAD"), upstream = git("rev-parse", "origin/development");
   const tree = git("rev-parse", "HEAD^{tree}");
   if (git("status", "--porcelain", "--untracked-files=no") !== "") throw new Error("footprint-tracked-changes-refused");
@@ -567,9 +153,9 @@ async function runBenchmark(built: boolean) {
     for (let i = 1; i <= 3; i++) {
       stop.signal.throwIfAborted();
       process.stderr.write(`Footprint trial ${String(i)} of 3\n`);
-      await withBenchProfileClone(profile, async (workspace, retainClone) => {
-        const admitted = await admitCopy(workspace, retainClone);
-        const run = await trial(workspace, admitted, built, stop.signal, retainClone);
+      await withBenchClone(profile, async (workspace, retainClone, { outside }) => {
+        const admitted = await admitCopy(workspace, retainClone, outside);
+        const run = await trial({ workspace, ...admitted, builtServe: built ? builtServe : "", entry: import.meta.url, signal: stop.signal, retainClone });
         printTrial(i, run);
         if (run.failure === undefined) runs.push(run);
         else process.stderr.write(`Trial ${String(i)} incomplete: ${run.failure}\n`);
@@ -583,7 +169,7 @@ async function runBenchmark(built: boolean) {
     throw new Error("footprint-checkout-changed");
   }
   if (runs.length !== 3) {
-    process.stdout.write(`Three-trial 10% gate: INCONCLUSIVE (${String(runs.length)} of 3 trials completed)\n`);
+    process.stdout.write(`Three-trial 10% gate: FAIL missing footprint trial (${String(runs.length)} of 3 trials completed)\n`);
     process.exitCode = 1;
     return;
   }
@@ -597,17 +183,23 @@ async function runBenchmark(built: boolean) {
   if (!passed) process.exitCode = 1;
 }
 
+async function main() {
+  const { values } = parseArgs({ options: { help: { type: "boolean" }, serve: { type: "string" }, built: { type: "boolean" } } });
+  if (values.help) {
+    process.stdout.write(`${usage}\n`);
+    return;
+  }
+  process.env[RUNTIME_PROFILE_ENV] = profile;
+  if (values.serve !== undefined) await serveCloneDashboard(values.serve);
+  else await runBenchmark(values.built === true);
+}
+
 const entry = process.argv[1];
 if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
   try {
-    const { values } = parseArgs({ options: { help: { type: "boolean" }, serve: { type: "string" }, built: { type: "boolean" } } });
-    if (values.help) process.stdout.write(`${usage}\n`);
-    else {
-      process.env[RUNTIME_PROFILE_ENV] = profile;
-      if (values.serve !== undefined) await serveCloneDashboard(values.serve);
-      else await runBenchmark(values.built === true);
-    }
+    await main();
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("FAIL footprint-sample-missing")) throw error;
     const ownError = error instanceof Error ? /^footprint-[\w-]+(?: \d+)?$/u.exec(error.message)?.[0] : undefined;
     const kind = error instanceof Error && /^(?:TimeoutError|ZodError|TypeError|SyntaxError)$/u.test(error.name) ? ` (${error.name})` : "";
     process.stderr.write(`${ownError ?? "footprint-benchmark-failed"}${kind}\n`);

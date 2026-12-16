@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { describe,it,vi } from "vitest";
 import { applyDashboardDayPatch } from "../../../../src/dashboard/client/queries/day-state.js";
-import { lookupBatchId, queueBatches, queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { lookupBatchId, queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { queueBatches } from "../../../../src/dashboard/surfaces/queue/queue-batches-model.js";
 import { RunSessionRecordSchema } from "../../../../src/models/run/session.js";
 import { DESCRIPTORS, workflowQueueCapabilities } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { declareProjectionWorker, instantOffsetOf,makeWorld,DAY as PROJECTION_DAY,queuedEventOf,runRecordOf,uuidOf as runUuidOf,taskEventsOf, workerMemberOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { makeLogFoldedWorld } from "../../../support/helpers/backend/log-folded-world.js";
+
+it("keeps mutable Queue state and direct publication off the projection instance", async () => {
+  const world = await makeWorld();
+  try {
+    assert.equal("projection" in world.projection, false);
+    assert.equal("publish" in world.projection, false);
+  } finally { await world.dispose(); }
+});
 
 describe("session origin projection", () => {
   it.each([
@@ -103,7 +112,6 @@ describe("batch presentation publication", () => {
       for (const change of w.changes) {
         if (change.kind === "patch") wire = applyDashboardDayPatch(wire, change.patch);
         else if (change.kind === "snapshot") wire = w.projection.buildDashboardDayWire(PROJECTION_DAY);
-        // Every intermediate client state must render, not merely the final snapshot.
         assert.doesNotThrow(() => queueBatches(wire.queueSurfaces));
       }
       assert.deepEqual(w.changes.map((change) => change.kind), trigger === "span" ? ["runs", "snapshot"] : ["snapshot"]);

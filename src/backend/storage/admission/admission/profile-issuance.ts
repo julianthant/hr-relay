@@ -9,6 +9,8 @@ import { assertCanonicalProfileBinding, assertLiveProfileDatabaseBinding, assert
 import type { RuntimeAdmission } from "../admission.js";
 import { assertInstallationLease, PROFILE_CUSTODY_PROOF, type InstallationLease, type ProfilePublicationRead } from "../installation.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
+import { admittedLoss } from "../lost-store.js";
+import { requireStoreWitness, storeOwner } from "../stopped-store-witness.js";
 import { recordOf, type AdmissionAuthority, type IssueAdmission } from "./admission-record.js";
 import { readLaneFacet } from "./liveness-scope.js";
 import { assertMachineRuntime, exclusiveInstallationLease } from "./machine-lease.js";
@@ -101,15 +103,17 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
   const binding = (): ProfileDatabaseBinding => ({ installationId: machine.locator.installationId, profileId: claim.profileId });
   if (claim.phase === "setup" && !publication) {
     const base = recordOf(machine).stateRoot;
-    ensureChildDirectory(base, join(base, "profiles"), "profiles", 0o700, 0o700);
-    ensureChildDirectory(join(base, "profiles"), root, "profile", 0o700, 0o700);
-    ensureChildDirectory(root, join(root, "artifacts"), "profile artifacts", 0o700, 0o700);
+    ensureChildDirectory(base, join(base, "profiles"), "profiles", { creationMode: 0o700, requiredMode: 0o700 });
+    ensureChildDirectory(join(base, "profiles"), root, "profile", { creationMode: 0o700, requiredMode: 0o700 });
+    ensureChildDirectory(root, join(root, "artifacts"), "profile artifacts", { creationMode: 0o700, requiredMode: 0o700 });
     if (existsSync(path) && readProfileDatabaseBinding(path).state === "bound") assertCanonicalProfileBinding(path, binding());
   } else if (stoppedPurpose === "repair") {
+    if (admittedLoss(machine, claim.profileId, maintenance)) return undefined;
     assertProfileRestoreDatabaseBinding(path, binding());
     return z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(readProfileDatabaseBinding(path).schemaVersion);
   } else if (!publication && claim.phase === "runtime") {
     assertLiveProfileDatabaseBinding(path, binding(), maintenance !== undefined);
+    if (!maintenance) requireStoreWitness(storeOwner(machine, claim.profileId), path);
   } else if (!publication) {
     assertCanonicalProfileBinding(path, binding());
   }
@@ -131,7 +135,7 @@ function profileAuthority(machine: RuntimeAdmission, root: string, claim: Profil
   const { maintenance, stoppedPurpose } = options;
   const ancestry = new Map<string, DirectoryIdentity>();
   noSymlinkAncestry(root, ancestry);
-  const { custody, authority } = profileRestoreCustody(machine, claim.profileId);
+  const { custody, authority } = profileRestoreCustody(machine, claim.profileId, admittedLoss(machine, claim.profileId, maintenance));
   const lease = recordOf(machine).authority as InstallationLease;
   assertInstallationLease(lease);
   return {

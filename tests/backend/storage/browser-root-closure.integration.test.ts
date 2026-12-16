@@ -23,7 +23,7 @@ type Launch = Parameters<ReturnType<typeof browser.fakeLauncher>["launcher"]["la
 async function closedRoots(count = 1) {
   const bound = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "browser-root-closure-tests" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { clock, credentials: boundProfileCredentials(bound.admission) });
   const profileRoot = join(bound.stateRoot, "browsers");
   const probeWith = (launcher = browser.fakeLauncher().launcher) => createNativeBrowserProbe({ clock, scheduler, ...timing, signal: new AbortController().signal, launcher });
   const directories: string[] = [];
@@ -40,8 +40,8 @@ async function closedRoots(count = 1) {
   let onLaunch = async (_input: Launch): Promise<void> => undefined;
   const launcher = { launch: async (input: Launch) => { await onLaunch(input); return native.launcher.launch(input); } };
   const closure = createProfileBrowserClosure(({ signal }) => createNativeBrowserProbe({ clock, scheduler, ...timing, signal, launcher }));
-  const probeClosed = () => closure.probeClosed(directories.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: false })),
-    timing, clock, new AbortController().signal, bound.machine);
+  const probeClosed = () => closure.probeClosed({ profiles: directories.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: false })),
+    timing, clock, signal: new AbortController().signal, owner: bound.machine });
   const registry = join(bound.machine.stateRoot, "machine", "browser-roots.json");
   return { bound, native, probeClosed, probeWith, directories, registry,
     rows: () => BrowserRootsSchema.parse(JSON.parse(readFileSync(registry, "utf8"))).roots,

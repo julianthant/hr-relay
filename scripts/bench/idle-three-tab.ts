@@ -1,5 +1,7 @@
+import { BenchResultError, runBench } from "./bench-result.js";
+import { benchDirectory, listenProbe } from "./profile-launch.js";
 import { createHash } from "node:crypto";
-import { createReadStream, lstatSync, mkdtempSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { createReadStream, lstatSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { availableParallelism, loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -13,14 +15,10 @@ import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { withBenchBrowser, withBenchmarkCheckout, type BenchBrowserSession } from "./clone-browser.js";
 import { serveCloneDashboard } from "./clone-dashboard.js";
-import { prepareBenchProfile, withBenchProfileClone } from "./profile-clone.js";
+import { withBenchClone } from "./profile-clone.js";
 
-const windowMs = 10 * 60 * 1000;
-const sampleMs = 20;
-const stallMs = 100;
-const busyLimit = 2;
-const rssFlatBytes = 16 * 1024 * 1024;
-
+const windowMs = 10 * 60 * 1000, sampleMs = 20, stallMs = 100;
+const busyLimit = 2, rssFlatBytes = 16 * 1024 * 1024;
 const StallsSchema = z.strictObject({ count: z.int().nonnegative(), longestMs: z.number().nonnegative(), totalMs: z.number().nonnegative() });
 const ProbeSchema = z.strictObject({ pid: z.int().positive(), start: z.iso.datetime(), end: z.iso.datetime(),
   elapsedMs: z.number().positive(), stalls: StallsSchema, busyPercent: z.number().nonnegative(),
@@ -28,8 +26,10 @@ const ProbeSchema = z.strictObject({ pid: z.int().positive(), start: z.iso.datet
   rssStartBytes: z.int().positive(), rssEndBytes: z.int().positive() });
 type Probe = z.infer<typeof ProbeSchema>;
 type IdleMetrics = Pick<Probe, "stalls" | "busyPercent" | "rssStartBytes" | "rssEndBytes"> & { readonly errors: number };
-
 export function summarizeIdleRuns(runs: readonly [IdleMetrics, IdleMetrics]) {
+  const trial = z.strictObject({ stalls: StallsSchema, busyPercent: z.number(), rssStartBytes: z.number(), rssEndBytes: z.number(), errors: z.int() });
+  runBench("idle", { runs: z.array(trial).length(2) }, { runs: runs.map(({ stalls, busyPercent, rssStartBytes, rssEndBytes, errors }) =>
+    ({ stalls, busyPercent, rssStartBytes, rssEndBytes, errors })) });
   const range = (select: (run: IdleMetrics) => number) => {
     const values = runs.map(select);
     return [Math.min(...values), Math.max(...values)];
@@ -62,7 +62,7 @@ export function assertHeadlessCopySettings(settings: EditableSettingsOverride | 
   }
 }
 
-export function serveBackendProbe(path: string) {
+export function serveBackendProbe(path: string, threshold = stallMs, usage = (start?: NodeJS.CpuUsage) => process.threadCpuUsage(start)) {
   let start: { iso: string; monotonicMs: number; cpu: ReturnType<typeof process.threadCpuUsage>; rss: number } | undefined;
   let timer: NodeJS.Timeout | undefined, last = 0;
   let probeCpuMicros = 0;
@@ -70,7 +70,7 @@ export function serveBackendProbe(path: string) {
   const sample = (now: number) => {
     const late = now - last - sampleMs;
     last = now;
-    if (late <= stallMs) return;
+    if (late <= threshold) return;
     stalls.count++;
     stalls.longestMs = Math.max(stalls.longestMs, late);
     stalls.totalMs += late;
@@ -85,7 +85,7 @@ export function serveBackendProbe(path: string) {
     connection.on("error", () => { connection.destroy(); });
     connection.on("end", () => {
       if (command === "start" && start === undefined) {
-        start = { iso: systemClock.now().toISOString(), monotonicMs: systemClock.monotonicMs(), cpu: process.threadCpuUsage(), rss: process.memoryUsage.rss() };
+        start = { iso: systemClock.now().toISOString(), monotonicMs: systemClock.monotonicMs(), cpu: usage(), rss: process.memoryUsage.rss() };
         last = start.monotonicMs;
         timer = setInterval(() => {
           const beforeSample = process.threadCpuUsage();
@@ -100,7 +100,7 @@ export function serveBackendProbe(path: string) {
         timer = undefined;
         const now = systemClock.monotonicMs(), elapsedMs = now - start.monotonicMs;
         sample(now);
-        const cpu = process.threadCpuUsage(start.cpu);
+        const cpu = usage(start.cpu);
         const threadCpuMicros = cpu.user + cpu.system;
         connection.end(JSON.stringify({ pid: process.pid, start: start.iso, end: systemClock.now().toISOString(), elapsedMs, stalls,
           threadCpuMicros, probeCpuMicros, busyPercent: (threadCpuMicros - probeCpuMicros) / (elapsedMs * 10),
@@ -108,7 +108,7 @@ export function serveBackendProbe(path: string) {
       } else connection.end("refused");
     });
   });
-  return server.listen(path).unref();
+  return listenProbe(server, path);
 }
 
 export function probe(path: string, command: "start" | "finish", signal: AbortSignal): Promise<string> {
@@ -133,10 +133,9 @@ export function probe(path: string, command: "start" | "finish", signal: AbortSi
 }
 
 const archiveRoot = (stateRoot: string) => join(stateRoot, "files", "imported-history.sqlite");
-
 async function measureTabs(session: BenchBrowserSession & { stateRoot: string }, socket: string) {
   const { context, origin, signal, stateRoot } = session;
-  const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
+  const { benchReader } = await import("./bench-store.js");
   let errors = 0;
   const fail = () => { errors++; };
   const api = (url: string) => {
@@ -156,7 +155,7 @@ async function measureTabs(session: BenchBrowserSession & { stateRoot: string },
   if (context.pages().length !== 3 || pages.some(page => page.isClosed() || page.url() !== `${origin}/`)) fail();
   const endLoad = loadavg()[0];
   const { pid, ...metrics } = measured;
-  const database = openReadOnlyDatabase(join(stateRoot, "dashboard.db"), 250);
+  const database = benchReader(join(stateRoot, "dashboard.db"), 250);
   try {
     const storeStalls = StallsSchema.parse(database.prepare(`SELECT count(*) AS count, coalesce(max(duration),0) AS longestMs,
       coalesce(sum(duration),0) AS totalMs FROM (SELECT json_extract(payload_json,'$.payload.event.durationMs') AS duration FROM debug_events
@@ -179,13 +178,18 @@ async function measureTabs(session: BenchBrowserSession & { stateRoot: string },
   }
 }
 
-async function runBenchmark() {
+function idleArguments() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { base: { type: "string" } } });
   const shaSchema = z.string().regex(/^[0-9a-f]{40}$/u);
   const [target] = z.tuple([shaSchema]).parse(positionals);
   const base = shaSchema.optional().parse(values.base);
   if (process.platform !== "darwin") throw new Error("idle-benchmark-host-refused");
   if (target === base) throw new Error("idle-benchmark-base-matches-target");
+  return { target, base };
+}
+
+async function runBenchmark() {
+  const { target, base } = idleArguments();
   process.env[RUNTIME_PROFILE_ENV] = "development";
   const stop = new AbortController();
   const interrupt = () => { stop.abort(new Error("idle-benchmark-interrupted")); };
@@ -207,7 +211,6 @@ async function runBenchmark() {
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
   }
-
   async function runSha(sha: string) {
     stop.signal.throwIfAborted();
     return await withBenchmarkCheckout(sha, async checkout => {
@@ -218,12 +221,11 @@ async function runBenchmark() {
 
   async function runOnce(checkout: string) {
     stop.signal.throwIfAborted();
-    const directory = mkdtempSync(join(realpathSync("/tmp"), "relay-idle-"));
+    const directory = benchDirectory("relay-idle-");
     const socket = join(directory, "probe.sock");
     try {
       if (Buffer.byteLength(socket) >= 104) throw new Error("idle-benchmark-probe-path-too-long");
-      return await withBenchProfileClone("development", async (workspace, retainClone) => {
-        const { stateRoot, installationId, activeProfileId } = await prepareBenchProfile(workspace);
+      return await withBenchClone("development", async (workspace, retainClone, { stateRoot, installationId, activeProfileId }) => {
         const digest = await checkIdleBenchSource({ stateRoot, installationId, profileId: activeProfileId });
         inputDigest ??= digest;
         if (inputDigest !== digest) throw new Error("idle-benchmark-imported-history-changed");
@@ -238,25 +240,21 @@ async function runBenchmark() {
 }
 
 async function checkIdleBenchSource({ stateRoot, installationId, profileId }: { stateRoot: string; installationId: string; profileId: string }) {
-  const [{ noSymlinkAncestry }, { openReadOnlyDatabase }, { readAppSettings }] = await Promise.all([
+  const [{ noSymlinkAncestry }, { benchReader }, { readAppSettings }] = await Promise.all([
     import("../../src/backend/storage/configuration/credential-safe-file.js"),
-    import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js"),
+    import("./bench-store.js"),
     import("../../src/backend/storage/sqlite/settings-storage.js"),
   ]);
   const history = archiveRoot(stateRoot), local = join(stateRoot, "state.db");
-  for (const path of [history, local, `${local}-wal`, `${local}-shm`]) {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (stat === undefined && path !== history && path !== local) continue;
-    if (!noSymlinkAncestry(dirname(path), new Map()) || !stat?.isFile() || stat.nlink !== 1) throw new Error("idle-benchmark-copy-file-refused");
-  }
-  const archive = openReadOnlyDatabase(history, 250);
+  checkCopyFiles(history, local, noSymlinkAncestry);
+  const archive = benchReader(history, 250);
   try {
     const binding = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() }).parse(archive.prepare("SELECT installation_id, profile_id FROM history_header").get());
     if (binding.installation_id !== installationId || binding.profile_id !== profileId
       || archive.prepare("SELECT 1 FROM runs LIMIT 1").get() === undefined
       || archive.prepare("SELECT 1 FROM runs WHERE state IS NOT 'terminal' LIMIT 1").get() !== undefined) throw new Error("idle-benchmark-imported-history-refused");
   } finally { archive.close(); }
-  const database = openReadOnlyDatabase(local, 250);
+  const database = benchReader(local, 250);
   try {
     const settings = readAppSettings(database);
     assertHeadlessCopySettings(settings?.saved?.settings ?? settings?.initialization.settings.settings);
@@ -267,6 +265,14 @@ async function checkIdleBenchSource({ stateRoot, installationId, profileId }: { 
     digest.update(chunk);
   }
   return digest.digest("hex");
+}
+
+function checkCopyFiles(history: string, local: string, noSymlinkAncestry: typeof import("../../src/backend/storage/configuration/credential-safe-file.js").noSymlinkAncestry) {
+  for (const path of [history, local, `${local}-wal`, `${local}-shm`]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat === undefined && path !== history && path !== local) continue;
+    if (!noSymlinkAncestry(dirname(path), new Map()) || !stat?.isFile() || stat.nlink !== 1) throw new Error("idle-benchmark-copy-file-refused");
+  }
 }
 
 async function serveIdleClone(workspace: string, socket: string | undefined) {
@@ -288,7 +294,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     } else await runBenchmark();
   } catch (error) {
     const code = error instanceof Error && /^(?:idle-benchmark|bench)-(?:[a-z]+-)*[a-z]+$/u.test(error.message) ? error.message : "idle-benchmark-failed";
-    process.stderr.write(`${code}\n`);
+    process.stderr.write(`${error instanceof BenchResultError ? error.message : code}\n`);
     process.exitCode = 1;
   }
 }

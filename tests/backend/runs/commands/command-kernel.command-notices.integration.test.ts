@@ -1,6 +1,6 @@
 import { createCommandKernelTestWorld, type Harness } from "../../../support/helpers/backend/command-kernel-harness.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
-import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createNotificationInbox, type NotificationInbox } from "../../../../src/backend/runs/notifications/inbox.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { NOW, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -141,12 +141,12 @@ describe("command notices", () => {
 
   it("stores a confirmation-required refusal and replays it with no notification", async () => {
     let inbox: NotificationInbox | undefined;
-    const harness = await sourceBoundHarness(undefined, undefined, undefined, undefined, undefined, undefined, {
+    const harness = await sourceBoundHarness(undefined, undefined, undefined, { commandNotices: {
       record: (event) => {
         if (inbox === undefined) throw new Error("command notice inbox is not ready");
         return inbox.record(event);
       },
-    });
+    } });
     try {
       inbox = createNotificationInbox({
         authority: harness.database,

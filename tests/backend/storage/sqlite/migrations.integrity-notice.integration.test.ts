@@ -17,7 +17,7 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { NotificationTriggerEventSchema, StorageHealthConcernSchema } from "../../../../src/rules/notifications/notification-triggers.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { type createBoundProfileFixture, openBoundDatabaseFixture, signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, type createBoundProfileFixture, openBoundDatabaseFixture, signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 const AT = "2026-11-10T20:00:00.000Z";
 const FINGERPRINT = "a".repeat(64);
@@ -104,7 +104,7 @@ function assertCanSignIn(profile: FixtureProfile, profileId: string, keptId: str
     const admission = machine.profiles.admitProfile(profileId);
     try {
       const credentials = createCredentialStore({ admission, stateRoot });
-      using reopened = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "integrity-notice-removal" }, clock, undefined, undefined, undefined, credentials);
+      using reopened = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "integrity-notice-removal" }, { clock, credentials });
       assert.equal(reopened.getMeta().schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
       assert.equal(reopened.authority.notificationHealth.get("disk-space")?.active, false);
       assert.equal(reopened.authority.notifications.get(keptId)?.trigger, "storage");
@@ -133,6 +133,7 @@ describe("retired integrity notice", () => {
       }
       database.close();
       const legacyId = plantLegacyNotice(path, keptId, kind);
+      prepareUnenrolledPredecessor(profile.machine, profileId);
       profile.admission.release(); profile.machine.release();
       await initializeRegisteredPersonStores(profile.workspace, profile.lifetime, { primaryDisplay: null }, clock);
       assertCleaned(path, keptId, legacyId);

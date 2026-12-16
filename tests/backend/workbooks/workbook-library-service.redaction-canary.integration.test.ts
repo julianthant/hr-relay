@@ -11,8 +11,6 @@ import { EditableWorkbookSchema, WorkbookCreateRequestSchema, decodeEditableWork
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 
-/* ── (a) the declaration audit ───────────────────────────────────────────── */
-
 describe("redaction surface scan — the declaration audit", () => {
 
   it("preserves HR-bearing workbook identities through the canonical codec and real library service", async () => {
@@ -54,7 +52,7 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   profileFixtures.push(fixture);
   const database = AuthorityDatabase.open(
     { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    manualClock(new Date(NOW)),
+    { clock: manualClock(new Date(NOW)) },
   );
   testWorkerPorts(database, manualClock(new Date(NOW)), { path: fixture.path, descriptor: personLookupDescriptor, poolIndex: 1 });
   databases.push(database);

@@ -4,7 +4,7 @@ import { existsSync,readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,it } from "vitest";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { storageRecoveryFixture, storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];

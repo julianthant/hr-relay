@@ -5,7 +5,7 @@ import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases
 import { registerRuntimeAdmission, requireRuntimeAdmission } from "./admission-identity.js";
 import { assertCurrentProfileAccess, READ_LANE_MEMBERS, ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
 import { createChecks, type AdmissionChecks } from "./admission/path-checks.js";
-import { bindRecord, type AdmissionAuthority, type AdmissionRecord, type AdmissionScope, type IssueAdmissionInput, type ReadyProfileUpgrade } from "./admission/admission-record.js";
+import { bindRecord, type AdmissionRecord, type IssueAdmissionInput } from "./admission/admission-record.js";
 import { createBrowserRegistry, type AdmissionBrowserRegistry } from "./admission/browser-registry.js";
 import { createMachine, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
 import { createLogout, type AdmissionLogout } from "./admission/pending-logout.js";
@@ -36,12 +36,9 @@ export class RuntimeAdmission {
   declare readonly stopped: AdmissionStopped;
   declare readonly copies: AdmissionCopies;
 
-  private constructor(token: typeof issuanceToken, authority: AdmissionAuthority, stateRoot: string, artifactRoot: string,
-    authorityDatabasePaths: readonly string[],
-    scope: AdmissionScope,
-    mode: "shared" | "exclusive" | "synthetic", locator?: RuntimeLocator, binding?: ProfileDatabaseBinding, profileParent?: RuntimeAdmission,
-    pendingLogout?: Readonly<{ owner: RuntimeAdmission; operation: string; copyPath?: string }>, readyUpgrade?: ReadyProfileUpgrade, flatBackup?: Readonly<{ sourcePath: string; processLockRoot: string }>) {
+  private constructor(token: typeof issuanceToken, input: IssueAdmissionInput) {
     if (token !== issuanceToken) throw new Error("runtime-admission: unissued capability");
+    const { authority, stateRoot, artifactRoot, authorityDatabasePaths, scope, mode, locator, binding, profileParent, pendingLogout, readyUpgrade, flatBackup } = input;
     this.#r = { authority, stateRoot, artifactRoot, authorityDatabasePaths: new Set(authorityDatabasePaths), scope, mode, released: false,
       sourceFailures: new Set<unknown>(), stoppedControlInventory: undefined, layoutClaim: undefined, readLaneCheckpoint: false, stoppedLogout: undefined,
       profileBinding: binding === undefined ? undefined : Object.freeze({ ...binding }), profileParent, pendingLogout, automaticRestore: undefined,
@@ -69,8 +66,7 @@ export class RuntimeAdmission {
   }
 
   static readonly #issue = (input: IssueAdmissionInput): RuntimeAdmission =>
-    new RuntimeAdmission(issuanceToken, input.authority, input.stateRoot, input.artifactRoot, input.authorityDatabasePaths,
-      input.scope, input.mode, input.locator, input.binding, input.profileParent, input.pendingLogout, input.readyUpgrade, input.flatBackup);
+    new RuntimeAdmission(issuanceToken, input);
 
   static readonly issue: AdmissionIssuers = createIssuers(RuntimeAdmission.#issue);
 
@@ -118,12 +114,11 @@ export class RuntimeAdmission {
     this.assertLive();
     if (this.#r.scope === "synthetic") return undefined;
     if ((this.#r.readyUpgrade !== undefined || this.#r.flatBackup !== undefined) && this.#r.profileParent !== undefined) return this.#r.profileParent.readInstallationContext();
-    if (this.#r.scope === "profile-layout" || this.#r.scope === "stopped-incomplete-profile-inventory" || this.#r.scope === "stopped-control-inventory" || this.#r.scope === "profile-restore" || this.#r.scope === "stopped-staged" || this.#r.scope === "stopped-projection" || this.#r.scope === "synthetic-stopped-staged") {
+    if (["profile-layout", "stopped-incomplete-profile-inventory", "stopped-control-inventory", "profile-restore", "stopped-staged", "stopped-projection", "synthetic-stopped-staged"].includes(this.#r.scope)) {
       if (this.#r.authority.readInstallationContext === undefined) throw new Error("runtime-admission: staged installation context unavailable");
       return this.#r.authority.readInstallationContext();
     }
-    if (this.#r.scope === "profile-maintenance" || this.#r.scope === "profile" || this.#r.scope === "profile-initialization" || this.#r.scope === "profile-upgrade" || this.#r.scope === "profile-settlement"
-      || this.#r.scope === "profile-pending-logout-inventory") {
+    if (["profile-maintenance", "profile", "profile-initialization", "profile-upgrade", "profile-settlement", "profile-pending-logout-inventory"].includes(this.#r.scope)) {
       if (this.#r.authority.readInstallationContext === undefined) throw new Error("profile-parent-context-unavailable");
       return this.#r.authority.readInstallationContext();
     }
@@ -142,7 +137,7 @@ export class RuntimeAdmission {
     if (this.#r.flatBackup !== undefined) throw new Error("flat-backup-runtime-refused");
     if (this.#r.scope === "stopped-control-inventory" || this.#r.scope === "stopped-incomplete-profile-inventory") throw new Error("profile-control-upgrade-write-refused");
     if (this.#r.readyUpgrade !== undefined || this.#r.scope === "profile-upgrade") throw new Error("profile-stopped-upgrade-runtime-refused");
-    if (this.#r.scope === "profile-maintenance" || this.#r.scope === "profile-settlement" || this.#r.scope === "profile-restore" || this.#r.scope === "profile-pending-logout-inventory") throw new Error("profile-settlement-runtime-refused");
+    if (["profile-maintenance", "profile-settlement", "profile-restore", "profile-pending-logout-inventory"].includes(this.#r.scope)) throw new Error("profile-settlement-runtime-refused");
     if (this.#r.scope === "profile" || this.#r.scope === "profile-initialization") assertCurrentProfileAccess(this);
     if (this.#r.scope === "profile-initialization") assertCanonicalProfileBinding(join(this.#r.stateRoot, "state.db"), this.profileBinding);
     if (this.#r.scope === "adoption-inspection") throw new Error("runtime-admission: adoption inspection is read-only");

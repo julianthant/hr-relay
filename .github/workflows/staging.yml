@@ -1,6 +1,6 @@
 name: Staging
 
-run-name: ${{ github.event.pull_request.title || github.event.head_commit.message }}
+run-name: ${{ github.event.pull_request.title }}
 
 on:
   pull_request:
@@ -13,13 +13,13 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-runners
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   names:
     name: names
-    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -33,42 +33,348 @@ jobs:
           NAMES_TITLE: ${{ github.event.pull_request.title }}
         run: npm run names:check -- --branch "$NAMES_HEAD" --base "$NAMES_BASE" --title "$NAMES_TITLE"
 
-  checks:
+  changes:
+    name: plan
     needs: names
-    concurrency:
-      group: ci-runners
-      queue: max
-      cancel-in-progress: false
-    uses: ./.github/workflows/checks.yml
-    with:
-      kind: portable
+    runs-on: ubuntu-slim
+    outputs:
+      plan: ${{ steps.select.outputs.plan }}
+      smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node
+      - id: smoke-matrix
+        run: |
+          matrix=$(python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - name: Find the latest successful file timings
+        id: timings
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const policy = (command, payload) => JSON.parse(execFileSync('node', [
+              '--import', 'tsx', 'scripts/test/ci-plan.ts', command, JSON.stringify(payload),
+            ], { encoding: 'utf8' }));
+            const lookup = async (name, request) => {
+              try {
+                return await request();
+              } catch {
+                core.warning(`Could not look up ${name}; using committed file timings.`);
+                return null;
+              }
+            };
+            const registered = await lookup('registered workflows', () =>
+              github.paginate(github.rest.actions.listRepoWorkflows, { ...context.repo, per_page: 100 }));
+            if (registered === null) return;
+            const workflows = policy('workflows', registered.map(({ id, path }) => ({ id, path })));
+            const histories = await lookup('workflow history', () =>
+              Promise.all(workflows.map(workflow_id => github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id, status: 'success', per_page: 100,
+              }))));
+            if (histories === null) return;
+            const runs = histories.flatMap(({ data: { workflow_runs } }) =>
+              workflow_runs.map(({ id, created_at, conclusion }) => ({ id, created_at, conclusion })));
+            for (const run_id of policy('history', { currentRunId: context.runId, runs })) {
+              const artifacts = await lookup('run artifacts', () => github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+                ...context.repo, run_id, per_page: 100,
+              }));
+              if (artifacts === null) return;
+              if (policy('artifact', artifacts.map(({ name, expired }) => ({ name, expired })))) {
+                core.setOutput('run', String(run_id));
+                core.info(`Balancing from successful CI run ${run_id}`);
+                return;
+              }
+            }
+            core.info('No retained successful reports; using committed file timings.');
+      - uses: actions/download-artifact@v8
+        if: steps.timings.outputs.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.timings.outputs.run }}
+          name: ci-timings
+          path: scripts/test/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-balancing
+          path: scripts/test/ci-durations.json
+          retention-days: 14
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
+        id: filter
+        with:
+          predicate-quantifier: every
+          filters: |
+            shared:
+              - '**'
+              - '!**/*.md'
+              - '!tests/**/*.test.ts'
+            unit:
+              - 'tests/**/*.test.ts'
+              - '!tests/**/*.integration.test.ts'
+              - '!tests/architecture/**'
+              - '!tests/perf/**'
+            integration:
+              - 'tests/**/*.integration.test.ts'
+              - '!tests/perf/**'
+            architecture:
+              - '**'
+              - added|copied|deleted|modified|renamed|unmerged: ['!**/*.md', '**/{AGENTS,CLAUDE}.md']
+      - uses: actions/github-script@v9
+        id: select
+        env:
+          FILTERS: ${{ toJSON(steps.filter.outputs) }}
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const input = {
+              workflow: 'portable', event: context.eventName,
+              base: context.payload.pull_request.base.ref, head: context.payload.pull_request.head.ref,
+              draft: context.payload.pull_request.draft, filters: JSON.parse(process.env.FILTERS),
+            };
+            core.setOutput('plan', execFileSync('node', [
+              '--import', 'tsx', 'scripts/test/ci-plan.ts', 'plan', JSON.stringify(input),
+            ], { encoding: 'utf8' }).trim());
 
-  # Applies the full-run proof rule for this pull request (scripts/ci/full-run.ts).
-  full-proof:
-    name: full-proof
-    needs: names
-    if: ${{ github.event_name == 'pull_request' }}
+  lint:
+    name: lint
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).lint }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      checks: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node
+      - name: Lint root with Oxlint
+        run: npm run lint
+      - run: npm ci
+        working-directory: fast-duo
+      - name: Lint Fast Duo with Oxlint
+        run: npm run lint
+        working-directory: fast-duo
+
+  static:
+    name: static
+    needs: changes
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/ci
-      - uses: actions/github-script@v9
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-node
+      - &test-settings
+        name: Load the test settings
+        shell: bash
+        run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
+      - name: Check added workflow files
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: node scripts/ci/allowed-workflows.ts "$PR_BASE_SHA" "$PR_LABELS"
+      - name: Print typecheck compiler version
+        run: npm run typecheck -- --version
+      - run: npm run typecheck
+      - run: npm ci
+        working-directory: fast-duo
+      - run: npm test
+        working-directory: fast-duo
+      - run: npm run build:backend
+
+  privacy:
+    name: privacy
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node
+      - run: npm run privacy:check
+
+  ubuntu:
+    needs: changes
+    name: ubuntu ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }}
+    if: ${{ fromJSON(needs.changes.outputs.plan).ubuntu.include[0] != null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SIZE_CEILINGS_BASE: ${{ github.base_ref }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select the source-size baseline
+        if: matrix.suite == 'architecture'
+        run: git config --local relay.sizeCeilingsBase "$SIZE_CEILINGS_BASE"
+      - uses: ./.github/actions/setup-node
+      - *test-settings
+      - uses: actions/download-artifact@v8
         with:
-          script: |
-            const { fullRunProof } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/full-run.ts`);
-            core.info(await fullRunProof({ github, context }));
+          name: ci-balancing
+          path: scripts/test/
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: ${{ matrix.suite }}
+      - uses: ./.github/actions/test-shard
+        env:
+          SUITE: ${{ matrix.suite }}
+          SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
+          FILES: ${{ toJSON(matrix.files) }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: durations-ubuntu-${{ matrix.suite }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/durations/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  integration:
+    name: integration
+    needs: [changes, ubuntu]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PLAN_RESULT: ${{ needs.changes.result }}
+          SELECTED: ${{ fromJSON(needs.changes.outputs.plan).integration }}
+          UBUNTU_RESULT: ${{ needs.ubuntu.result }}
+        run: |
+          test "$PLAN_RESULT" = success
+          if [ "$SELECTED" = false ]; then
+            echo "Suite not selected for this pull request."
+          else
+            test "$SELECTED" = true
+            test "$UBUNTU_RESULT" = success
+          fi
+
+  architecture:
+    name: architecture
+    needs: [changes, ubuntu]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PLAN_RESULT: ${{ needs.changes.result }}
+          SELECTED: ${{ fromJSON(needs.changes.outputs.plan).architecture }}
+          UBUNTU_RESULT: ${{ needs.ubuntu.result }}
+        run: |
+          test "$PLAN_RESULT" = success
+          if [ "$SELECTED" = false ]; then
+            echo "Suite not selected for this pull request."
+          else
+            test "$SELECTED" = true
+            test "$UBUNTU_RESULT" = success
+          fi
+
+  perf:
+    name: perf
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).perf }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node
+      - *test-settings
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: integration
+      - run: npm run test:perf
+
+  smoke:
+    name: smoke (${{ matrix.lane }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.smoke-matrix) }}
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).smoke }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node
+      - *test-settings
+      - run: npm run build:observer-policy
+      - uses: ./.github/actions/browser-environment
+        env:
+          SUITE: integration
+      - name: List all smoke and gallery cases
+        run: npm run --silent test:smoke -- --list --reporter=json > "$RUNNER_TEMP/smoke-list.json"
+      - name: Select this lane from the complete listing
+        env:
+          LANE: ${{ matrix.lane }}
+          SLOTS: ${{ strategy.job-total }}
+        run: python3 tests/support/helpers/dashboard/smoke/smoke-lanes.py "$LANE" "$SLOTS" "$RUNNER_TEMP"
+      - run: npm run test:smoke -- --test-list "$RUNNER_TEMP/smoke-tests.txt"
+      - name: Verify every assigned case ran exactly once
+        run: |
+          jq -er --slurpfile expectedIds "$RUNNER_TEMP/smoke-expected.json" \
+            -f tests/support/helpers/dashboard/smoke/verify-shard.jq tests/smoke/.output/results.json
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: smoke-profile-${{ matrix.lane }}
+          retention-days: 7
+          path: tests/smoke/.output/results.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-states-${{ matrix.lane }}
+          retention-days: 7
+          path: tests/smoke/.output/states/
+          if-no-files-found: ignore
+
+  unit:
+    name: unit
+    needs: [changes, lint, static, privacy, ubuntu, integration, architecture, perf, smoke]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node
+      - name: Require every proof
+        env:
+          PLAN: ${{ needs.changes.outputs.plan }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: node --import tsx scripts/test/ci-plan.ts proofs "$PLAN" "$RESULTS"
+      - name: Decide ci-timings publication
+        id: publish
+        env:
+          PLAN: ${{ needs.changes.outputs.plan }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          decision=$(node --import tsx scripts/test/ci-plan.ts publish "$PLAN" "$RESULTS")
+          echo "upload=$decision" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: ${{ success() && steps.publish.outputs.upload == 'true' }}
+        with:
+          name: ci-balancing
+          path: scripts/test/
+      - uses: actions/download-artifact@v8
+        if: ${{ success() && steps.publish.outputs.upload == 'true' }}
+        with:
+          pattern: durations-*
+          path: ${{ runner.temp }}/durations
+          merge-multiple: true
+      - run: npx tsx scripts/test/ci-files.ts durations "$RUNNER_TEMP/durations"
+        if: ${{ success() && steps.publish.outputs.upload == 'true' }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ success() && steps.publish.outputs.upload == 'true' }}
+        with:
+          name: ci-timings
+          path: scripts/test/ci-durations.json
+          retention-days: 14
+      - name: Verify the required unit result
+        env:
+          PLAN: ${{ needs.changes.outputs.plan }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: node --import tsx scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"
 
   staging:
     name: staging
-    needs: [names, checks, full-proof]
-    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [names, unit]
+    if: ${{ always() }}
     runs-on: ubuntu-slim
     steps:
       - env:
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: test "$FAILED" = false
+          NAMES: ${{ needs.names.result }}
+          UNIT: ${{ needs.unit.result }}
+        run: test "$NAMES" = success && test "$UNIT" = success

@@ -73,7 +73,7 @@ it("executes two real children and a nested child with one actual home process a
   copyFileSync(join(process.cwd(), "package.json"), join(profile.workspace, "package.json"));
   copyFileSync(join(process.cwd(), "package-lock.json"), join(profile.workspace, "package-lock.json"));
   const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 500,
-    migrationOwner: "child-composition-test" }, systemClock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    migrationOwner: "child-composition-test" }, { clock: systemClock, credentials: boundProfileCredentials(profile.admission) });
   const descriptors = { resolve: (id: string) => childExecutionModules.find(module => module.descriptor.id === id)?.descriptor };
   const database = open();
   let rootRunId: string;
@@ -142,7 +142,7 @@ it("executes two real children and a nested child with one actual home process a
   const report = await composeWorkerRuntime({ lifetimeLock: profile.lifetime, admission: profile.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: profile.workspace, args: [childExecutionRoot.descriptor.id, "--pool-index", "1", "--drain"], env: {},
     executionRegistry: { ...executionResolution, stores: childExecutionStores },
-    openDatabase: (options, clock, slowOperation) => FixtureDatabase.open(options, clock, undefined, undefined, undefined, undefined, slowOperation),
+    openDatabase: (options, clock, slowOperation) => FixtureDatabase.open(options, { clock, slowOperation }),
     write: () => undefined }).catch((error: unknown) => {
       const observations = health.map(report => ({
         authority: report.authority.state,

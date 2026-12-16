@@ -13,8 +13,7 @@ import { createBoundProfileFixture, boundProfileCredentials } from "../../../sup
 it("admits a current profile backup and refuses foreign profile, path and inconsistent logical identity without changing evidence", async () => {
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(profile.admission,
-    { path: profile.path, busyTimeoutMs: 250, migrationOwner: "profile-restore-candidate" }, undefined,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    { path: profile.path, busyTimeoutMs: 250, migrationOwner: "profile-restore-candidate" }, { credentials: boundProfileCredentials(profile.admission) });
   try {
     const directory = join(profile.stateRoot, "backups", "authority");
     const report = await new AuthorityBackupService(profile.admission, database.backup, { directory }).request({

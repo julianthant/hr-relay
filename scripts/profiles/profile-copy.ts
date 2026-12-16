@@ -10,6 +10,9 @@ import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closu
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { currentApplicationDataHostFacts, overlapsBranchProfiles } from "../../src/backend/app/config/launch-workspace.js";
+import { runBranchCopy } from "./branch-copy.js";
+import { BRANCH_READING_LAUNCHER, recordCheckoutBranch } from "../dev/checkout-profile.js";
 
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
@@ -24,13 +27,15 @@ interface ImportOptions {
   readonly sourceProfile: string;
 }
 
-export async function importProfileLibrary(options: ImportOptions, lock: RuntimeLifetimeLock) {
-  const { targetWorkspace, sourceWorkspace } = options;
-  const sourceProfile = z.uuid().parse(options.sourceProfile);
-  const { applicationDataWorkspace, rebuildRuntimeIsolation } = await import("../../src/backend/app/config/runtime-isolation.js");
-  const production = applicationDataWorkspace(undefined, "production");
+function reconcileLogs(open: typeof import("../../src/backend/storage/sqlite/profile-local-databases.js").openLogDatabases, stateRoot: string) {
+  const logs = open(join(stateRoot, "state.db"), stateRoot);
+  try { logs.reconcile(); } finally { logs.close(); }
+}
+
+function assertDestination(targetWorkspace: string, sourceWorkspace: string, production: string, lock: RuntimeLifetimeLock) {
   const offset = relative(production, targetWorkspace);
-  if (lock.port === runtimeProfiles.production.lockPort || targetWorkspace === sourceWorkspace
+  if (overlapsBranchProfiles(targetWorkspace, currentApplicationDataHostFacts())
+    || lock.port === runtimeProfiles.production.lockPort || targetWorkspace === sourceWorkspace
     || !isAbsolute(offset) && offset.split(sep)[0] !== ".."
     || existsSync(targetWorkspace) && realpathSync(targetWorkspace) !== targetWorkspace) {
     throw new ProfileCopyRefusedError("destination-not-isolated", "Use the copy's dedicated data folder and lifetime lock.");
@@ -38,6 +43,14 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
   if (!existsSync(join(targetWorkspace, ".tracker", "control", "installation.json"))) {
     throw new ProfileCopyRefusedError("destination-signup-required", "Start the copy, finish its own Duo signup, stop it, then rerun.");
   }
+}
+
+export async function importProfileLibrary(options: ImportOptions, lock: RuntimeLifetimeLock) {
+  const { targetWorkspace, sourceWorkspace } = options;
+  const sourceProfile = z.uuid().parse(options.sourceProfile);
+  const { applicationDataWorkspace, rebuildRuntimeIsolation } = await import("../../src/backend/app/config/runtime-isolation.js");
+  const production = applicationDataWorkspace(undefined, "production");
+  assertDestination(targetWorkspace, sourceWorkspace, production, lock);
   const { importIsolatedProfileData, parseIsolatedImportBackupManifest } = await import("../../src/backend/storage/maintenance/isolated-library-import.js");
   const directory = join(sourceWorkspace, rebuildRuntimeIsolation.stateRoot, "profiles", sourceProfile, "backups", "authority");
   const backups = (existsSync(directory) ? readdirSync(directory) : []).filter(name => name.endsWith(".sqlite.manifest.json"))
@@ -66,13 +79,12 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, {
         path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "isolated-library-import",
-      }, systemClock, undefined, undefined, undefined, credentials);
+      }, { clock: systemClock, credentials });
       try {
         const report = await importIsolatedProfileData(admission, database, {
           source: { manifestPath: join(directory, newest.name), binding }, destination: admission.profileBinding,
         });
-        const logs = openLogDatabases(join(admission.stateRoot, "state.db"), admission.stateRoot);
-        try { logs.reconcile(); } finally { logs.close(); }
+        reconcileLogs(openLogDatabases, admission.stateRoot);
         return report;
       } finally { database.close(); }
     } finally { admission.release(); }
@@ -119,7 +131,12 @@ interface ProfileCopyOptions {
   readonly install?: (directory: string) => void;
 }
 
-const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
+function requireBranchLauncher(ref: string, sha: string, git: Git): void {
+  try { git(["cat-file", "-e", `${sha}:${BRANCH_READING_LAUNCHER}`]); }
+  catch {
+    throw new ProfileCopyRefusedError("branch-launcher-missing", `${ref} must contain the branch-reading launcher ${BRANCH_READING_LAUNCHER} before it can be used as an isolated copy.`);
+  }
+}
 
 export async function runProfileCopy(options: ProfileCopyOptions): Promise<string> {
   const { profile, sourceProfile } = options, ports = runtimeProfiles[profile];
@@ -137,11 +154,10 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
     const git = options.git ?? gitIn(options.repository);
     const ref = resolveSourceRef(profile, git);
     const sha = git(["rev-parse", "--verify", `${ref}^{commit}`]);
-    const { scripts } = PackageScriptsSchema.parse(JSON.parse(git(["show", `${sha}:package.json`])));
-    if (scripts[`dashboard:${profile}`] === undefined) {
-      throw new ProfileCopyRefusedError("profile-launcher-missing", `${ref} must contain the ${profile} dashboard launcher before it can be used as an isolated copy.`);
-    }
-    syncWorktree(options.copyPath, sha, git, options.gitFor ?? gitIn);
+    requireBranchLauncher(ref, sha, git);
+    const copyGit = options.gitFor ?? gitIn;
+    syncWorktree(options.copyPath, sha, git, copyGit);
+    recordCheckoutBranch(copyGit(options.copyPath), profile);
     const install = options.install ?? (directory => {
       if (process.platform === "win32") execSync("npm ci", { cwd: directory, stdio: "inherit" });
       else execFileSync("npm", ["ci"], { cwd: directory, stdio: "inherit" });
@@ -156,7 +172,7 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
       imported === undefined ? "workbooks: finish isolated Duo signup, stop the copy, then rerun with --source-person <production profile UUID>"
         : `workbooks: ${String(imported.created)} created, ${String(imported.refreshed)} refreshed, ${String(imported.unchanged)} unchanged, ${String(imported.keptLocal)} kept local (backup generation ${String(imported.sourceBackup.authorityGeneration)})`,
       ...(imported === undefined ? [] : [`history: ${String(imported.history.runs)} runs, ${String(imported.history.timeline_events)} timeline events, ${String(imported.history.notifications)} notifications`]),
-      `start: npm run dashboard:${profile}   (in ${options.copyPath})`,
+      `start: npm run dashboard   (in ${options.copyPath})`,
     ].join("\n");
   } catch (error) {
     retain = hasUnprovedSourceClosure(error);
@@ -164,18 +180,31 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
   } finally { if (!retain) await lock.close(); }
 }
 
-const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
-  const { positionals, values } = parseArgs({ allowPositionals: true, options: { "source-person": { type: "string" } } });
-  const [profile] = z.tuple([CopyProfileSchema]).parse(positionals);
+async function profileCommand(): Promise<string> {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true, options: { "source-person": { type: "string" }, remove: { type: "boolean" } },
+  });
+  const [branch] = z.tuple([z.string()]).parse(positionals);
+  const copy = CopyProfileSchema.safeParse(branch);
+  if (!copy.success) {
+    if (values["source-person"] !== undefined) throw new ProfileCopyRefusedError("branch-import-refused", branch);
+    process.env[RUNTIME_PROFILE_ENV] = "development";
+    return runBranchCopy({ branch, remove: values.remove === true });
+  }
+  const profile = copy.data;
+  if (values.remove) throw new ProfileCopyRefusedError("installed-profile-removal-refused", profile);
   const sourceProfile = z.uuid().optional().parse(values["source-person"]);
-  // Runtime isolation and key custody bind the profile at module initialization.
   process.env[RUNTIME_PROFILE_ENV] = profile;
   const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
   const copyPath = join(homedir(), "Projects", profile === "staging" ? "hr-relay-staging" : "hr-relay-dev");
-  process.stdout.write(`${await runProfileCopy({
+  return runProfileCopy({
     profile, copyPath, sourceProfile, repository: fileURLToPath(new URL("../..", import.meta.url)),
     sourceWorkspace: applicationDataWorkspace(undefined, "production"),
     targetWorkspace: applicationDataWorkspace(undefined, profile),
-  })}\n`);
+  });
+}
+
+const entryPath = process.argv[1];
+if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+  process.stdout.write(`${await profileCommand()}\n`);
 }

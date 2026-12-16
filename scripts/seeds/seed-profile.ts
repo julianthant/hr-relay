@@ -10,7 +10,6 @@ import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 import { docsDemo } from "../../src/backend/app/config/demo-profile.js";
 
-/** No browser or network participates in the local key ceremony. */
 export const demoDuo: ProfileOnboardingDuoProvider = {
   async showBrowser(owner) { owner.assertCurrent(); },
   async openPortal(owner) { owner.assertCurrent(); },
@@ -41,7 +40,7 @@ export async function signUpSeedProfile(machine: RuntimeAdmission, at: string): 
     const started = await session.startOnboardingDuo(draft.token, draft.operationId, "key");
     const attempt = started.methods.key.attemptId;
     if (attempt === undefined) throw new Error("docs-demo-duo-attempt-missing");
-    session.confirmOnboardingDuo(draft.token, draft.operationId, "key", attempt);
+    session.confirmOnboardingDuo({ token: draft.token, operationId: draft.operationId, method: "key", attemptId: attempt });
     const active = await session.completeOnboarding(draft.token, draft.operationId);
     if (active.state !== "active") throw new Error("docs-demo-signup-incomplete");
     return active.profileId;
@@ -56,7 +55,6 @@ export function withSeedDatabase(admission: RuntimeAdmission, seed: Readonly<{ n
   const at = seed.now.toISOString();
   const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
   const current = credentials.read();
-  // Sign-up validates an institutional-format placeholder. The demo need not retain it after enrollment.
   if (current.entries.ucpathUserId !== undefined || current.entries.ucpathPassword !== undefined) {
     const result = credentials.apply(ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(), updatedAt: at,
       commandFingerprint: sha256Hex("docs-demo-clear-signup-placeholder"), expectedRevision: current.revision,
@@ -64,7 +62,7 @@ export function withSeedDatabase(admission: RuntimeAdmission, seed: Readonly<{ n
     if (result.state !== "applied") throw new Error("docs-demo-fixture-login-clear-failed");
   }
   const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"),
-    busyTimeoutMs: 1000, migrationOwner: "docs-demo" }, capturedInstantClock(at), undefined, undefined, undefined, credentials);
+    busyTimeoutMs: 1000, migrationOwner: "docs-demo" }, { clock: capturedInstantClock(at), credentials });
   try {
     database.bindAssistantEpoch(() => seed.epoch);
     populate(database);

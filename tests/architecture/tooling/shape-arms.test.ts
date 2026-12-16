@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "vitest";
-import { effectAndTimerFindings, hasGenericFileName, SHAPE_ARM_RULES, valueExportExcess } from "./helpers/shape-arms.js";
+import { restTupleFindings, effectAndTimerFindings, hasGenericFileName, SHAPE_ARM_RULES, valueExportExcess } from "./helpers/shape-arms.js";
 
 const values = Array.from({ length: 14 }, (_, index) => `export const value${index} = ${index};`).join("\n");
 const types = `
@@ -15,6 +18,44 @@ const atLimit = `${values}${types}
 const overLimit = `${atLimit}export function extra() {}\n`;
 
 describe("shape arms", () => {
+  it("counts fixed and optional rest slots against the four positional parameters", () => {
+    const root = mkdtempSync(join(tmpdir(), "rest-tuples-"));
+    try {
+      writeFileSync(join(root, "over.ts"), `
+        function fixed(a, b, ...[c, d, e]: [C, D, E]) {}
+        const optional = (a, ...[b, c, d, e]: [B, C, D, E?]) => {};
+        type Tail = [b: B, c: C, d: D, e?: E];
+        class Example { method(a, ...args: Tail) {} }
+        function forwarded(a, ...args: Parameters<typeof four>) {}
+        function four(a, b, c, d) {}
+        const contextual: (a: A, b: B, c: C, d: D, e: E) => void = (...[a, , , , e]) => {};
+        function inferred(a, ...[b, , d, e]) {}
+        function nested(...[a, b, c, d, ...[e]]) {}
+        function deep(a, ...[b, ...[, ...[d, e]]]) {}
+        function constrained<T extends [number, number, number, number, number]>(...args: T) {}
+        function choice<T extends [A] | [A, B, C, D?]>(first, ...args: T) {}
+      `);
+      writeFileSync(join(root, "allowed.ts"), `
+        function fixed(a, ...[b, c, d]: [B, C, D]) {}
+        const contextual: (a: A, b: B, c: C, d: D) => void = (...[a, , , d]) => {};
+        function inferred(a, ...[b, , d]) {}
+        function spread(...[a, b, c, d, ...tail]) {}
+        function nestedFour(...[a, b, ...[c, d, ...tail]]) {}
+        function nestedValue(...[a, b, c, [d, e]]) {}
+        function constrainedFour<T extends [A, B, C, D?]>(...args: T) {}
+        function array<T extends number[]>(...args: T) {}
+        function many<T>(...args: T[]) {}
+        function options({ a, b, c, d, e }: Options) {}
+      `);
+      assert.deepEqual(restTupleFindings(root, ["over.ts", "allowed.ts"]), {
+        "over.ts#fixed": 1, "over.ts": 2, "over.ts#method": 1, "over.ts#forwarded": 1, "over.ts#inferred": 1,
+        "over.ts#nested": 1, "over.ts#deep": 1, "over.ts#constrained": 1, "over.ts#choice": 1,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("counts value names and skips type-only exports at the limit", () => {
     assert.equal(valueExportExcess("src/example.ts", atLimit), 0);
     assert.equal(valueExportExcess("src/example.ts", overLimit), 1);

@@ -51,7 +51,7 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
         expiresAt: IsoInstantSchema.parse("2026-10-12T12:00:00.000Z"), earliestRefreshAt: null, scopes: [], usePlan: false, usage: "available" } };
     await repository.withLock(async tx => { tx.replace(original, null); });
     const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "account-maintenance" },
-      clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      { clock, credentials: boundProfileCredentials(profile.admission) });
     try {
       const backup = await new AuthorityBackupService(profile.admission, database.backup, { directory: backupDirectory }, clock).request({
         trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
@@ -63,7 +63,8 @@ it("SQLite backup, stopped upgrade and restore leave the current token authority
     const originalSession = original.session; assert.ok(originalSession);
     await repository.withLock(async tx => { tx.replace({ ...original, revision: 2, session: { ...originalSession, accessToken: "synthetic-current-access", refreshToken: "synthetic-current-refresh" } }, 1); });
     const credentialPath = join(stateRoot, "credentials", "chatgpt-account.json"), currentBytes = readFileSync(credentialPath);
-    const report = await withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure, profile.admission, { stateRoot, processLockRoot, plan: false }, clock, operation));
+    const report = await withOfflineMaintenance(profile.admission, operation => upgradeStorage(profileBrowserClosure,
+      profile.admission, { stateRoot, processLockRoot, plan: false }, { clock, restore: operation }));
     assert.equal(report.credentials, "unchanged"); assert.equal(readFileSync(credentialPath).equals(currentBytes), true);
     const damaged = new DatabaseSync(profile.path);
     try { damaged.exec("DROP TABLE run_search"); } finally { damaged.close(); }

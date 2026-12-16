@@ -1,6 +1,7 @@
 import { rmdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createLedger } from "../../../scripts/bench/dashboard-checkpoint-captures.js";
 import { buildServe, runCheckpointPairs } from "../../../scripts/bench/dashboard-checkpoint-pairs.js";
 
 const calls = vi.hoisted(() => ({
@@ -12,9 +13,9 @@ const calls = vi.hoisted(() => ({
 }));
 
 const base = "a".repeat(40), head = "b".repeat(40), legacy = "b4751af42556ff067c688a08b41443a0ba9d2256";
-const comparison = { base, head, size: { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5 },
+const comparison = { captures: createLedger(), base, head, size: { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5, mix: "development" as const },
   pairs: 1, warmReads: 1, output: "/tmp", signal: new AbortController().signal };
-const buildEntry = "scripts/bench/dashboard-checkpoint-build.ts";
+const buildEntry = "scripts/bench/dashboard-checkpoint-build.ts", mixEntry = "scripts/bench/seeded-store-native.ts";
 
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(),
@@ -58,9 +59,10 @@ it("hands the comparison's own pid to the serve build child, which outlives the 
   expect(call?.args).toEqual(["--import", "tsx", buildEntry, "bundle", String(process.pid)]);
 });
 
-it.each(["bundle", "tsx"] as const)("checks both commits' build entry before any install in %s mode", async shape => {
+it.each(["bundle", "tsx"] as const)("checks both commits' build entry and seed mix before any install in %s mode", async shape => {
   await expect(runCheckpointPairs({ ...comparison, shape })).resolves.toMatchObject({ base: [{}], head: [{}] });
-  expect(calls.exec.slice(0, 2).map(call => call.args.at(-1))).toEqual([`${base}:${buildEntry}`, `${head}:${buildEntry}`]);
+  expect(calls.exec.slice(0, 4).map(call => call.args.at(-1)))
+    .toEqual([`${base}:${buildEntry}`, `${base}:${mixEntry}`, `${head}:${buildEntry}`, `${head}:${mixEntry}`]);
   expect(calls.exec.filter(call => call.command === "npm").map(call => call.args)).toEqual([["ci"], ["run", "web:build"], ["ci"], ["run", "web:build"]]);
 });
 
@@ -71,6 +73,13 @@ it.each([
   await expect(runCheckpointPairs({ ...comparison, shape, [side]: legacy })).rejects.toThrow("checkpoint-compare-sha-unsupported");
   expect(calls.starts).toEqual([]);
   expect(calls.exec.every(call => call.command === "git" && call.args.includes("cat-file"))).toBe(true);
+});
+
+it.each(["base", "head"] as const)("refuses a %s from before the seed mix and says why", async side => {
+  calls.refused.add(`${legacy}:${mixEntry}`);
+  await expect(runCheckpointPairs({ ...comparison, shape: "bundle", [side]: legacy }))
+    .rejects.toThrow(`checkpoint-compare-seed-mix-unsupported: ${legacy} predates --seed-mix, so it cannot build the same seeded store`);
+  expect(calls.starts).toEqual([]);
 });
 
 it("preserves the checkout of a side whose seeded launch cannot prove closure", async () => {

@@ -22,10 +22,6 @@ import { refineDecisionActions } from "./decision-actions.js";
 import { NativeRunEventWireSchema } from "./timeline.js";
 import { WriteSubjectIdentifierKindSchema, WriteCompletionKindSchema } from "../../write-safety/write-resolution.js";
 
-/* ── the parked-write vocabulary, mirrored across the browser boundary ────── */
-
-/** The subject-binding evidence, RE-DECLARED here rather than imported, and pinned to the durable original by the wire-connectivity test. */
-
 export const ParkedWriteSubjectEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("person"),
@@ -45,13 +41,12 @@ export const ParkedWriteSubjectEvidenceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** WHO the fenced write was bound to, in the only form a surface may see it; a binding proof carries both the expected and the observed subject evidence. */
 const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("subject-match"),
     proofId: WriteBindingProofIdSchema,
     observedAt: IsoInstantSchema,
-    /** `expected` and `observed`, which the proof schema pins as identical. */
+
     evidence: ParkedWriteSubjectEvidenceSchema,
   }),
   z.strictObject({
@@ -60,13 +55,10 @@ const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
     observedAt: IsoInstantSchema,
     reviewedReasonId: UnscopedCommitReasonIdSchema,
   }),
-  /** A run whose workflow this build lacks serves no stored subject evidence. */
+
   z.strictObject({ state: z.literal("unavailable") }),
 ]);
 
-/* ── the completion proof contract (ref write-safety ) ───────────────────── */
-
-/** One leaf of the proof a confirmed-present resolution carries, addressed by the dot path it occupies; the server derives these from the commit contract's own schema. */
 const ProofFieldWireSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("fixed"),
@@ -78,10 +70,10 @@ const ProofFieldWireSchema = z.discriminatedUnion("kind", [
     path: ContractFieldPathSchema, nullable: z.literal(true).optional(),
     minLength: z.number().int().nonnegative().optional(),
     maxLength: z.number().int().positive().optional(),
-    /** The regex SOURCE — a client cannot be handed a zod schema. */
+
     pattern: z.string().min(1).optional(),
     format: z.literal("iso-datetime").optional(),
-      /* The leaf carries a `.refine()`, which no wire can transport; the kernel's parse is the authority, not the surface's own green tick. */
+
     serverOnlyRules: z.boolean(),
   }),
   z.strictObject({
@@ -98,22 +90,20 @@ const ProofFieldWireSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("boolean"), path: ContractFieldPathSchema }),
 ]);
 
-/** Completion-proof metadata for parked-write evidence; rechecks obtain proof from the target system. */
 export const ProofContractWireSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("served"),
-    /** The commit contract the proof belongs to, for the operator's record. */
+
     commitTaskId: TaskIdSchema,
-      /* How this write WOULD have proved itself unattended; context the operator needs, because `save-verify` means a reload read-back is the only landing proof. */
+
     completionKind: WriteCompletionKindSchema,
-    /** Schema identity of the completion proof. */
+
     schemaHash: FingerprintSchema,
     fields: z.array(ProofFieldWireSchema).min(1),
   }),
   z.strictObject({ state: z.literal("unavailable"), reason: z.string().min(1) }),
 ]);
 
-/** The parked-write section: a `parked-write` run is the one lifecycle whose ordinary controls are REFUSED BY NAME, because a fenced write may already exist in a real HR system. */
 export const ParkedWriteDetailWireSchema = z.strictObject({
   workflowUnavailable: z.literal(true).optional(),
   ucpathFindings: UcpathFindingsDetailSchema.optional(),
@@ -126,21 +116,21 @@ export const ParkedWriteDetailWireSchema = z.strictObject({
   native: NativeRunEventWireSchema.optional(),
   runId: RunIdSchema,
   writeIntentId: WriteIntentIdSchema,
-  /** The exact intent generation a resolution must name to be accepted. */
+
   generation: z.number().int().positive(),
-  /** The run attempt that fenced it — a later attempt is a different story. */
+
   runAttempt: z.number().int().positive(),
   system: BrowserSystemIdSchema,
   taskId: TaskIdSchema,
-  /** The permanent key as a digest; the key itself never reaches a surface. */
+
   idempotencyKeyDigest: PublicTransactionKeyDigestSchema,
   fencedAt: IsoInstantSchema,
   parkedAt: IsoInstantSchema,
   parkedCode: WriteParkCodeSchema,
-  /** A repository-authored digest projection; authority retains the original park evidence. */
+
   parkedMessage: z.string().min(1),
   subject: ParkedWriteSubjectWireSchema,
-    /* What a confirmed-PRESENT resolution has to carry, derived from the commit contract this intent names; before it, a write that DID land could only be recorded as absent. */
+
   proofContract: ProofContractWireSchema,
   actions: z.array(ActionDescriptorWireSchema),
   decision: RunDecisionWireSchema.optional(),
@@ -154,6 +144,7 @@ export const ParkedWriteDetailWireSchema = z.strictObject({
   if (parked.ucpathFindings !== undefined && (parked.system !== "ucpath" || parked.taskId !== "ucpath/create-termination")) {
     context.addIssue({ code: "custom", path: ["ucpathFindings"], message: "UCPath findings belong to a parked termination submit" });
   }
+}).superRefine((parked, context) => {
   for (const target of [parked.check?.state === "available" ? parked.check.target : undefined, parked.lastCheck?.target]) {
     if (target !== undefined && (target.runId !== parked.runId || target.writeIntentId !== parked.writeIntentId
       || target.intentGeneration !== parked.generation || target.runAttempt !== parked.runAttempt
@@ -162,6 +153,7 @@ export const ParkedWriteDetailWireSchema = z.strictObject({
       context.addIssue({ code: "custom", message: "a parked check must name this exact retained write and native occurrence" });
     }
   }
+}).superRefine((parked, context) => {
   for (const action of parked.actions) {
     if (action.kind === "command" && action.command === "check-parked-write"
       && (parked.check?.state !== "available" || canonicalJsonStringify(action.checkTarget) !== canonicalJsonStringify(parked.check.target)

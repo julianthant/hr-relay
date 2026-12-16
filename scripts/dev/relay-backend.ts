@@ -35,6 +35,10 @@ export function relayFailureReason(error: unknown): string {
     const reason = publicReasons.get(error.message);
     if (reason !== undefined) return reason;
   }
+  return codedFailureReason(error);
+}
+
+function codedFailureReason(error: unknown): string {
   if (typeof error === "object" && error !== null && "code" in error) {
     const catalog = ErrorCatalogCodeSchema.safeParse(error.code);
     if (catalog.success) return `${catalog.data}: ${ERROR_CATALOG[catalog.data].text}`;

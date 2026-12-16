@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, it, onTestFinished } from "vitest";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
 import { createSettingsAuthorityTestWorld } from "../../support/helpers/backend/settings-authority-world.js";
-import { inventoryRowOrder } from "../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../support/fixtures/storage/historical-recent-schema.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";
@@ -57,7 +57,9 @@ const clock = manualClock(new Date(now));
 async function fixture() {
   const profile = await profileFixtures.create(); profiles.push(profile);
   const { stateRoot, path } = profile;
-  const open = () => { const db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "command-group-test" }, clock); opened.push(db); return db; };
+  const open = () => { const db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "command-group-test" }, { clock });
+  opened.push(db);
+    return db; };
   return { path, stateRoot, open };
 }
 function acceptance() {
@@ -142,11 +144,11 @@ afterEach(async () => { for (const db of opened.splice(0)) db.close(); for (cons
     const raw = new DatabaseSync(f.path);
     try {
       const statement = raw.prepare("INSERT INTO commands(id,family,actor_id,request_json,created_at,parent_id,request_digest,state,updated_at) VALUES (?,?,'local-operator',?,?,?,?,'admitted',?)");
-      const insert = { run: (id: string, family: string, json: string, at: string, parentId: string) =>
-        statement.run(id, family, json, at, parentId, sha256Hex(json), at) };
-      assert.throws(() => insert.run(child.commandId, "run", JSON.stringify(child), now, child.commandId), /commands-parent-kind/u);
-      assert.throws(() => insert.run(child.commandId, "run", JSON.stringify(child), now, randomUUID()), /commands-parent-kind/u);
-      assert.throws(() => insert.run(randomUUID(), "bulk-parent", JSON.stringify(parent), now, parent.bulkCommandId), /commands-parent-kind/u);
+      const insert = (id: string, family: string, json: string, parentId: string) =>
+        statement.run(id, family, json, now, parentId, sha256Hex(json), now);
+      assert.throws(() => insert(child.commandId, "run", JSON.stringify(child), child.commandId), /commands-parent-kind/u);
+      assert.throws(() => insert(child.commandId, "run", JSON.stringify(child), randomUUID()), /commands-parent-kind/u);
+      assert.throws(() => insert(randomUUID(), "bulk-parent", JSON.stringify(parent), parent.bulkCommandId), /commands-parent-kind/u);
       assert.throws(() => raw.prepare("DELETE FROM commands WHERE id=?").run(parent.bulkCommandId), /commands-bulk-retained/u);
       assert.throws(() => raw.prepare("UPDATE commands SET created_at=? WHERE id=?").run("2026-09-09T00:00:00.000Z", parent.bulkCommandId), /immutable/);
       assert.throws(() => raw.prepare("INSERT INTO command_audits(id,command_id,payload_json,created_at) VALUES (?,?,?,?)").run(randomUUID(), parent.bulkCommandId, "{}", now), /command-audits-no-bulk-parent/u);
@@ -365,7 +367,7 @@ async function databasePath(): Promise<string> {
 
 async function openDatabase(path: string | undefined = undefined, busyTimeoutMs = 250): Promise<AuthorityDatabase> {
   path ??= await databasePath();
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, CLOCK);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, { clock: CLOCK });
   openDatabases.push(database);
 
   return database;

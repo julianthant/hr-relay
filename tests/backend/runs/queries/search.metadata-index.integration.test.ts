@@ -31,13 +31,17 @@ async function fixture() {
   const profile = await profileFixtures.create();
   const root = profile.stateRoot, path = profile.path;
   const clock = manualClock(new Date("2026-09-21T12:00:00Z"));
-  let db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "search-test" }, clock);
+  let db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "search-test" }, { clock });
   db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const service = () => createCrossDateSearchService({ clock, sourceIdentity: db.backup.getSourceDatabaseIdentity(), cursorSigningKey: new Uint8Array(32).fill(9),
     descriptors: { resolve: () => undefined }, authority: { readSnapshot: read => db.withAuthorityReadSnapshot(() => read({
       authorityGeneration: db.getMeta().authorityGeneration, searchRuns: input => db.authority.runs.search(input),
     })) } });
-  return { root, path, clock, get db(){return db;}, service, reopen(){releaseSeededWriteOwners(db, clock.now().toISOString());db.close();db=AuthorityDatabase.open({path,busyTimeoutMs:500,migrationOwner:"search-reopen"},clock);}, async dispose() { releaseSeededWriteOwners(db, clock.now().toISOString()); db.close(); await profile.close(); } };
+  return { root, path, clock, get db(){return db;}, service, reopen(){
+    releaseSeededWriteOwners(db, clock.now().toISOString());
+    db.close();
+    db=AuthorityDatabase.open({path,busyTimeoutMs:500,migrationOwner:"search-reopen"},{ clock });
+  }, async dispose() { releaseSeededWriteOwners(db, clock.now().toISOString()); db.close(); await profile.close(); } };
 }
 
 it("searches registered and historical workflow metadata without exposing raw inputs or inventing actors", async () => {
@@ -70,7 +74,7 @@ it("refuses tampered metadata even for nonmatching queries; resumes bounded rebu
     const first = f.db.dashboard.rebuildRunSearchIndex({ restart: true, limit: 2 });
     assert.equal(first.state, "building"); assert.equal(first.rowCount, 2);
     assert.throws(() => f.service().search({ q: "person" }), /run-search-index-rebuild-required/);
-    const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "search-resume" }, f.clock);
+    const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "search-resume" }, { clock: f.clock });
     try { assert.equal(peer.dashboard.rebuildRunSearchIndex({ limit: 2 }).state, "published"); } finally { peer.close(); }
     assert.equal(f.service().search({ q: "person" }).totalMatches, 4);
     assert.throws(() => f.db.withAuthorityTransaction(() => { f.db.dashboard.rebuildRunSearchIndex({ restart: true, limit: 1 }); throw new Error("interrupt"); }), /interrupt/);
@@ -180,7 +184,7 @@ hdh: true };
       const frozen = raw.prepare("SELECT declaration_json,actor_source_json FROM run_search WHERE run_id=?").get(e.runId);
       assert.equal(f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:1}).state,"published");
       assert.deepEqual(raw.prepare("SELECT declaration_json,actor_source_json FROM run_search WHERE run_id=?").get(e.runId),frozen);
-      const peer = AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"frozen-search-reopen"},f.clock);
+      const peer = AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"frozen-search-reopen"},{ clock: f.clock });
       try { assert.deepEqual(peer.authority.runs.search({q:"resolved",scope:"all",facets:{},limit:5}).rows[0]?.metadata,names.rows[0]?.metadata); }
       finally { peer.close(); }
     } finally { raw.close(); }
@@ -225,36 +229,36 @@ it("selects each reachable lifecycle, shape, retained version and mode without n
       const queued={...original,envelope:{...original.envelope,descriptorVersion:7}};
       f.db.authority.runs.enqueue(queued);
       const search=()=>f.service().search({q:"",facets:{workflow:queued.envelope.workflow,state:target,version:7,dryRun:queued.envelope.dryRun,shape:queued.envelope.shape,system:"ucpath"}});
-      if(target!=="queued") {
+      const reachTarget = () => {
+        if (target === "queued") return;
         const { workerId }=testAdmittedWorker(f.db,f.clock,{path:f.path,workflow:queued.envelope.workflow,poolIndex:1,browserSystems:["ucpath"]});
         const claim=f.db.authority.runs.claimNext({workflow:queued.envelope.workflow,workerId,now:queued.createdAt});
         assert.equal(claim.state,"claimed");if(claim.state!=="claimed")throw new Error("claim failed");
         let run=claim.run;
         const advance=(lifecycle:unknown)=>{const result=f.db.authority.runs.transition({runId:run.envelope.runId,expectedVersion:run.version,claim:{workerId,claimGeneration:run.claimGeneration},lifecycle,now:queued.createdAt});assert.equal(result.state,"applied");if(result.state!=="applied")throw new Error("transition failed");run=result.run;};
         const ownership={workerId,claimedAt:queued.createdAt,heartbeatAt:queued.createdAt};
-        if(target!=="claimed") {
-          advance({state:"validating",...ownership});
-          if(target!=="validating") {
-            advance({state:"running",...ownership});
-            if(target==="parked-gate")advance({state:target,gateId:"synthetic-review",parkedAt:queued.createdAt,resumeAt:"review"});
-            else if(target==="parked-write") {
-              const bindingProof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId: queued.envelope.runId, attempt: queued.envelope.attempt,
-                afterPrepareSpanPath: `${queued.envelope.traceId}/termination/prepare` };
-              const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
-              const intent = { ...WRITE_INTENT_ATTEMPTING, bindingProof, bindingProofDigest, writeIntentId: queued.envelope.runId,
-                workflowId: queued.envelope.workflow, itemId: queued.envelope.itemId,
-                runId: queued.envelope.runId, runAttempt: queued.envelope.attempt };
-              fenceWriteFixture(f.db, { intent, attempt: { ...WRITE_ATTEMPT,
-                writeIntentId: intent.writeIntentId, runId: intent.runId, runAttempt: intent.runAttempt, bindingProof, bindingProofDigest } });
-              f.db.authority.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: 1,
-                expectedVersion: 1, code: "unknown", message: "Synthetic unknown; do not retry",
-                authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "Synthetic unknown"), now: queued.createdAt });
-              advance({state:target,writeIntentId:intent.writeIntentId,intentGeneration:1,parkedAt:queued.createdAt,code:"unknown",message:"Synthetic unknown; do not retry"});
-            }
-            else if(target!=="running")advance({state:"terminal",outcome:target,endedAt:queued.createdAt});
-          }
+        if (target === "claimed") return;
+        advance({ state: "validating", ...ownership });
+        if (target === "validating") return;
+        advance({ state: "running", ...ownership });
+        if(target==="parked-gate")advance({state:target,gateId:"synthetic-review",parkedAt:queued.createdAt,resumeAt:"review"});
+        else if(target==="parked-write") {
+          const bindingProof = { ...WRITE_INTENT_ATTEMPTING.bindingProof, runId: queued.envelope.runId, attempt: queued.envelope.attempt,
+            afterPrepareSpanPath: `${queued.envelope.traceId}/termination/prepare` };
+          const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
+          const intent = { ...WRITE_INTENT_ATTEMPTING, bindingProof, bindingProofDigest, writeIntentId: queued.envelope.runId,
+            workflowId: queued.envelope.workflow, itemId: queued.envelope.itemId,
+            runId: queued.envelope.runId, runAttempt: queued.envelope.attempt };
+          fenceWriteFixture(f.db, { intent, attempt: { ...WRITE_ATTEMPT,
+            writeIntentId: intent.writeIntentId, runId: intent.runId, runAttempt: intent.runAttempt, bindingProof, bindingProofDigest } });
+          f.db.authority.writeIntents.parkAttempt({ writeIntentId: intent.writeIntentId, generation: 1,
+            expectedVersion: 1, code: "unknown", message: "Synthetic unknown; do not retry",
+            authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "Synthetic unknown"), now: queued.createdAt });
+          advance({state:target,writeIntentId:intent.writeIntentId,intentGeneration:1,parkedAt:queued.createdAt,code:"unknown",message:"Synthetic unknown; do not retry"});
         }
-      }
+        else if(target!=="running")advance({state:"terminal",outcome:target,endedAt:queued.createdAt});
+      };
+      reachTarget();
       assert.equal(search().totalMatches,1,target);
       assert.equal(search().results[0]?.metadata.version,7);
     }
@@ -357,7 +361,7 @@ for (const fault of ["corrupt-completed-row", "hole"] as const) it(`refuses ${fa
     } finally { raw.close(); }
     const expected = fault === "hole" ? /run-search-build-prefix-invalid/u : /run-search-index-corrupt/u;
     assert.throws(() => f.db.dashboard.rebuildRunSearchIndex({limit:2}),expected);
-    assert.throws(() => AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"corrupt-build-reopen"},f.clock),expected);
+    assert.throws(() => AuthorityDatabase.open({path:f.path,busyTimeoutMs:500,migrationOwner:"corrupt-build-reopen"},{ clock: f.clock }),expected);
     for (let repaired = f.db.dashboard.rebuildRunSearchIndex({restart:true,limit:2}); repaired.state !== "published"; repaired = f.db.dashboard.rebuildRunSearchIndex({limit:2})) assert.equal(repaired.state,"building");
     assert.equal(f.service().search({q:""}).totalMatches,4);
   } finally { await f.dispose(); }

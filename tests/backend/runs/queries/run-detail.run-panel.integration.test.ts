@@ -5,7 +5,8 @@ import { afterAll, afterEach, describe, it } from "vitest";
 import { runDetailLane } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { bindRunDetailReadLane, readRunDetail, readRunPanel, readRunSection, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
+import { bindRunDetailReadLane } from "../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { readRunDetail, readRunPanel, readRunSection, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { VerifiedArtifactSourceMissingError } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
@@ -186,7 +187,7 @@ describe("the run panel read", () => {
 
       const first = await readRunSection(deps, uuidOf(1), "logs");
       if (first.section !== "logs" || first.payload.nextCursor.state !== "present") assert.fail("expected a paged log");
-      const second = await readRunSection(deps, uuidOf(1), "logs", first.payload.nextCursor.value);
+      const second = await readRunSection(deps, uuidOf(1), "logs", { cursorInput: first.payload.nextCursor.value });
       if (second.section !== "logs") assert.fail("expected the second log page");
       assert.deepEqual(panel.logs.rows, [...first.payload.rows ?? [], ...second.payload.rows ?? []], "the same rows the pages serve, in order");
       assert.deepEqual(panel.logs.notes, [...first.payload.notes, ...second.payload.notes]);

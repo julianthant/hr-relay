@@ -8,7 +8,8 @@ import { readTimelineRecords } from "../../../../src/backend/storage/events/time
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { makeWorld, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, writeFixtureSaveDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureSaveDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
 const worlds: DashboardWorld[] = [];
@@ -54,7 +55,7 @@ it.each([false, true])("serves sequencer transaction role spans through run deta
   assert.deepEqual(detail.timeline.events.map(event => event.state), roles.map(() => "done"));
   assert.deepEqual(detail.timeline.steps?.flatMap(step => step.members.map(member => ({ nodeId: member.nodeId, state: member.state }))), [{ nodeId: "submit-write", state: "done" }]);
   assert.equal(detail.timeline.steps?.[0].executions, roles.length);
-  const logs = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), current);
+  const logs = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), { authority: current });
   assert.equal(logs.section, "logs");
   assert.equal(logs.payload.runId, run.envelope.runId);
   const row = w.projection.buildDashboardDayWire(run.envelope.enqueuedAt.slice(0, 10)).queueSurfaces.find(row => row.runId === run.envelope.runId);

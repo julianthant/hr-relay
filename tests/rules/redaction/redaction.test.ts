@@ -10,7 +10,7 @@ ObservedDataPointSchema as ObservedDataPointSchema_m1
 } from "../../../src/backend/logs/span-emitter.js";
 import {
 SpanEventWireSchema as SpanEventWireSchema_m1
-} from "../../../src/models/events/types.js";
+} from "../../../src/models/events/span-wire.js";
 import { NotificationTriggerEventSchema as NotificationTriggerEventSchema_m2 } from "../../../src/rules/notifications/notification-triggers.js";
 import {
 DataClassificationSchema as DataClassificationSchema_m1,

@@ -9,7 +9,8 @@ Installation admission owns the active storage roots. None of these authorities 
 | Contract | Enforcing module |
 | --- | --- |
 | Wall time, monotonic elapsed time, local dates, and fiscal years | `src/rules/time/clock.ts` |
-| Closed configuration grammar and route keys | `src/models/config/schema.ts` |
+| Configuration grammar and defaults | `src/models/config/schema.ts` |
+| Route keys, endpoint schemas and path fields | `src/models/config/config-fields.ts` |
 | Settings membership and source classification | `src/models/config/catalog.ts` |
 | Settings resolution, provenance, and fingerprint | `src/backend/app/config/resolve.ts` |
 | Filesystem defaults | `src/backend/app/config/runtime-paths.ts` |
@@ -17,7 +18,7 @@ Installation admission owns the active storage roots. None of these authorities 
 | Settings initialization and activation | `src/backend/storage/sqlite/settings-activation.ts` |
 | New-run and retained-run snapshot selection | `src/backend/runs/settings/run-settings.ts` |
 | Protected names, value schemas, and marked patches | `src/models/config/protected-settings.ts` |
-| Credential access | `src/models/config/secrets.ts` |
+| Credential access | `src/models/config/secrets.ts` checks availability and reads protected values through `src/models/config/secret-source.ts`. |
 | Private credential persistence | `src/backend/storage/configuration/credential-store.ts` |
 | Shared credential file safety | `src/backend/storage/configuration/credential-safe-file.ts` |
 | Installation identity, current locator, ownership witnesses, and forward layout journal | `src/backend/storage/admission/installation.ts` |
@@ -105,7 +106,7 @@ editor rows report `new-runs`, or `next-idle` for daemon cadence.
 
 ### Config keys and defaults
 
-The following keys are the current grammar in `src/models/config/schema.ts`. Numeric values are
+`src/models/config/schema.ts` assembles these keys from the schemas in `config-fields.ts`. Numeric values are
 positive integers unless a row says otherwise.
 
 | Group | Keys and contract defaults |
@@ -281,6 +282,8 @@ validated. Auth, token, discovery and JWKS JSON retain their 64,000-byte budget.
 Successful inference accepts `text/event-stream` or an absent Content-Type only after bounded SSE
 decoding, a valid `response.completed`, and operation-specific output validation. Explicit other
 media types, malformed bytes, incomplete streams and inconsistent output remain refused.
+An optional `[DONE]` marker may follow `response.completed`. An earlier marker ends the request
+with delivery uncertain, even if more events follow.
 The completed event supplies terminal success when its optional response status is absent; an explicit
 status must be `completed`. IDs, model, output and error/incomplete consistency remain validated.
 Output comes from finalized `response.output_item.done` events, ordered by their declared indices.
@@ -472,51 +475,46 @@ identity, calls `FlushFileBuffers` and checks handle closure. Failed native hand
 allocations remain retained through the existing source-closure error. A successful native flush
 does not establish rename, journal-recovery or power-loss durability for Windows maintenance.
 
-### Dashboard preview runtime
+### Seeded dashboards
 
-Run `npm run preview -- --scenario everyday` to build and serve a dashboard with sample data.
-The command gets free ports, seeds a fresh temporary store and removes it when the preview stops.
+Run `npm run dashboard -- --seeded` from any non-production checkout. The command builds the
+checkout, prints its URL and serves the everyday scenario without sign-in or a profile copy.
+Use `--scenario <name>` to select empty, everyday, needs-you or signed-out. Use `--ref <ref>`
+to build another ref in a temporary worktree. The launcher refuses a ref without the seeded-only
+`scripts/dev/seeded-serve.ts` entry with `SeededRefUnsupportedError` before it creates the
+worktree, so an older ref never starts its installed launcher. Neither single-service mode accepts
+the seeded flag.
 
-The lower-level developer launcher takes an existing private directory under the operating system's
-temporary directory and three distinct, unused ports. Set `preview_directory` to the canonical
-path of that private child directory.
+The launcher creates a fresh temporary store and reserves three distinct free ports for the backend,
+lifetime lock and frontend. It passes their validated values to the backend and Vite through
+`RELAY_SEEDED_LAUNCH`. Installed ports stay reserved. Ctrl-C removes the temporary store.
 
-```sh
-npm run dashboard -- --profile preview --backend-port 45100 --lock-port 45101 \
-  --frontend-port 45102 --store-directory "$preview_directory"
-```
-
-The launcher passes the validated binding to the backend and Vite through the private
-`RELAY_PREVIEW_RUNTIME` launch environment. Each preview reserves its store and binds its own
-backend, lifetime lock, and frontend. Installed profile ports are reserved.
-
-Every folder a preview owns carries a marker file naming its kind: `.relay-preview-store` in the
-store, `.relay-preview-vite-cache` in its Vite cache and `.relay-preview-reservation` in its
+The launcher marks each folder it owns with a file named for its role, `.relay-seeded-store` in the
+store, `.relay-seeded-vite-cache` in its Vite cache and `.relay-seeded-reservation` in its
 reservation. A disposable profile workspace carries `.relay-disposable-profile`. One check admits
 a store before the launcher reserves it or starts a process. The store must be a canonical
 absolute path under the temporary directory and cannot overlap an installed profile's application
 data. No ancestor up to the filesystem root may hold any of the four markers, wherever the
 temporary directory of the launch is. The store itself must be empty or carry the store marker. A
 store with another marker or with unmarked content is refused.
-The launcher refuses the port and store options unless the profile is `preview`.
 
-A preview backend is its own composition root, `src/backend/app/bootstrap/preview-dashboard.ts`.
+The seeded backend is its own composition root, `src/backend/app/bootstrap/seeded-dashboard.ts`.
 It holds the lifetime lock and serves on loopback. An empty store serves the signed-out profile
 state. For an admitted stopped seed, the backend copies the databases and their WAL files into a
 private temporary directory. It opens the copies read-only and removes them on orderly shutdown.
 Queue, Run Detail, Notifications, Search, Calendar and Activity include the bound history archive when present.
-The preview folds archived spans and retained timeline rows, and serves log search in its own
+The backend folds archived spans and retained timeline rows, and serves log search in its own
 process. It also serves profile state, shell bootstrap, the event stream, Preflight, Settings,
 Account, the workbook library, Explorer, the assistant, notification status and rerun values. It
-reads the seed profile's test keychain, so Account shows UCPath fields as Not set and an empty
+serves fictitious account data. Account shows UCPath fields as Not set and an empty
 Duo list, and ChatGPT as signed out. Pending Duo maintenance holds the Account read and stays
-pending on the seed. The preview refuses workbook imports before reading the request body.
+pending on the seed. The backend refuses workbook imports before reading the request body.
 It mounts no route that writes the store, starts a browser or starts a run. Preflight reports
 sign-in as missing.
 
-The preview section reads construct credential stores for that keychain. They construct no browser
-or worker.
-`tests/architecture/app/preview-root-isolation.test.ts` checks for construction in the root and in
+Only disposable seed generation constructs credential stores. The serving process checks for pending
+credential operations by directory entry and constructs no credential store, browser or worker.
+`tests/architecture/app/seeded-root-isolation.test.ts` checks for construction in the root and in
 code reached during startup. A plain call reaches the function in its own module, or the export of
 the module it imports. A method call `x.m()` reaches members named `m` in the calling module and the
 modules it imports. An anonymous function assigned to an object property is reached when its builder
@@ -525,14 +523,14 @@ the constructor names. An undeclared global matches by name everywhere. The guar
 passed as a value, returned, assigned or held in a local. A class method reached only through
 injection from a module the caller does not import remains outside the walk.
 
-A store serves one preview at a time. The launcher holds the reservation folder
-`<store>.preview-running` beside the store until both the backend and Vite have closed. Each preview
+A store serves one seeded dashboard at a time. The launcher holds the reservation folder
+`<store>.seeded-running` beside the store until both the backend and Vite have closed. Each launch
 has a private Vite optimizer cache in the OS temporary directory. On a normal stop the launcher
 removes both folders only while their markers still name its launch. A killed launcher can leave
 both folders behind. The next launch for that store names the remaining folders in its refusal.
-Before removing the named folders, confirm that the preview launcher, backend and Vite have stopped.
-Then launch the preview again using the same store. If reservation or cache creation fails, the store
-keeps its original contents and any existing marker. Stop the preview before removing its store directory.
+Before removing the named folders, confirm that the launcher, backend and Vite have stopped.
+If reservation or cache creation fails, the store
+keeps its original contents and any existing marker. Stop the dashboard before removing its store directory.
 
 ### Environment and private test inputs
 
@@ -543,15 +541,14 @@ migrated names without reading their values. It reports retired canary names wit
 and `HRAUTO_ACTIVITY_PERSON_PSEUDONYM_KEY_GENERATION` receive the exact retired protected-setting
 refusal with removal as the remedy. Other migrated names receive the Settings remedy.
 
-`workerBootstrapEnvironment` copies only `HRAUTO_HOST_PRIMARY_DISPLAY` and
+`workerBootstrapEnvironment` preserves launch bindings and copies `HRAUTO_HOST_PRIMARY_DISPLAY` and
 `WORKER_PROCESS_MECHANIC_KEYS`: `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`, `SystemRoot`, `WINDIR`,
 `COMSPEC`, `PATHEXT`, `LANG`, `LC_ALL`, and `TZ`. `NODE_OPTIONS` and arbitrary parent bindings are
 excluded. Development worker launches add `RELAY_DEV_DEBUG_MIRROR=1` explicitly after filtering;
 production worker launches omit it even when the parent has it. Workers read operational credentials from the store themselves.
 The `secrets-single-source` architecture guard owns registered credential and environment access.
 `windowsLocalApplicationData()` in `secrets.ts` alone reads `LOCALAPPDATA`, registered as a
-direct-identifier `host-storage` authority. It is read only by Windows host selection and is excluded
-from worker bootstrap keys; workers receive the admitted workspace over genuine IPC. Config paths
+direct-identifier `host-storage` authority. It is read only by Windows host selection and reaches workers only for disposable or branch launches. Workers receive the admitted workspace over genuine IPC. Config paths
 supplied with an admitted state/artifact pair are derived from that pair without resolving host
 workspace authority again; source asset paths remain repository-owned.
 
@@ -580,6 +577,36 @@ It holds no credentials. The privacy check rejects indexed entries under `tests/
 reading their contents and reports only the directory and the `private-test-data-path` rule.
 
 [Guards and tests](guards-and-tests.md) owns test command and fixture details.
+
+## Branch profiles
+
+`npm run profile -- <branch>` gives a branch its own development-class copy. The installed
+staging and development commands still prepare their worktrees. The command refuses `main`
+and `production` as copy names. Only installed copies accept `--source-person`.
+
+The machine's application data directory holds `Relay-branches/registry.json`. Each schema 1
+entry binds an ownership ID to the branch name, development class, relative folder and four
+consecutive ports in the 18000–18999 range. In order, the ports serve the backend, lifetime
+lock, launcher lock and frontend. Folder names start with `branch-` and use up to 96 normalized
+lowercase ASCII letters, digits, underscores and hyphens. Colliding names are refused. An
+exclusive directory lock serializes changes. A rename publishes the validated registry in one
+step. Unreadable, invalid or unknown versions stop the command.
+
+The dashboard launcher sets `RELAY_RUNTIME_PROFILE` to `branch:<branch>` and sends the
+registered ID and binding together in `RELAY_BRANCH_BINDING`. Backend, worker and Vite startup
+check the branch, ID, folder and all four ports against the registry, require both ownership
+and disposable markers, and refuse pending removal. The runtime class stays `development`.
+Each branch has its own frontend ownership file and browser session.
+
+Creation holds the development lifetime lock while copying its tracker and rebinding the
+installation and owner records. The disposable clone marker stays in place. The copy retains
+the source keychain references and the restrictions on keychain writes and Duo signing.
+Preview stores, disposable workspaces and library import targets cannot overlap the branch
+directory. Repeating the command leaves the copy intact. `--remove` requires the registered
+folder's ownership marker and both branch locks. Each marker records the original ID and
+complete launch binding. A missing registry row or conflicting marker stops allocation.
+Removal marks the row pending and deletes the marker last. If cleanup fails, retry
+`--remove`. The pending copy cannot be reused and keeps its ports until cleanup succeeds.
 
 ## Installation roots, boot, and maintenance
 
@@ -611,6 +638,9 @@ metadata. `profile-registry-proof.ts` holds dashboard and operation-local read p
 invalidates them around installation mutations. Stopped control receipts, their retained file
 witnesses, and source and staged publication checks live in `control-upgrade-receipt.ts`,
 `control-upgrade-files.ts`, and `control-upgrade-source.ts`.
+`control-upgrade-inventory.ts` uses one registry document for profile membership and source evidence.
+Each browser plan or credential publication check reads one receipt. Browser plan writes read back
+the new receipt before returning.
 `RuntimeAdmission` is the single storage-capability facade. Its private profile access capture binds a
 registered profile's setup or ready state and current session generation. `profiles.admitProfile(profileId)`
 issues setup or runtime access, `profiles.admitProfileSettlement(operationId)` binds the matching durable logout
@@ -868,12 +898,12 @@ crash recovery fails interrupted work with rerun from that step and preserves mi
 A changed source fails with `source-changed: re-plan upgrade`. Startup completes automatic repair and upgrade through their stopped storage owners before ordinary admission.
 
 Startup repair tries the newest verified backup when a person's database is missing or SQLite
-reports corruption opening the database or reading its catalog or profile metadata. Restore
-admission still requires the source's identity and current write evidence. If the file is missing
-or that proof is unreadable, startup holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED`.
-A missing file with SQLite companions also holds the person. Once the catalog and profile
-metadata are readable, later SQLite corruption or a failed `PRAGMA integrity_check` holds the
-person with the same code and keeps the database in place.
+reports corruption opening the database or reading its catalog or profile metadata. The
+[stopped-store witness](../decisions/storage-stopped-store-witness.md) must authenticate the lost
+source's identity, generation and write evidence. Missing, stale or invalid proof holds that
+person with `STORAGE_STOPPED_STORE_WITNESS_REFUSED`. A missing file with SQLite companions, a
+backup that cannot preserve the evidence, or corruption after the catalog and profile metadata
+are readable holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and leaves the source in place.
 
 An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation
@@ -886,6 +916,13 @@ closure and unavailable maintenance or browser custody still stop startup.
 
 ### Fixed application-data startup
 
+Before taking the launcher lock or building, production starts through `relay.cmd`,
+`npm run dashboard:prod` and `scripts/dev/relay-start.ts` require a clean
+[production worktree](../../scripts/release/README.md#move-production-to-its-own-checkout).
+HEAD must be detached at a dated release tag reachable from the local `origin/main` ref.
+`ProductionCheckoutError` identifies the checkout and HEAD. The check leaves stop commands,
+other profiles, the `Relay` data directory, credentials and ports unchanged.
+
 Bootstrap holds the lifetime listener before the supported forward conversion. The finite source
 reader admits only the known default pair at generation zero. Existing stopped machine-control and
 flat-store conversion run through their current owners. Supported registered schemas 8–14 then receive
@@ -895,8 +932,8 @@ cannot authorize schema migration; manual upgrade and credential-copy admissions
 retirement and copy refusals. Unsupported source layouts, unknown members, unsafe links, unresolved
 atomic publication prefixes and conflicting installations refuse.
 
-`maintenance/fixed-layout.ts` owns strict journal schemas, tree membership, exact binding-prefix
-classification, and bounded person activation claims. The external `.tracker/fixed-layout.json`
+`maintenance/fixed-layout-plan.ts` defines the strict journal schemas and checks tree membership.
+`maintenance/fixed-layout.ts` checks binding order and issues bounded person activation claims. The external `.tracker/fixed-layout.json`
 records source/target/install identities, file and directory identities, four binding rewrites, and
 verified per-person backup/configuration plans. The private `fixed-layout-publication.ts` moves
 the data directory, publishes the permanent source fence, moves control, then replaces only the
@@ -907,6 +944,8 @@ Configuring startup issues only exact-person layout admissions. One SQLite trans
 planned active configuration, rewrites retained browser-session paths and binds them to equivalent
 new configuration snapshots, and records any saved
 browser-root/default-output changes through ordinary command, audit, and settings repositories.
+The signed store witness and control pin may advance together by one generation for the planned person.
+Both must authenticate and match the live database. All other frozen files outside the planned rewrites retain their original identities and bytes.
 Command identity checks authenticate protected history through the exact stopped layout admission.
 Retained run snapshots remain immutable. Named output publication binds their former person root to
 the completed same-person layout plan before resolving the moved physical destination; external
@@ -931,13 +970,15 @@ nanosecond metadata, membership and physical ancestry during the held operation,
 the bytes again before publication. Changed content, identity, permissions or ancestry refuses.
 `same-person-restore-candidate.ts` retains restore identity and manifest checks.
 
-Startup owns automatic same-person repair before ordinary admission, providers or HTTP. It selects the newest verified supported backup that preserves current write fences, attempts, evidence, deletion tombstones and generated-file publication records. It refuses when current critical evidence or immutable identity cannot be inspected, or when a backup would weaken it; it never unions databases. Current runtime roots must match the admitted person.
+Startup owns automatic same-person repair before ordinary admission, providers or HTTP. It selects the newest verified supported backup that preserves current write fences, attempts, evidence, deletion tombstones and generated-file publication records. It checks readable source rows directly. For a lost database it requires an exact match to the pinned digest. It never unions databases. Current runtime roots must match the admitted person.
 
 For backups from schema 57 onward, restore and interrupted replay install the verified timeline
 and dashboard databases. The next stopped upgrade uses that pair to take its own verified backup.
 
 The private `authority-restore-evidence.ts` validates the external control `journal.json` restore
-record (schema 3). The journal binds source, stage, quarantine and manifest bytes, the current
+record (schema 3). For a lost store it records the pinned witness and either the suspect file
+digest or explicit absence. Replay checks that proof before replacement and rotates the witness
+epoch before journal removal. The journal binds stage, quarantine and manifest bytes, the current
 canonical credential head, retained files and browser membership. `authority-restore-lease.ts`
 settles the exact held restore operation and retains an on-disk repair record with the backup time.
 Replacement advances the session epoch once, revokes old runtime authority and preserves the
@@ -953,7 +994,7 @@ removes them from current control.
 
 ### Isolated library import
 
-`npm run profile:<staging|development> -- --source-person <uuid>` uses `importIsolatedProfileData`
+`npm run profile -- <staging|development> --source-person <uuid>` uses `importIsolatedProfileData`
 in `storage/maintenance/isolated-library-import.ts` to seed one staging or development person from
 the newest backup for the selected production person. `importIsolatedWorkbookLibrary` in the same
 module imports only the workbook library.
@@ -1005,9 +1046,9 @@ The browser consumes these projections and does not read SQLite or reconstruct s
 The current-year annual date editor serves only `annualDates.FY<year>.jobEndDate`, selected through
 the injected clock, without an invented default or clear action.
 
-`createPreflightAuthority` in `src/models/preflight/preflight.ts` selects registry checks and requires
-exact runner membership. It enforces deadlines through the injected monotonic scheduler, aborts
-expired detectors, and awaits actual settlement. Non-cooperative work stays owned until it settles;
+`createPreflightAuthority` in `src/models/preflight/preflight.ts` selects checks from the registry
+and requires an exact match between checks and runners. `src/models/preflight/runner-execution.ts` uses the injected monotonic
+scheduler to enforce deadlines, aborts expired detectors and awaits settlement. Non-cooperative work stays owned until it settles;
 late results do not become passes. Reports bind config and descriptor fingerprints.
 `dashboard-runners.ts`, `runtime-runners.ts`, `workflow-runners.ts`, and `worker-admission.ts` compose
 the registered dashboard, workflow, and worker checks. Missing operational credentials and stale
@@ -1274,7 +1315,9 @@ then uses current registry readers and sign-up creates a fresh private profile. 
 artifact-root identity and the empty fixed process-lock directory stay in place. Ordinary document
 and report roots outside the erased state are preserved.
 
-Backups are automatic. After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Replay refuses changed bytes and accepts an already removed copy as a valid prefix. The record disappears only after copy deletion and directory sync.
+Backups are automatic. In-session retention stops without deleting any backups if a database or manifest is a symbolic link or has multiple hard links.
+
+After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
 
 Shutdown admits each current profile through the sign-in-independent backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
 

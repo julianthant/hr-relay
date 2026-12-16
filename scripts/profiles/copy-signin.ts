@@ -4,33 +4,26 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseEnv } from "node:util";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { z } from "zod";
 import { applicationDataWorkspace, disposableProfileWorkspace, rebuildRuntimeIsolation, runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
-import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
+import { noSymlinkAncestry, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
 import { RuntimeProfileSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import type { CopyDuoScreen } from "../../src/models/profiles/profile.js";
+import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { runDevDashboard } from "../dev/dashboard.js";
+import { runtimeBranch } from "../../src/backend/app/config/launch-workspace.js";
+import { resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
+import { launchDashboard } from "../dev/dashboard.js";
+import { CopySigninError, readCopySigninCredentials, type SignInCredentials } from "./copy-signin-credentials.js";
+import { readSigninLaunch, type SigninLaunchShape } from "./copy-signin-launch.js";
 
 const CopyProfileSchema = z.enum(["staging", "development"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
-const SignInCredentialsSchema = z.strictObject({
-  RELAY_EMAIL: z.string().min(1),
-  RELAY_PASSWORD: z.string().min(1),
-  UCPATH_USERNAME: z.string().min(1),
-  UCPATH_PASSWORD: z.string().min(1),
-});
-type SignInCredentials = z.infer<typeof SignInCredentialsSchema>;
 export const stateRoute = "/api/v1/profile/state", resumeRoute = "/api/v1/profile/resume";
 export const resumeKey = "relay.profile.resume";
-
-export class CopySigninError extends Error {
-  constructor(code: string) { super(code); this.name = "CopySigninError"; }
-}
 
 function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string | undefined): void {
   if (profile !== "development" || runtimeProfile !== "development" || fixtureWorkspace !== undefined || disposableProfileWorkspace === undefined) {
@@ -38,34 +31,30 @@ function assertCopySigninReplay(profile: CopyProfile, fixtureWorkspace: string |
   }
 }
 
-export function parseCopySigninLaunch(argv: readonly string[]) {
+const SIGNIN_USAGE = "Usage: tsx scripts/profiles/copy-signin.ts [branch] [--skip-queued-restore]";
+
+export function parseCopySigninLaunch(argv: readonly string[], checkout = fileURLToPath(new URL("../..", import.meta.url))) {
   const skipQueuedRestore = argv.at(-1) === "--skip-queued-restore";
-  const args = skipQueuedRestore ? argv.slice(0, -1) : argv;
-  const child = args[0] === "--owned-backend" && (args.length === 2 || args.length === 3);
-  const fixture = !child && args.length === 3 && args[1] === "--fixture-workspace";
-  const profile = CopyProfileSchema.safeParse(args.length === 1 || fixture ? args[0] : child ? args[1] : undefined);
-  if (!profile.success) throw new CopySigninError("Usage: tsx scripts/profiles/copy-signin.ts <staging|development> [--skip-queued-restore]");
-  const fixtureWorkspace = child || fixture ? args[2] : undefined;
-  if (skipQueuedRestore) assertCopySigninReplay(profile.data, fixtureWorkspace);
-  return { profile: profile.data, child, fixtureWorkspace, skipQueuedRestore };
+  const shape = readSigninLaunch(skipQueuedRestore ? argv.slice(0, -1) : argv);
+  if (shape === undefined) throw new CopySigninError(SIGNIN_USAGE);
+  const { profile, branch } = selectCopyProfile(shape, checkout);
+  if (profile === undefined) throw new CopySigninError(SIGNIN_USAGE);
+  if (skipQueuedRestore) assertCopySigninReplay(profile, shape.fixtureWorkspace);
+  return { profile, branch, child: shape.child, fixtureWorkspace: shape.fixtureWorkspace, skipQueuedRestore };
 }
 
-export function readCopySigninCredentials(path: string): SignInCredentials {
-  let file: ReturnType<typeof readPrivateFile>;
-  try {
-    if (noSymlinkAncestry(dirname(path), new Map())) file = readPrivateFile(path, { label: "launcher", maxBytes: 8192 });
-  } catch { throw new CopySigninError("copy-signin-env-unavailable"); }
-  if (file === undefined || (Number(file.stat.mode) & 0o7777) !== 0o600) throw new CopySigninError("copy-signin-env-unavailable");
-  try {
-    return SignInCredentialsSchema.parse(parseEnv(file.bytes.toString("utf8")));
-  } catch { throw new CopySigninError("copy-signin-env-invalid"); }
+function selectCopyProfile(shape: SigninLaunchShape, checkout: string): Partial<CheckoutProfile> {
+  if (!shape.fromCheckout) return { profile: CopyProfileSchema.safeParse(shape.named).data };
+  const selected = resolveCheckoutProfile(checkout), name = selected.branch?.binding.branch ?? selected.profile;
+  if (shape.named !== undefined && shape.named !== name) throw new CopySigninError(`copy-signin-profile-mismatch: ${checkout} is ${name}`);
+  return selected;
 }
 
 export function assertCopySigninTarget(profile: CopyProfile, workspace: string,
-  ports: Readonly<{ backendPort: number; frontendPort: number; lockPort: number }>): void {
-  if (!CopyProfileSchema.safeParse(profile).success) throw new CopySigninError("copy-signin-target-refused");
-  const expected = runtimeProfiles[profile];
-  if (workspace !== applicationDataWorkspace(undefined, profile) || ports.backendPort !== expected.backendPort
+  ports: Readonly<{ backendPort: number; frontendPort: number; lockPort: number }>, branch: CheckoutProfile["branch"] = runtimeBranch): void {
+  if (!CopyProfileSchema.safeParse(profile).success || (branch !== undefined && profile !== branch.binding.profile)) throw new CopySigninError("copy-signin-target-refused");
+  const expected = branch?.binding ?? runtimeProfiles[profile];
+  if (workspace !== (branch?.workspace ?? applicationDataWorkspace(undefined, profile)) || ports.backendPort !== expected.backendPort
     || ports.frontendPort !== expected.frontendPort || ports.lockPort !== expected.lockPort) {
     throw new CopySigninError("copy-signin-target-refused");
   }
@@ -99,17 +88,31 @@ export function useCopySigninFixture(profile: CopyProfile, workspace: string): v
 type ProfileDashboard = Pick<DashboardClient, "readProfileSession" | "resumeProfile" | "signInProfile" | "signUpProfile"
   | "openProfileOnboardingPortal" | "completeProfileOnboarding">;
 
+async function resumeCopy(dashboard: ProfileDashboard): Promise<"resumed"> {
+  const resumed = await dashboard.resumeProfile();
+  if (resumed.state === "active" && resumed.duoState === "ready") return "resumed";
+  throw new CopySigninError("copy-signin-resume-refused");
+}
+
+async function finishOnboarding(dashboard: ProfileDashboard, initial: Extract<PublicProfileState, { state: "onboarding" }>) {
+  const { operationId, profileId } = initial;
+  let state: PublicProfileState = initial.step === "duo" ? await dashboard.openProfileOnboardingPortal({ operationId }) : initial;
+  if (state.state === "refused") throw new CopySigninError(`copy-signin-dashboard-refused ${state.code}`);
+  if (state.state !== "onboarding" || state.step !== "ready" || state.operationId !== operationId || state.profileId !== profileId) {
+    throw new CopySigninError("copy-signin-duo-unconfirmed");
+  }
+  state = await dashboard.completeProfileOnboarding({ operationId });
+  if (state.state !== "active" || state.profileId !== profileId) throw new CopySigninError("copy-signin-finish-unconfirmed");
+  return state;
+}
+
 export async function driveCopySignin(profile: CopyProfile, dashboard: ProfileDashboard,
   credentials: () => SignInCredentials): Promise<"resumed" | "signed in"> {
   try {
     let state = await dashboard.readProfileSession();
     if (state.state === "active" && state.duoState === "ready") return "resumed";
     if (state.state === "signed-out") {
-      if (state.resumable === true) {
-        const resumed = await dashboard.resumeProfile();
-        if (resumed.state === "active" && resumed.duoState === "ready") return "resumed";
-        throw new CopySigninError("copy-signin-resume-refused");
-      }
+      if (state.resumable === true) return await resumeCopy(dashboard);
       if (state.logoutIncomplete === true) throw new CopySigninError("copy-signin-logout-incomplete");
       const { RELAY_EMAIL: email, RELAY_PASSWORD: password, UCPATH_USERNAME: ucpathUsername, UCPATH_PASSWORD: ucpathPassword } = credentials();
       state = state.signUpRequired === true
@@ -117,16 +120,7 @@ export async function driveCopySignin(profile: CopyProfile, dashboard: ProfileDa
           ucpathUsername, ucpathPassword })
         : await dashboard.signInProfile({ email, password });
     }
-    if (state.state === "onboarding") {
-      const { operationId, profileId } = state;
-      if (state.step === "duo") state = await dashboard.openProfileOnboardingPortal({ operationId });
-      if (state.state === "refused") throw new CopySigninError(`copy-signin-dashboard-refused ${state.code}`);
-      if (state.state !== "onboarding" || state.step !== "ready" || state.operationId !== operationId || state.profileId !== profileId) {
-        throw new CopySigninError("copy-signin-duo-unconfirmed");
-      }
-      state = await dashboard.completeProfileOnboarding({ operationId });
-      if (state.state !== "active" || state.profileId !== profileId) throw new CopySigninError("copy-signin-finish-unconfirmed");
-    }
+    if (state.state === "onboarding") state = await finishOnboarding(dashboard, state);
     if (state.state === "refused") throw new CopySigninError(`copy-signin-dashboard-refused ${state.code}`);
     if (state.state !== "active" || state.duoState !== "ready") throw new CopySigninError("copy-signin-dashboard-refused");
     return "signed in";
@@ -191,7 +185,7 @@ export function copySigninLaunchOptions(headless: boolean) {
 
 type BindableContext = { browser(): Pick<Browser, "bind" | "unbind"> | null };
 
-export async function bindCopySigninBrowser(context: BindableContext, profile: CopyProfile): Promise<string> {
+export async function bindCopySigninBrowser(context: BindableContext, profile: string): Promise<string> {
   const browser = context.browser(), name = `relay-${profile}`;
   if (browser === null) throw new CopySigninError("copy-signin-bind-failed");
   const { endpoint } = await browser.bind(name, { host: "127.0.0.1", port: 0 });
@@ -204,7 +198,7 @@ export async function bindCopySigninBrowser(context: BindableContext, profile: C
 }
 
 export async function handOverCopySignin(context: BrowserContext, page: Page,
-  handover: Readonly<{ profile: CopyProfile; origin: string; resumeProof: string; summary: string }>): Promise<string> {
+  handover: Readonly<{ profile: string; origin: string; resumeProof: string; summary: string }>): Promise<string> {
   const { profile, origin, resumeProof, summary } = handover;
   await page.evaluate(({ origin, resumeKey, resumeProof }) => {
     if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
@@ -215,14 +209,35 @@ export async function handOverCopySignin(context: BrowserContext, page: Page,
   return bindCopySigninBrowser(context, profile);
 }
 
-async function openCopyDashboard({ profile, fixtureWorkspace, skipQueuedRestore }: ReturnType<typeof parseCopySigninLaunch>): Promise<void> {
+async function signInBrowser(context: BrowserContext, profile: CopyProfile, origin: string, session: { signal: AbortSignal; approvals: () => number; branch: CheckoutProfile["branch"] }) {
+  const page = context.pages()[0] ?? await context.newPage();
+  await page.goto(`${origin}${stateRoute}`);
+  let proof = await page.evaluate(({ origin, resumeKey }) => {
+    if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
+    return localStorage.getItem(resumeKey);
+  }, { origin, resumeKey });
+  const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
+    const url = new URL(input);
+    if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-dashboard-not-owned");
+    const headers = new Headers(init?.headers);
+    if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
+    const response = await fetch(url, { ...init, headers, redirect: "error", signal: session.signal });
+    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
+    return response;
+  } });
+  const result = await driveCopySignin(profile, dashboard, operatorCredentials);
+  await handOverCopySignin(context, page, { profile: session.branch?.binding.folder ?? profile, origin, resumeProof: z.string().min(1).parse(proof),
+    summary: `${session.branch?.binding.branch ?? profile}: ${result} (${String(session.approvals())} Duo phone approvals)\n` });
+}
+
+async function openCopyDashboard({ profile, branch, fixtureWorkspace, skipQueuedRestore }: ReturnType<typeof parseCopySigninLaunch>): Promise<void> {
   if (fixtureWorkspace !== undefined) useCopySigninFixture(profile, fixtureWorkspace);
-  const ports = runtimeProfiles[profile], workspace = applicationDataWorkspace(undefined, profile);
-  assertCopySigninTarget(profile, workspace, ports);
+  const ports = branch?.binding ?? runtimeProfiles[profile], workspace = branch?.workspace ?? applicationDataWorkspace(undefined, profile);
+  assertCopySigninTarget(profile, workspace, ports, branch);
   const origin = `http://127.0.0.1:${String(ports.frontendPort)}`;
   const ready = Promise.withResolvers<string>(), signals = new EventEmitter(), stop = new AbortController();
   let approvals = 0, context: BrowserContext | undefined, screens: readonly CopyDuoScreen[] = [];
-  const finished = runDevDashboard({ profile, signals, copySignin: {
+  const finished = launchDashboard({ profile, branch, signals, copySignin: {
     backendEntry: fileURLToPath(import.meta.url),
     ...(fixtureWorkspace === undefined ? {} : { fixtureWorkspace }),
     ...(skipQueuedRestore ? { skipQueuedRestore: true } : {}),
@@ -243,24 +258,7 @@ async function openCopyDashboard({ profile, fixtureWorkspace, skipQueuedRestore 
     const { chromium } = await import("playwright");
     context = await chromium.launchPersistentContext(browserDirectory, copySigninLaunchOptions(fixtureWorkspace !== undefined));
     const closed = new Promise<void>(resolve => { context?.once("close", () => { resolve(); }); });
-    const page = context.pages()[0] ?? await context.newPage();
-    await page.goto(`${origin}${stateRoute}`);
-    let proof = await page.evaluate(({ origin, resumeKey }) => {
-      if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
-      return localStorage.getItem(resumeKey);
-    }, { origin, resumeKey });
-    const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
-      const url = new URL(input);
-      if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-dashboard-not-owned");
-      const headers = new Headers(init?.headers);
-      if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
-      const response = await fetch(url, { ...init, headers, redirect: "error", signal: stop.signal });
-      if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
-      return response;
-    } });
-    const result = await driveCopySignin(profile, dashboard, operatorCredentials);
-    await handOverCopySignin(context, page, { profile, origin, resumeProof: z.string().min(1).parse(proof),
-      summary: `${profile}: ${result} (${String(approvals)} Duo phone approvals)\n` });
+    await signInBrowser(context, profile, origin, { signal: stop.signal, approvals: () => approvals, branch });
     await Promise.race([closed, finished]);
   } finally {
     try { await context?.close(); }

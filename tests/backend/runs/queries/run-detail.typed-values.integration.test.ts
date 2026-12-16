@@ -22,7 +22,6 @@ const LAST_DAY = "09/30/2026";
 const SEPARATION = "10/01/2026";
 const SOURCE_RUN = uuidOf(9);
 
-/** Parsed with the run record, so written as the schema input. */
 type CopiedFrom = NonNullable<z.input<typeof RerunSourceSchema>["copiedFrom"]>;
 
 function sourceBoundOf(copiedFrom: CopiedFrom) {
@@ -36,7 +35,6 @@ function sourceBoundOf(copiedFrom: CopiedFrom) {
 
 const COPIED_LAST_DAY = { nodeId: "dates", fieldPath: "lastDayWorked", targetFieldPath: "lastDayWorked", targetStepKey: TIMECARD };
 
-/** The fixture run's input emplId, bound here as a protected test-data value. */
 const PROTECTED_EID = "10873698";
 const PROTECTED_BINDING = { kind: "test-data-local", inputPath: "emplId", name: "personLookupCanaryEid", sourceId: uuidOf(88) } as const;
 
@@ -67,9 +65,9 @@ function separationsRun(w: DashboardWorld, input: Readonly<{
     taskEventsOf(w, 1, "dates", "done");
     return;
   }
-  taskEventsOf(w, 1, "timecard-search", "skipped", "step-omitted");
-  taskEventsOf(w, 1, "timecard", "skipped", "step-omitted");
-  taskEventsOf(w, 1, "dates", "skipped", "operator-asserted");
+  taskEventsOf(w, 1, "timecard-search", { outcome: "skipped", notRunReason: "step-omitted" });
+  taskEventsOf(w, 1, "timecard", { outcome: "skipped", notRunReason: "step-omitted" });
+  taskEventsOf(w, 1, "dates", { outcome: "skipped", notRunReason: "operator-asserted" });
 }
 
 function detailDeps(w: DashboardWorld, canonical = true): RunDetailQueryDeps {

@@ -1,14 +1,12 @@
 import { createServer, type Server } from "node:net";
-import { runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
+import { runtimeBranch } from "../../src/backend/app/config/launch-workspace.js";
+import { readRuntimeProfile } from "../../src/models/config/secrets.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 
-/** This profile's launcher bind port: one Relay start, and one bundle build, per profile at a time. */
-export function profileLauncherPort(): number { return runtimeProfiles[runtimeProfile].launcherLockPort; }
+const runtimeProfile = readRuntimeProfile();
 
-/**
- * The launcher owns broker.json for as long as it holds this exclusive loopback bind; the OS releases it when the
- * process dies, so a launcher that gets the bind may discard any broker left behind. Undefined when another process holds it.
- */
+export function profileLauncherPort(): number { return runtimeBranch?.binding.launcherLockPort ?? runtimeProfiles[runtimeProfile].launcherLockPort; }
+
 export async function bindLauncherLock(port: number): Promise<Server | undefined> {
   const server = createServer(socket => { socket.destroy(); });
   return new Promise((resolve, reject) => {
@@ -17,7 +15,6 @@ export async function bindLauncherLock(port: number): Promise<Server | undefined
   });
 }
 
-/** Whether this process's server is the live bind on the port. */
 export function holdsLauncherBind(server: Server, port: number): boolean {
   const address = server.address();
   return server.listening && address !== null && typeof address !== "string" && address.port === port;

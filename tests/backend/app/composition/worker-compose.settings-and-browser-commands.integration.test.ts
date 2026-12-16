@@ -59,7 +59,6 @@ describe("settings apply during a production worker claim", () => {
       arrived.resolve(); await gate.promise; return sessions.factory.open(...args);
     } } };
     const worker = composeWorkerRuntime(composeInput({ repoRoot, clock, sessions: heldSessions, poolIndex: POOL_INDEX_1 }));
-    // Observe failure promptly while the first run is held at its session boundary.
     const settled = worker.then((report) => ({ report }), (error: unknown) => ({ error }));
     try {
       await Promise.race([arrived.promise, settled.then(() => { throw new Error("worker settled before claim barrier"); })]);
@@ -78,6 +77,25 @@ describe("settings apply during a production worker claim", () => {
         spans.emit(runQueuedSpanEvent({ run: waiting, actorId: ActorIdSchema.parse("local-operator"), title: "Synthetic waiting fixture" }));
       }
       const waitingBefore = database.authority.runs.get(waitingId);
+      const assertRunOutcomes = (outcome: Awaited<typeof settled>) => {
+        const terminal = database.authority.runs.get(RUN_ID)?.lifecycle;
+        assert.ok(terminal?.state === "terminal");
+        assert.equal(terminal.outcome, "done");
+        if (kind === "protected") {
+          if ("error" in outcome) throw outcome.error;
+          assert.ok("report" in outcome);
+          assert.deepEqual(outcome.report.outcomes.map(({ state }) => state), ["done"]);
+        } else {
+          if ("error" in outcome) throw outcome.error;
+          assert.ok("report" in outcome);
+          assert.deepEqual(outcome.report.outcomes.map(({ state }) => state), ["done", "done"]);
+          const waitingAfter = database.authority.runs.get(waitingId);
+          assert.equal(waitingAfter?.lifecycle.state, "terminal");
+          assert.deepEqual(waitingAfter?.envelope, waitingBefore?.envelope);
+          const next = database.authority.runtimeConfig.get(); assert.ok(next);
+          assert.equal(database.authority.configSnapshots.get(next.configSnapshotId)?.config.timeouts.taskMs, 240_000);
+        }
+      };
       const epoch = database.authority.settingsCurrent.get();
       const snapshot = database.authority.configSnapshots.get(active.configSnapshotId);
       assert.equal(source.read().entries.sharepointOnboardingRosterUrl?.value, "https://roster.example.test/initial-fixture");
@@ -104,23 +122,7 @@ describe("settings apply during a production worker claim", () => {
       } else assert.notDeepEqual(database.authority.settingsCurrent.get(), epoch);
       gate.resolve();
       const outcome = await settled;
-      const terminal = database.authority.runs.get(RUN_ID)?.lifecycle;
-      assert.ok(terminal?.state === "terminal");
-      assert.equal(terminal.outcome, "done");
-      if (kind === "protected") {
-        if ("error" in outcome) throw outcome.error;
-        assert.ok("report" in outcome);
-        assert.deepEqual(outcome.report.outcomes.map(({ state }) => state), ["done"]);
-      } else {
-        if ("error" in outcome) throw outcome.error;
-        assert.ok("report" in outcome);
-        assert.deepEqual(outcome.report.outcomes.map(({ state }) => state), ["done", "done"]);
-        const waitingAfter = database.authority.runs.get(waitingId);
-        assert.equal(waitingAfter?.lifecycle.state, "terminal");
-        assert.deepEqual(waitingAfter?.envelope, waitingBefore?.envelope);
-        const next = database.authority.runtimeConfig.get(); assert.ok(next);
-        assert.equal(database.authority.configSnapshots.get(next.configSnapshotId)?.config.timeouts.taskMs, 240_000);
-      }
+      assertRunOutcomes(outcome);
     } finally { gate.resolve(); await settled; }
   });
 });
@@ -225,7 +227,7 @@ it("F live worker selects the claim token after a later activation", async () =>
  let advanced = false;
  await composeWorkerRuntime({ ...composeInput({ repoRoot, clock, sessions: happySessionHarness(), poolIndex: POOL_INDEX_1 }),
   openDatabase: (options, openClock) => {
-   database = AuthorityDatabase.open(options, openClock);
+   database = AuthorityDatabase.open(options, { clock: openClock });
    bindFixtureLogQueue(database);
    return database;
   },

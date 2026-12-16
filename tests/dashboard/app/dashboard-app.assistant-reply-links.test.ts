@@ -57,7 +57,55 @@ const PARTS: AssistantReplyPart[] = [
 ];
 
 type Navigation = z.input<typeof AssistantDataTargetSchema>;
-async function mount(navigation?: Navigation | ((message: string) => Navigation), initialSearch = `?day=${DAY}`, beforeSave?: (libraryId: string) => Promise<void> | undefined) {
+type NavigationReply = Navigation | ((message: string) => Navigation);
+type HistoryServer = ReturnType<typeof assistantHistoryServer>;
+
+async function assistantResponse(server: HistoryServer, request: { path: string; get: boolean; init: RequestInit | undefined; navigation: NavigationReply | undefined }): Promise<Response | undefined> {
+  const { path, get, init, navigation } = request;
+  if (path === "/api/v1/assistant/history") {
+    if (get) return json(await server.client.assistantHistory());
+    assert.ok(typeof init?.body === "string");
+    return json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(init.body))));
+  }
+  if (get && path.startsWith("/api/v1/assistant/conversations/")) return json(await server.client.assistantConversation(CHAT));
+  if (path !== "/api/v1/assistant/respond" || navigation === undefined) return undefined;
+  assert.ok(typeof init?.body === "string");
+  const input = AssistantM1RequestSchema.parse(JSON.parse(init.body));
+  const accepted = server.repository.accept({ ...input, text: input.message, modelText: input.message, subjectRef: input.subjectRef ?? null, attachments: input.attachments ?? [],
+    proposalAnswer: null, now: server.now() });
+  assert.ok(accepted.state === "accepted");
+  const parts: AssistantReplyPart[] = [{ kind: "text", runs: [{ kind: "plain", text: "Opened." }] }];
+  const revision = server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts, modelText: "Opened." } }, server.now());
+  assert.ok(revision);
+  return json({ kind: "result", result: { state: "answered", reply: { parts, acceptedTurn: accepted.acceptedTurn, usage,
+    navigation: typeof navigation === "function" ? navigation(input.message) : navigation } },
+    receipt: { conversationId: CHAT, messageId: input.messageId, ordinal: accepted.ordinal, revision, delivery: "answered" } });
+}
+
+function workbookCatalogResponse(path: string, get: boolean): Response | undefined {
+  if (!get) return undefined;
+  if (path === "/api/v1/workbooks/catalog") return json(BOOKS.map(([libraryId, name]) => ({ libraryId, version: 1, name, updatedAt: WORKBOOK_DATE,
+    rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
+    state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
+  if (path === "/api/v1/workbooks/compatibility") return json(compatibility);
+  if (path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
+  if (path === "/api/v1/workbooks/list") return json([]);
+  return undefined;
+}
+
+async function workbookFileResponse(path: string, get: boolean, beforeSave: ((libraryId: string) => Promise<void> | undefined) | undefined): Promise<Response | undefined> {
+  for (const [libraryId, name] of BOOKS) {
+    if (get && path === `/api/v1/workbooks/${libraryId}`) return json(encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE,
+      workbook: { ...newEditableWorkbook(), libraryId, name } }));
+    if (!get && path === `/api/v1/workbooks/${libraryId}/save`) {
+      await beforeSave?.(libraryId);
+      return json({ state: "error", code: "WORKBOOK_VERSION_CONFLICT", message: "Read the current version before saving.", retryable: false }, 409);
+    }
+  }
+  return undefined;
+}
+
+async function mount(navigation?: NavigationReply, initialSearch = `?day=${DAY}`, beforeSave?: (libraryId: string) => Promise<void> | undefined) {
   const server = assistantHistoryServer();
   closeServer = () => server.close();
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Filed forms" });
@@ -74,44 +122,12 @@ async function mount(navigation?: Navigation | ((message: string) => Navigation)
     const requestUrl = new URL(String(url));
     const path = requestUrl.pathname, get = (init?.method ?? "GET") === "GET";
     if (path === "/api/v1/settings/chatgpt-account" || path === "/api/v1/settings/chatgpt-account/check") return json(connected);
-    if (path === "/api/v1/assistant/history") {
-      if (get) return json(await server.client.assistantHistory());
-      assert.ok(typeof init?.body === "string");
-      return json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(init.body))));
-    }
     if (get && path === "/api/v1/dashboard" && requestUrl.searchParams.get("day") === PREVIOUS_DAY) {
       return json({ ...FIXTURE_DAY_WIRE, day: PREVIOUS_DAY, queueSurfaces: [], attemptHistory: [], monthCounts: [], statusCounts: [], workflowCounts: [] });
     }
-    if (get && path.startsWith("/api/v1/assistant/conversations/")) return json(await server.client.assistantConversation(CHAT));
-    if (path === "/api/v1/assistant/respond" && navigation !== undefined) {
-      assert.ok(typeof init?.body === "string");
-      const input = AssistantM1RequestSchema.parse(JSON.parse(init.body));
-      const accepted = server.repository.accept({ ...input, text: input.message, modelText: input.message, subjectRef: input.subjectRef ?? null, attachments: input.attachments ?? [],
-        proposalAnswer: null, now: server.now() });
-      assert.ok(accepted.state === "accepted");
-      const parts: AssistantReplyPart[] = [{ kind: "text", runs: [{ kind: "plain", text: "Opened." }] }];
-      const revision = server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts, modelText: "Opened." } }, server.now());
-      assert.ok(revision);
-      return json({ kind: "result", result: { state: "answered", reply: { parts, acceptedTurn: accepted.acceptedTurn, usage,
-        navigation: typeof navigation === "function" ? navigation(input.message) : navigation } },
-        receipt: { conversationId: CHAT, messageId: input.messageId, ordinal: accepted.ordinal, revision, delivery: "answered" } });
-    }
     if (get && path === "/api/v1/search") return json(search);
-    if (get && path === "/api/v1/workbooks/catalog") return json(BOOKS.map(([libraryId, name]) => ({ libraryId, version: 1, name, updatedAt: WORKBOOK_DATE,
-      rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
-      state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
-    if (get && path === "/api/v1/workbooks/compatibility") return json(compatibility);
-    if (get && path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
-    if (get && path === "/api/v1/workbooks/list") return json([]);
-    for (const [libraryId, name] of BOOKS) {
-      if (get && path === `/api/v1/workbooks/${libraryId}`) return json(encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE,
-        workbook: { ...newEditableWorkbook(), libraryId, name } }));
-      if (!get && path === `/api/v1/workbooks/${libraryId}/save`) {
-        await beforeSave?.(libraryId);
-        return json({ state: "error", code: "WORKBOOK_VERSION_CONFLICT", message: "Read the current version before saving.", retryable: false }, 409);
-      }
-    }
-    return app.request(url, init);
+    return (await assistantResponse(server, { path, get, init, navigation })) ?? workbookCatalogResponse(path, get)
+      ?? (await workbookFileResponse(path, get, beforeSave)) ?? app.request(url, init);
   } });
   window.history.replaceState(null, "", `/${initialSearch}`);
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);

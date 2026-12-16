@@ -98,7 +98,10 @@ function auditFolderGuides(files: Iterable<readonly [string, string]>, map: stri
     }
   }
 
-  const mapped = mappedFolders(map);
+  return guideViolations(guides, folderLines, mappedFolders(map));
+}
+
+function guideViolations(guides: ReadonlyMap<string, number>, folderLines: ReadonlyMap<string, number>, mapped: ReadonlySet<string>): string[] {
   const violations: string[] = [];
   for (const [folder, lines] of [...folderLines].sort(([left], [right]) => left.localeCompare(right))) {
     const guide = ROOT_GUIDES.has(folder) ? "AGENTS.md" : `${folder}/AGENTS.md`;

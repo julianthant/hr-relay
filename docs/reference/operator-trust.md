@@ -75,10 +75,10 @@ redactor.
 `src/backend/logs/debug-events.ts`, `src/backend/logs/emergency-faults.ts`,
 `src/backend/runtime/execution/run-failure.ts`, and the note/timeline writers under
 `src/backend/storage/events/` apply that sanitizer at their respective text boundaries.
-The worker logger in `src/backend/app/composition/worker-compose.ts` sanitizes its message and
+The worker logger in `src/backend/app/composition/worker-startup.ts` sanitizes its message and
 string-valued fields. Local diagnostic-field retention is a separate path.
 
-`src/backend/storage/events/local-debug-log.ts` owns the machine and profile `logs/boot.jsonl` files, which spool boot faults and closed profile-selection diagnostics before a timeline writer is available. When a selection record would exceed the current machine file's size limit, the writer moves that file to the next numbered segment and appends to a new `boot.jsonl`. Profile-local files retain a single capped spool. Dashboard composition imports the retained segments oldest first, verifies each event ID and its exact content in the selected profile's timeline, then removes source files that still match the imported snapshot. The local spool serializes append, rotation and removal on the file descriptor. A spool that grew during import stays available for the next import, and a retry reuses the recorded event IDs. Failed import or readback keeps the bytes. Selection diagnostics contain only a closed reason, fixed caller path and old/new generations. Their started/settled phases distinguish an attempted publication from a completed registry write. Duo diagnostics rotate only their own `duo*.jsonl` files.
+`src/backend/storage/events/local-debug-log.ts` owns the machine and profile `logs/boot.jsonl` files, which spool boot faults and closed profile-selection diagnostics before a timeline writer is available. When a selection record would exceed the current machine file's size limit, the writer moves that file to the next numbered segment and appends to a new `boot.jsonl`. Profile-local files retain a single capped spool. Dashboard composition imports the retained segments oldest first, verifies each event ID and its exact content in the selected profile's timeline, then removes source files that still match the imported snapshot. The local spool serializes append, rotation and removal on the file descriptor. A spool that grew during import stays available for the next import, and a retry reuses the recorded event IDs. Import requires private files and a private logs directory before handing records to the writer and again before removal. Failed import or readback keeps the bytes. The importer waits for every append receipt so a budget or identity refusal cannot hide a writer failure in the same batch. Selection diagnostics contain only a closed reason, fixed caller path and old/new generations. Their started/settled phases distinguish an attempted publication from a completed registry write. Duo diagnostics rotate only their own `duo*.jsonl` files.
 
 `attachBrowserDiagnostics` in `src/backend/runtime/browser/browser-diagnostics.ts` collects bounded
 console kinds, request methods, error-response statuses, and instants. Each console or network list
@@ -189,6 +189,8 @@ and compares every attachment-index row with the manifest. It verifies byte coun
 `src/backend/storage/artifacts/server-verified-artifact-reader.ts` before returning the wire or
 canonical manifest.
 
+The server and worker open retained artifacts in nonblocking mode and check that the open
+descriptor refers to a regular file. A named pipe causes an operational refusal.
 The reader rechecks run membership and unchanged bundle authority after byte verification.
 Attachment downloads bind the exact artifact to the verified bundle and use a verified byte lease.
 A loose artifact id does not establish access. Missing targets, purged captures, missing bytes,
@@ -365,9 +367,10 @@ queue; it does not make the external address query local evidence.
 
 ## Notifications and delivery
 
-`src/rules/notifications/notification-triggers.ts` owns `NotificationTriggerEventSchema` and
-`projectNotificationTrigger`. Events carry ids, closed codes, counts, and typed storage concerns.
-The projection creates repository-authored title and summary text; it accepts no captured form prose.
+`src/rules/notifications/notification-triggers.ts` validates events with `NotificationTriggerEventSchema`
+and projects them with `projectNotificationTrigger`. Events carry IDs, closed codes, counts and typed storage concerns.
+`src/rules/notifications/notification-content.ts` derives the event identity, title and summary.
+The projection accepts no captured form prose.
 The event-to-inbox mapping is:
 
 | Event | Trigger | Channel |
@@ -400,10 +403,12 @@ and plays the configured sound when enabled.
 
 ### Production observations
 
-`src/backend/app/composition/dashboard/notification-sources.ts` reads canonical live runs inside
-one authority snapshot. It observes failures, subject mismatch, gate parks, write parks, repeating
-failures, and qualifying stored receipts. It checks exact failure and receipt identities before
-projecting events. A verified-done notification requires a non-dry-run terminal `done` run and a
+`src/backend/app/composition/dashboard/notification-sources.ts` opens the live notification view.
+`src/backend/runs/projections/read-model/notification-view.ts` indexes candidates from committed
+run data. It checks failure and receipt identities before projecting failures, subject mismatch,
+gate parks, write parks, repeating failures and qualifying stored receipts.
+
+A verified-done notification requires a non-dry-run terminal `done` run and a
 `verified-done` receipt with `verified` confidence.
 
 Repeating failures group retained live failures by workflow, node or task, and code. The third
@@ -416,10 +421,16 @@ their database and log files have the required ownership, link count, and size. 
 and restore verify file contents on use. `src/backend/runs/notifications/backfill-gap.ts` publishes
 explicit server-resume gaps. A disconnect or timeout alone does not establish a gap.
 
-`createNotificationObserver` in `src/backend/runs/notifications/observation.ts` serializes reads
-and publications, retains failed pending occurrences, exposes closed observation diagnostics, and
-awaits in-flight work on stop. It removes pending occurrences only after durable publication.
-`src/backend/app/composition/dashboard/dashboard-wiring.ts` invokes the observer at startup and on its watch
+`createNotificationObserver` in `src/backend/runs/notifications/observation.ts` serializes source
+reads and publishes occurrences in order for each deduplication key. It yields to the event loop
+after eight attempts across all keys so the dashboard can process log acknowledgements. It reports
+failures, retains pending occurrences until durable publication and awaits in-flight work on stop.
+
+During publication, `src/backend/storage/sqlite/notification-publications.ts` indexes validated
+records by source ID. It revalidates changed owners from the authority change log and rebuilds
+the index after a rollback, an external write or a gap in the change log.
+
+`src/backend/app/composition/dashboard/dashboard-http.ts` starts polling the observer at startup and on its watch
 interval. The inbox cannot store an alert while its own authority is unavailable; the dashboard's
 storage failure response remains the separate indication of that condition.
 

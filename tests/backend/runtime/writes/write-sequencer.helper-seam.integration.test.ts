@@ -4,23 +4,27 @@ import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-r
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { lifecycleCommandId, RunLifecycleRefusedError, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
-import { createWriteSequencer, type TransactionSessionHost, type WriteSequencerRepositories } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { createWriteSequencer, type TransactionSessionHost } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createDeterministicUcpathSmartHrWorldDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
 import { type WriteSequencerContext } from "../../../../src/backend/runtime/execution/run-execution-write.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { deriveIdempotencyKeyDigest, WriteSafetyAuthorityError, type WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testRunContinuation, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, ambiguousProbeVerdict, createWriteFixtureWorld, unknownProbeVerdict, writeFixtureDescriptor,
-  writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode,
-  WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
-  WriteFixtureCommit, writeFixtureDescriptorAfterUnrelatedEdit, WriteFixtureProofSchema, writeFixtureQueuedRun,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID,
+  WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
+  WriteFixtureProofSchema,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  writeFixtureDescriptor, writeFixtureTransactionNode, writeFixtureDescriptorAfterUnrelatedEdit,
+  writeFixtureQueuedRun,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import {
   buildProtectedDocumentWriteFixtureRegistry, ProtectedDocumentFixtureCommit, protectedDocumentFixtureKey,
 } from "../../../support/fixtures/write-sequencer-protected-document-fixtures.js";
@@ -33,6 +37,7 @@ import {
   COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_UCPATH_NAME, COMPOSITION_WORKER_ID,
   compositionClaimRunning, compositionContext, compositionHarness, compositionQueuedRun, TERMINATION_NODE, type CompositionHarness,
 } from "../../../support/helpers/separations-composition-fixtures.js";
+import { overlay, staleAuthority } from "./write-sequencer.stale-authority.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
 const compositions: CompositionHarness[] = [];
@@ -76,47 +81,6 @@ function authoritySnapshot(h: Harness, runId: string) {
   };
 }
 
-// Reads fall through to the base; only the named members are replaced.
-const overlay = <T extends object>(base: T, members: Partial<T>): T =>
-  Object.create(base, Object.fromEntries(Object.entries(members).map(([key, value]) => [key, { value }]))) as T;
-
-interface StaleView {
-  readonly run: RunRecord;
-  readonly intent: WriteIntentRecord;
-  /** Settlement reads this run too, so it addresses the same lifecycle command as the first settlement. */
-  readonly runInSettlement: boolean;
-}
-
-/** An authority port that can serve a second pass the attempting intent and running run captured at the click. */
-function staleAuthority() {
-  const state: { view?: StaleView; refusals: unknown[] } = { refusals: [] };
-  const authority = (database: Harness["database"]) => {
-    const viewed = (repositories: WriteSequencerRepositories, settlement: boolean): WriteSequencerRepositories => {
-      const view = state.view;
-      if (view === undefined) return repositories;
-      return overlay(repositories, {
-        writeIntents: overlay(repositories.writeIntents, { findByPermanentKey: (system, key) =>
-          key === view.intent.idempotencyKey ? view.intent : repositories.writeIntents.findByPermanentKey(system, key) }),
-        runCheckpoints: overlay(repositories.runCheckpoints, { latest: () => undefined }),
-        runStateFacts: overlay(repositories.runStateFacts, { step: () => undefined }),
-        ...(settlement && view.runInSettlement ? { runs: overlay(repositories.runs, { get: runId =>
-          runId === view.run.envelope.runId ? view.run : repositories.runs.get(runId) }) } : {}),
-      });
-    };
-    const withAuthorityTransaction: typeof database.withAuthorityTransaction = work => database.withAuthorityTransaction(repositories => {
-      try { return work(viewed(repositories, true) as typeof repositories); }
-      catch (error) { if (state.view !== undefined) state.refusals.push(error); throw error; }
-    });
-    return new Proxy(database, { get: (target, key) => {
-      if (key === "withAuthorityTransaction") return withAuthorityTransaction;
-      if (key === "authority") return viewed(target.authority, false);
-      const value: unknown = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) as unknown : value;
-    } });
-  };
-  return { state, authority };
-}
-
 describe("bounded task through the sequencer", () => {
   it("records a probe batch at one wall-clock read inside the record call, before the probe's later throw", async () => {
     const h = await harness();
@@ -147,6 +111,7 @@ describe("bounded task through the sequencer", () => {
     assert.ok(batch?.t === "data.observed");
     assert.deepEqual(batch.points.map(point => point.field), ["state", "eid", "secretCanary"]);
     assert.equal(batch.observedAt, windowReads[0]);
+    assert.deepEqual(h.world.events, ["probe"]);
     assert.equal(batch.ts, windowReads[0]);
     assert.equal(intentByKey(h.database), undefined);
   });
@@ -238,8 +203,6 @@ describe("idempotency probe verdicts through the sequencer", () => {
   });
 });
 
-/* ── parked termination recheck with an operator-typed transaction ID ────── */
-
 const TYPED_ID = "T002209631";
 const TYPED_RECEIPT = { kind: "ucpath-termination", emplId: COMPOSITION_EID, effectiveDate: COMPOSITION_EFFECTIVE_DATE,
   transactionId: TYPED_ID, approvalStatus: "Pending", displayedName: COMPOSITION_UCPATH_NAME, source: "ss-smart-hr-detail-read" };
@@ -302,7 +265,7 @@ async function typedRecheck(
       world.scanTerminationTransactions({ ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID }) }
     : world;
   const sessions: TransactionSessionHost = {
-    async withDriver(need, _instance, _signal, operation, owner) {
+    async withDriver(need, _instance, _signal, { operation, screenshotOwner: owner }) {
       leases.push({ access: need.access, owner: owner === undefined ? undefined
         : { taskId: owner.taskId, nodeId: owner.nodeId, attempt: owner.attempt } });
       return await operation(driver, async () => {
@@ -386,8 +349,6 @@ describe("parked-write recheck of a typed transaction ID through the sequencer",
   });
 });
 
-/* ── commit and committed settlement ─────────────────────────────────────── */
-
 async function settleProtectedDocument(documentNumber: string, transactionId: string, keySource: "document" | "eid" = "document") {
   const h = await harness();
   const queued = RunRecordSchema.parse(writeFixtureQueuedRun());
@@ -406,7 +367,7 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
   } else {
     const registry = buildProtectedDocumentWriteFixtureRegistry(world);
     const manager = await writeFixtureSessionManager(writeFixtureSessions(world), registry, h.clock,
-      duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)));
+      { duoCeremony: duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)) });
     const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: registry, authority: h.database,
       sessions: manager, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("a"),
       scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });
@@ -416,7 +377,7 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
     try {
       await withBoundRunConfigFingerprint(manager, run.envelope.configFingerprint, () => sequencer.executeTransaction({
         ...contextFor(run, claim), node, scope: { input: { eid: WRITE_FIXTURE_EID, documentNumber }, outputs: {} } }),
-      "headless", { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
+      { browserMode: "headless", screenshotContext: { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint } });
     } finally { await manager.closeAll("worker-stop"); }
   }
   const intent = h.database.authority.writeIntents.findByPermanentKey("ucpath", key);
@@ -449,7 +410,7 @@ function captureSettlementReplays() {
             checkpoint === undefined ? checkpoint : { ...checkpoint, implFingerprint: "f".repeat(64) };
           work(overlay(repositories, {
             runCheckpoints: overlay(repositories.runCheckpoints, {
-              get: (...args: Parameters<typeof repositories.runCheckpoints.get>) => drifted(repositories.runCheckpoints.get(...args)) }),
+              get: (key: Parameters<typeof repositories.runCheckpoints.get>[0]) => drifted(repositories.runCheckpoints.get(key)) }),
             writeIntents: overlay(repositories.writeIntents, {
               getPublication: (...args: Parameters<typeof repositories.writeIntents.getPublication>) => {
                 const publication = repositories.writeIntents.getPublication(...args);
@@ -569,7 +530,7 @@ describe("commit and committed settlement through the sequencer", () => {
     const h = await harness({ authority: stale.authority });
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(ownAbsence);
-    let clicked: StaleView | undefined;
+    let clicked: typeof stale.state.view;
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
@@ -597,7 +558,7 @@ describe("commit and committed settlement through the sequencer", () => {
     const h = await harness({ authority: stale.authority });
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(ownAbsence);
-    let clicked: StaleView | undefined;
+    let clicked: typeof stale.state.view;
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
