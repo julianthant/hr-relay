@@ -324,9 +324,12 @@ describe("canonical notification producers", () => {
       await observer.observe();
       expect(reads()).toBe(4);
       expect(observer.healthDueAt()).toBe(f.clock.nowMs() + 60_000);
-      expect(f.db.authority.notificationHealth.get("wal-growth")).toMatchObject({
-        active: false, occurrence: 0, samples: [{ at: f.clock.now().toISOString(), bytes: expect.any(Number) }],
-      });
+      const wal = f.db.authority.notificationHealth.get("wal-growth");
+      expect(wal).toMatchObject({ active: false, occurrence: 0 });
+      expect(wal?.samples).toHaveLength(1);
+      expect(wal?.samples[0]?.at).toBe(f.clock.now().toISOString());
+      expect(wal?.samples[0]?.bytes).toBeTypeOf("number");
+      expect(wal?.samples[0]?.bytes).toBeGreaterThanOrEqual(0);
       get.mockClear();
       f.clock.advanceWall(59_999);
       await observer.observe();
