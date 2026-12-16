@@ -68,7 +68,10 @@ async function inspectedStartup(workspace: string, lifetime: RuntimeLifetimeLock
   try {
     await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, startupClock());
     return scans[0];
-  } finally { startup.mockRestore(); prepare.mockRestore(); }
+  } finally {
+    startup.mockRestore();
+    prepare.mockRestore();
+  }
 }
 
 async function startWithFreshLifetime(workspace: string, profileId: string) {
@@ -131,7 +134,10 @@ it.each([["a row proof", false], ["a row proof over the ceiling", true]] as cons
     const statements = prepare.mock.calls.map(([sql]) => sql);
     expect(statements).toContain("SELECT seq FROM sqlite_sequence WHERE name=?");
     expect(statements).not.toContain(fullRunScan);
-  } finally { await runtime.logout.close("shutdown"); machine.release(); }
+  } finally {
+    await runtime.logout.close("shutdown");
+    machine.release();
+  }
 });
 
 it("holds a corrupt store even with an authentic startup receipt for its previous image", async () => {
