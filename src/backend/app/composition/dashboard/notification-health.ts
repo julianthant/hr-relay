@@ -59,9 +59,15 @@ function readRunHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecordSe
   const attempt = walkRuns(database, reader, signal);
   return attempt instanceof Promise || attempt.rows === undefined ? rewalkRuns(database, reader, signal, attempt) : heartbeatWalk(attempt);
 }
-async function ownWrite(database: AuthorityDatabase, records: z.input<typeof NotificationHealthSchema>[]): Promise<HeartbeatSample | undefined> {
+async function ownWrite(database: AuthorityDatabase, records: HealthRecords, worker: HealthWorker): Promise<HeartbeatSample | undefined> {
   const before = database.changeKey();
-  const { generation, key: after } = await database.dashboard.writeNotificationHealth(records);
+  worker.records.resolve(records);
+  const result = await worker.result;
+  if ("error" in result) {
+    if (result.error === worker.cancelled) return;
+    throw result.error;
+  }
+  const { generation, key: after } = result;
   const entry = heartbeatSamples.get(database);
   if (generation !== before.authorityGeneration + 1 || after.authorityGeneration !== generation) return;
   if (after.totalChanges !== before.totalChanges || after.dataVersion !== before.dataVersion + 1) return;
@@ -139,37 +145,90 @@ function healthOccurrence(previous: { occurrence: number; active: boolean; creat
   return { started, createdAt: previous?.createdAt ?? at, occurrence: (previous?.occurrence ?? 0) + (started ? 1 : 0) };
 }
 
-export function createNotificationHealthObserver(input: { database: AuthorityDatabase; clock: Clock; inbox: NotificationInbox; read(): Promise<NotificationHealthReading>; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample }) {
+type HealthInput = { database: AuthorityDatabase; clock: Clock; inbox: NotificationInbox; read(): Promise<NotificationHealthReading>; signal?: AbortSignal; sampleLogWriterState?: LogWriterSample };
+type HealthRecords = z.input<typeof NotificationHealthSchema>[];
+type HealthWorker = ReturnType<typeof prepareHealthWrite>;
+
+function prepareHealthWrite({ database, signal }: HealthInput) {
+  const records = Promise.withResolvers<HealthRecords>();
+  const controller = new AbortController();
+  const cancelled = new Error("health-observation-stopped");
+  const stop = () => controller.abort(cancelled);
+  signal?.addEventListener("abort", stop, { once: true });
+  const retain = () => signal?.removeEventListener("abort", stop);
+  const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal)
+    .catch((error: unknown) => ({ error })).finally(retain);
+  return { records, result, retain, cancelled, async fail(reason: unknown) {
+    controller.abort(reason);
+    const outcome = await result;
+    if ("error" in outcome && outcome.error !== cancelled && outcome.error !== reason) throw outcome.error;
+  } };
+}
+
+async function publishHealth(input: HealthInput, worker: HealthWorker, reading: NotificationHealthReading, publishedBackups: Set<string>) {
+  const priorWal = input.database.authority.notificationHealth.get("wal-growth");
+  const { database, inbox, clock } = input;
+  const at = clock.now().toISOString();
+  const samples = walSamples(priorWal, at, reading.walBytes);
+  const growing = walGrowing(samples);
+  const records: z.input<typeof NotificationHealthSchema>[] = [];
+  for (const concern of StorageHealthConcernSchema.options) {
+    if (concern === "outbox-stalled") continue;
+    const previous = database.authority.notificationHealth.get(concern);
+    const active = healthActive(concern, reading, growing);
+    const occurrenceInfo = healthOccurrence(previous, active, at);
+    const { occurrence, createdAt } = occurrenceInfo;
+    const sources = healthSources(occurrenceInfo, concern, reading, publishedBackups);
+    for (const source of sources) {
+      worker.retain();
+      await inbox.publish({ kind: "storage-degraded", concern, state: healthState(concern),
+        diagnosticFingerprint: sha256Hex(`notification-health:${concern}`) },
+      { identity: sha256Hex(`notification-health:${concern}:${source}`), occurredAt: at });
+    }
+    records.push({ concern, active, occurrence, observedAt: at, samples: concern === "wal-growth" ? samples : [], createdAt });
+  }
+  return ownWrite(database, records, worker);
+}
+
+function sampleFresh({ database, clock }: HealthInput) {
+  const prior = database.authority.notificationHealth.get("wal-growth");
+  return prior !== undefined && clock.nowMs() - Date.parse(prior.observedAt) < 60_000;
+}
+
+export function createNotificationHealthObserver(input: HealthInput) {
   let publishedBackups = new Set<string>();
-  return async () => {
-    const { database, clock } = input;
-    const priorWal = database.authority.notificationHealth.get("wal-growth");
-    if (priorWal !== undefined && clock.nowMs() - Date.parse(priorWal.observedAt) < 60_000) return;
-    const stopped = () => input.signal?.aborted === true;
-    if (stopped()) return;
+  let prepared: HealthWorker | undefined;
+  return async (mode: "prepare" | "observe" = "observe") => {
+    const { database, signal } = input;
+    const stopped = () => signal?.aborted === true;
+    if (stopped()) {
+      const idle = prepared;
+      prepared = undefined;
+      return idle?.fail(idle.cancelled);
+    }
+    if (mode === "prepare") {
+      prepared ??= prepareHealthWrite(input);
+      return;
+    }
+    if (sampleFresh(input)) return;
+    const worker = prepared ?? prepareHealthWrite(input);
+    prepared = undefined;
     let reading: NotificationHealthReading;
     try { reading = await input.read(); }
-    catch (error) { if (stopped()) return; throw error; }
-    if (stopped()) return;
-    const at = clock.now().toISOString();
-    const samples = walSamples(priorWal, at, reading.walBytes);
-    const growing = walGrowing(samples);
-    const records: z.input<typeof NotificationHealthSchema>[] = [];
-    for (const concern of StorageHealthConcernSchema.options) {
-      if (concern === "outbox-stalled") continue;
-      const previous = database.authority.notificationHealth.get(concern);
-      const active = healthActive(concern, reading, growing);
-      const occurrenceInfo = healthOccurrence(previous, active, at);
-      const { occurrence, createdAt } = occurrenceInfo;
-      const sources = healthSources(occurrenceInfo, concern, reading, publishedBackups);
-      for (const source of sources) {
-        await input.inbox.publish({ kind: "storage-degraded", concern, state: healthState(concern),
-          diagnosticFingerprint: sha256Hex(`notification-health:${concern}`) },
-        { identity: sha256Hex(`notification-health:${concern}:${source}`), occurredAt: at });
-      }
-      records.push({ concern, active, occurrence, observedAt: at, samples: concern === "wal-growth" ? samples : [], createdAt });
+    catch (error) {
+      await worker.fail(error);
+      if (stopped()) return;
+      throw error;
     }
-    const advanced = await ownWrite(database, records);
+    let advanced: HeartbeatSample | undefined;
+    try {
+      if (stopped() || sampleFresh(input)) return worker.fail(worker.cancelled);
+      advanced = await publishHealth(input, worker, reading, publishedBackups);
+    }
+    catch (error) {
+      await worker.fail(error);
+      throw error;
+    }
     publishedBackups = new Set(reading.failedBackups);
     if (advanced !== undefined && input.sampleLogWriterState !== undefined) {
       advanced.writerVersion = await sampleAt(database, advanced.key, input.sampleLogWriterState);

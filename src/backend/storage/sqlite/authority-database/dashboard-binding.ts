@@ -89,13 +89,15 @@ export function bindRunSummaryConnection(session: SessionReader<"assertOpen" | "
   };
 }
 
+type HealthRecords = readonly z.input<typeof NotificationHealthSchema>[];
+
 export function bindDashboard(session: SessionReader<"admission" | "assertOpen" | "database" | "openMode" | "changeKey" | "activityReadConnection" | "queueReadConnection" | "runSummaryConnection">) {
   return {
-    async writeNotificationHealth(records: readonly z.input<typeof NotificationHealthSchema>[]) {
+    async writeNotificationHealth(records: HealthRecords | Promise<HealthRecords>, signal?: AbortSignal) {
       const owner = session();
       owner.assertOpen();
-      if (owner.openMode !== "read-write" || owner.database.isTransaction || records.length === 0) throw new Error("health-write-scope-invalid");
-      const generation = await submitWitnessWrite(owner.admission, records);
+      if (owner.openMode !== "read-write" || owner.database.isTransaction || Array.isArray(records) && records.length === 0) throw new Error("health-write-scope-invalid");
+      const generation = await submitWitnessWrite(owner.admission, records, undefined, signal);
       return { generation, key: owner.changeKey() };
     },
     checkQueueDaySources: (day: string, previous?: number | QueueDayObservation) => checkQueueDaySources(session().queueReadConnection, day, previous),

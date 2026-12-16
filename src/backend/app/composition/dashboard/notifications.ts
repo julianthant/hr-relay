@@ -59,18 +59,26 @@ export function composeTrustNotifications(input: NotificationInput,
   const observeHealth = stateRoot === undefined ? undefined : createNotificationHealthObserver({ database, clock, inbox, signal, sampleLogWriterState,
     read: () => readNotificationHealth({ admission: requireRuntimeAdmission(input.admission), database, clock, reader: input.reader, stateRoot, signal, sampleLogWriterState }) });
   let healthDueAt = Infinity;
+  let preparation: NodeJS.Timeout | undefined;
   const observation = createNotificationObserver({ inbox, read: source(signal),
     health: async () => {
       if (observeHealth === undefined) return;
+      clearTimeout(preparation);
       await observeHealth();
       if (signal.aborted) return;
       const sample = database.authority.notificationHealth.get("wal-growth");
       if (sample === undefined) throw new Error("missing wal-growth observation after storage health pass");
       healthDueAt = Date.parse(sample.observedAt) + 60_000;
+      preparation = setTimeout(() => { void observeHealth("prepare"); }, Math.max(0, healthDueAt - clock.nowMs() - 20_000)).unref();
     },
   });
   const observer = Object.freeze({ ...observation, ...(sourceReadOnLane ? { sourceReadOnLane } : {}),
-    healthDueAt: () => healthDueAt, async stop() { stopping.abort(); await observation.stop(); } });
+    healthDueAt: () => healthDueAt, async stop() {
+      stopping.abort();
+      clearTimeout(preparation);
+      await observation.stop();
+      await observeHealth?.();
+    } });
   return { observer, inbox, backfillGapNotifier: createBackfillGapNotifier({ inbox }), gateParkNotifier: createGateParkNotifier({ inbox }), readParks: () => readGateParks(database, input.reader) };
 }
 
