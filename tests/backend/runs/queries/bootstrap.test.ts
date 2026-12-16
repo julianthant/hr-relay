@@ -76,7 +76,12 @@ describe("bootstrap storage authority contract", () => {
 
   it("builds the bootstrap from an awaited workbook compatibility read", async () => {
     const clock = manualClock(new Date("2026-11-06T13:00:00.000Z"));
-    const workbookCompatibility = vi.fn(async (workflows: Parameters<BootstrapQueryDeps["workbookCompatibility"]>[0]) => projectWorkbookCompatibility(workflows, []));
+    let settled = false;
+    const workbookCompatibility = vi.fn(async (workflows: Parameters<BootstrapQueryDeps["workbookCompatibility"]>[0]) => {
+      await new Promise(resolve => { setImmediate(resolve); });
+      settled = true;
+      return projectWorkbookCompatibility(workflows, []);
+    });
     const deps = {
       appVersion: "0.1.0", actorLabel: () => "Fixture Operator", clock, modules: [],
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), settingsSchemaHash: FingerprintSchema.parse("b".repeat(64)),
@@ -84,6 +89,7 @@ describe("bootstrap storage authority contract", () => {
       workbookCompatibility, preflightReport: () => healthyDashboardPreflightReport(clock),
     } satisfies BootstrapQueryDeps;
     assert.equal((await buildBootstrap(deps)).wireVersion, 1);
+    assert.equal(settled, true);
     assert.equal(workbookCompatibility.mock.calls.length, 1);
   });
 
