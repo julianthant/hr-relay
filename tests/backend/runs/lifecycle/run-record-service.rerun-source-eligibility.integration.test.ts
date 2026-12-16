@@ -21,7 +21,7 @@ async function harness() {
 }
 
 
-function sourceOf(h: Harness, kind: "discarded" | "superseded") {
+function sourceOf(h: Harness, kind: "cancelled" | "discarded" | "superseded") {
   const queued=h.start(h.proposal());
   return requireLifecycleApplied(h.lifecycle.transition({commandId:h.ids.uuid(),runId:queued.envelope.runId,
     expectedVersion:queued.version,lifecycle:{state:"terminal",outcome:kind,endedAt:h.clock.now().toISOString()}}));
@@ -52,6 +52,16 @@ function snapshot(h: Harness, source: RunRecord) {
 }
 
 describe("Rerun source eligibility at planning and final consumption", () => {
+  it("plans a cancelled source and never a discarded or superseded one", async () => {
+    const h = await harness();
+    const cancelled = sourceOf(h, "cancelled");
+    assert.equal(h.proposal(cancelled).rerun?.source.runId, cancelled.envelope.runId);
+    for (const kind of ["discarded", "superseded"] as const) {
+      const refused = await harness();
+      const source = sourceOf(refused, kind);
+      assert.throws(() => refused.proposal(source), (error) => error instanceof RerunRefusedError && error.code === "invalid-state");
+    }
+  });
   for (const kind of ["discarded", "superseded"] as const) {
     it(`refuses ${kind} source planning without persisting a plan or lifecycle effects`, async () => {
       const h = await harness(); const source = sourceOf(h, kind);
