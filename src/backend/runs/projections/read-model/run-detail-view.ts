@@ -1,5 +1,4 @@
 import type { RunView, RunViewInput } from "../../../storage/sqlite/read-model/run-views.js";
-import { isTerminalRunState } from "../../../../models/run/record.js";
 import type { buildRunDetail } from "../../queries/run-detail.js";
 import type { RunDetailQueryDeps } from "../../queries/run-detail-types.js";
 import { ProcessFactsSchema } from "../../queries/run-detail/process-facts.js";
@@ -35,27 +34,9 @@ function scopedDeps(deps: RunDetailQueryDeps, { entity, entities, id }: RunViewI
   };
 }
 
-const WARMUP_EVENTS = 50;
-
-function runWarmup({ timeline, canonical }: RunDetailQueryDeps): NonNullable<RunView["warm"]> {
-  return {
-    suits({ run, parent, edges }) {
-      if (!isTerminalRunState(run.lifecycle) || parent !== undefined || edges.length > 0) return false;
-      const workflow = canonical?.descriptors.resolve(run.envelope.workflow);
-      return workflow !== undefined && workflow.capabilities?.review !== true;
-    },
-    log(runId) {
-      const events = timeline.page({ after: 0, runId, limit: WARMUP_EVENTS + 1 }).length;
-      if (events === 0) return "empty";
-      return events <= WARMUP_EVENTS ? "short" : "long";
-    },
-  };
-}
-
 export function runDetailView(resources: RunDetailLaneResources, project: typeof buildRunDetail): RunView {
   let facts: ReturnType<typeof ProcessFactsSchema.parse> = { operatorName: "", workers: [] };
   return {
-    warm: runWarmup(resources.deps),
     withSnapshot: read => resources.deps.timeline.withReadSnapshot(read),
     highWaterMark: () => resources.deps.timeline.highWaterMark(),
     updateFacts(value) { facts = ProcessFactsSchema.parse(JSON.parse(value)); },

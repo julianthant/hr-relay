@@ -9,7 +9,6 @@ import { lifecycleFacts, readColdModelPage, readModelChanges, startColdModel, ty
 import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
 import { addActiveViews, discardView, invalidateObservedViews, invalidateRuns, nextViews, notificationKey, runKey, trackOpens } from "./model-invalidation.js";
 import { renderRun, type RunReads, type RunView } from "./run-views.js";
-import { createRunWarmup } from "./run-warmup.js";
 
 const STARTUP_PAGE_SIZE = 25;
 const REBUILD_DEADLINE_MS = 120_000;
@@ -292,6 +291,5 @@ export function createModelReplica(input: { readonly database: AuthorityDatabase
     runView: input.runView, reads: new Map(), repin: new Set(), fresh: new Set(), yielding: false,
     observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
-  return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica),
-    warm: createRunWarmup(replica, read => currentHistoryView(replica, read)) };
+  return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };
 }
