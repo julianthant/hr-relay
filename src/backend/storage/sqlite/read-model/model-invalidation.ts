@@ -27,6 +27,11 @@ function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>,
   return tables.has("worker_slots") || tables.has("worker_pools") || tables.has("run_batches") || tables.has("auth_leases");
 }
 
+export function addActiveViews(dirty: Set<ViewKey>, id: string): void {
+  dirty.add(`run-detail:${id}`);
+  dirty.add(`run-panel:${id}`);
+}
+
 export function invalidateRuns(replica: Replica): void {
   for (const key of replica.observed) if (runKey(key) !== undefined) replica.dirty.add(key);
 }

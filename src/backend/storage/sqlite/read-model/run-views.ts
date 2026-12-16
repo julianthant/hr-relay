@@ -15,6 +15,10 @@ export interface RunView {
   highWaterMark(): number;
   render(input: RunViewInput): unknown;
   updateFacts?(facts: string): void;
+  readonly warm?: {
+    suits(entity: NonNullable<RunViewInput["entity"]>): boolean;
+    small(id: string): boolean;
+  };
 }
 
 type Factory = (context: Pick<LaneReadContext, "start" | "native" | "history" | "retain">) => RunView;
