@@ -384,6 +384,12 @@ run is ready within 5 s, adds at most 350 MiB and reads each of its modules firs
 because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
 
+With `--seeded`, each run also rebuilds the model by raising the store's schema version. The run then closes the store
+and opens it once more before the fresh hosts start, so each host gets a startup position that matches the store and its
+lanes can skip the full store check. The sooner a lane is ready, the less warm-up it finishes before the read, so more
+navigation and search warm-up can overlap it. Compare seeded `firstReadMs` ranges only with reports whose fresh hosts
+also start from a reopened store.
+
 G4 starts the installed clone with navigation and model workers for shape A. Shape B adds
 the search worker. G4 forces notification candidate projection in the model worker and
 records each refresh interval.
