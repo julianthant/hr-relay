@@ -5,7 +5,7 @@ import { deriveSchemaHash } from "../../../../models/validation/schema-bound-val
 
 import type { RunDetailDataOriginView, RunDetailWriteContractView } from "../../../runs/queries/run-detail.js";
 import { describeProofShape } from "../../../../models/validation/proof-shape.js";
-import type { RegisteredTaskStore } from "../../../../workflow-kit/task-registry.js";
+import { BrowserSystemIdSchema } from "../../../../rules/identity/ids.js";
 
 export function gateNodeViewsOf(descriptor: AnyWorkflowDescriptor): readonly Readonly<{
   nodeId: string;
@@ -38,15 +38,9 @@ export function writeContractViewsOf(descriptor: AnyWorkflowDescriptor): readonl
   });
 }
 
-function taskSystems(stores: readonly RegisteredTaskStore[]) {
-  const systemByTaskId = new Map<string, string>();
-  for (const store of stores) {
-    if (store.kind !== "browser") continue;
-    for (const task of Object.values(store.tasks)) {
-      systemByTaskId.set(String(task.contract.id), String(store.driver.system));
-    }
-  }
-  return systemByTaskId;
+function taskSystem(taskId: string) {
+  const namespace = BrowserSystemIdSchema.safeParse(taskId.slice(0, taskId.lastIndexOf("/")));
+  return namespace.success ? { system: String(namespace.data) } : {};
 }
 
 function declaredFields(descriptor: AnyWorkflowDescriptor) {
@@ -92,12 +86,7 @@ function fieldFreshness(policy: Parameters<typeof resolveFreshnessBound>[0], pat
   });
 }
 
-export function dataOriginViewsOf(module: {
-  readonly descriptor: AnyWorkflowDescriptor;
-  readonly stores: readonly RegisteredTaskStore[];
-}): readonly RunDetailDataOriginView[] {
-  const { descriptor } = module;
-  const systemByTaskId = taskSystems(module.stores);
+export function dataOriginViewsOf(descriptor: AnyWorkflowDescriptor): readonly RunDetailDataOriginView[] {
   const nodes = descriptorRuntimeNodes(descriptor);
   const commitNodeIds = new Set(
     nodes.filter((node) => node.kind === "transaction").map((node) => String(node.id)),
@@ -126,7 +115,7 @@ export function dataOriginViewsOf(module: {
         role,
         operatorFields: operatorFields(descriptor, node.id),
         dir: contract.effect === "read" ? "read" as const : "write" as const,
-        ...(systemByTaskId.has(taskId) ? { system: systemByTaskId.get(taskId) } : {}),
+        ...taskSystem(taskId),
         ...(role === "task" && "freshness" in contract && paths !== undefined
           ? {
             freshness: fieldFreshness(contract.freshness, paths),

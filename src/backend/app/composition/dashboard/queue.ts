@@ -16,7 +16,7 @@ import type { CopySamples } from "./copy-samples.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { createRunQueueProjection, type DashboardDayLane, type RunQueueProjection } from "../../../runs/projections/run-queue-projection.js";
 import { endedUnfinished, hostedOcrRun, offeredOcrReview, readQueueRecordMembers } from "../../../runs/queries/ocr-record-members.js";
-import { DESCRIPTORS, descriptorSetHash, READABLE_WORKFLOW_MODULES, SERVER_REGISTRY, workflowQueueCapabilities } from "../../registries/workflow-registry.js";
+import { descriptorSetHash, PUBLIC_WORKFLOW_DESCRIPTORS, publicWorkflowDescriptor, readableWorkflowDescriptor, workflowQueueCapabilities } from "../../registries/workflow-descriptors.js";
 import { queryAssistantUsage } from "../../../assistant/usage-counts.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { composeQueueSummaries } from "./queue-summaries.js";
@@ -87,10 +87,10 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
   };
 }
 
-const readableDescriptors: ProjectionInput["descriptors"] = { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
+const readableDescriptors: ProjectionInput["descriptors"] = { resolve: readableWorkflowDescriptor };
 const laneAppVersion = (): string => z.object({ version: z.string().min(1) })
   .parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version;
-const LANE_DESCRIPTOR_SET_HASH = descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
+const LANE_DESCRIPTOR_SET_HASH = descriptorSetHash(PUBLIC_WORKFLOW_DESCRIPTORS.map(descriptor => descriptor.contractFingerprint));
 
 interface LaneReplica {
   readonly projection: RunQueueProjection;
@@ -113,7 +113,7 @@ function laneReplica(context: LaneWarmContext): LaneReplica {
     timeOfDayCode: (at?: Date) => state.at.timeOfDayCode(at), fiscalYear: (at?: Date) => state.at.fiscalYear(at),
   });
   const reader = new RunRecordService({ database: history, clock, ids: systemIdFactory,
-    publishQueued: () => { throw new Error("read-lane-write-refused"); }, resolveDescriptor: id => SERVER_REGISTRY[id]?.descriptor });
+    publishQueued: () => { throw new Error("read-lane-write-refused"); }, resolveDescriptor: publicWorkflowDescriptor });
   const summaries = { ...composeQueueSummaries(history), activity: () => { throw new Error("read-lane-activity-unserved"); } };
   const projection = createRunQueueProjection({
     assistantUsage: (from, to, generatedAt) => queryAssistantUsage(history, { from, to, generatedAt }),

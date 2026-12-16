@@ -2,8 +2,7 @@ import type { ProcessFactsSchema } from "../../../runs/queries/run-detail/proces
 import { runDetailView } from "../../../runs/projections/read-model/run-detail-view.js";
 import { readFileSync } from "node:fs";
 import { systemClock } from "../../../../rules/time/clock.js";
-import { DESCRIPTORS, READABLE_WORKFLOW_MODULES, descriptorSetHash } from "../../registries/workflow-registry.js";
-import { stepProofDescriptorOf, stepProofModuleOf } from "../../registries/step-proof-modules.js";
+import { descriptorSetHash, PUBLIC_WORKFLOW_DESCRIPTORS, readableWorkflowDescriptor, stepProofDescriptorOf } from "../../registries/workflow-descriptors.js";
 
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { readLaneLogSources } from "../../../storage/sqlite/read-lane-admission.js";
@@ -25,15 +24,13 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
   const identity = database.getMeta();
   const descriptors: RunDetailQueryDeps["descriptors"] = {
     resolve: (workflowId) => {
-      const module = READABLE_WORKFLOW_MODULES.find((candidate) => candidate.descriptor.id === workflowId)
-        ?? stepProofModuleOf(workflowId);
-      if (module === undefined) return undefined;
-      const { descriptor } = module;
+      const descriptor = detailDescriptors.resolve(workflowId);
+      if (descriptor === undefined) return undefined;
       return {
         ...descriptor,
         gateNodes: gateNodeViewsOf(descriptor),
         writeContracts: writeContractViewsOf(descriptor),
-        dataOrigins: dataOriginViewsOf(module),
+        dataOrigins: dataOriginViewsOf(descriptor),
       };
     },
   };
@@ -64,8 +61,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
   };
 }
 
-const resolveWorkflow = (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor;
-export const detailDescriptors = { resolve: (id: string) => resolveWorkflow(id) ?? stepProofDescriptorOf(id) };
+export const detailDescriptors = { resolve: (id: string) => readableWorkflowDescriptor(id) ?? stepProofDescriptorOf(id) };
 
 function laneTimeline(events: RunDetailQueryDeps["timeline"], log: ReturnType<LaneReadContext["logs"]["timeline"]>) {
   return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
@@ -94,8 +90,8 @@ function composeRunReads({ native, history, start, logs }: LaneComposeContext, i
     stateRoot, clock: systemClock,
     timeline: { ...timeline, page: request => timeline.page({ ...request, runId: scope }) },
     appVersion: PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version,
-    descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
-    ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: resolveWorkflow }, reader, workerBaseline: "on-use",
+    descriptorSetHash: descriptorSetHash(PUBLIC_WORKFLOW_DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
+    ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: readableWorkflowDescriptor }, reader, workerBaseline: "on-use",
   });
   const failureResolution = createFailureResolutionQuery(authority);
   const deps = createOperatorRunDetail({

@@ -5,7 +5,7 @@ import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/park
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
-import { requireParkedWriteCheckTarget } from "../../../runtime/writes/write-recovery.js";
+import { requireParkedWriteCheckTarget } from "../../../runtime/writes/parked-write-target.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { readStoredRunTimeline } from "../stored-run-read.js";
 import { hasProtectedTransactionInput, publicTransactionKeyDigest } from "../../../../models/write-safety/protected-input.js";
