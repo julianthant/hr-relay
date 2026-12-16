@@ -13,6 +13,7 @@ import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../models/config/protected
 import { projectWorkbookCompatibilityFromRepository, type WorkbookReferenceWorkflow } from "../../workbooks/workbook-library-service.js";
 
 import { WorkbookCompatibilitySchema, type WorkbookCompatibility } from "../../../models/dashboard/workbook-library.js";
+import { WorkflowWorkbookRequirementSchema } from "../../../models/dashboard/workbook-compatibility.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { AuthorityMetaSchema } from "../../storage/sqlite/authority-connection.js";
 import { defineLaneRead, type DashboardReadLanes } from "../../storage/sqlite/dashboard-read-host.js";
@@ -51,12 +52,7 @@ export const laneAuthorityMeta = (lanes: Pick<DashboardReadLanes, "read">) => as
   AuthorityMetaSchema.parse(JSON.parse((await lanes.read(authorityMetaLaneRead, {})).body));
 
 const WORKBOOK_COMPATIBILITY_TABLES = ["workbook_library", "workbook_library_state", "workbook_payloads", "workbook_types", "workflow_workbook_selections"] as const;
-const WorkbookCompatibilityArgsSchema = z.strictObject({
-  workflows: z.array(z.strictObject({
-    id: z.string(), label: z.string(), requiredWorkbookFields: z.array(z.string()),
-    workbookReference: z.strictObject({ id: z.string(), keyFieldId: z.string(), mode: z.enum(["keys", "all"]), writableFields: z.array(z.string()) }).optional(),
-  })),
-});
+const WorkbookCompatibilityArgsSchema = z.strictObject({ workflows: z.array(WorkflowWorkbookRequirementSchema) });
 
 const workbookCompatibilityLaneRead = defineLaneRead(import.meta.url, "workbook-compatibility", {
   lane: "navigation", priority: "interactive", tables: WORKBOOK_COMPATIBILITY_TABLES, args: WorkbookCompatibilityArgsSchema,
@@ -64,11 +60,12 @@ const workbookCompatibilityLaneRead = defineLaneRead(import.meta.url, "workbook-
 });
 
 export const laneWorkbookCompatibility = (lanes: Pick<DashboardReadLanes, "read">) =>
-  async (workflows: readonly WorkbookReferenceWorkflow[]): Promise<WorkbookCompatibility> =>
-    WorkbookCompatibilitySchema.parse(JSON.parse((await lanes.read(workbookCompatibilityLaneRead, { workflows: workflows.map(workflow => ({
-      id: workflow.id, label: workflow.label, requiredWorkbookFields: [...workflow.requiredWorkbookFields],
-      ...(workflow.workbookReference === undefined ? {} : { workbookReference: { ...workflow.workbookReference, writableFields: [...workflow.workbookReference.writableFields] } }),
-    })) })).body));
+  async (workflows: readonly WorkbookReferenceWorkflow[]): Promise<WorkbookCompatibility> => {
+    const args = WorkbookCompatibilityArgsSchema.parse({ workflows: workflows.map(({ id, label, requiredWorkbookFields, workbookReference }) => ({
+      id, label, requiredWorkbookFields, ...(workbookReference === undefined ? {} : { workbookReference }),
+    })) });
+    return WorkbookCompatibilitySchema.parse(JSON.parse((await lanes.read(workbookCompatibilityLaneRead, args)).body));
+  };
 
 export function projectWorkflowStartSteps(descriptor: AnyWorkflowDescriptor): WorkflowStartWire["steps"] {
   const nodes = descriptorRuntimeNodes(descriptor);
