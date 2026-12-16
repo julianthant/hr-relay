@@ -64,7 +64,8 @@ and indexed run count. The 1× build must take under 10 ms. The 20× build is re
 After catch-up, `warmMs` measures delivery and decoding alongside a navigation click. The store also holds that many native runs, in the states `--seed-mix` names. Native runs are dry
 runs, use templates that require no artifact files and hold no log rows. The notification scan checks
 the paused, unfinished and finished counts before timing, so an empty scan cannot pass as fast.
-Native receipts are not seeded.
+Native receipts are not seeded. After the native inserts commit, the builder refreshes SQLite's planner statistics,
+so the first launch plans its startup checks for the seeded row counts.
 
 | Mix | Native runs | Use |
 | --- | --- | --- |
@@ -222,8 +223,10 @@ of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the
 At ready and on growth, the probe requests worker profiles before the synchronous main heap read so workers can respond while it runs.
 Successive growth requests have distinct files. The command validates every allocation profile before publication.
 V8 can answer with a sample whose node is missing from the profile tree. When that is the profile's only defect, the probe requests it
-up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. The probe lets a synchronous Inspector request return before asking again.
+up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. A loop sends the main thread's requests at one stack depth, each after the previous callback returns.
 Any other defect is kept at once. A sample refusal reports the attempt count, total samples, samples with missing nodes and repeated ordinals.
+It then lists each attempt's sample and missing-node counts. If nodes are missing, it compares the missing sample with the lowest ordinal
+against the highest ordinal in the reply and its node ID against the highest node ID in the tree. It prints numbers only, or `malformed` for a reply that is not a heap profile.
 Validation does not require a node to have a size exactly when a sample names it: V8 builds the tree before the sample list while
 sampling and garbage collection continue, so the two can disagree. Attribution uses node sizes only.
 The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.

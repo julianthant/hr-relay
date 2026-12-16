@@ -20,7 +20,7 @@ compilation stays browser-safe, and shared code edits never invalidate Retry, Re
 
 The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
-`composeRegisteredWorkflow` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
+`compileRegisteredWorkflow` in `workflow-descriptors.ts` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
 registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
 
 The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable source under `src/backend`,
@@ -194,9 +194,18 @@ Project/file/suite and full behavior or refusal titles remain visible. Short uni
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
 `development.yml` (`Development`) runs the fast plan on every [working branch push](../engineering/branches-and-checks.md#workflows-and-checks).
 The [full-suite runner](#full-suite-runner) covers pushes to `development`.
-The fast plan combines lint, static and privacy in `checks`. It selects three unit shards, two
-architecture shards and the affected integration shards (at most eight). Browser-facing pushes
-also select smoke. The `development` gate requires checks, docs, every selected proof and
+The fast plan combines lint, static and privacy in `checks`. A coder push selects two unit shards,
+one architecture shard and at most one affected integration shard, with no smoke. A landing head
+is a pushed merge commit whose second parent is an ancestor of or equal to the pinned
+`development` commit. It selects two unit shards, two architecture shards and up to six affected
+integration shards. Browser-facing changes on landing heads also select smoke outside that cap.
+Path filters determine which suites run. The coder shard keeps every eligible changed integration
+test and every test the selector explicitly requires for the changed sources, even when their
+estimated total exceeds 300 seconds. Other affected files fill the remaining time in dependency
+order. A file that does not fit leaves room for a smaller one. Landing runs pack files in order
+with a 300-second target per shard. Both plans list files past the cap and native or serial
+exclusions in the run summary. The job deadline is 20 minutes.
+The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
 all development PRs and the closing line on Task PRs.
@@ -307,6 +316,13 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 `error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
 
 ### CI scheduling
+
+On working branches, `checks` runs lint and typecheck first. When the plan selects architecture,
+the same job runs the formatting and exception-growth checks, touched-file comments and
+deleted-comment obligations, child-process imports and private-module imports. It runs the
+original Vitest files with their planted cases. The architecture shards exclude those four files.
+All test shards and platform proofs wait for `checks` to pass. The docs job can run alongside it.
+Staging and Production keep the four files in their architecture shards.
 
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
 Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
@@ -425,8 +441,8 @@ integration and architecture with the union of the exact CI selections.
 further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, CodeQL supersession, the Staging and Production queues,
-gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.fifo.workflow.test.ts` checks CodeQL supersession and the Staging and Production queues.
 `tests/scripts/test/ci-files.prefix.workflow.test.ts` checks that the `deps/`, `perf/` and `spike/`
 push workflows start only on their prefix, list only their own jobs and that Spike has no gate.
 `tests/scripts/test/ci-files.shared-workflow.test.ts` reads composite steps and checks portable and release
@@ -741,8 +757,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
-`task/<kebab>/<kebab>`, `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `landing/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, [`landing/<kebab>`](../engineering/branches-and-checks.md#branch-protection), `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -848,10 +864,11 @@ private is refused, so those lists only shrink.
 ### Branch prefix scope
 
 `branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
-development pull request through `scripts/ci/branch-scope.ts`. A branch prefix promised a kind of change that nothing checked.
+development pull request through `scripts/ci/branch-scope.ts`. The scope check validates the development head before applying path and label rules.
 
 | Prefix | Rule |
 | --- | --- |
+| `landing/` | A Fleet batch may combine paths from several members. Each member keeps its own prefix rules. |
 | `ci/` | The pull request carries the `needs-human` label. |
 | `docs/` | Every changed file is Markdown or sits under `docs/`. |
 | `test/` | No file under `src/` changes. |

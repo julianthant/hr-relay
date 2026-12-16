@@ -1154,6 +1154,7 @@
   "tests/rules/write-safety/write-safety.integration.test.ts": 18,
   "tests/rules/write-safety/write-safety.run-rerun.integration.test.ts": 3.5,
   "tests/rules/write-safety/write-safety.test.ts": 0,
+  "tests/scripts/bench/dashboard-checkpoint.integration.test.ts": 247.6,
   "tests/scripts/build/generate-assistant-knowledge.test.ts": 0,
   "tests/scripts/build/generated-outputs.test.ts": 0.3,
   "tests/scripts/build/merge-generated-conflicts.integration.test.ts": 0.6,

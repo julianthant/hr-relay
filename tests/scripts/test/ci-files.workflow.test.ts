@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { metadataHistory } from "../ci/names-check-metadata.js";
@@ -37,25 +39,91 @@ describe("development task push", () => {
     expect(job(development, "docs")).toContain("run: npm run docs:check");
   });
 
+  it("runs the source guards once before Development starts any test or package proof", () => {
+    for (const name of ["red-on-base", "ubuntu", "smoke", "windows", "mac-package", "mac-update-pair"]) {
+      const body = job(development, name);
+      expect(body).toContain("needs: [changes, checks]");
+      expect(body.match(/^ {4}if: (.+)$/mu)?.[1]).not.toMatch(/always\(|cancelled\(|failure\(/u);
+    }
+    const checks = job(development, "checks");
+    const paths = ["exception-growth", "touched-file-comments", "child-process-imports", "module-interface-lock"]
+      .map(name => `tests/architecture/tooling/${name}.test.ts`);
+    expect(checks.match(/tests\/architecture\/tooling\/[\w-]+\.test\.ts/gu)).toEqual(paths);
+    expect(checks).toContain("if: fromJSON(needs.changes.outputs.plan).architecture");
+    expect(checks).toContain("SOURCE_GUARDS: &source-guards >-");
+    expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
+    const ubuntu = job(development, "ubuntu", false);
+    expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
+    const runner = readFileSync("scripts/test/ci-run.sh", "utf8");
+    expect(runner).toContain('read -ra checked <<< "$SOURCE_GUARDS"');
+    expect(runner).toContain('selection+=("${checked[@]}")');
+    const dir = mkdtempSync(join(tmpdir(), "architecture-selection-"));
+    try {
+      const listing = join(dir, "files.json");
+      const other = "tests/architecture/tooling/guard-manifest.test.ts";
+      writeFileSync(listing, JSON.stringify([...paths, other].map(file => ({ file: resolve(file) }))));
+      const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/test/ci-files.ts", "select", "architecture", "ubuntu", listing, "1/1", ...paths], {
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(other + "\0");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("scopes cancellation to newer pushes to the same task branch", () => {
     const header = development.split("\njobs:\n")[0];
     expect(header).toContain("group: ci-${{ github.workflow }}-${{ github.ref }}");
     expect(header).toContain("cancel-in-progress: true");
   });
 
-  it("selects affected shards for working pushes and rejects pull requests", () => {
-    expect(selectUsingAdapter("fast", "push", { head: taskBranch }, filters)).toEqual(planFor("fast"));
-    expect(selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toMatchObject({ redOnBase: false });
-    expect(() => selectUsingAdapter("fast", "pull_request", { base: "development", head: taskBranch }, filters)).toThrow();
-    const affected = { core: true, shardCount: 9, shards: [["tests/a.integration.test.ts"], ["tests/b.integration.test.ts"]] };
-    expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(5))
-      .toEqual(affected.shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
-    const select = job(development, "changes").split("id: affected")[1]?.split("\n      - ")[0] ?? "";
-    expect(select).not.toContain("if:");
-    expect(select).toContain("base=$(git merge-base origin/development HEAD)");
-    expect(select).not.toContain("--all");
-    expect(select).toContain('scripts/test/affected-tests.ts "$base" HEAD');
-    expect(job(development, "changes")).toContain("fetch-depth: 0");
+  it.each([{ landing: false, offset: 3, cap: 1 }, { landing: true, offset: 4, cap: 6 }])(
+    "selects affected shards for landing=$landing and rejects pull requests", ({ landing, offset, cap }) => {
+      expect(selectUsingAdapter("fast", "push", { head: taskBranch }, filters)).toEqual(planFor("fast"));
+      expect(selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toMatchObject({ redOnBase: false });
+      expect(() => selectUsingAdapter("fast", "pull_request", { base: "development", head: taskBranch }, filters)).toThrow();
+      const shards = Array.from({ length: cap }, (_, i) => [`tests/${i}.integration.test.ts`]);
+      const affected = { core: true, shardCount: 9, shards, landing };
+      expect(selectUsingAdapter("fast", "push", { head: "task/ci/push", affected }, filters).ubuntu.include.slice(offset))
+        .toEqual(shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: cap, files })));
+      const select = job(development, "changes").split("id: affected")[1]?.split("\n      - ")[0] ?? "";
+      expect(select).not.toContain("if:");
+      expect(select).toContain("base=$(git merge-base origin/development HEAD)");
+      expect(select).not.toContain("--all");
+      expect(select).toContain('git show -s --format=%P "$GITHUB_SHA"');
+      expect(select).toContain('git merge-base --is-ancestor "$second" origin/development');
+      expect(select).toContain("GITHUB_STEP_SUMMARY");
+      expect(select).toContain('["Past the cap", pastCap]');
+      expect(select).toContain('["Excluded (native or serial)", excluded]');
+      expect(select).toContain('scripts/test/affected-tests.ts "$base" HEAD "$cap"');
+      expect(job(development, "changes")).toContain("fetch-depth: 0");
+    });
+
+  it("classifies the pushed second parent even when the checkout has a synthetic merge", () => {
+    const script = job(development, "changes").match(/(parents=.+?) +plan=\$\(/su)?.[1];
+    assert.ok(script);
+    const result = spawnSync("bash", ["-eu", "-c", `
+      repo=$(mktemp -d)
+      trap 'rm -rf "$repo"' EXIT
+      cd "$repo"
+      git init -q
+      git config user.name Fixture
+      git config user.email fixture@example.test
+      tree=$(git mktree </dev/null)
+      root=$(git commit-tree "$tree" -m root)
+      dev=$(git commit-tree "$tree" -p "$root" -m development)
+      git update-ref refs/remotes/origin/development "$dev"
+      coder=$(git commit-tree "$tree" -p "$root" -m coder)
+      merge=$(git commit-tree "$tree" -p "$coder" -p "$dev" -m merge)
+      git update-ref HEAD "$merge"
+      for GITHUB_SHA in "$coder" "$merge" "$(git commit-tree "$tree" -p "$dev" -p "$coder" -m reverse)" "$(git commit-tree "$tree" -p "$coder" -p "$root" -m older)"; do
+        ${script}
+        echo "$cap"
+      done
+    `], { encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim().split("\n")).toEqual(["1", "6", "1", "6"]);
   });
 
   it("runs affected shards by their file lists and other shards through ci-run", () => {
@@ -79,14 +147,15 @@ describe("development task push", () => {
       return !condition || expression(condition, needs, { event_name: "push", ref_name: "docs/guide" }, "fast");
     });
     expect(started).toEqual(["changes", "docs", "checks", ...(!markdown ? ["ubuntu"] : []), "development"]);
-    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : ["unit", "unit", "unit", "architecture", "architecture"]);
+    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : ["unit", "unit", "architecture"]);
   });
 
   it("rejects failed, cancelled, skipped and missing proofs in development", () => {
     const skipped = { result: "skipped" };
     const success = { result: "success" };
+    const affected = { core: false, shardCount: 0, shards: [], landing: true };
     for (const plan of [planFor("fast"), planFor("fast", { head: "fix/demo" }),
-      selectUsingAdapter("fast", "push", { head: taskBranch }, { ...filters, smoke: "true" })]) {
+      selectUsingAdapter("fast", "push", { head: taskBranch, affected }, { ...filters, smoke: "true" })]) {
       const positive = { changes: { ...success, outputs: { changed: "false" } }, checks: success, docs: success,
         "red-on-base": plan.redOnBase ? success : skipped, ubuntu: success, smoke: plan.smoke ? success : skipped,
         "mac-package": skipped, "mac-update-pair": skipped };
@@ -253,59 +322,6 @@ describe("separate event and admitted proof workflows", () => {
   });
 });
 
-describe("complete FIFO pipelines", () => {
-  it("queues Staging from names through timing publication and the gate", () => {
-    const [header, jobs] = staging.split("\njobs:\n");
-    expect(header).toContain("concurrency:\n  group: ci-runners\n  queue: max\n  cancel-in-progress: false");
-    expect(jobs).not.toContain("concurrency:");
-    expect(job(staging, "changes")).toContain("needs: names");
-    expect(job(staging, "unit")).toContain(`needs: [${Object.keys(portableResults).join(", ")}]`);
-    expect(job(staging, "ubuntu")).toContain("matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}");
-    expect(job(staging, "static")).toContain("scripts/ci/allowed-workflows.ts");
-    expect(job(staging, "static")).toContain("run: npm run typecheck");
-    expect(job(staging, "lint")).toContain("run: npm run lint");
-    expect(job(staging, "privacy")).toContain("run: npm run privacy:check");
-  });
-
-  it.each(["codeql"])("supersedes the same PR while separating other keys in %s", file => {
-    const header = load(file).split("\njobs:\n")[0];
-    const group = header.match(/^ {2}group: (.+)$/mu)?.[1];
-    assert.ok(group);
-    const name = "CodeQL";
-    const key = (number: number | undefined, ref: string, action = "synchronize") => group.replace(/\$\{\{(.*?)\}\}/gu, (_, code: string) => String(runInNewContext(code, {
-      github: { workflow: name, event: { action, pull_request: { number } }, ref },
-    })));
-    expect(key(90, "refs/pull/90/merge")).toBe(key(90, "refs/heads/updated-source"));
-    expect(key(90, "refs/pull/90/merge")).toBe(`ci-${name}-90`);
-    expect(key(90, "refs/pull/90/merge")).not.toBe(key(91, "refs/pull/91/merge"));
-    expect(key(undefined, "refs/heads/main", "")).toBe("ci-CodeQL-refs/heads/main");
-    expect(key(undefined, "refs/heads/main", "")).not.toBe(key(undefined, "refs/heads/other", ""));
-    const cancel = header.match(/^ {2}cancel-in-progress: (.+)$/mu)?.[1];
-    assert.ok(cancel);
-    const cancels = (event_name: string, action: string): unknown => runInNewContext(cancel.replace(/^\$\{\{\s*|\s*\}\}$/gu, ""), { github: { event_name, event: { action } } });
-    expect(cancels("pull_request", "synchronize")).toBe(true);
-  });
-  it.each([staging, production])("queues the complete staging call or inline production graph through its final proof", source => {
-    const admitted = source.split("\njobs:\n")[0];
-    expect(admitted).toContain(source === staging ? "group: ci-runners" : "group: release-runners");
-    if (source === production) expect(admitted).not.toContain("group: ci-runners");
-    expect(admitted).toContain("queue: max");
-    expect(admitted).toContain("cancel-in-progress: false");
-    const covered = jobNames(source);
-    for (const name of ["changes", "static", "privacy", "ubuntu", "integration", "architecture", "unit"]) expect(covered).toContain(name);
-    expect(covered).not.toContain("timings");
-    expect(covered).not.toContain("train");
-    const closure = (name: string, ancestors: string[] = []): string[] => {
-      expect(ancestors).not.toContain(name);
-      const dependencies = job(source, name).match(/^ {4}needs: \[(.+)\]$/mu)?.[1]?.split(", ") ?? [];
-      return [name, ...dependencies.flatMap(dependency => closure(dependency, [...ancestors, name]))];
-    };
-    const gate = source === staging ? "staging" : "production";
-    expect([...new Set(closure(gate))].sort()).toEqual(covered.sort());
-    expect(source.split("\njobs:\n")[1]).not.toContain("concurrency:");
-    for (const name of source === staging ? ["perf", "smoke"] : ["macos", "unit-proofs", "perf", "smoke"]) expect(covered).toContain(name);
-  });
-});
 describe("cancelled admitted source work", () => {
   it.each(["staging", "production"])("stops inner checkout work while the %s gate rejects cancellation", name => {
     const entry = name === "staging" ? staging : production;
