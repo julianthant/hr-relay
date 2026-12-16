@@ -59,7 +59,7 @@ async function openModelLane(port: MessagePort, input: unknown, notifications: N
   const withProvedSource = lane.withProvedSource;
   return { gate, activity, send, model, withProvedSource,
     advance: () => provedModelStep({ withProvedSource, step: model.step, outbox, send: frame => { send({ kind: "model", frame }); } }),
-    close() {
+    close: () => {
       runs.close();
       native.close();
       port.close();

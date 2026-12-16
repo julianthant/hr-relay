@@ -342,7 +342,7 @@ it("closes at a later admission check when the close arrives after the run-evide
     });
     port1.postMessage({ kind: "model-open", key: "notification-list", request: 1 });
   });
-  runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
+  await runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
     ...notificationView,
     render(entities, native, history, read) {
       if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
