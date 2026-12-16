@@ -1,7 +1,9 @@
 import { createServer, type Server } from "node:net";
 import { runtimeBranch } from "../../src/backend/app/config/launch-workspace.js";
-import { runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
+import { readRuntimeProfile } from "../../src/models/config/secrets.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+
+const runtimeProfile = readRuntimeProfile();
 
 export function profileLauncherPort(): number { return runtimeBranch?.binding.launcherLockPort ?? runtimeProfiles[runtimeProfile].launcherLockPort; }
 

@@ -94,15 +94,21 @@ evidence. Both data modes use the same per-lane first-read gate.
 
 ## Timing window
 
-On the main Mac, take `timing-window` custody before measuring. When Fleet grants the window,
-it pauses new automatic coder and reviewer starts on that Mac. Running sessions continue.
-The pause ends when you mark the measurement started, release the window or reach 20 minutes
-from the grant, whichever comes first.
+On the main Mac, take `timing-window` custody before measuring. While you hold the window, Fleet
+pauses fresh automatic coder and reviewer starts on that Mac, across all its projects. Sessions
+already running continue, and Fleet can still prompt, wake or replace them, so they can add load.
+
+The pause lasts through the measurement. It ends when you release the window or when the grant
+reaches its time budget, whichever comes first. The budget is 60 minutes from the grant. Marking
+the measurement started does not end the pause.
+
+The end of the pause does not release custody. When the budget runs out, fresh starts resume but
+you still hold the window, and the next ticket in the queue waits until you release it.
 
 Before each timing command, run `uptime` and check the first load average (one minute).
 Wait until it is below 11 and record that load with the result. Just before the first command,
 mark the measurement started with `fleet custody started timing-window`. The operator speed
-profile marks its own start. Release the window when done.
+profile marks its own start. When done, run `fleet custody release timing-window`.
 
 ## Operator speed profile
 
@@ -393,6 +399,12 @@ read is over 1,000 ms is named in `firstReadFailures`. Each shape passes G2 on i
 run is ready within 5 s, adds at most 350 MiB and reads each of its modules first within 1,000 ms. The backend runs under tsx, as `npm run dashboard:prod` runs it,
 because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
+
+With `--seeded`, each run also rebuilds the model by raising the store's schema version. The run then closes the store
+and opens it once more before the fresh hosts start, so each host gets a startup position that matches the store and its
+lanes can skip the full store check. The sooner a lane is ready, the less warm-up it finishes before the read, so more
+navigation and search warm-up can overlap it. Compare seeded `firstReadMs` ranges only with reports whose fresh hosts
+also start from a reopened store.
 
 G4 starts the installed clone with navigation and model workers for shape A. Shape B adds
 the search worker. G4 forces notification candidate projection in the model worker and

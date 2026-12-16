@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { RunSchema } from "../../../scripts/bench/read-lanes-measure.js";
 import { nativeStatePath, seededHistory, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { nativeTemplates } from "../../../scripts/bench/seeded-store-native.js";
 import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
@@ -195,7 +196,7 @@ it("writes the seeded G2 report outside the checkout and removes the store", asy
     expect(stdout).toContain('"seedMix": "development"');
     expect(others).toEqual([]);
     assert(report !== undefined);
-    const trials = z.array(z.unknown());
+    const trials = z.array(RunSchema);
     const saved = z.object({ runs: z.object({ A: trials, B: trials }) }).parse(JSON.parse(readFileSync(join(directory, report), "utf8")));
     expect(saved.runs.A).toHaveLength(1);
     expect(saved.runs.B).toHaveLength(1);

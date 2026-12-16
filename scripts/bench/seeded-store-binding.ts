@@ -7,7 +7,7 @@ export function isSeededStoreWorkspace(directory: string): boolean {
 }
 
 export async function bindSeededWorkspace(directory: string): Promise<string> {
-  const [{ runtimeProfile, useCopySigninFixtureWorkspace, copySigninFixtureWorkspace }, { validatePreviewStoreDirectory }] = await Promise.all([
+  const [{ runtimeProfile, useCopySigninFixtureWorkspace, copySigninFixtureWorkspace }, { validateSeededStoreDirectory: validatePreviewStoreDirectory }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"), import("../../src/backend/app/config/launch-workspace.js"),
   ]);
   if (runtimeProfile !== "development" || !isSeededStoreWorkspace(directory)) throw new Error("seeded-store-binding-refused");

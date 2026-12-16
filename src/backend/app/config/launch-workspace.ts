@@ -3,10 +3,10 @@ import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, r
 import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { BranchProfileRefusedError, registeredBranch } from "./branch-registry.js";
-import { readBranchLaunch, readDisposableProfileWorkspace, readPreviewRuntime, windowsLocalApplicationData } from "../../../models/config/secrets.js";
+import { readBranchLaunch, readDisposableProfileWorkspace, readSeededLaunch, windowsLocalApplicationData } from "../../../models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../storage/configuration/duo-signing.js";
-import { definePreviewRuntime, PreviewRuntimeRefusedError, runtimeProfiles, RuntimeProfileSchema, type PreviewRuntime, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
+import { defineSeededLaunch, SeededLaunchRefusedError, runtimeProfiles, RuntimeProfileSchema, type SeededLaunch, type RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 
 export type ApplicationDataHostFacts =
   | { readonly platform: "win32"; readonly localAppData: string | undefined }
@@ -58,7 +58,7 @@ export function branchProfilesRoot(host: ApplicationDataHostFacts): string {
 function validatedBranch() {
   const launch = readBranchLaunch();
   if (launch === undefined) return undefined;
-  if (readDisposableProfileWorkspace() !== undefined || readPreviewRuntime() !== undefined) {
+  if (readDisposableProfileWorkspace() !== undefined || readSeededLaunch() !== undefined) {
     throw new BranchProfileRefusedError("branch workspace conflicts with another launch");
   }
   return registeredBranch(branchProfilesRoot(currentApplicationDataHostFacts()), launch.branch, launch.raw);
@@ -80,62 +80,62 @@ function overlapsInstalledProfile(workspace: string, host: ApplicationDataHostFa
   });
 }
 
-export const PREVIEW_FOLDER_MARKERS = Object.freeze({
-  store: ".relay-preview-store", cache: ".relay-preview-vite-cache", reservation: ".relay-preview-reservation",
+export const SEEDED_FOLDER_MARKERS = Object.freeze({
+  store: ".relay-seeded-store", cache: ".relay-seeded-vite-cache", reservation: ".relay-seeded-reservation",
 } as const);
-const OWNED_FOLDER_MARKERS: readonly string[] = [...Object.values(PREVIEW_FOLDER_MARKERS), DISPOSABLE_PROFILE_CLONE_MARKER];
+const OWNED_FOLDER_MARKERS: readonly string[] = [...Object.values(SEEDED_FOLDER_MARKERS), DISPOSABLE_PROFILE_CLONE_MARKER];
 
 function storeAdmissionRefusal(workspace: string): string | undefined {
   for (let path = dirname(workspace), last = workspace; path !== last; last = path, path = dirname(path)) {
-    if (OWNED_FOLDER_MARKERS.some(marker => lstatSync(join(path, marker), { throwIfNoEntry: false }) !== undefined)) return "preview-store-inside-an-owned-folder";
+    if (OWNED_FOLDER_MARKERS.some(marker => lstatSync(join(path, marker), { throwIfNoEntry: false }) !== undefined)) return "seeded-store-inside-an-owned-folder";
   }
   const entries = readdirSync(workspace);
-  if (entries.some(entry => entry !== PREVIEW_FOLDER_MARKERS.store && OWNED_FOLDER_MARKERS.includes(entry))) return "preview-store-is-another-owned-folder";
-  if (entries.length > 0 && !entries.includes(PREVIEW_FOLDER_MARKERS.store)) return "preview-store-holds-unmarked-content";
+  if (entries.some(entry => entry !== SEEDED_FOLDER_MARKERS.store && OWNED_FOLDER_MARKERS.includes(entry))) return "seeded-store-is-another-owned-folder";
+  if (entries.length > 0 && !entries.includes(SEEDED_FOLDER_MARKERS.store)) return "seeded-store-holds-unmarked-content";
   return undefined;
 }
 
-export function validatePreviewStoreDirectory(workspace: string, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): void {
+export function validateSeededStoreDirectory(workspace: string, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): void {
   try {
     const temporary = realpathSync(tmpdir());
     if (!isAbsolute(workspace) || workspace === temporary || !within(temporary, workspace)
       || realpathSync(workspace) !== workspace || !lstatSync(workspace).isDirectory()) {
-      throw new Error("preview-store-must-be-a-canonical-temporary-directory");
+      throw new Error("seeded-store-must-be-a-canonical-temporary-directory");
     }
-    if (overlapsInstalledProfile(workspace, host)) throw new Error("preview-store-overlaps-installed-profile");
+    if (overlapsInstalledProfile(workspace, host)) throw new Error("seeded-store-overlaps-installed-profile");
     const refusal = storeAdmissionRefusal(workspace);
     if (refusal !== undefined) throw new Error(refusal);
   } catch (cause) {
-    throw new PreviewRuntimeRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
+    throw new SeededLaunchRefusedError("storeDirectory", "requires an isolated temporary directory", { cause });
   }
 }
 
-export function validatePreviewRuntime(launch: PreviewRuntime, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): PreviewRuntime {
-  validatePreviewStoreDirectory(launch.storeDirectory, host);
+export function validateSeededLaunch(launch: SeededLaunch, host: ApplicationDataHostFacts = currentApplicationDataHostFacts()): SeededLaunch {
+  validateSeededStoreDirectory(launch.storeDirectory, host);
   return launch;
 }
 
-export function previewRuntimeFromEnvironment(): PreviewRuntime | undefined {
-  const raw = readPreviewRuntime();
+export function seededLaunchFromEnvironment(): SeededLaunch | undefined {
+  const raw = readSeededLaunch();
   if (raw === undefined) return undefined;
   let input: unknown;
   try { input = JSON.parse(raw); }
-  catch { throw new PreviewRuntimeRefusedError("launch", "invalid launch JSON"); }
-  return validatePreviewRuntime(definePreviewRuntime(input));
+  catch { throw new SeededLaunchRefusedError("launch", "invalid launch JSON"); }
+  return validateSeededLaunch(defineSeededLaunch(input));
 }
 
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-export function previewViteCacheDirectory(launchNonce: string): string {
-  return join(realpathSync(tmpdir()), `relay-preview-vite-${digest(launchNonce)}`);
+export function seededViteCacheDirectory(launchNonce: string): string {
+  return join(realpathSync(tmpdir()), `relay-seeded-vite-${digest(launchNonce)}`);
 }
 
 function readOwnedFolderMarker(path: string, kind: "cache" | "reservation"): string | undefined {
   const folder = lstatSync(path, { throwIfNoEntry: false });
   if (folder?.isDirectory() !== true || folder.uid !== (process.getuid?.() ?? folder.uid)) return undefined;
-  const marker = join(path, PREVIEW_FOLDER_MARKERS[kind]);
+  const marker = join(path, SEEDED_FOLDER_MARKERS[kind]);
   if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
   try { return readFileSync(marker, "utf8"); }
   catch (cause) {
@@ -144,11 +144,11 @@ function readOwnedFolderMarker(path: string, kind: "cache" | "reservation"): str
   return undefined;
 }
 
-function previewCachesForStore(store: string, reservedOwner?: string): string[] {
+function seededCachesForStore(store: string, reservedOwner?: string): string[] {
   const temporary = realpathSync(tmpdir()), storeDigest = digest(store);
   const caches: string[] = [];
   for (const entry of readdirSync(temporary)) {
-    const owner = /^relay-preview-vite-([a-f0-9]{64})$/u.exec(entry)?.[1];
+    const owner = /^relay-seeded-vite-([a-f0-9]{64})$/u.exec(entry)?.[1];
     if (owner === undefined) continue;
     const cache = join(temporary, entry);
     if (owner === reservedOwner || readOwnedFolderMarker(cache, "cache") === `${owner}:${storeDigest}`) caches.push(cache);
@@ -157,7 +157,7 @@ function previewCachesForStore(store: string, reservedOwner?: string): string[] 
 }
 
 function createOwnedFolder(path: string, kind: "cache" | "reservation", owner: string): () => void {
-  const marker = join(path, PREVIEW_FOLDER_MARKERS[kind]);
+  const marker = join(path, SEEDED_FOLDER_MARKERS[kind]);
   mkdirSync(path, { mode: 0o700 });
   try { writeFileSync(marker, owner, { mode: 0o600, flag: "wx" }); }
   catch (cause) { rmSync(path, { recursive: true }); throw cause; }
@@ -166,35 +166,35 @@ function createOwnedFolder(path: string, kind: "cache" | "reservation", owner: s
   };
 }
 
-function markPreviewStore(store: string): void {
-  const marker = join(store, PREVIEW_FOLDER_MARKERS.store);
+function markSeededStore(store: string): void {
+  const marker = join(store, SEEDED_FOLDER_MARKERS.store);
   if (lstatSync(marker, { throwIfNoEntry: false })?.isFile() === true) return;
   const file = openSync(marker, "wx", 0o600);
   try { closeSync(file); }
   catch (cause) { unlinkSync(marker); throw cause; }
 }
 
-export function reservePreviewFolders(preview: PreviewRuntime, launchNonce: string): () => void {
-  const store = preview.storeDirectory, owner = digest(launchNonce), reservation = `${store}.preview-running`;
+export function reserveSeededFolders(seeded: SeededLaunch, launchNonce: string): () => void {
+  const store = seeded.storeDirectory, owner = digest(launchNonce), reservation = `${store}.seeded-running`;
   let releaseReservation: () => void;
   try { releaseReservation = createOwnedFolder(reservation, "reservation", owner); }
   catch (cause) {
-    const caches = previewCachesForStore(store, readOwnedFolderMarker(reservation, "reservation"));
-    throw new PreviewRuntimeRefusedError("storeDirectory",
-      `requires an unreserved store. Confirm the preview has stopped before removing these folders.\n${[reservation, ...caches].join("\n")}`, { cause });
+    const caches = seededCachesForStore(store, readOwnedFolderMarker(reservation, "reservation"));
+    throw new SeededLaunchRefusedError("storeDirectory",
+      `requires an unreserved store. Confirm the seeded dashboard has stopped before removing these folders.\n${[reservation, ...caches].join("\n")}`, { cause });
   }
   let releaseCache: (() => void) | undefined;
   try {
-    const caches = previewCachesForStore(store);
-    if (caches.length > 0) throw new PreviewRuntimeRefusedError("storeDirectory",
-      `found Vite cache folders. Confirm the preview has stopped before removing them.\n${caches.join("\n")}`);
-    const release = createOwnedFolder(previewViteCacheDirectory(launchNonce), "cache", `${owner}:${digest(store)}`);
+    const caches = seededCachesForStore(store);
+    if (caches.length > 0) throw new SeededLaunchRefusedError("storeDirectory",
+      `found Vite cache folders. Confirm the seeded dashboard has stopped before removing them.\n${caches.join("\n")}`);
+    const release = createOwnedFolder(seededViteCacheDirectory(launchNonce), "cache", `${owner}:${digest(store)}`);
     releaseCache = release;
-    markPreviewStore(store);
+    markSeededStore(store);
     return () => { try { release(); } finally { releaseReservation(); } };
   } catch (cause) {
     try { releaseCache?.(); } finally { releaseReservation(); }
-    if (cause instanceof PreviewRuntimeRefusedError) throw cause;
-    throw new PreviewRuntimeRefusedError("launch", "could not mark the store or create a private Vite cache", { cause });
+    if (cause instanceof SeededLaunchRefusedError) throw cause;
+    throw new SeededLaunchRefusedError("launch", "could not mark the store or create a private Vite cache", { cause });
   }
 }
