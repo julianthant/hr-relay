@@ -64,7 +64,8 @@ and indexed run count. The 1× build must take under 10 ms. The 20× build is re
 After catch-up, `warmMs` measures delivery and decoding alongside a navigation click. The store also holds that many native runs, in the states `--seed-mix` names. Native runs are dry
 runs, use templates that require no artifact files and hold no log rows. The notification scan checks
 the paused, unfinished and finished counts before timing, so an empty scan cannot pass as fast.
-Native receipts are not seeded.
+Native receipts are not seeded. After the native inserts commit, the builder refreshes SQLite's planner statistics,
+so the first launch plans its startup checks for the seeded row counts.
 
 | Mix | Native runs | Use |
 | --- | --- | --- |
