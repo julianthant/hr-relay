@@ -252,9 +252,9 @@ it("warms only finished standalone runs with a short log and never a reviewed wo
   expect(suits(runRecordOf({ seed: 61, lifecycle }), [{}])).toBe(false);
   expect(pages).toEqual([]);
   const { runId } = runRecordOf({ seed: 61 }).envelope;
-  for (const [count, small] of [[0, false], [1, true], [50, true], [51, false], [5_000, false]] as const) {
+  for (const [count, log] of [[0, "empty"], [1, "short"], [50, "short"], [51, "long"], [5_000, "long"]] as const) {
     events = count;
-    expect(warm.small(runId)).toBe(small);
+    expect(warm.log(runId)).toBe(log);
   }
   expect(pages).toEqual(Array.from({ length: 5 }, () => ({ after: 0, runId, limit: 51 })));
 });

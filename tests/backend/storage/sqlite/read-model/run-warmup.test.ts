@@ -9,7 +9,7 @@ import { runViewSource } from "../../../../support/helpers/backend/run-view-sour
 const endedAt = "2026-12-07T10:13:37.000Z";
 const ended = (seed: number) => runRecordOf({ seed, lifecycle: { state: "terminal", outcome: "cancelled", endedAt } });
 
-function modelWorld(runs: ReturnType<typeof runRecordOf>[], options: { large?: readonly string[]; fails?: boolean } = {}) {
+function modelWorld(runs: ReturnType<typeof runRecordOf>[], options: { large?: readonly string[]; empty?: readonly string[]; fails?: boolean } = {}) {
   const { database, entries, readTable } = runViewSource(runs);
   const work: string[] = [], frames: ModelFrame[] = [], inspected: string[] = [];
   const host = createReadModel(message => replica.request(message));
@@ -24,9 +24,10 @@ function modelWorld(runs: ReturnType<typeof runRecordOf>[], options: { large?: r
     warm: { suits({ run }) {
       inspected.push(run.envelope.runId);
       return run.lifecycle.state === "terminal";
-    }, small(id) {
-      work.push(`small:${id}`);
-      return options.large?.includes(id) !== true;
+    }, log(id) {
+      work.push(`log:${id}`);
+      if (options.empty?.includes(id) === true) return "empty";
+      return options.large?.includes(id) === true ? "long" : "short";
     } },
     render({ id, panel, entity }) {
       readTable("runs");
@@ -63,7 +64,7 @@ it("renders one small finished run in separate stages and publishes nothing", ()
   work.length = 0;
   const published = frames.length, position = model.position();
   expect(warmAll(replica.warm)).toEqual(["next", "next", "done"]);
-  expect(work).toEqual([`small:${id}`, `detail:${id}`, `panel:${id}`]);
+  expect(work).toEqual([`log:${id}`, `detail:${id}`, `panel:${id}`]);
   expect(frames).toHaveLength(published);
   expect(model.position()).toEqual(position);
   expect(model.body(`run-panel:${id}`)).toBeUndefined();
@@ -94,7 +95,42 @@ it("gives up after three runs with long logs instead of scanning the store", () 
   settle();
   work.length = 0;
   expect(warmAll(replica.warm)).toEqual(["next", "next", "next", "done"]);
-  expect(work).toEqual(runs.slice(0, 3).map(({ envelope }) => `small:${envelope.runId}`));
+  expect(work).toEqual(runs.slice(0, 3).map(({ envelope }) => `log:${envelope.runId}`));
+});
+
+it("skips runs without log events and renders the first one that has a short log", () => {
+  const empty = Array.from({ length: 30 }, (_, index) => ended(500 + index)), short = ended(42), id = short.envelope.runId;
+  const { work, replica, settle, inspected } = modelWorld([...empty, short], { empty: empty.map(({ envelope }) => envelope.runId) });
+  settle();
+  work.length = 0;
+  for (const { envelope } of empty) {
+    expect(replica.warm()).toBe("next");
+    expect(work.splice(0)).toEqual([`log:${envelope.runId}`]);
+  }
+  expect(warmAll(replica.warm)).toEqual(["next", "next", "done"]);
+  expect(work).toEqual([`log:${id}`, `detail:${id}`, `panel:${id}`]);
+  expect(inspected).toHaveLength(31);
+});
+
+it("stops after 200 runs when every finished run has an empty log", () => {
+  const runs = Array.from({ length: 240 }, (_, index) => ended(500 + index)), ids = runs.map(({ envelope }) => envelope.runId);
+  const { work, replica, settle, inspected } = modelWorld(runs, { empty: ids });
+  settle();
+  work.length = 0;
+  const stages: WarmupStage[] = [];
+  for (let index = 0; index < 250 && stages.at(-1) !== "done"; index++) stages.push(replica.warm());
+  expect(stages.at(-1)).toBe("done");
+  expect(inspected).toEqual(ids.slice(0, 200));
+  expect(work).toEqual(ids.slice(0, 200).map(id => `log:${id}`));
+});
+
+it("counts only long logs toward the three it gives up after", () => {
+  const runs = [41, 42, 43, 44, 45, 46, 47].map(ended), ids = runs.map(({ envelope }) => envelope.runId);
+  const { work, replica, settle } = modelWorld(runs, { empty: ids.filter((_, index) => index % 2 === 1), large: ids.filter((_, index) => index % 2 === 0) });
+  settle();
+  work.length = 0;
+  expect(warmAll(replica.warm).at(-1)).toBe("done");
+  expect(work).toEqual(ids.slice(0, 5).map(id => `log:${id}`));
 });
 
 it("leaves pending model work first and skips the warmup once a run view was served", async () => {
@@ -149,7 +185,7 @@ it("does not search past 200 runs when the last one inspected has a long log", (
   work.length = 0;
   expect(warmAll(replica.warm).at(-1)).toBe("done");
   expect(inspected).toHaveLength(200);
-  expect(work).toEqual([`small:${long.envelope.runId}`]);
+  expect(work).toEqual([`log:${long.envelope.runId}`]);
 });
 
 it("continues a sparse search where it stopped and serves pending work between its stages", async () => {
@@ -167,7 +203,7 @@ it("continues a sparse search where it stopped and serves pending work between i
   await list;
   expect(work).toEqual(["notification-list"]);
   expect(warmAll(replica.warm)).toEqual(["next", "next", "next", "done"]);
-  expect(work).toEqual(["notification-list", `small:${id}`, `detail:${id}`, `panel:${id}`]);
+  expect(work).toEqual(["notification-list", `log:${id}`, `detail:${id}`, `panel:${id}`]);
   expect(inspected).toEqual(runs.map(({ envelope }) => envelope.runId));
 });
 

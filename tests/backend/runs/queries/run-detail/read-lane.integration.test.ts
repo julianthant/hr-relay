@@ -71,7 +71,7 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
     requestedRuns.length = 0;
     const warmedHost = createReadModel(request => warmed.request(request));
     const warmed = createModelReplica({ database, history: database, emit: warmedHost.publish,
-      runView: { ...runView, warm: { suits: () => true, small: () => true } } });
+      runView: { ...runView, warm: { suits: () => true, log: () => "short" } } });
     setRunViewFacts(warmedHost.readModel, JSON.stringify({ operatorName: "Fixture operator", workers: [] }));
     for (let index = 0; index < 20; index++) if (!warmed.step()) break;
     assert.deepEqual([warmed.warm(), warmed.warm(), warmed.warm()], ["next", "next", "done"]);
