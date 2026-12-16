@@ -83,15 +83,21 @@ evidence. Both data modes use the same per-lane first-read gate.
 
 ## Timing window
 
-On the main Mac, take `timing-window` custody before measuring. When Fleet grants the window,
-it pauses new automatic coder and reviewer starts on that Mac. Running sessions continue.
-The pause ends when you mark the measurement started, release the window or reach 20 minutes
-from the grant, whichever comes first.
+On the main Mac, take `timing-window` custody before measuring. While you hold the window, Fleet
+pauses fresh automatic coder and reviewer starts on that Mac, across all its projects. Sessions
+already running continue, and Fleet can still prompt, wake or replace them, so they can add load.
+
+The pause lasts through the measurement. It ends when you release the window or when the grant
+reaches its time budget, whichever comes first. The budget is 60 minutes from the grant. Marking
+the measurement started does not end the pause.
+
+The end of the pause does not release custody. When the budget runs out, fresh starts resume but
+you still hold the window, and the next ticket in the queue waits until you release it.
 
 Before each timing command, run `uptime` and check the first load average (one minute).
 Wait until it is below 11 and record that load with the result. Just before the first command,
 mark the measurement started with `fleet custody started timing-window`. The operator speed
-profile marks its own start. Release the window when done.
+profile marks its own start. When done, run `fleet custody release timing-window`.
 
 ## Operator speed profile
 
