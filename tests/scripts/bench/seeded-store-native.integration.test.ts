@@ -79,6 +79,7 @@ it("still backfills a cold index and leaves missing or mismatched declarations u
       const declarations = startupDeclarations(), missing = declarations.filter(({ workflow }) => workflow === held);
       const heldRuns = rows().filter(row => row.workflow === held).length;
       const unfilled = () => rows().filter(row => row.declaration_json === null).map(row => row.workflow);
+      expect(heldRuns).toBeLessThan(SIZE.runs);
       const before = changes();
       expect(index.register(declarations.filter(({ workflow }) => workflow !== held), NOW)).toBe(SIZE.runs - heldRuns);
       expect(changes()).toBeGreaterThanOrEqual(before + SIZE.runs - heldRuns);
