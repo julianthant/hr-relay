@@ -5,8 +5,9 @@ const suiteNames = ["unit", "integration", "architecture"] as const;
 const workflowSchema = z.enum(["fast", "portable", "release"]);
 const contextSchema = z.object({
   workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch"]),
+  landing: z.boolean().optional(),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
-  affected: z.object({ core: z.boolean(), shardCount: z.number().int().nonnegative(),
+  affected: z.object({ core: z.boolean(), allPastCap: z.boolean().optional(), shardCount: z.number().int().nonnegative(),
     shards: z.array(z.array(z.string().startsWith("tests/")).min(1)) }).optional(),
 });
 const matrixSchema = z.object({ include: z.array(z.object({
@@ -19,6 +20,7 @@ export const ciPlanSchema = z.object({
   redOnBase: z.boolean(), lint: z.boolean(), perf: z.boolean(), smoke: z.boolean(),
   unit: z.boolean(), integration: z.boolean(), architecture: z.boolean(),
   ubuntu: matrixSchema, macos: matrixSchema,
+  fastShards: z.object({ landing: z.boolean(), integration: z.number().int().nonnegative() }).optional(),
   testJobs: z.number().int().nonnegative(),
 }).refine(plan => plan.testJobs === plan.ubuntu.include.length + plan.macos.include.length,
   "CI matrix count is inconsistent.");
@@ -51,7 +53,15 @@ function validateRelease(context: Context, manual: boolean, release: boolean) {
 
 function affectedShards(context: Context, fast: boolean) {
   if (!fast && context.affected === undefined) return [];
-  if (fast && context.affected !== undefined) return context.affected.shards;
+  if (fast && context.affected !== undefined) {
+    const { shards, shardCount } = context.affected;
+    if (context.affected.allPastCap) {
+      if (context.landing || !context.affected.core || !shardCount || shards.length) throw new Error("Invalid omitted shard plan.");
+    } else if (shards.length !== Math.min(shardCount, context.landing ? 6 : 1)) {
+      throw new Error("Affected shard count does not match the push cap.");
+    }
+    return shards;
+  }
   throw new Error("Only fast CI takes the affected integration plan.");
 }
 
@@ -68,10 +78,10 @@ function selectSuites(context: Context, manual: boolean, fast: boolean, coverage
   return { selected, affected };
 }
 
-function buildMatrix({ selected, affected }: ReturnType<typeof selectSuites>, fast: boolean, fullRelease: boolean) {
+function buildMatrix({ selected, affected }: ReturnType<typeof selectSuites>, fast: boolean, fullRelease: boolean, landing: boolean) {
   const ubuntu = [
-    ...(selected.unit ? jobs("unit", 3) : []),
-    ...(selected.architecture ? jobs("architecture", 2) : []),
+    ...(selected.unit ? jobs("unit", fast ? 2 : 3) : []),
+    ...(selected.architecture ? jobs("architecture", fast && !landing ? 1 : 2) : []),
     ...(fast ? affected.map((files, i) => ({ suite: "integration" as const, shard: i + 1, shards: affected.length, files }))
       : selected.integration ? jobs("integration", 30) : []),
   ];
@@ -81,7 +91,7 @@ function buildMatrix({ selected, affected }: ReturnType<typeof selectSuites>, fa
 }
 
 function smokeEnabled(context: Context, manual: boolean, fast: boolean) {
-  return !manual && !context.draft && (!fast || context.filters.smoke === "true");
+  return !manual && !context.draft && (!fast || (context.landing === true && context.filters.smoke === "true"));
 }
 
 export function createCiPlan(input: unknown): CiPlan {
@@ -95,8 +105,10 @@ export function createCiPlan(input: unknown): CiPlan {
   const coverage = stagingCut && !context.draft;
   const fullRelease = release && (manual || stagingCut || context.head.startsWith("hotfix/"));
   const suites = selectSuites(context, manual, fast, coverage);
-  const { ubuntu, macos } = buildMatrix(suites, fast, fullRelease);
+  const landing = context.landing === true;
+  const { ubuntu, macos } = buildMatrix(suites, fast, fullRelease, landing);
   return ciPlanSchema.parse({ ...suites.selected, workflow: context.workflow, fullRelease, coverage,
+    ...(fast ? { fastShards: { landing, integration: suites.affected.length } } : {}),
     redOnBase: fast && context.head.startsWith("task/"), lint: true,
     perf: !fast && !manual && !context.draft,
     smoke: smokeEnabled(context, manual, fast),
@@ -135,10 +147,29 @@ function verifyTestJobs(plan: CiPlan, results: Results) {
   if (plan.coverage) requireResult(results, "coverage", "success");
 }
 
+function verifyFastMatrix(plan: CiPlan) {
+  const expected = plan.fastShards;
+  if (!expected || expected.integration > (expected.landing ? 6 : 1) || plan.integration !== (expected.integration > 0)
+    || (!expected.landing && plan.smoke) || plan.macos.include.length > 0) {
+    throw new Error("Invalid fast shard plan.");
+  }
+  const architectureShards = expected.landing ? 2 : 1;
+  const rows = [
+    ...jobs("unit", plan.unit ? 2 : 0),
+    ...jobs("architecture", plan.architecture ? architectureShards : 0),
+    ...jobs("integration", expected.integration),
+  ];
+  if (rows.length !== plan.testJobs || rows.some(({ suite, shard, shards }, index) => {
+    const row = plan.ubuntu.include[index];
+    return row.suite !== suite || row.shard !== shard || row.shards !== shards || (row.files !== undefined) !== (suite === "integration");
+  })) throw new Error("Fast matrix does not match the planned shards.");
+}
+
 export function verifyProofs(input: unknown, outcomes: unknown): void {
   const plan = ciPlanSchema.parse(input);
   const results = resultsSchema.parse(outcomes);
   if (plan.workflow === "fast") {
+    verifyFastMatrix(plan);
     for (const job of ["checks", "docs"]) requireResult(results, job, "success");
     requireResult(results, "red-on-base", plan.redOnBase ? "success" : "skipped");
   } else {
