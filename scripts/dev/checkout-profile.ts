@@ -78,12 +78,15 @@ export function checkoutBranch(checkout: string): string {
   return git(["branch", "--show-current"]) || detachedBranch(checkout, git);
 }
 
-export function resolveCheckoutProfile(checkout: string): CheckoutProfile {
-  const branch = checkoutBranch(checkout);
+export function resolveCheckoutProfile(checkout: string, named?: CheckoutProfile["profile"]): CheckoutProfile {
+  const git = checkoutGit(checkout);
+  const current = git(["branch", "--show-current"]);
+  const branch = current || detachedBranch(checkout, git);
   if (branch === "staging" || branch === "development") return { profile: branch };
   const registered = findBranch(branchProfilesRoot(currentApplicationDataHostFacts()), branch);
-  if (registered === undefined) throw new CheckoutProfileMissingError(checkout, branch);
-  return { profile: "development", branch: registered };
+  if (registered !== undefined) return { profile: "development", branch: registered };
+  if (current && named !== undefined) return { profile: named };
+  throw new CheckoutProfileMissingError(checkout, branch);
 }
 
 export function recordCheckoutBranch(git: CheckoutGit, branch: "staging" | "development"): void {
