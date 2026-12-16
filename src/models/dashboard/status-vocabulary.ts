@@ -1,4 +1,3 @@
-/** The closed wire-status fold and its operator-facing words, browser-safe so a report caveat and the dashboard pills share one vocabulary. */
 import type { z } from "zod";
 import type { QueueStatusSchema } from "./projection.js";
 
@@ -13,6 +12,7 @@ type DisplayStatus =
   | "verifiedDone"
   | "doneWarnings"
   | "failed"
+  | "interrupted"
   | "cancelled";
 
 export const DISPLAY_STATUS_LABELS: Readonly<Record<DisplayStatus, string>> = Object.freeze({
@@ -24,10 +24,11 @@ export const DISPLAY_STATUS_LABELS: Readonly<Record<DisplayStatus, string>> = Ob
   verifiedDone: "Done",
   doneWarnings: "Done",
   failed: "Failed",
+  interrupted: "Interrupted",
   cancelled: "Cancelled",
 });
 
-const WIRE_TO_DISPLAY_STATUS: Readonly<Record<QueueStatus, DisplayStatus>> = Object.freeze({
+const WIRE_TO_QUEUE_DISPLAY: Readonly<Record<QueueStatus, DisplayStatus>> = Object.freeze({
   queued: "queued",
   running: "running",
   cancelling: "cancelling",
@@ -35,17 +36,17 @@ const WIRE_TO_DISPLAY_STATUS: Readonly<Record<QueueStatus, DisplayStatus>> = Obj
   "awaiting-approval": "waiting",
   done: "verifiedDone",
   failed: "failed",
+  interrupted: "interrupted",
   cancelled: "cancelled",
   partial: "doneWarnings",
 });
 
-export function displayStatusOf(status: QueueStatus): DisplayStatus {
-  return WIRE_TO_DISPLAY_STATUS[status];
+export function queueDisplayOf(status: QueueStatus): DisplayStatus {
+  return WIRE_TO_QUEUE_DISPLAY[status];
 }
 
-/** The same closed vocabulary in sentence case; the exact pill label remains in `DISPLAY_STATUS_LABELS`. */
 export function displayStatusProseLabelOf(status: QueueStatus): string {
-  switch (displayStatusOf(status)) {
+  switch (queueDisplayOf(status)) {
     case "queued": return "queued";
     case "running": return "running";
     case "cancelling": return "cancelling";
@@ -54,6 +55,7 @@ export function displayStatusProseLabelOf(status: QueueStatus): string {
     case "verifiedDone": return "done";
     case "doneWarnings": return "done with warnings";
     case "failed": return "failed";
+    case "interrupted": return "interrupted";
     case "cancelled": return "cancelled";
   }
 }

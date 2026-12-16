@@ -27,18 +27,25 @@ describe("Analytics outcome and failure rows", () => {
     });
   });
 
-  it("counts blocked runs with an interrupted outcome as terminal", () => {
+  it("requires an interrupted outcome to be status interrupted and terminal", () => {
     const { FILLED } = createActivityReportFixtures();
     const interrupted = {
       ...FILLED,
       terminalRuns: 3,
       inFlightRuns: 0,
-      statuses: FILLED.statuses.map(entry => entry.status === "running" ? { ...entry, status: "blocked" } : entry),
-      outcomes: [...FILLED.outcomes, { outcome: "interrupted", runs: 1 }],
+      statuses: FILLED.statuses.map(entry => entry.status === "running" ? { ...entry, status: "interrupted" as const, sample: [] } : entry),
+      outcomes: [...FILLED.outcomes, { outcome: "interrupted" as const, runs: 1 }],
       durations: { ...FILLED.durations, unmeasuredRuns: 1 },
     };
     expect(ActivityReportWireSchema.safeParse(interrupted).success).toBe(true);
-    expect(ActivityReportWireSchema.safeParse({ ...interrupted, statuses: FILLED.statuses })).toMatchObject({
+    const folded = {
+      ...interrupted,
+      terminalRuns: 2,
+      inFlightRuns: 1,
+      statuses: FILLED.statuses.map(entry => entry.status === "running" ? { ...entry, status: "blocked" as const } : entry),
+      durations: FILLED.durations,
+    };
+    expect(ActivityReportWireSchema.safeParse(folded)).toMatchObject({
       success: false,
       error: { issues: [{ path: ["outcomes"] }] },
     });

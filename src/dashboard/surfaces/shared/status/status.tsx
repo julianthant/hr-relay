@@ -1,6 +1,7 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { cn } from "../../../lib/utils.js";
-import { DS_STATUS, StatusPill } from "../../../ds/ui.js";
+import { cn } from "../../../lib/class-names.js";
+import { StatusPill } from "../../../ds/ui.js";
+import { DS_STATUS } from "../../../ds/primitives/status-model.js";
 import type { QueueSurfaceWire, StepInterruptWire } from "../../../../models/dashboard/projection.js";
 import {
   stepInterruptLabel,
@@ -13,13 +14,27 @@ import {
 
 export type { OutcomeWire, ProposedStatus, QueueStatus, TerminalOutcomeResult };
 
-/** the wire types, the wire→ds maps and the naming functions live in `status-model.ts` */
+const RELAY_CANCELLATION = { logout: "RUN_LOGOUT_CANCELLED", "stale-queue": "RUN_STALE_QUEUE_CANCELLED", "sign-in-hold": "RUN_SIGN_IN_HOLD_CANCELLED" } as const;
 
+type Pause = "paused" | "requested" | undefined;
 
-const RELAY_CANCELLATION = { logout: "RUN_LOGOUT_CANCELLED", "stale-queue": "RUN_STALE_QUEUE_CANCELLED" } as const;
+function completedTone(status: ProposedStatus, outcome: QueueBusinessOutcome | undefined) {
+  const completedOutcome = (status === "verifiedDone" || status === "doneWarnings") ? outcome : undefined;
+  if (!completedOutcome) return { completedOutcome, tone: undefined };
+  const key = completedOutcome.tone === "success" ? "verifiedDone" : completedOutcome.tone === "warning" ? "doneWarnings" : "cancelled";
+  return { completedOutcome, tone: DS_STATUS[key] };
+}
 
-/** The row-level status chip. A thin wrapper over the one ratified
- * `StatusPill` so a status can never be rendered two ways */
+function pauseState(pauseControl: QueueSurfaceWire["pauseControl"] | undefined): Pause {
+  if (pauseControl?.state === "paused") return "paused";
+  return pauseControl?.state === "pause-pending" ? "requested" : undefined;
+}
+
+function badgeMeaning(status: ProposedStatus, cancelledBy: QueueSurfaceWire["cancelledBy"] | undefined, pause: Pause, interrupt: StepInterruptWire | undefined): string | undefined {
+  if (status === "cancelled" && cancelledBy !== undefined && cancelledBy !== "operator") return ERROR_CATALOG[RELAY_CANCELLATION[cancelledBy]].text;
+  return pause === "paused" ? undefined : stepInterruptLabel(interrupt);
+}
+
 export function StatusBadge({
   status,
   label,
@@ -36,7 +51,6 @@ export function StatusBadge({
   cancelledBy?: QueueSurfaceWire["cancelledBy"];
   pauseControl?: QueueSurfaceWire["pauseControl"];
   interrupt?: StepInterruptWire;
-  /** The served reason for this exact status, overriding the general meaning. */
   meaning?: string;
   outcome?: QueueBusinessOutcome;
   label?: string;
@@ -44,12 +58,9 @@ export function StatusBadge({
   hideIcon?: boolean;
   presentation?: "default" | "queue";
 }) {
-  const completedOutcome = (status === "verifiedDone" || status === "doneWarnings") ? outcome : undefined;
-  const tone = completedOutcome ? DS_STATUS[completedOutcome.tone === "success" ? "verifiedDone" : completedOutcome.tone === "warning" ? "doneWarnings" : "cancelled"] : undefined;
-  const pause = pauseControl?.state === "paused" ? "paused" : pauseControl?.state === "pause-pending" ? "requested" : undefined;
-  const meaning = servedMeaning ?? (status === "cancelled" && cancelledBy !== undefined && cancelledBy !== "operator"
-    ? ERROR_CATALOG[RELAY_CANCELLATION[cancelledBy]].text
-    : pause === "paused" ? undefined : stepInterruptLabel(interrupt));
+  const { completedOutcome, tone } = completedTone(status, outcome);
+  const pause = pauseState(pauseControl);
+  const meaning = servedMeaning ?? badgeMeaning(status, cancelledBy, pause, interrupt);
   return <StatusPill status={status} pause={pause} className={tone && cn(tone.chip, tone.text)} label={completedOutcome?.label ?? label} age={age} size="sm" hideIcon={pause === "paused" ? false : hideIcon} presentation={presentation}
     {...(meaning === undefined ? {} : { meaning })} />;
 }

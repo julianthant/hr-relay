@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "r
 import { ChevronRight, Paperclip } from "lucide-react";
 import { Button, EmptyState, FailureNotice, Skeleton, Textarea } from "../../ds/ui.js";
 import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
 type Row = AssistantActivityWire["rows"][number];
 

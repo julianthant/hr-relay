@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
-import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
+import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
 import { QUEUE_STORY_DAY, QUEUE_STORY_NOW, queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
@@ -41,7 +41,7 @@ function queueStory(): Story {
   return { title: "Emergency Contact people already saved or filed", render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
       <h1 className="sr-only">{LABEL} queue</h1>
-      <QueuePanel surfaces={[surface]} day={QUEUE_STORY_DAY} isToday panelLabel={LABEL}
+      <QueuePanel surfaces={[surface]} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: LABEL }}
         state={{ openWells: NO_WELLS, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "emergency-contact" }}
         handlers={{ onSelect: () => undefined }} actionsOf={row => row.actions} workflowLabelOf={() => LABEL} />
     </div>

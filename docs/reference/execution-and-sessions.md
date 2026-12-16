@@ -7,7 +7,7 @@ Related contracts own [run transitions](workflow-model.md), [task declarations](
 
 ## 0. Execution model
 
-`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker.
+`src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker through `worker-turn.ts`.
 Separate workers provide parallelism. The profile runtime owns Chromium, and each worker holds a scoped attachment for the system it uses.
 
 Delegated dry-run preparation uses the same admission, worker release, child claims and parent
@@ -68,8 +68,7 @@ attempts survive window recovery without an automatic enrollment retry.
 
 ### 2.1 Gates and parks
 
-`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")`
-before returning a parked outcome.
+`src/backend/runtime/execution/run-execution-walk.ts` closes sessions through `closeAll("parked")` before parking at a gate. `run-walk-child.ts` closes sessions before delegation.
 
 `WorkerSessionManager.closeAll` in `src/backend/runtime/workers/worker-sessions.ts` rejects new
 leases while closing. It waits behind each system's pending callbacks and attempts every owned
@@ -84,7 +83,7 @@ binds its process custody, then runs `runWorkerLoop`. The dashboard launches
 command without launch IPC refuses before claiming a run. `--drain` exits
 at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
 `--launch-command-id`, `--profile-id`, and `--session-generation`.
-`parseWorkerArgumentSyntax` validates the launch fields.
+`parseWorkerArgumentSyntax` in `src/backend/app/composition/worker-startup.ts` validates the launch fields.
 
 The worker qualifies its workflow and delegation graph from descriptors at startup. Candidate
 preparation loads the selected workflow’s task stores before the synchronous claim transaction.
@@ -251,11 +250,17 @@ open. A protected-settings change during preparation refuses as stale. These ses
 the whole-authority storage doctor while the active run is writing checkpoints or timeline events.
 Full workflow preflight remains required at start and worker claim; explicit storage doctor retains
 its fail-loud mixed-authority-snapshot check.
-Claim admission returns typed `PREFLIGHT_BLOCKED` and `PREFLIGHT_OBSERVATION_CHANGED` refusals
-without claiming the queued run. Standing workers stay alive and retry with exponential backoff from the configured idle cadence,
-capped at one minute; readiness still gates browser preparation and every claim. Drain workers exit with
-`stopped: preflight-refused` and retain the exact refusal in their report, including a blocked or
-changed-observation boot check. Standing workers defer boot readiness to the selected claim.
+Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED`, or
+`PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
+summary. A claim preparation refused as `PREFLIGHT_BLOCKED` with reason `unavailable` also logs one
+worker debug event whose code is the underlying cause's error code, without its message or stack.
+Preflight rereads protected settings for up to 400 ms while another process takes or releases the
+credential lock. A store that stays busy longer refuses as `unavailable`. The selected run's Logs
+name the timeout and point to Settings › Preflight while the run is still queued. Consecutive identical refusals from one worker share one run note. Standing
+workers defer boot readiness to the selected claim and retry refusals with
+exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser
+preparation and every claim. Drain workers exit with `stopped: preflight-refused` and retain the exact
+refusal in their report, including refusals during boot preflight.
 Other detector failures and unproved resource closure retain their failure behavior.
 The doctor preserves every consistency comparison. SQLite read locks and forward-generation
 changes between initial, corpus, run and final snapshots throw `StorageDoctorObservationChangedError`;
@@ -308,9 +313,33 @@ same verifier. There is one definition of authentication for login and reuse.
 ### 4.2 Duo refusal and extension credentials
 
 `waitForAuthenticatedLanding` in `src/backend/systems/browser-shared/ucsd-sso.ts` races landing
-against Duo's rendered terminal refusal. The canceled-or-timed-out screen throws
-`DuoTerminalRefusalError`; the runtime does not click Try again or wait for the acquisition envelope
-to expire before reporting that outcome.
+against Duo's rendered terminal refusal. The runtime does not click Try again or wait for the
+acquisition envelope to expire before reporting that outcome. With Fast Duo, the
+canceled-or-timed-out screen throws `DuoTerminalRefusalError`, which starts the
+[fresh-profile recovery](#105-one-fresh-profile-recovery). With `features.duoWebAuthn` off, the
+same screen fails the login with `DUO_TERMINAL_REFUSAL` and no recovery, because no browser
+credential is involved. `duo-landing-screens.ts` owns that choice. It also clicks
+"Yes, this is my device" when Duo asks after an approval whether to trust the browser.
+With `features.duoWebAuthn` off, Duo's prompt opens on the enrolled device factor, such as a
+security key, and sends no push. When that screen shows and no push is pending, the module presses
+Escape and chooses Other options, then Duo Push, once, so the operator can approve on the phone.
+With Fast Duo it leaves the method alone.
+When the landing stalls on a Duo page, the stall error carries a `DuoLandingScreen` cause. Its first line names the
+screen (`device trust`, `push sent`, `security-key prompt`, `method list` or `unrecognized`). The next
+lines are the first 12 distinct visible text lines of the page body with every digit masked, or
+`body: blank` when the body shows no text, followed by `frames: <n>` when the page holds child
+frames. It reaches the failure's
+authority-only debug causes, so a later stall shows which Duo screen was left open. The screen read
+shares the diagnosis deadline; when it fails, the diagnosis and its cause stay as they were.
+
+The Emergency Contact member registration opts in to Duo load diagnostics through worker
+composition. During its UCPath sign-in, `browser-diagnostics.ts` observes the page from before
+navigation through the end of authentication. On `DUO_PROMPT_STALLED`, the authority-only
+failure causes include the first failed script, fetch or XHR initiated by the top-level Duo frame.
+The summary records its HTTP status or transport failure and whether the page reported a script
+error while on Duo. It reports an unavailable observer separately from a completed observation
+with no resource failure. The summary contains only those categories and leaves the landing
+failure and screen capture in the original error chain.
 
 The operator sentence is the catalog text for `DUO_TERMINAL_REFUSAL`. A nonadvancing WebAuthn
 count is a cloned-key signal. Check the backend's durable reservation lineage before changing
@@ -357,6 +386,12 @@ system source. Polling cadences for claims, leases, and authentication are bound
 condition, not evidence that an operation succeeded.
 
 ### 5.5 Task deadline
+
+The [timeout scheduler](../../src/backend/runtime/scheduling/timeout-deadline-scheduler.ts) rounds
+a positive remaining delay up to the next whole millisecond. For waits longer than Node's
+2,147,483,647 ms timer limit, it checks the original monotonic deadline after each full interval
+and schedules only the time left. Cancellation clears the active timer. The scheduler rejects
+nonfinite delays and runs overdue deadlines asynchronously.
 
 `src/backend/runtime/execution/run-executor.ts` validates the injected `taskDeadlineMs` before
 execution. `src/backend/runtime/execution/run-execution-task.ts` races task invocations against the
@@ -443,9 +478,9 @@ outcomes with required `closure: "proved" | "unproved"`; other closure errors st
 Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
-`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners, then closes
-the database before releasing its runtime custody. Database closure failure retains custody;
-aggregated cleanup preserves the runtime error.
+`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
+`src/backend/app/composition/worker-closure.ts` closes the database before releasing runtime custody.
+Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
 
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
@@ -592,7 +627,7 @@ failure as its cause. These failures never report a released or successful cerem
 
 ### 10.5 One fresh-profile recovery
 
-On the first `DuoTerminalRefusalError`, the gate retains its lease. Outside operator browser
+On the first `DuoTerminalRefusalError`, which only Fast Duo sessions raise, the gate retains its lease. Outside operator browser
 controls, the session manager proves closure and calls the factory's `discardProfile` for the
 admitted profile. After discard, it releases the Duo lease, then the parent login mutex. The
 pinned reopen takes a new turn on the mutex and uses a new Duo gate for one authentication attempt
@@ -645,6 +680,21 @@ claim. That claim pass commits the cancellation alone, and the worker claims aga
 member that faults before it reports ready and has no observed exit fails its start with
 `WORKER_EXIT_UNOBSERVED` when the observation window closes.
 
+#### Worker sign-in hold
+
+When a run fails with a sign-in code (`*_SIGN_IN_FAILED`, `DUO_PROMPT_STALLED`,
+`DUO_TERMINAL_REFUSAL` or `BROWSER_SESSION_ACQUISITION_TIMEOUT`), its worker claims nothing more.
+The loop closes its sessions and exits with `WorkerSignInHoldError`, and the worker reports the code
+before it exits. The supervisor holds that slot against automatic replacement, so the failure sends
+no further Duo push. Other workers of the workflow keep claiming. When no worker of the workflow is
+starting or running, the supervisor cancels the runnable queued runs admitted before the exit.
+Each cancellation uses the canonical queued-to-terminal transition with summary
+`RUN_SIGN_IN_HOLD_CANCELLED: <text> (<sign-in code>)` and adds one operator notification. The
+Queue shows the run as cancelled by `sign-in-hold`. Runs that are paused or hold a parked or
+attempting write stay queued. A run admitted after the exit lifts the hold for that slot, so an
+operator-started run gets one fresh worker.
+[Worker sign-in hold](../decisions/workers-sign-in-hold.md).
+
 A run waiting on a join or held by Pause does not keep a worker warm. The pool retires excess idle workers after 30 seconds
 and keeps one worker warm per workflow for up to five minutes after its last run. Retirement uses
 the ordinary stop and exit settlement path. The settings editor and ordinary command process also
@@ -669,6 +719,8 @@ proved. Restart or Add retries refused cleanup. After a cleanup deadline, Retry 
 probe the exact browser generation that owned the attachment. If another worker is still using
 that browser, let it finish or stop it before retrying. The failed attachment stays retired, and
 its login turn stays held until both the browser resources and any signing-source work settle.
+Once a worker releases its tab, recovery through that lease has no effect on a later owner.
+If worker cleanup and native browser shutdown both fail, the shutdown error retains both failures.
 
 ### 11.2 Durable worker and browser controls
 
@@ -813,6 +865,12 @@ or `unknown` startup state. Replaying the command asks for capacity again throug
 admits one Start at a time per workflow, in separate lanes. Other committed commands that release
 a runnable run, including gate and parked-write resolutions, request capacity in its authenticated
 home workflow.
+
+If the last worker retired while a gate was open, releasing the gate requests a cold worker for
+the queued continuation. Cold capacity repeats launch preflight once after a detector timeout.
+A second timeout names the check in the waiting run's Logs and points to Settings › Preflight.
+Add workers uses the same launch retry before increasing the roster. A preflight refusal returns
+the named error to the command caller and leaves the roster as it was.
 
 ## Not built yet
 

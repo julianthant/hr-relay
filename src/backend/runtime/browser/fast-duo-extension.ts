@@ -33,6 +33,24 @@ function descriptorStat(descriptor: number): Stats | BigIntStats {
 function singleLink(links: number | bigint): boolean { return links === 1 || links === 1n; }
 function modified(stat: Stats | BigIntStats): number | bigint { return "mtimeNs" in stat ? stat.mtimeNs : stat.mtimeMs; }
 
+function verifyDescriptor(before: Stats | BigIntStats, after: Stats | BigIntStats) {
+  if (before.ino !== after.ino || before.dev !== after.dev || before.size !== after.size || !singleLink(after.nlink) || modified(before) !== modified(after)
+    || ("ctimeNs" in before && "ctimeNs" in after && before.ctimeNs !== after.ctimeNs)) throw new FastDuoExtensionError();
+}
+
+function verifyExtensionFile(path: string, descriptor: number, before: Stats | BigIntStats, digest: string) {
+  const after = descriptorStat(descriptor);
+  const observed = process.platform === "win32" ? lstatSync(path, { bigint: true }) : lstatSync(path);
+  const check = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const checked = descriptorStat(check);
+    verifyDescriptor(before, after);
+    if (observed.ino !== after.ino || observed.dev !== after.dev || observed.isSymbolicLink() || !singleLink(observed.nlink)
+      || checked.ino !== after.ino || checked.dev !== after.dev || !singleLink(checked.nlink) || !checked.isFile()
+      || digest !== hash(readFileSync(check))) throw new FastDuoExtensionError();
+  } finally { closeSync(check); }
+}
+
 export function stageFastDuoExtension(sourceRoot: string, destination: string, mode: typeof PROFILE_ENROLLMENT_EXTENSION_MODE | "workflow"): void {
   if (realpathSync(sourceRoot) !== sourceRoot) throw new FastDuoExtensionError();
   const packagedDigests = typeof RELAY_PACKAGED_FAST_DUO_DIGESTS !== "undefined"
@@ -49,17 +67,7 @@ export function stageFastDuoExtension(sourceRoot: string, destination: string, m
       const bytes = readFileSync(descriptor);
       const digest = hash(bytes);
       if (packagedDigests !== undefined && packagedDigests[name] !== digest) throw new FastDuoExtensionError();
-      const after = descriptorStat(descriptor);
-      const observed = process.platform === "win32" ? lstatSync(path, { bigint: true }) : lstatSync(path);
-      const check = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-      try {
-        const checked = descriptorStat(check);
-        if (before.ino !== after.ino || before.dev !== after.dev || before.size !== after.size || !singleLink(after.nlink) || modified(before) !== modified(after)
-          || ("ctimeNs" in before && "ctimeNs" in after && before.ctimeNs !== after.ctimeNs)
-          || observed.ino !== after.ino || observed.dev !== after.dev || observed.isSymbolicLink() || !singleLink(observed.nlink)
-          || checked.ino !== after.ino || checked.dev !== after.dev || !singleLink(checked.nlink) || !checked.isFile()
-          || digest !== hash(readFileSync(check))) throw new FastDuoExtensionError();
-      } finally { closeSync(check); }
+      verifyExtensionFile(path, descriptor, before, digest);
       writeFileSync(join(destination, name.endsWith("-manifest.json") ? "manifest.json" : name), bytes, { flag: "wx", mode: 0o600 });
     } finally { closeSync(descriptor); }
   }

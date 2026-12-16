@@ -43,7 +43,7 @@ export function createRuntimeAdmissionFixture() {
 export function assertBlockedRefusal(result: unknown, runId: string): void {
   assert.ok(typeof result === "object" && result !== null && "summary" in result && typeof result.summary === "string", JSON.stringify(result));
   const { summary, ...refusal } = result;
-  assert.deepEqual(refusal, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId });
+  assert.deepEqual(refusal, { state: "preflight-refused", code: "PREFLIGHT_BLOCKED", runId, reason: "blocked" });
   assert.match(summary, /^[a-z0-9-]+(?:\.[a-z0-9-]+)+: \S/u);
 }
 
@@ -57,11 +57,16 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
   duo?: RuntimePreflightRunnerInput["duo"];
 }) {
   const repoRoot = profile.workspace;
-  let protectedRecord = initialProtectedStoreRecord();
+  let protectedRecord = initialProtectedStoreRecord(), protectedFault: Error | undefined;
+  let protectedRead = () => protectedRecord;
   const faults = new Set<string>(); const probes: string[] = []; let supportMissing = false;
+  const readProtected = () => {
+    if (protectedFault !== undefined) throw protectedFault;
+    return protectedRead();
+  };
   const freshPreflight = () => composeRuntimePreflight({ admission: profile.admission, credentials: boundProfileCredentials(profile.admission),
     database, clock, repoRoot, isolation: rebuildRuntimeIsolation, descriptors,
-    descriptorSetHash: personLookupDescriptor.contractFingerprint, protectedSecrets: { read: () => protectedRecord }, environment: {}, duo,
+    descriptorSetHash: personLookupDescriptor.contractFingerprint, protectedSecrets: { read: readProtected }, environment: {}, duo,
     runnerFactory: input => {
       const available = healthyRuntimePreflightRunners(input);
       const missing = supportMissing ? createRuntimePreflightRunners(input).find(runner => runner.check === "browser.duo-key") : undefined;
@@ -79,6 +84,8 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
         lastApplied: { commandId: "77777777-7777-4777-8777-777777777777", commandFingerprint: "7".repeat(64), expectedRevision: 1, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, writeId: "88888888-8888-4888-8888-888888888888" } });
     },
     missing() { supportMissing = true; },
+    failProtectedReads(fault: Error | undefined) { protectedFault = fault; },
+    readProtectedWith(read: typeof protectedRead) { protectedRead = read; },
   };
 }
 
@@ -91,7 +98,7 @@ async function createHarness({ profiles, cleanup, configureRunners, duo }: {
   const profile = await profiles.create();
   const repoRoot = profile.workspace, stateRoot = profile.stateRoot;
   const clock = manualClock(new Date("2026-09-19T12:00:00Z"));
-  const database = AuthorityDatabase.open({ path: join(stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "preflight-test" }, clock);
+  const database = AuthorityDatabase.open({ path: join(stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "preflight-test" }, { clock });
   cleanup.push(async () => {
     releaseSeededWriteOwners(database, clock.now().toISOString());
     database.close();

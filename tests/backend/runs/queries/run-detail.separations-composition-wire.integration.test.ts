@@ -69,7 +69,7 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   profiles.push(profile);
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    CLOCK,
+    { clock: CLOCK },
   );
   databases.push(database);
   return database;
@@ -81,7 +81,6 @@ describe("separations — start planning through the existing service", () => {
 
   it("gives an explicit re-read its OWN item, which is §'the re-run wall' item 2's whole point", async () => {
     try {
-    // Checkpoint keys omit run id, so repeated runs can replay the same item node evidence.
     const planned = await plan([
       SUBMISSION,
       { ...SUBMISSION, reRead: { ordinal: 1, reason: "the department corrected the last day worked" } },
@@ -113,7 +112,6 @@ describe("separations — start planning through the existing service", () => {
   });
 });
 
-/* ── the gate half: the wire an approver actually reads ───────────────────── */
 
 const PARKED_GATE_LIFECYCLE = {
   state: "parked-gate",
@@ -136,7 +134,7 @@ function gateNodeViews(): readonly unknown[] {
   ));
 }
 
-function seedGate(world: DashboardWorld, packet: IdentityEvidencePacket): void {
+function seedGate(world: DashboardWorld, packet: IdentityEvidencePacket) {
   const seeded = RunRecordSchema.parse({ ...runRecordOf({ seed: 1, workflow: separationsDescriptor.id }),
     envelope: { ...runRecordOf({ seed: 1 }).envelope, workflow: separationsDescriptor.id,
       descriptorVersion: separationsDescriptor.version, contractFingerprint: separationsDescriptor.contractFingerprint } });
@@ -186,13 +184,7 @@ function seedGate(world: DashboardWorld, packet: IdentityEvidencePacket): void {
   });
   world.database.authority.runCheckpoints.insert(checkpoint);
   world.authority.putCheckpoint(checkpoint);
-  const event = world.database.authority.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
-    checkpointLookupKey(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId,
-      checkpoint.attempt, checkpoint.claimGeneration)));
-  assert.ok(event);
-  assert.equal(event.payload.kind, "checkpoint-recorded");
-  if (event.payload.kind !== "checkpoint-recorded") throw new Error("identity fixture checkpoint event absent");
-  assert.deepEqual(event.payload.checkpoint, timelineCheckpointReference(checkpoint));
+  return checkpoint;
 }
 
 describe("separations — the identity-gate wire", () => {
@@ -201,7 +193,13 @@ describe("separations — the identity-gate wire", () => {
     const world = await makeWorld();
     worlds.push(world);
     const packet = packetWithPlan();
-    seedGate(world, packet);
+    const checkpoint = seedGate(world, packet);
+    const event = world.database.authority.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
+      checkpointLookupKey(checkpoint)));
+    assert.ok(event);
+    assert.equal(event.payload.kind, "checkpoint-recorded");
+    if (event.payload.kind !== "checkpoint-recorded") throw new Error("identity fixture checkpoint event absent");
+    assert.deepEqual(event.payload.checkpoint, timelineCheckpointReference(checkpoint));
 
     const deps: RunDetailQueryDeps = { runReader: world.runReader, timeline: world.timeline,
       stateRoot: world.stateRoot,
@@ -218,7 +216,6 @@ describe("separations — the identity-gate wire", () => {
     if (payload?.state !== "available") throw new Error("identity gate unavailable");
     const { value } = payload;
 
-    // The write plan stays server-side: the wire carries display text and refs only.
     const wire = JSON.stringify(value);
     for (const planned of ["UC_INVOL_TERM", "000412 - Housing/Dining/Hospitality", "06/19/2026", "Juneteenth Observed"]) {
       assert.ok(!wire.includes(planned), `${planned} is served`);
@@ -232,8 +229,6 @@ describe("separations — the identity-gate wire", () => {
       ],
     );
 
-    // The ref answer composes the command `executeResolveGate` compares against:
-    // the planned packet's digest and the gate-result schema hash, byte for byte.
     const shape = IdentityGateAnswerRequestSchema.shape;
     const optionRef = value.options[0]?.ref;
     assert.ok(optionRef);

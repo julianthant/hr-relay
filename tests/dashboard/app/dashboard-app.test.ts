@@ -4,7 +4,7 @@ import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { RUN_START_DOOR_ID } from "../../../src/dashboard/app/dashboard-app-model.js";
-import { TakeoverFrame } from "../../../src/dashboard/ds/primitives/primitives-layout.js";
+import { TakeoverFrame } from "../../../src/dashboard/ds/primitives/primitives-surface.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { FrontendBootstrapWireSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../src/models/config/person-preferences.js";
@@ -117,7 +117,7 @@ describe("the sidebar's Start run +", () => {
     const bootstrap = FrontendBootstrapWireSchema.parse({ ...APP_BOOTSTRAP_WITH_INPUT, workflows: [flow, { ...flow, id: "second-workflow", code: "sw", label: "Second workflow" }] });
     await loadLazyPages();
     await mountSurface({ ...appClient(), bootstrap: async () => bootstrap }, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
-    await vi.waitFor(() => assert.ok(document.querySelector('[aria-label="Start a Second workflow run"]')));
+    await vi.waitFor(() => assert.ok(document.querySelector('[aria-label="Start run: Second workflow"]')));
     await loadLazyPages();
     const click = (selector: string) => act(async () => { const node = document.querySelector<HTMLButtonElement>(selector); assert.ok(node, selector); node.click(); await new Promise(resolve => setTimeout(resolve, 35)); });
     const input = () => { const node = document.querySelector<HTMLTextAreaElement | HTMLInputElement>('[role="dialog"] [aria-label="Input"] textarea, [role="dialog"] [aria-label="Input"] input:not([type="checkbox"])'); assert.ok(node, "the Run input is mounted"); return node; };
@@ -125,12 +125,12 @@ describe("the sidebar's Start run +", () => {
     const text = () => document.querySelector('[role="dialog"]')?.textContent ?? "";
     const type = (value: string) => act(async () => { const node = input(); Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")?.set?.call(node, value); node.dispatchEvent(new Event("input", { bubbles: true })); });
 
-    await click('[aria-label="Start a Fixture workflow run"]');
+    await click('[aria-label="Start run: Fixture workflow"]');
     await type("10873698"); await cancel();
-    await click('[aria-label="Start a Fixture workflow run"]');
+    await click('[aria-label="Start run: Fixture workflow"]');
     assert.match(text(), /Draft kept/u); assert.equal(input().value, "10873698");
     await cancel();
-    await click('[aria-label="Start a Second workflow run"]');
+    await click('[aria-label="Start run: Second workflow"]');
     assert.doesNotMatch(text(), /Draft kept/u); assert.equal(input().value, "");
   });
 });

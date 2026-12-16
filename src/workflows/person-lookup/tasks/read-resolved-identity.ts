@@ -3,6 +3,22 @@ import { ReadResolvedIdentity } from "../../../models/workflows/person-lookup/re
 
 import { resolvePersonLookupIdentity } from "../../../rules/matching/person-lookup.js";
 import type { DataPoint } from "../../../rules/workflow/task-provenance.js";
+
+function selectedSource(
+  input: Parameters<typeof resolvePersonLookupIdentity>[0],
+  selected: NonNullable<ReturnType<typeof resolvePersonLookupIdentity>["selected"]>,
+) {
+  const index = input.person?.results.indexOf(selected) ?? -1;
+  const isSelection = selected === input.person?.selection.selected;
+  if (input.input.mode === "match") {
+    if (!isSelection) throw new Error("observation alias selected dependency unavailable");
+    return { nodeId: "search-identity", path: ["selected"] };
+  }
+  if (isSelection) return { nodeId: "searching", path: ["selection", "selected"] };
+  if (index < 0) throw new Error("observation alias selected dependency unavailable");
+  return { nodeId: "searching", path: ["results", index] };
+}
+
 export const readResolvedIdentityTask = defineTask(ReadResolvedIdentity, {
   sessions: [],
   async run({ input, ctx }) {
@@ -10,11 +26,7 @@ export const readResolvedIdentityTask = defineTask(ReadResolvedIdentity, {
     ctx.log.info("Identity cross-check", { method: output.method, candidates: output.candidateEids.length });
     const aliases = new Map<string, NonNullable<DataPoint["aliases"]>>();
     if (output.selected !== null) {
-      const index = input.person?.results.indexOf(output.selected) ?? -1;
-      // Match mode reads no UCPath person: one it resolves over is the UCPath identity's own selected person.
-      const source = input.input.mode === "match" ? { nodeId: "search-identity", path: ["selected"] }
-        : { nodeId: "searching", path: output.selected === input.person?.selection.selected ? ["selection", "selected"] : index < 0 ? undefined : ["results", index] };
-      if (source.path === undefined || input.input.mode === "match" && output.selected !== input.person?.selection.selected) throw new Error("observation alias selected dependency unavailable");
+      const source = selectedSource(input, output.selected);
       aliases.set("selected", [{ path: [], source: { kind: "dependency", nodeId: source.nodeId, path: source.path } }]);
     }
     if (input.crm?.state === "checked") {

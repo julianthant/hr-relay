@@ -3,52 +3,23 @@ import { describe, it } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import {
-  changeDryRun, changeFact, changeText, changeTypedValue, changeWorkflow, copyOmittedValue,
-  enterCustomization, freshLaunchDraft, launchRequestFingerprint, leaveCustomization, namedSpreadsheets, pickReference, pickWorksheet, removeReference,
-  restoreRerunDraft, selectedStepKeys, setLaunchField, toggleManual, toggleRow, typedDraftOf, type LaunchDraft, type LaunchRequestInputs,
+  changeWorkflow, changeTypedValue, enterCustomization, freshLaunchDraft, launchRequestFingerprint, leaveCustomization,
+  namedSpreadsheets, selectedStepKeys, typedDraftOf, type LaunchDraft, type LaunchRequestInputs,
 } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
-import { initialRunDialogState, visibleRunDialog, type RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { changeDryRun, changeText, pickReference, pickWorksheet, removeReference, setLaunchField } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-options.js";
+import { restoreRerunDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-restore.js";
+import { changeFact, copyOmittedValue, toggleManual, toggleRow } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-rows.js";
+import type { RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { initialRunDialogState, visibleRunDialog } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
 import { sourceBadge, startRowsOf, type StepRow } from "../../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { I9_CHECK_REFERENCE } from "../../../../src/models/workflows/i9-check/start.js";
-import { WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-study/input.js";
+import { AT, candidate, OMIT_FORM, other, plain, snapshot, workStudy } from "../../../support/fixtures/dashboard/run-launch-draft-fixtures.js";
 
-const OMIT_FORM = { fields: [{ key: "reason", label: "Reason", kind: "text" }, { key: "confirmed", label: "Confirmed", kind: "boolean" }] } as unknown as Extract<RunStartWorkflow["steps"][number]["control"], { state: "omittable" }>["form"];
-const plain: RunStartWorkflow = {
-  workflowId: "plain", version: 1, label: "Plain", categoryId: "operations", role: { kind: "standalone" }, icon: "Search",
-  enqueue: "reject-active", spreadsheetIntake: false, requiredWorkbookFields: [],
-  inputRun: { state: "present", surface: { placeholder: "Employee ID", parser: {
-    split: { kind: "whole-text" }, rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "eid" }],
-  } } },
-  steps: [
-    { key: "read", label: "Read", includedByDefault: true, control: { state: "omittable", form: OMIT_FORM, forces: ["write"] } },
-    { key: "write", label: "Write", includedByDefault: true, control: { state: "omittable", form: { fields: [] }, forces: [] } },
-    { key: "finish", label: "Finish", includedByDefault: true, control: { state: "required", reason: "Required" } },
-    { key: "extra", label: "Extra", includedByDefault: false, control: { state: "omittable", form: { fields: [] }, forces: [] } },
-  ],
-};
-const other: RunStartWorkflow = { ...plain, workflowId: "other", steps: plain.steps.slice(2) };
-const workStudy: RunStartWorkflow = { ...plain, workflowId: "work-study",
-  inputRun: { state: "present", surface: { placeholder: "Employee ID", parser: plain.inputRun.state === "present" ? plain.inputRun.surface.parser : (() => { throw new Error("fixture"); })(), typedInput: WORK_STUDY_TYPED_INPUT } } };
 const onboardingSurface = DESCRIPTORS.find(workflow => workflow.id === "onboarding")?.surfaces.inputRun;
 assert.ok(onboardingSurface?.typedInput);
 const modal: RunStartWorkflow = { ...plain, workflowId: "onboarding", inputRun: { state: "present", surface: onboardingSurface },
   steps: [{ key: "a", label: "A", includedByDefault: true, control: { state: "required", reason: "Required" } }] };
-
-const snapshot = RerunValuesSnapshotSchema.parse({
-  sourceInput: { state: "available", value: { eid: "10812345" } },
-  source: { runId: "10000000-0000-4000-8000-000000000001", version: 3, workflow: "plain",
-    descriptorVersion: 1, contractFingerprint: "a".repeat(64), outcome: "failed", dryRun: false, priority: "interactive", browserMode: "headed" },
-  steps: [{ key: "read", state: "completed", nodes: [{ nodeId: "read", state: "completed", reason: "checkpoint" }] },
-    { key: "write", state: "completed", nodes: [{ nodeId: "write", state: "completed", reason: "checkpoint" }] },
-    { key: "finish", state: "failed", nodes: [{ nodeId: "finish", state: "failed", reason: "failure" }] }],
-  values: [], transactions: [],
-});
-
-const AT = "2026-08-03T10:00:00.000Z";
-const candidate = (field: string, value: unknown, target: Record<string, string> = { targetStepKey: "read", targetFieldPath: field }) => ({
-  state: "available", sourceStepKey: "read", nodeId: "read", fieldPath: field, ...target, label: field, value,
-  checkpoint: { attempt: 1, writtenAt: AT }, provenance: { path: field, source: "live", observedAt: AT, originalObservedAt: AT } });
 
 const row = (key: string): StepRow => {
   const found = startRowsOf(plain).find(entry => entry.key === key);
@@ -67,7 +38,6 @@ describe("the launch request fingerprint", () => {
     spreadsheets: [], worksheetSources: [], checks: { pending: false, selections: [] }, request: "request" };
   const sheet = { libraryId: "l", sheetIds: ["s"] };
   const source = { libraryId: "l", version: 1, sheetId: "s" };
-  /** One change per draft field and per input; a field added without one fails to typecheck here. */
   const DRAFT = {
     text: "x", typed: { workflowId: "plain", draft: { mode: "match" } }, sourceInputUnchanged: true, interruptedRerun: true,
     stepSelection: { workflowId: "plain", keys: ["read"] },
@@ -144,26 +114,26 @@ describe("step selection", () => {
     assert.deepEqual(selectedStepKeys(freshLaunchDraft(plain), plain), ["read", "write", "finish"]);
   });
   it("applies the shared cascade and orders by the timeline", () => {
-    const off = toggleRow(freshLaunchDraft(plain), plain, null, row("read"), false);
+    const off = toggleRow(freshLaunchDraft(plain), { workflow: plain, snapshot: null }, row("read"), false);
     assert.deepEqual(selectedStepKeys(off, plain), ["write", "finish"], "a step done by hand stays in until the operator turns it off");
-    const both = toggleRow(off, plain, null, row("write"), false);
+    const both = toggleRow(off, { workflow: plain, snapshot: null }, row("write"), false);
     assert.deepEqual(selectedStepKeys(both, plain), ["finish"]);
-    assert.deepEqual(selectedStepKeys(toggleRow(both, plain, null, row("read"), true), plain), ["read", "finish"], "restoring the read keeps a step done by hand off");
+    assert.deepEqual(selectedStepKeys(toggleRow(both, { workflow: plain, snapshot: null }, row("read"), true), plain), ["read", "finish"], "restoring the read keeps a step done by hand off");
   });
   it("refuses a step the workflow does not declare", () => {
-    assert.throws(() => toggleRow(freshLaunchDraft(plain), plain, null, { ...row("read"), key: "nope", stepKey: "nope" }, false), /does not declare/u);
+    assert.throws(() => toggleRow(freshLaunchDraft(plain), { workflow: plain, snapshot: null }, { ...row("read"), key: "nope", stepKey: "nope" }, false), /does not declare/u);
   });
   it("leaves a locked row alone", () => {
     const draft = freshLaunchDraft(plain);
-    assert.equal(toggleRow(draft, plain, null, row("finish"), false), draft);
+    assert.equal(toggleRow(draft, { workflow: plain, snapshot: null }, row("finish"), false), draft);
   });
   it("shows a selection made for another workflow as that workflow's defaults", () => {
-    const made = toggleRow(freshLaunchDraft(plain), plain, null, row("read"), false);
+    const made = toggleRow(freshLaunchDraft(plain), { workflow: plain, snapshot: null }, row("read"), false);
     assert.deepEqual(selectedStepKeys(made, other), ["finish"]);
     assert.deepEqual(selectedStepKeys({ ...made, stepSelection: { workflowId: "plain", keys: ["x"] } }, other), ["finish"]);
   });
   it("entering customization resets the keys and keeps the facts", () => {
-    const next = enterCustomization(used(toggleRow(freshLaunchDraft(plain), plain, null, row("read"), false)), plain);
+    const next = enterCustomization(used(toggleRow(freshLaunchDraft(plain), { workflow: plain, snapshot: null }, row("read"), false)), plain);
     assert.deepEqual(selectedStepKeys(next, plain), ["read", "write", "finish"]);
     assert.deepEqual(next.stepDrafts, { read: { reason: "r" } });
   });
@@ -176,7 +146,7 @@ describe("step selection", () => {
 
 describe("omission facts", () => {
   it("seeds the form's resting draft, then sets the field", () => {
-    const next = changeFact(freshLaunchDraft(plain), snapshot, row("read"), OMIT_FORM, "reason", "because");
+    const next = changeFact(freshLaunchDraft(plain), snapshot, row("read"), { form: OMIT_FORM, field: "reason", next: "because" });
     assert.deepEqual(next.stepDrafts, { read: { reason: "because", confirmed: false } });
   });
   it("drops the copied marker of the candidate that targeted that field", () => {
@@ -184,35 +154,35 @@ describe("omission facts", () => {
       candidate("reason", "old"),
       candidate("confirmed", true)] });
     const base = { ...freshLaunchDraft(plain), copiedOmissions: { 0: true, 1: true } };
-    assert.deepEqual(changeFact(base, withCandidate, row("read"), OMIT_FORM, "reason", "new").copiedOmissions, { 1: true });
-    assert.deepEqual(changeFact(base, null, row("read"), OMIT_FORM, "reason", "new").copiedOmissions, { 0: true, 1: true });
+    assert.deepEqual(changeFact(base, withCandidate, row("read"), { form: OMIT_FORM, field: "reason", next: "new" }).copiedOmissions, { 1: true });
+    assert.deepEqual(changeFact(base, null, row("read"), { form: OMIT_FORM, field: "reason", next: "new" }).copiedOmissions, { 0: true, 1: true });
   });
   it("copies an available candidate into its field and marks it copied", () => {
     const withCandidate = RerunValuesSnapshotSchema.parse({ ...snapshot, values: [
       candidate("reason", "old")] });
-    const next = copyOmittedValue(freshLaunchDraft(plain), withCandidate, 0, "read", OMIT_FORM);
+    const next = copyOmittedValue(freshLaunchDraft(plain), withCandidate, { index: 0, rowKey: "read", form: OMIT_FORM });
     assert.deepEqual(next.stepDrafts, { read: { reason: "old", confirmed: false } });
     assert.deepEqual(next.copiedOmissions, { 0: true });
   });
   it("refuses to copy a candidate the form has no field for", () => {
     const withCandidate = RerunValuesSnapshotSchema.parse({ ...snapshot, values: [
       candidate("gone", "old")] });
-    assert.throws(() => copyOmittedValue(freshLaunchDraft(plain), withCandidate, 0, "read", OMIT_FORM), /RERUN_OMISSION_FIELD_UNAVAILABLE/u);
-    assert.throws(() => copyOmittedValue(freshLaunchDraft(plain), snapshot, 0, "read", OMIT_FORM), /RERUN_OMISSION_FIELD_UNAVAILABLE/u);
+    assert.throws(() => copyOmittedValue(freshLaunchDraft(plain), withCandidate, { index: 0, rowKey: "read", form: OMIT_FORM }), /RERUN_OMISSION_FIELD_UNAVAILABLE/u);
+    assert.throws(() => copyOmittedValue(freshLaunchDraft(plain), snapshot, { index: 0, rowKey: "read", form: OMIT_FORM }), /RERUN_OMISSION_FIELD_UNAVAILABLE/u);
   });
   it("opens a switch's fields prefilled from the source run when it is turned off, and keeps them while the dialog is open", () => {
     const withCandidate = RerunValuesSnapshotSchema.parse({ ...snapshot, values: [candidate("reason", "old")] });
-    const off = toggleRow(freshLaunchDraft(plain), plain, withCandidate, row("read"), false);
+    const off = toggleRow(freshLaunchDraft(plain), { workflow: plain, snapshot: withCandidate }, row("read"), false);
     assert.deepEqual(off.stepDrafts, { read: { reason: "old", confirmed: false } });
     assert.deepEqual(off.copiedOmissions, { 0: true });
-    const edited = changeFact(off, withCandidate, row("read"), OMIT_FORM, "reason", "mine");
-    const back = toggleRow(toggleRow(edited, plain, withCandidate, row("read"), true), plain, withCandidate, row("read"), false);
+    const edited = changeFact(off, withCandidate, row("read"), { form: OMIT_FORM, field: "reason", next: "mine" });
+    const back = toggleRow(toggleRow(edited, { workflow: plain, snapshot: withCandidate }, row("read"), true), { workflow: plain, snapshot: withCandidate }, row("read"), false);
     assert.deepEqual(back.stepDrafts, { read: { reason: "mine", confirmed: false } });
     assert.deepEqual(back.copiedOmissions, {});
   });
   it("offers the facts the source run typed as typed, not as copied", () => {
     const typed = RerunValuesSnapshotSchema.parse({ ...snapshot, values: [candidate("reason", "old")], typed: [{ step: "read", facts: { reason: "hand", confirmed: true } }] });
-    const off = toggleRow(freshLaunchDraft(plain), plain, typed, row("read"), false);
+    const off = toggleRow(freshLaunchDraft(plain), { workflow: plain, snapshot: typed }, row("read"), false);
     assert.deepEqual(off.stepDrafts, { read: { reason: "hand", confirmed: true } });
     assert.deepEqual(off.copiedOmissions, {});
   });
@@ -220,9 +190,9 @@ describe("omission facts", () => {
     const withChild: RunStartWorkflow = { ...plain, rows: [{ key: "kid", label: "Read child", kind: "switch", includedByDefault: true,
       members: [{ workflow: "kids", step: "read" }], target: { workflow: "kids", step: "read" }, manual: { form: OMIT_FORM, forces: [] } }] };
     const [kid] = startRowsOf(withChild);
-    const open = toggleRow(freshLaunchDraft(withChild), withChild, snapshot, kid, false);
+    const open = toggleRow(freshLaunchDraft(withChild), { workflow: withChild, snapshot }, kid, false);
     assert.deepEqual([open.manualRows, open.stepDrafts], [["kid"], {}]);
-    assert.deepEqual(toggleRow(open, withChild, snapshot, kid, true).manualRows, []);
+    assert.deepEqual(toggleRow(open, { workflow: withChild, snapshot }, kid, true).manualRows, []);
     const locked: StepRow = { ...row("read"), kind: "locked-manual" };
     assert.deepEqual(toggleManual(freshLaunchDraft(plain), null, locked, true).manualRows, ["read"]);
     assert.deepEqual(toggleManual({ ...freshLaunchDraft(plain), manualRows: ["read"] }, null, locked, false).manualRows, []);
@@ -287,7 +257,7 @@ describe("rerun restore", () => {
     const draft = restoreRerunDraft(interrupted, ran);
     assert.deepEqual(selectedStepKeys(draft, ran), ["finish"]);
     const write = startRowsOf(ran).find(row => row.key === "write"); assert.ok(write);
-    assert.deepEqual(selectedStepKeys(toggleRow(draft, ran, interrupted, write, true), ran), ["write", "finish"]);
+    assert.deepEqual(selectedStepKeys(toggleRow(draft, { workflow: ran, snapshot: interrupted }, write, true), ran), ["write", "finish"]);
   });
   it("opens an interrupted typed-input rerun when its input is unavailable to the browser", () => {
     const interrupted = RerunValuesSnapshotSchema.parse({ ...snapshot,

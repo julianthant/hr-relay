@@ -60,7 +60,11 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
   it("a stale source refuses in the mounted launcher before warning navigation or plan allocation", async () => {
     const h = await setup(); const source = await h.completeSource();
     const before = h.authoritySnapshot(); await mount(h, { ...source, version: PositiveIntSchema.parse(source.version - 1) });
-    assert.match(text(), /source-stale/u); assert.equal(button("Next").disabled, true); assert.equal(h.authoritySnapshot(), before);
+    assert.match(text(), /Couldn't read the earlier run\./u);
+    assert.doesNotMatch(text(), /source-stale/u);
+    assert.equal(button("Retry").disabled, false);
+    assert.equal(button("Next").disabled, true);
+    assert.equal(h.authoritySnapshot(), before);
   });
 
   it("keeps the dialog and recovery when readback omits the exact plan origin", async () => {

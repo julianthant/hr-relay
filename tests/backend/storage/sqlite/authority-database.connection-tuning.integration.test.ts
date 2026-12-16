@@ -17,7 +17,7 @@ async function seededStore() {
   const bound = await createBoundProfileFixture();
   cleanups.push(() => bound.close());
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 1000, migrationOwner: "connection-tuning" },
-    undefined, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
+    { credentials: boundProfileCredentials(bound.admission) });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   let seed = 0;
   const enqueue = (count: number) => database.withAuthorityTransaction(() => {

@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { pacificDayStart, planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -36,4 +38,15 @@ it.each(["2026-11-24T08:05:00.000Z", "2026-11-24T20:00:00.000Z", "2026-03-08T08:
   const [batch] = plan.batches;
   expect(live.filter(row => row.run.sessionId === batch?.sessionId).map(row => row.run.lifecycle.state === "terminal" ? row.run.lifecycle.outcome : row.run.lifecycle.state))
     .toEqual(["done", "cancelled"]);
+});
+
+it("exits silently when invoked directly", () => {
+  const entry = fileURLToPath(new URL("../../../scripts/profiles/seed-copy.ts", import.meta.url));
+  const result = spawnSync(process.execPath, ["--import", "tsx", entry, "production"], {
+    encoding: "utf8", timeout: 20_000,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toBe("");
 });

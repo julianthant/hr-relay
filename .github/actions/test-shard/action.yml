@@ -1,0 +1,51 @@
+name: test-shard
+description: Run the selected Ubuntu or native test groups with coverage flags
+runs:
+  using: composite
+  steps:
+    - name: Tests
+      if: runner.os == 'Linux' && env.FILES == 'null'
+      shell: bash
+      run: |
+        read -ra coverage <<< "$COVERAGE_FLAGS"
+        scripts/test/ci-run.sh "$SUITE" ubuntu "$SLICE" --maxWorkers=3 "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/ubuntu"}
+    - name: Affected integration tests
+      if: runner.os == 'Linux' && env.FILES != 'null'
+      shell: bash
+      run: |
+        mapfile -t files < <(node -e 'for (const file of JSON.parse(process.env.FILES)) console.log(file)')
+        npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3
+    - name: Check native browser process proofs without competing files
+      if: ${{ !cancelled() && runner.os == 'macOS' && env.SUITE == 'native' && env.INTEGRATION == 'true' }}
+      shell: bash
+      run: |
+        ( while true; do
+            echo "[machine] $(date -u +%T) load=$(sysctl -n vm.loadavg) $(memory_pressure | tail -1) tmp-free=$(df -m "$TMPDIR" | awk 'NR==2{print $4}')MB"
+            ps -Ao pcpu=,rss=,comm= | sort -rn | head -4 | awk '{printf "[machine]   %s%% cpu %d MB %s\n", $1, $2/1024, $3}'
+            sleep 5
+          done ) &
+        sampler=$!
+        read -ra coverage <<< "$COVERAGE_FLAGS"
+        set +e
+        scripts/test/ci-run.sh integration serial "$SLICE" --maxWorkers=1 --no-file-parallelism "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/integration-serial"}
+        status=$?
+        kill "$sampler"
+        exit "$status"
+    - name: Storage upgrade files without competing files
+      if: ${{ !cancelled() && runner.os == 'macOS' && env.SUITE == 'native' && env.INTEGRATION == 'true' }}
+      shell: bash
+      run: |
+        read -ra coverage <<< "$COVERAGE_FLAGS"
+        scripts/test/ci-run.sh integration storage "$SLICE" --maxWorkers=1 --no-file-parallelism "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/integration-storage"}
+    - name: Native unit files
+      if: ${{ !cancelled() && runner.os == 'macOS' && env.SUITE == 'native' && env.UNIT == 'true' }}
+      shell: bash
+      run: |
+        read -ra coverage <<< "$COVERAGE_FLAGS"
+        scripts/test/ci-run.sh unit native "$SLICE" --maxWorkers=2 "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/unit-native"}
+    - name: Native integration files
+      if: ${{ !cancelled() && runner.os == 'macOS' && env.SUITE == 'native' && env.INTEGRATION == 'true' }}
+      shell: bash
+      run: |
+        read -ra coverage <<< "$COVERAGE_FLAGS"
+        scripts/test/ci-run.sh integration native "$SLICE" --maxWorkers=2 "${coverage[@]}" ${COVERAGE_FLAGS:+--coverage.reportsDirectory="$RUNNER_TEMP/full-coverage/integration-native"}

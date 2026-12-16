@@ -1,19 +1,22 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
-import { stripVTControlCharacters } from "node:util";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Reporter, SerializedError, TestCase, TestModule, TestSuite } from "vitest/node";
+import { readReport, writeVitestReport, type ReportRow } from "./vitest-api.js";
 import { z } from "zod";
+import { nodeMeetsFloor } from "../../src/rules/preflight/node-floor.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, readVitestListing, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
+import { maskTestDiagnostic } from "./test-diagnostic.js";
+import { readTestSettings } from "./test-settings.js";
 
 const projects = ["unit", "integration", "architecture"];
 const vitest = "node_modules/vitest/vitest.mjs";
 const hostFiles = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES].filter(file => !LINUX_NATIVE_FILES.includes(file)));
 const shaSchema = z.string().regex(/^[a-f0-9]{40}$/u);
 const count = z.number().int().nonnegative();
+const packageNodeFloorSchema = z.looseObject({ engines: z.looseObject({ node: z.string() }) });
 
 export const pcResultSchema = z.strictObject({
   sha: shaSchema,
@@ -24,12 +27,6 @@ export const pcResultSchema = z.strictObject({
   ])),
 });
 type PcResult = z.infer<typeof pcResultSchema>;
-
-const reportSchema = z.strictObject({ testResults: z.array(z.discriminatedUnion("status", [
-  z.strictObject({ name: z.string().min(1), status: z.literal("passed"), error: z.null() }),
-  z.strictObject({ name: z.string().min(1), status: z.literal("failed"), error: z.string().min(1) }),
-])) });
-type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 
 export type PcHost = {
   readonly root: string;
@@ -54,7 +51,8 @@ function parsePcArgs(argv: readonly string[], manifest: string | undefined) {
 }
 
 export function selectPcFiles(listed: readonly string[], named?: readonly string[]): string[] {
-  const suite = [...new Set(listed)].filter(file => !hostFiles.has(file)).sort();
+  if (new Set(listed).size !== listed.length) throw new Error("Duplicate Vitest listing");
+  const suite = listed.filter(file => !hostFiles.has(file)).sort();
   if (!named) return suite;
   const unknown = named.filter(file => !suite.includes(file));
   if (unknown.length) throw new Error(`Not in the full suite: ${unknown.join(", ")}`);
@@ -73,79 +71,18 @@ export function pcFingerprint(error: string): string {
 
 function fileResult(path: string, row: ReportRow, temp: string, root: string): PcResult["files"][number] {
   if (row.status === "passed") return { path, status: "pass", error: null, fingerprint: null };
-  const error = stripVTControlCharacters(row.error).replaceAll(temp, "<tmp>").replaceAll(root, "<root>");
+  const error = maskTestDiagnostic(row.error, temp, root);
   return { path, status: "fail", error, fingerprint: pcFingerprint(error) };
 }
 
 function readResult(report: string, files: readonly string[], context: { sha: string; root: string; temp: string }): PcResult {
-  const { testResults } = reportSchema.parse(JSON.parse(readFileSync(report, "utf8")));
-  const selected = new Set(files);
-  const rows = new Map<string, ReportRow>();
-  for (const row of testResults) {
-    const path = relative(context.root, resolve(context.root, row.name.replaceAll("\\", "/"))).replaceAll("\\", "/");
-    if (!selected.has(path)) throw new Error(`Vitest reported an unselected file: ${path}`);
-    if (rows.has(path)) throw new Error(`Vitest reported a duplicate file: ${path}`);
-    rows.set(path, row);
-  }
-  const results = files.map(path => {
-    const row = rows.get(path);
-    if (!row) throw new Error(`Vitest reported no result for ${path}`);
-    return fileResult(path, row, context.temp, context.root);
-  });
+  const results = readReport(report, files, context.root).map((row, index) => fileResult(files[index], row, context.temp, context.root));
   const failed = results.filter(file => file.status === "fail").length;
   return pcResultSchema.parse({ sha: context.sha, counts: { files: results.length, passed: results.length - failed, failed }, files: results });
 }
 
-function firstError(errors: readonly SerializedError[]): string | undefined {
-  const error = errors.find(candidate => candidate.stack || candidate.message);
-  return error?.stack || error?.message;
-}
-
-function taskError(task: TestModule | TestSuite | TestCase): string | undefined {
-  if (task.type === "test") {
-    const result = task.result();
-    return result.state === "failed" ? firstError(result.errors) : undefined;
-  }
-  const ownError = firstError(task.errors());
-  if (ownError) return ownError;
-  for (const child of task.children) {
-    const error = taskError(child);
-    if (error) return error;
-  }
-  return undefined;
-}
-
-function reportRow(testModule: TestModule): ReportRow {
-  const state = testModule.state();
-  const name = testModule.moduleId;
-  if (state === "passed" || state === "skipped") return { name, status: "passed", error: null };
-  if (state !== "failed") throw new Error(`Vitest did not finish ${name}: ${state}`);
-  const error = taskError(testModule);
-  if (!error) throw new Error(`Vitest reported ${name} failed without an error`);
-  return { name, status: "failed", error };
-}
-
-async function writeVitestReport(args: readonly string[]) {
-  const [report, ...files] = args;
-  if (!report || files.length === 0) throw new Error("Vitest needs a report path and selected files");
-  const reporter: Reporter = {
-    onTestRunEnd(testModules, unhandledErrors, reason) {
-      if (reason === "interrupted" || unhandledErrors.length) return;
-      writeFileSync(report, JSON.stringify({ testResults: testModules.map(reportRow) }));
-    },
-  };
-  const { startVitest } = await import("vitest/node");
-  await startVitest(files, { run: true, project: projects, maxWorkers: 3, passWithNoTests: false, reporters: ["verbose", reporter] });
-}
-
 function suiteEnvironment(host: PcHost, temp: string): NodeJS.ProcessEnv {
-  const workflow = readFileSync(join(host.root, ".github/workflows/checks.yml"), "utf8");
-  const fromCi = ["RELAY_TEST_RAM_MB", "RELAY_TEST_TIME_SCALE"].map((key): [string, string] => {
-    const value = new RegExp(`^  ${key}: "([0-9.]+)"$`, "mu").exec(workflow)?.[1];
-    if (!value) throw new Error(`Missing CI test environment: ${key}`);
-    return [key, value];
-  });
-  return { ...host.env, ...Object.fromEntries(fromCi), RELAY_TEST_NATIVE: "1", TMPDIR: temp, TEMP: temp, TMP: temp };
+  return { ...host.env, ...readTestSettings(host.root), RELAY_TEST_NATIVE: "1", TMPDIR: temp, TEMP: temp, TMP: temp };
 }
 
 async function checked(host: PcHost, env: NodeJS.ProcessEnv, program: string, args: readonly string[]) {
@@ -162,6 +99,7 @@ async function runSuite(host: PcHost, request: ReturnType<typeof parsePcArgs>, t
   const projectArgs = projects.flatMap(project => ["--project", project]);
   await checked(host, env, process.execPath, [vitest, "list", ...projectArgs, "--filesOnly", `--json=${listing}`]);
   const files = selectPcFiles(readVitestListing(listing, host.root), request.files);
+  if (!files.length) throw new Error("Vitest listed no full-suite files");
   const report = join(temp, "report.json");
   const reportEnv = { ...env, FLEET_RESULT_FILE: undefined, FLEET_RERUN_FILES: undefined };
   const code = await host.run(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url), "--vitest-report", report, ...files], reportEnv);
@@ -174,6 +112,9 @@ export async function runPc(argv: readonly string[], host: PcHost): Promise<numb
   try {
     if (!host.resultFile) throw new Error("Set FLEET_RESULT_FILE to the result path");
     rmSync(host.resultFile, { force: true });
+    const { engines } = packageNodeFloorSchema.parse(JSON.parse(readFileSync(join(host.root, "package.json"), "utf8")));
+    const version = process.versions.node;
+    if (!nodeMeetsFloor(version, engines.node)) throw new Error(`Node ${version} is below ${engines.node}`);
     const request = parsePcArgs(argv, host.manifestFile);
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: host.root, encoding: "utf8" }).trim();
     if (head !== request.sha) throw new Error(`HEAD is ${head}, not ${request.sha}`);
@@ -196,7 +137,7 @@ if (isDirectExecution(import.meta.url)) {
   const args = process.argv.slice(2);
   const resultFile = process.env.FLEET_RESULT_FILE;
   if (args[0] === "--vitest-report" && resultFile === undefined) {
-    await writeVitestReport(args.slice(1));
+    await writeVitestReport(args.slice(1), projects);
   } else {
     const root = resolve(fileURLToPath(import.meta.url), "../../..");
     process.exitCode = await runPc(args, {

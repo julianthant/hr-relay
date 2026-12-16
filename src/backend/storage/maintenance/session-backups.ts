@@ -37,9 +37,15 @@ export type SessionBackups = Readonly<{
 
 type VerifiedManifest = Readonly<{ name: string; createdAt: string; authorityGeneration: number }>;
 
+function backupEntry(path: string) {
+  const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (stats !== undefined && (path.endsWith(".sqlite") || path.endsWith(ManifestSuffix))
+    && (!stats.isFile() || stats.nlink !== 1n)) throw new Error("session-backup-entry-unsafe");
+  return stats;
+}
+
 function fileIdentity(path: string): string {
-  const readIdentity = /\.(?:timeline|dashboard)\.db(?:-wal|-shm|-journal)?$/u.test(path) ? lstatSync : statSync;
-  const stats = readIdentity(path, { bigint: true, throwIfNoEntry: false });
+  const stats = backupEntry(path);
   return stats === undefined ? "missing" : `${String(stats.dev)}:${String(stats.ino)}:${String(stats.size)}:${String(stats.mtimeNs)}:${String(stats.ctimeNs)}`;
 }
 
@@ -59,8 +65,8 @@ function readManifest(path: string): { state: "valid"; manifest: AuthorityBackup
 }
 
 async function backupBytesMatch(path: string, manifest: AuthorityBackupManifest): Promise<boolean> {
-  const stats = statSync(path, { throwIfNoEntry: false });
-  if (stats === undefined || !stats.isFile() || stats.size !== manifest.byteSize) return false;
+  const stats = backupEntry(path);
+  if (stats === undefined || stats.size !== BigInt(manifest.byteSize)) return false;
   const hash = createHash("sha256");
   await pipeline(createReadStream(path), hash);
   if (hash.digest("hex") !== manifest.sha256) return false;
@@ -108,36 +114,46 @@ function retire(admission: RuntimeAdmission, directory: string, plan: SessionPla
   }
 }
 
-export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; directory: string }>): SessionBackups {
-  const admission = requireRuntimeAdmission(input.admission), { database, clock, directory } = input;
-  const authorityPath = join(admission.stateRoot, "state.db");
-  const controller = new AbortController();
-  let stopped = false, timer: NodeJS.Timeout | undefined, debugEvents: DebugEvents | undefined;
-  let inFlight: Promise<SessionBackupCheck> | undefined, lingeringThread = false;
-  let lastFailureMonotonicMs: number | undefined, closureFailure: { error: unknown } | undefined;
+type BackupContext = { admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; directory: string; controller: AbortController };
+type BackupState = {
+  stopped: boolean;
+  timer?: NodeJS.Timeout;
+  debugEvents?: DebugEvents;
+  inFlight?: Promise<SessionBackupCheck>;
+  lingeringThread: boolean;
+  lastFailureMonotonicMs?: number;
+  closureFailure?: { error: unknown };
+};
+function candidatesFor({ admission, directory, clock }: BackupContext, only: RegExp | undefined, forRetirement: boolean) {
+  const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource()), listed = readdirSync(directory);
+  const binding = admission.profileBinding, nowMs = clock.nowMs(), retired: FileProof[] = [];
+  const candidates: Array<VerifiedManifest & { pair: FileProof[]; backup: AuthorityBackupManifest }> = [];
+  for (const name of listed.filter(entry => entry.endsWith(ManifestSuffix) && (only === undefined || only.test(entry)))) {
+    const manifestPath = join(directory, name), pair = proofs([manifestPath, ...backupFiles(manifestPath.slice(0, -ManifestSuffix.length))]);
+    const parsed = readManifest(manifestPath);
+    if (parsed.state === "invalid") { retired.push(...pair); continue; }
+    const { manifest } = parsed;
+    if (name !== `${manifest.backupFileName}${ManifestSuffix}` || manifest.installationId !== binding.installationId
+      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== sourceIdentity) { retired.push(...pair); continue; }
+    if (Date.parse(manifest.createdAt) > nowMs) continue;
+    candidates.push({ name, createdAt: manifest.createdAt, authorityGeneration: manifest.authorityGeneration, pair, backup: manifest });
+  }
+  const sessionNames = new Set(listed.map(entry => entry.replace(/\.(?:timeline|dashboard)\.db(?:-wal|-shm|-journal)?$/u, "")));
+  if (forRetirement) for (const name of [...sessionNames].filter(entry => SessionBackupFile.test(entry) && !listed.includes(`${entry}${ManifestSuffix}`))) {
+    const path = join(directory, name), orphan = proofs([`${path}${ManifestSuffix}`, ...backupFiles(path)]);
+    if (orphan[0].identity === "missing") retired.push(...orphan);
+  }
+  candidates.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.name.localeCompare(left.name));
+  return { candidates, retired };
+}
+
+function classifier(context: BackupContext) {
+  const { directory } = context;
   const passed = new Map<string, string>();
 
-  const classify = async (only?: RegExp, forRetirement = false): Promise<SessionPlan & { newest: VerifiedManifest | undefined }> => {
+  return async (only?: RegExp, forRetirement = false): Promise<SessionPlan & { newest: VerifiedManifest | undefined }> => {
     if (!existsSync(directory)) return { newest: undefined, keep: [], retire: [] };
-    const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource()), listed = readdirSync(directory);
-    const binding = admission.profileBinding, nowMs = clock.nowMs(), retired: FileProof[] = [];
-    const candidates: Array<VerifiedManifest & { pair: FileProof[]; backup: AuthorityBackupManifest }> = [];
-    for (const name of listed.filter(entry => entry.endsWith(ManifestSuffix) && (only === undefined || only.test(entry)))) {
-      const manifestPath = join(directory, name), pair = proofs([manifestPath, ...backupFiles(manifestPath.slice(0, -ManifestSuffix.length))]);
-      const parsed = readManifest(manifestPath);
-      if (parsed.state === "invalid") { retired.push(...pair); continue; }
-      const { manifest } = parsed;
-      if (name !== `${manifest.backupFileName}${ManifestSuffix}` || manifest.installationId !== binding.installationId
-        || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== sourceIdentity) { retired.push(...pair); continue; }
-      if (Date.parse(manifest.createdAt) > nowMs) continue;
-      candidates.push({ name, createdAt: manifest.createdAt, authorityGeneration: manifest.authorityGeneration, pair, backup: manifest });
-    }
-    const sessionNames = new Set(listed.map(entry => entry.replace(/\.(?:timeline|dashboard)\.db(?:-wal|-shm|-journal)?$/u, "")));
-    if (forRetirement) for (const name of [...sessionNames].filter(entry => SessionBackupFile.test(entry) && !listed.includes(`${entry}${ManifestSuffix}`))) {
-      const path = join(directory, name), orphan = proofs([`${path}${ManifestSuffix}`, ...backupFiles(path)]);
-      if (orphan[0].identity === "missing") retired.push(...orphan);
-    }
-    candidates.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.name.localeCompare(left.name));
+    const { candidates, retired } = candidatesFor(context, only, forRetirement);
     let newest: VerifiedManifest | undefined, keep: FileProof[] = [];
     for (const candidate of candidates) {
       const [manifest, backup] = candidate.pair, identity = candidate.pair.map(proof => proof.identity).join("|");
@@ -152,12 +168,11 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
     }
     return { newest, keep, retire: retired };
   };
+}
 
-  const stopScheduler = (): void => {
-    stopped = true;
-    if (timer !== undefined) { clearInterval(timer); timer = undefined; }
-  };
-
+function backupTaker(context: BackupContext, state: BackupState) {
+  const { admission, database, clock, directory, controller } = context;
+  const authorityPath = join(admission.stateRoot, "state.db");
   const source = (copies: string[]): AuthorityBackupSource => {
     let snapshotMeta = database.getMeta();
     return {
@@ -172,12 +187,7 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
     };
   };
 
-  const report = (): void => {
-    try { debugEvents?.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), area: "session-backup", reason: "session-backup-failed" }); }
-    catch { return; }
-  };
-
-  const take = async (previous: SessionPlan): Promise<SessionBackupCheck> => {
+  return async (previous: SessionPlan): Promise<SessionBackupCheck> => {
     const copies: string[] = [];
     let closureUnproved = false;
     try {
@@ -194,18 +204,22 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
       closureUnproved = hasUnprovedSourceClosure(error);
       throw error;
     } finally {
-      lingeringThread = true;
+      state.lingeringThread = true;
       const idle = backupThreadIdle();
       void idle.then(() => {
-        lingeringThread = false;
-        if (controller.signal.aborted && !closureUnproved && closureFailure === undefined) for (const copy of copies) { try { removeBackupFiles(copy); } catch { continue; } }
+        state.lingeringThread = false;
+        if (controller.signal.aborted && !closureUnproved && state.closureFailure === undefined) for (const copy of copies) { try { removeBackupFiles(copy); } catch { continue; } }
       });
     }
   };
+}
 
-  const decide = async (): Promise<SessionBackupCheck> => {
-    if (closureFailure !== undefined) return "failed";
-    if (stopped) return "stopped";
+function decision(context: BackupContext, state: BackupState) {
+  const { admission, directory, database, clock } = context;
+  const classify = classifier(context), take = backupTaker(context, state);
+  return async (): Promise<SessionBackupCheck> => {
+    if (state.closureFailure !== undefined) return "failed";
+    if (state.stopped) return "stopped";
     const session = await classify(SessionManifest, true);
     const { newest } = await classify();
     const settled = (outcome: SessionBackupCheck): SessionBackupCheck => { if (session.newest !== undefined) retire(admission, directory, session); return outcome; };
@@ -213,48 +227,70 @@ export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmissi
       if (clock.nowMs() - Date.parse(newest.createdAt) <= SESSION_BACKUP_INTERVAL_MS) return settled("recent");
       if (newest.authorityGeneration === database.getMeta().authorityGeneration) return settled("unchanged");
     }
-    if (lastFailureMonotonicMs !== undefined && clock.monotonicMs() - lastFailureMonotonicMs < RETRY_AFTER_FAILURE_MS) return "failed";
+    if (state.lastFailureMonotonicMs !== undefined && clock.monotonicMs() - state.lastFailureMonotonicMs < RETRY_AFTER_FAILURE_MS) return "failed";
     return take(session);
   };
+}
 
-  const settleFailure = (error: unknown): SessionBackupCheck => {
+function failureHandler({ admission, clock, controller }: BackupContext, state: BackupState, stopScheduler: () => void) {
+  const report = (): void => {
+    try { state.debugEvents?.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), area: "session-backup", reason: "session-backup-failed" }); }
+    catch { return; }
+  };
+
+  return (error: unknown): SessionBackupCheck => {
     if (hasUnprovedSourceClosure(error)) {
-      closureFailure ??= { error };
+      state.closureFailure ??= { error };
       stopScheduler();
       try { admission.retainSourceClosure(error); } catch (error) { void error; }
       return "failed";
     }
     if (controller.signal.aborted) return "stopped";
     if (isCustodyUnavailable(error)) { stopScheduler(); return "unavailable"; }
-    lastFailureMonotonicMs = clock.monotonicMs();
+    state.lastFailureMonotonicMs = clock.monotonicMs();
     report();
     return "failed";
   };
+}
 
+export function createSessionBackups(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; directory: string }>): SessionBackups {
+  const admission = requireRuntimeAdmission(input.admission), { database, clock, directory } = input;
+  const controller = new AbortController();
+  const state: BackupState = { stopped: false, lingeringThread: false };
+  const context = { admission, database, clock, directory, controller };
+  const stopScheduler = (): void => {
+    state.stopped = true;
+    if (state.timer !== undefined) {
+      clearInterval(state.timer);
+      state.timer = undefined;
+    }
+  };
+
+  const decide = decision(context, state), settleFailure = failureHandler(context, state, stopScheduler);
   const check = (): Promise<SessionBackupCheck> => {
-    if (inFlight !== undefined) return inFlight;
-    const tracked = decide().catch(settleFailure).finally(() => { inFlight = undefined; });
-    inFlight = tracked;
+    if (state.inFlight !== undefined) return state.inFlight;
+    const tracked = decide().catch(settleFailure).finally(() => { state.inFlight = undefined; });
+    state.inFlight = tracked;
     return tracked;
   };
 
   return Object.freeze({
     check,
     start(events: DebugEvents): void {
-      debugEvents = events;
-      if (stopped || timer !== undefined) return;
-      timer = setInterval(() => void check(), CHECK_INTERVAL_MS);
-      timer.unref();
+      state.debugEvents = events;
+      if (state.stopped || state.timer !== undefined) return;
+      state.timer = setInterval(() => void check(), CHECK_INTERVAL_MS);
+      state.timer.unref();
     },
-    hasUnquiescedWork: () => closureFailure !== undefined || inFlight !== undefined || lingeringThread,
+    hasUnquiescedWork: () => state.closureFailure !== undefined || state.inFlight !== undefined || state.lingeringThread,
     requestCancellation(): void {
       stopScheduler();
       controller.abort(new DOMException("session backup stopped", "AbortError"));
     },
     async awaitCancellation(): Promise<void> {
-      await inFlight;
+      await state.inFlight;
       await backupThreadIdle();
-      if (closureFailure !== undefined) throw closureFailure.error;
+      if (state.closureFailure !== undefined) throw state.closureFailure.error;
     },
   });
 }

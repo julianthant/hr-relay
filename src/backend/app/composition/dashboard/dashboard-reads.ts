@@ -49,6 +49,6 @@ export function composeDashboardReads(input: DashboardReadInput) {
   const projection = createOperatorProjection({ timeline: input.timeline, workerMembers,
     ...(input.startupPending === undefined ? {} : { workerStartupPending: input.startupPending }),
     stateRoot, clock, appVersion: input.appVersion, descriptorSetHash: input.setHash, ledger: input.ledger, database: history,
-    descriptors: readableDescriptors, reader: servedReader, ...(readLanes === undefined ? {} : { readLanes }), ...(samples === undefined ? {} : { samples }) });
+    descriptors: readableDescriptors, reader: servedReader, workerBaseline: "rebuild", ...(readLanes === undefined ? {} : { readLanes }), ...(samples === undefined ? {} : { samples }) });
   return { samples, projection, workerMembers, notificationReads: composeNotificationReads(database, history) };
 }

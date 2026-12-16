@@ -1,5 +1,5 @@
 import { ChevronRight, Inbox, Settings, Users } from "lucide-react";
-import { cn } from "../../lib/utils.js";
+import { cn } from "../../lib/class-names.js";
 import {
   Badge,
   Chip,
@@ -15,9 +15,8 @@ import {
   Skeleton,
   Spinner,
   TimelineSteps,
-  dsIcon,
-  dsText,
 } from "../../ds/ui.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { Row, Section } from "./section.js";
 import { SAMPLE_STEPS } from "./specimens.js";
 

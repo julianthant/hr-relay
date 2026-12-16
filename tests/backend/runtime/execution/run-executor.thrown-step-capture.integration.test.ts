@@ -50,7 +50,8 @@ type Page = BrowserScreenshotEvidence["state"] | "throws" | "deadline" | "deadli
 type Refusal = Extract<BrowserScreenshotEvidence, { state: "unavailable" }>["reason"];
 type HeldCapture = Readonly<{ entered(): void; release: Promise<void> }>;
 
-function sessionsShowing(page: Page, reachDeadline: () => void, refusal: Refusal = "page-closed", detail?: string, pendingCapture?: HeldCapture): SessionFactoryHarness {
+function sessionsShowing(page: Page, reachDeadline: () => void,
+  { refusal = "page-closed", detail, pendingCapture }: Readonly<{ refusal?: Refusal; detail?: string; pendingCapture?: HeldCapture }> = {}): SessionFactoryHarness {
   const base = happySessionHarness();
   return { ...base, factory: { ...base.factory, async open(input) {
     const resource = await base.factory.open(input);
@@ -74,7 +75,7 @@ function sessionsShowing(page: Page, reachDeadline: () => void, refusal: Refusal
 async function runThrownStep(page: Page, options: Readonly<{ notes?: "saved" | "screenshot-refused"; thrown?: Thrown; refusal?: Refusal; detail?: string; pendingCapture?: HeldCapture }> = {}) {
   const services: ReturnType<typeof createDiagnosticCaptureService>[] = [];
   const deadlines: (() => void)[] = [];
-  const h = await executorHarness({ sessions: sessionsShowing(page, () => deadlines.shift()?.(), options.refusal, options.detail, options.pendingCapture),
+  const h = await executorHarness({ sessions: sessionsShowing(page, () => deadlines.shift()?.(), options),
     stores: registryWithUcpathSearch(thrownTask(options.thrown ?? "timeout")),
     screenshotCapture: { capture: context => {
       const service = services[0];

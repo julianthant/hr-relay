@@ -36,7 +36,7 @@ import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harne
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { sessionsFromDay } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
-import { sessionCommandEffect } from "../../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
+import { sessionCommandEffect } from "../../../../src/dashboard/surfaces/sessions/session-command-effect.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP as SERVED_CATALOG_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-start.js";
@@ -75,6 +75,7 @@ try {
   const workers = composeWorkerPool({
     admission: h.admission, sessionGeneration: 1, profileRoot: join(h.repoRoot, rebuildRuntimeIsolation.browserProfileRoot), database: h.database,
     clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
+    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("l"), publishQueued: () => undefined }),
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
@@ -103,6 +104,7 @@ try {
   const workers = composeWorkerPool({
     admission: h.admission, sessionGeneration: 1, profileRoot: join(h.repoRoot, rebuildRuntimeIsolation.browserProfileRoot), database: h.database,
     clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
+    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("l"), publishQueued: () => undefined }),
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: () => { spawns += 1; throw new Error("fixture-spawn-reached"); }, settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
@@ -127,7 +129,7 @@ const signal = (): AbortSignal => new AbortController().signal;
 async function harness(beforeCrmEndpoint?: () => Promise<void>) {
   const f = await runtimeFixture(["executor.run", "system.ucpath.prod", "system.crm.prod"]);
   const {root:repoRoot, clock}=f;
-  const database=AuthorityDatabase.open({path:f.databasePath,busyTimeoutMs:250,migrationOwner:"setup-admission"},clock);
+  const database=AuthorityDatabase.open({path:f.databasePath,busyTimeoutMs:250,migrationOwner:"setup-admission"},{ clock });
   cleanup.push(async () => {
     releaseSeededWriteOwners(database, clock.now().toISOString());
     database.close();
@@ -299,12 +301,19 @@ try {
   const workers = composeWorkerPool({
     admission: h.f.admission, sessionGeneration: 1, profileRoot: h.f.input.config.paths.browserProfileRoot, database: h.database,
     clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
+    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("l"), publishQueued: () => undefined }),
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
   renameSync(h.f.executable,`${h.f.executable}.parked`);
-  assert.equal((await kernel.executeWorkerPool({ commandId: "33333333-3333-4333-8333-333333333333", requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count", target: { workflowId: personLookupDescriptor.id, expectedVersion: 0 }, payload: { desiredWorkers: 1 } })).state, "applied");
-  assert.equal(children.length, 0, "the plan's start is refused before spawn");
+  const plan = { commandId: "33333333-3333-4333-8333-333333333333", requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count", target: { workflowId: personLookupDescriptor.id, expectedVersion: 0 }, payload: { desiredWorkers: 1 } };
+  const refused = await kernel.executeWorkerPool(plan);
+  assert.strictEqual(refused.state, "rejected");
+  assert.match(refused.message, /browser\.assets/u);
+  assert.equal(h.database.authority.workerPools.get(personLookupDescriptor.id), undefined);
+  assert.deepEqual(h.database.authority.workerSlots.list(personLookupDescriptor.id), []);
+  assert.equal(children.length, 0, "the explicit addition refuses before spawn");
+  assert.equal((await kernel.executeWorkerPool({ ...plan, commandId: "33333333-3333-4333-8333-333333333334" }, true)).state, "applied");
   const slot = h.database.authority.workerSlots.list(personLookupDescriptor.id)[0]; assert.ok(slot);
   const command = (id: string) => ({ commandId: id, requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
     family: "worker-browser", type: "spawn-worker", target: { workflowId: personLookupDescriptor.id, expectedVersion: h.database.authority.workerPools.get(personLookupDescriptor.id)?.version }, payload: { workerId: slot.workerId } });
@@ -322,13 +331,14 @@ await _afterEachFixture0();
 }
 });
 
-it("a planned member whose start preflight refuses serves a not-started card beside its live peer, and the card's Retry starts it", async () => {
+it("a capacity plan serves a not-started card beside its live peer, and the card's Retry requires readiness", async () => {
 try {
 
   const h = await harness(); const children: ScriptedWorkerChild[] = [];
   const workers = composeWorkerPool({
     admission: h.f.admission, sessionGeneration: 1, profileRoot: h.f.input.config.paths.browserProfileRoot, database: h.database,
     clock: h.clock, scheduler: new ManualScheduler(h.clock, 0), maxWorkers: 4, ids: sequentialIdFactory("e"), preflight: h.preflight,
+    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("l"), publishQueued: () => undefined }),
     launch: { command: "/fixture/node", prefixArgs: [], cwd: "/fixture", environment: {} },
     spawn: scriptedWorkerSpawner(children), settleExit: () => undefined, onFault: error => { throw error; } });
   const kernel = h.kernelWith({ pool: workers.seam });
@@ -339,13 +349,13 @@ try {
   const catalog = SERVED_CATALOG;
   const served = () => { projection.rebuildFromTimeline(); return projection.buildDashboardDayWire(h.clock.now().toISOString().slice(0, 10)); };
   const envelope = (commandId: string) => ({ commandId, requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "worker-browser" });
-  const plan = (commandId: string, desiredWorkers: number) => kernel.executeWorkerPool({ ...envelope(commandId), type: "plan-worker-count",
-    target: { workflowId: personLookupDescriptor.id, expectedVersion: h.database.authority.workerPools.get(personLookupDescriptor.id)?.version ?? 0 }, payload: { desiredWorkers } });
+  const plan = (commandId: string, desiredWorkers: number, planOnly = false) => kernel.executeWorkerPool({ ...envelope(commandId), type: "plan-worker-count",
+    target: { workflowId: personLookupDescriptor.id, expectedVersion: h.database.authority.workerPools.get(personLookupDescriptor.id)?.version ?? 0 }, payload: { desiredWorkers } }, planOnly);
 
   assert.equal((await plan("44444444-4444-4444-8444-444444444441", 1)).state, "applied"); assert.equal(children.length, 1);
   renameSync(h.f.executable, `${h.f.executable}.parked`);
-  assert.equal((await plan("44444444-4444-4444-8444-444444444442", 2)).state, "applied", "the plan stays applied when its start is refused");
-  assert.equal(children.length, 1, "the refused member never spawns");
+  assert.equal((await plan("44444444-4444-4444-8444-444444444442", 2, true)).state, "applied", "planning capacity does not require launch readiness");
+  assert.equal(children.length, 1, "planning capacity does not spawn a worker");
 
   const day = served();
   assert.equal(day.workerAuthority.state, "present");
@@ -357,7 +367,7 @@ try {
   assert.deepEqual(added.controls, { basis: { state: "present", value: { lifetimeId: null, version: 0 } } });
   const view = sessionsFromDay(day, catalog, h.clock.now().toISOString());
   assert.equal(view.state, "ready");
-  assert.deepEqual(view.state === "ready" ? view.workers.map(worker => [worker.id, worker.state]) : [], [[peer.workerId, "idle"], [added.workerId, "failed"]]);
+  assert.deepEqual(view.state === "ready" ? view.workers.filter(worker => worker.id === added.workerId) : undefined, [], "a worker with no open window has no card");
 
   const retry = (commandId: string) => CommandRequestSchema.parse({ ...envelope(commandId), type: "retry-worker",
     target: { workerId: added.workerId, workflowId: added.workflowId, lifetimeId: null, expectedVersion: 0 } });
@@ -402,7 +412,7 @@ await _afterEachFixture0();
 
 for (const capability of ["dashboard.serve", "executor.run"] as const) it(`the default runtime factory verifies actual credential-owned authority for ${capability}`, async () => {
   const f = await runtimeFixture([capability]);
-  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "default-preflight-owner" }, f.clock);
+  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "default-preflight-owner" }, { clock: f.clock });
   try {
     const config = f.input.config, fingerprint = sha256Hex(canonicalJsonStringify(config));
     database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: f.input.scope.configSnapshotId, fingerprint,
@@ -422,7 +432,7 @@ for (const capability of ["dashboard.serve", "executor.run"] as const) it(`the d
 
 for (const fault of ["missing", "foreign", "stale"] as const) it(`the default runtime composition refuses a ${fault} credential owner before protected value reads`, async () => {
   const f = await runtimeFixture(["executor.run"]), foreign = fault === "foreign" ? await runtimeFixture(["executor.run"]) : undefined;
-  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "preflight-owner-refusal" }, f.clock);
+  const database = AuthorityDatabase.open({ path: f.databasePath, busyTimeoutMs: 250, migrationOwner: "preflight-owner-refusal" }, { clock: f.clock });
   let secretReads = 0;
   const input = { admission: f.admission, credentials: f.credentials, database, clock: f.clock, repoRoot: f.root,
     isolation: rebuildRuntimeIsolation, descriptors: { resolve: () => undefined }, descriptorSetHash: personLookupDescriptor.contractFingerprint,

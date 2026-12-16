@@ -3,7 +3,11 @@ import { authorityMutationCases, type MutationCase } from "../../../support/help
 import { createAuthorityAccountingTestWorld } from "../../../support/helpers/backend/authority-accounting-world.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, DEPENDENCY_RECORD, HASH_B, LATER, NOTIFICATION, NOW, UUID_1, UUID_3, UUID_7, UUID_8, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import {
+  CONFIG_SNAPSHOT, DEPENDENCY_RECORD, HASH_B, LATER, NOTIFICATION, NOW, UUID_1, UUID_3, UUID_7, UUID_8,
+  WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING,
+} from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, RUN_ID, RUN_SESSION, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { atomicWriteCheckpoint, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
@@ -105,8 +109,7 @@ afterEach(cleanup);
     const path = await databasePath();
     const database = AuthorityDatabase.open(
       { path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      CLOCK,
-      { afterStorageStep: (step) => { if (step === "timeline-event") throw new Error("injected nested outbox failure"); } },
+      { clock: CLOCK, writeCommitHooks: { afterStorageStep: (step) => { if (step === "timeline-event") throw new Error("injected nested outbox failure"); } } },
     );
     openDatabases.push(database);
     databasePaths.set(database, path);

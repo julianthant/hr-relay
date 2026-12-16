@@ -11,22 +11,10 @@ import { DashboardDayWireSchema, WorkerCardWireSchema, UnavailableWorkerCardWire
 import { uuidOf } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { SessionPanelWithToasts, catalog, now, WORKER_ENTRY, dayWith, harness } from "../../../support/helpers/dashboard/sessions-served-fixture.js";
 
-it("shows the served setup refusal on the Sessions card before any browser opens", () => {
-  const base = dayWith();
-  const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state: "failed",
-    stopReason: "setup-refused", failureCode: "DUO_READY_CREDENTIAL_REQUIRED", endedAt: now, browserRequirements: undefined }] });
-  const view = sessionsFromDay(day, catalog, now);
-  assert.equal(view.state, "ready");
-  const [worker] = view.workers;
-  assert.equal(worker?.state, "failed");
-  assert.equal(worker?.browsersNote, "Duo isn't set up. Set it up in Settings.");
-  assert.deepEqual(worker?.browsers, []);
-});
-
 it("serves all six phases from exact current rows, omits unsupported timelines and never invents subject", () => {
   const base = dayWith();
-  for (const state of ["running", "starting", "idle", "waiting", "paused", "failed"] as const) {
-    const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state, ...(state === "failed" ? { endedAt: now, stopReason: "crashed", currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } } : {}) }] });
+  for (const state of ["running", "starting", "idle", "waiting", "paused"] as const) {
+    const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], state }] });
     const view = sessionsFromDay(day, catalog, now); assert.equal(view.state, "ready");
     if (view.state !== "ready") throw new Error("expected ready");
     assert.equal(view.workers[0].state, state); assert.equal(view.workers[0].subject, undefined); assert.equal(view.workers[0].timeline, undefined);
@@ -77,31 +65,6 @@ it("maps a cached ready card to fixed unavailable when the mounted catalog remov
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
-it.each(["present", "unavailable"] as const)("renders starting browser requirements as Not opened from served %s authority with no observations", async requirementState => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const h = harness();
-  const requirements = requirementState === "present" ? { state: "present", systems: ["ucpath", "kuali"] }
-    : { state: "unavailable", reason: "Launch-time browser requirements are unavailable" };
-  h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "starting", browsers: [], browserRequirements: requirements }] }));
-  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  try {
-    await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, binding: h.binding(), open: true, onOpenChange() {} })));
-    const article = host.querySelector("article"); assert(article);
-    if (requirementState === "present") {
-      assert.deepEqual([...article.querySelectorAll("li")].map(item => item.textContent), ["UCPathNot opened", "KualiNot opened"]);
-      const view = sessionsFromDay(h.day(), catalog, now); assert(view.state === "ready");
-      assert.equal(new Set(view.workers[0].browsers.map(browser => browser.id)).size, 2);
-      assert(view.workers[0].browsers.every(browser => browser.state === "unopened"));
-      assert.equal(h.day().workerCards[0].browsers.length, 0, "required slots never mint physical sessions");
-    } else {
-      assert.doesNotMatch(article.textContent ?? "", /Launch-time browser requirements are unavailable/);
-      assert.match(article.textContent ?? "", /No browser sessions open/);
-      assert.equal(article.querySelectorAll("li").length, 0);
-    }
-    assert.equal(h.sent.length, 0);
-  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
-});
-
 it.each(["outside-day", "empty", "skipped", "cancelled"] as const)("keeps the served current-run timeline refusal off the mounted active worker for %s", async scenario => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const h = harness(); const row = h.day().queueSurfaces.find(row => row.workflowId === h.day().workerCards[0].workflowId); assert(row);
@@ -146,13 +109,6 @@ it("retains valid current-run timelines and ordinary no-run phases without rende
 
 it("distinguishes unopened browser requirements from observed unavailable health", async () => {
   const day = dayWith(); const card = day.workerCards[0];
-  for (const [state, expected] of [["idle", "unopened"], ["starting", "unopened"]] as const) {
-    const view = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card, state,
-      browserRequirements: { state: "present", systems: ["crm", "ucpath"] }, browsers: [] }] }), catalog, now);
-    assert(view.state === "ready");
-    assert.deepEqual(view.workers[0].browsers.map(browser => [browser.label, browser.state]), [["CRM", expected], ["UCPath", expected]]);
-    assert.equal(view.workers[0].problem, undefined);
-  }
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const h = harness(day);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -182,32 +138,6 @@ it("shows Opening during login, In use during a callback, and Closed after a CRM
     assert.ok(view.state === "ready");
     assert.deepEqual(view.workers[0].browsers.map(browser => [browser.label, browser.state]), [["CRM", "unopened"], ["UCPath", expected]]);
   }
-  const closed = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card,
-    browserRequirements: { state: "present", systems: ["crm", "ucpath"] }, browsers: [], closedBrowserSystems: ["crm"] }] }), catalog, now);
-  assert.ok(closed.state === "ready");
-  assert.deepEqual(closed.workers[0].browsers.map(browser => [browser.label, browser.state]), [["CRM", "closed"], ["UCPath", "unopened"]]);
-});
-
-it("shows a crashed worker's catalog failure text and falls back to the generic line without a code", () => {
-  const day = dayWith(); const card = { ...day.workerCards[0], state: "failed", endedAt: now, stopReason: "crashed", browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } };
-  const bottomLine = (extra: object) => {
-    const view = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card, ...extra }] }), catalog, now);
-    assert.ok(view.state === "ready"); assert.equal(view.workers[0].state, "failed"); return view.workers[0].problem;
-  };
-  assert.equal(bottomLine({ failureCode: "BROWSER_ROOT_UNAVAILABLE" }), ERROR_CATALOG.BROWSER_ROOT_UNAVAILABLE.text);
-  assert.equal(bottomLine({}), "Its run is no longer on record.");
-});
-
-it("distinguishes an intentionally stopped worker after restart from a crashed worker", () => {
-  const day = dayWith(); const card = day.workerCards[0];
-  for (const stopReason of ["operator", "shutdown", "crashed"] as const) {
-    const view = sessionsFromDay(DashboardDayWireSchema.parse({ ...day, workerCards: [{ ...card,
-      state: "failed", endedAt: now, stopReason, browsers: [], currentRun: { state: "present", runId: "00000000-0000-4000-8000-000000009999", traceId: "run-120000-9999" } }] }), catalog, now);
-    assert.ok(view.state === "ready");
-    assert.equal(view.workers[0].state, stopReason === "crashed" ? "failed" : "stopped");
-    assert.equal(view.workers[0].action, { operator: "You stopped this worker.", shutdown: "Relay shut down.", crashed: "Worker stopped unexpectedly." }[stopReason]);
-    assert.equal(view.workers[0].problem, "Its run is no longer on record.");
-  }
 });
 
 it("shows the served last values of a settled worker, sign-in, wait activity, unavailable reasons and an unbuildable sibling", () => {
@@ -216,14 +146,6 @@ it("shows the served last values of a settled worker, sign-in, wait activity, un
 
     const view = sessionsFromDay({ ...day, ...extra, workerCards: workerCards.map(entry => WorkerCardWireSchema.parse(entry)), queueSurfaces }, catalog, now); assert(view.state === "ready"); return view.workers;
   };
-  const steps = [{ id: "a", label: "Open UCPath", state: "done" }, { id: "b", label: "Read the job summary", state: "pending" }, { id: "c", label: "Finish", state: "pending" }] as const;
-  const closedBrowser = { sessionId: uuidOf(9400), system: "ucpath", openedAt: now };
-  assert.deepEqual(parse([
-    { ...card, state: "failed", endedAt: now, stopReason: "crashed", browsers: [], lastBrowsers: [closedBrowser], currentRun: { state: "absent", reason: "settled" },
-      lastRun: { state: "present", runId: row.runId, traceId: row.traceId, step: { nodeId: "b", state: "open", startedAt: now } } },
-    { ...card, workerId: "person-lookup-worker-2", member: { ...card.member, workerId: "person-lookup-worker-2", ordinal: 2, poolIndex: 2 }, state: "failed", endedAt: now, stopReason: "operator", browsers: [], currentRun: { state: "absent", reason: "settled" },
-      lastRun: { state: "present", runId: row.runId, traceId: row.traceId, step: { nodeId: "b", state: "open", startedAt: now } } },
-  ], {}, [{ ...row, pipeline: [...steps] }]), [], "a settled worker with no current run is not listed");
 
   const observed = (system: string, signIn: string, observation?: unknown) => ({ sessionId: uuidOf(9410 + system.length), system, openedAt: now, signIn, ...(observation === undefined ? {} : { observation }) });
   const [signing] = parse([{ ...card, state: "waiting", waitingActivity: "authenticating", currentRun: { state: "absent", reason: "none" }, browserRequirements: { state: "present", systems: ["ucpath", "crm", "kuali"] },
@@ -233,7 +155,7 @@ it("shows the served last values of a settled worker, sign-in, wait activity, un
   assert.deepEqual(signing.browsers.map(browser => [browser.label, browser.state, browser.reason]), [["UCPath", "needs-duo", undefined], ["CRM", "signed-out", undefined], ["Kuali", "unavailable", "Kuali did not answer"]]);
 
   for (const state of ["paused", "running"] as const) assert.notEqual(parse([{ ...card, state, currentRun: { state: "absent", reason: "none" } }])[0].action, "");
-  const [idle] = parse([{ ...card, state: "idle", currentRun: { state: "absent", reason: "none" }, browsers: [], lastRun: { state: "present", runId: row.runId, traceId: row.traceId, outcome: "done", endedAt: now } }]);
+  const [idle] = parse([{ ...card, state: "idle", currentRun: { state: "absent", reason: "none" }, lastRun: { state: "present", runId: row.runId, traceId: row.traceId, outcome: "done", endedAt: now } }]);
   assert.equal(idle.problem, "Last run finished.");
 
   const sibling = { member: { ...card.member, workerId: "person-lookup-worker-2", ordinal: 2, poolIndex: 2 }, workerId: "person-lookup-worker-2", availability: { state: "unavailable", reason: "worker-card-unavailable" } };

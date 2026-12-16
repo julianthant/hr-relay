@@ -57,10 +57,10 @@ describe("task-owned screenshots", () => {
   it("captures at the requested point without a lease-end duplicate", async () => {
     const { sessions, calls, captures, owner, warnings } = await world();
     let retained: (() => Promise<void>) | undefined;
-    await sessions.withDriver(need, "prod", new AbortController().signal, async (_driver, captureScreenshot) => {
+    await sessions.withDriver(need, "prod", new AbortController().signal, { operation: async (_driver, captureScreenshot) => {
       retained = captureScreenshot;
       calls.push("read"); await captureScreenshot(); calls.push("return");
-    }, owner);
+    }, screenshotOwner: owner });
     assert.deepEqual(calls, ["read", "capture", "persist", "return", "reset"]);
     assert.deepEqual(captures.map(capture => capture.trigger), [{ kind: "task-point", nodeId: "searching", attempt: 1, boundary: "step" }]);
     assert.deepEqual(warnings, []);
@@ -73,10 +73,10 @@ describe("task-owned screenshots", () => {
     const sampleLabels = ["dry-run sample: UCPath transaction number = T000000000000"];
     const primary = new Error("preview preparation failed");
     try {
-      await assert.rejects(sessions.withDriver(need, "prod", new AbortController().signal, async (_driver, captureScreenshot) => {
+      await assert.rejects(sessions.withDriver(need, "prod", new AbortController().signal, { operation: async (_driver, captureScreenshot) => {
         await captureScreenshot();
         throw primary;
-      }, { ...owner, sampleLabels }), error => error === primary);
+      }, screenshotOwner: { ...owner, sampleLabels } }), error => error === primary);
       assert.deepEqual(screenshotLabels, [sampleLabels, sampleLabels]);
       assert.deepEqual(captures.map(capture => ({ trigger: capture.trigger, sampleLabels: capture.sampleLabels })), [
         { trigger: { kind: "task-point", nodeId: "searching", attempt: 1, boundary: "step" }, sampleLabels },
@@ -86,20 +86,20 @@ describe("task-owned screenshots", () => {
   });
   it("allows a task-owned lease to defer capture while retaining automatic capture for other leases", async () => {
     const { sessions, captures, owner } = await world();
-    await sessions.withDriver(need, "prod", new AbortController().signal, async () => {}, owner);
+    await sessions.withDriver(need, "prod", new AbortController().signal, { operation: async () => {}, screenshotOwner: owner });
     assert.equal(captures.length, 0);
-    await sessions.withDriver(need, "prod", new AbortController().signal, async () => {});
+    await sessions.withDriver(need, "prod", new AbortController().signal, { operation: async () => {} });
     assert.deepEqual(captures.map(capture => capture.trigger), [{ kind: "lease-end", outcome: "succeeded" }]);
     await sessions.closeAll("worker-stop");
   });
   for (const failure of ["unavailable", "missing", "persist", "capture"] as const) it(`refuses ${failure} capture without continuing`, async () => {
     const { sessions, calls, captures, warnings, owner } = await world(failure);
     let continued = false;
-    await assert.rejects(sessions.withDriver(need, "prod", new AbortController().signal, async (_driver, captureScreenshot) => {
+    await assert.rejects(sessions.withDriver(need, "prod", new AbortController().signal, { operation: async (_driver, captureScreenshot) => {
       await captureScreenshot();
       continued = true;
       return { status: "found" };
-    }, owner), error => {
+    }, screenshotOwner: owner }), error => {
       const primary = error instanceof AggregateError ? error.cause : error;
       assert.ok(primary instanceof TaskError);
       assert.equal(primary.code, "BROWSER_SCREENSHOT_CAPTURE_FAILED");
@@ -136,8 +136,8 @@ it("refuses a task capture that resolves after cancellation", async () => {
   const delayed = new Promise<void>(resolve => { release = resolve; });
   const { sessions, captures, owner } = await world(undefined, async () => { started(); await delayed; });
   const controller = new AbortController();
-  const operation = sessions.withDriver(need, "prod", controller.signal, async (_driver, captureScreenshot) => { await captureScreenshot(); }, owner);
-  await waiting;
+  const operation = sessions.withDriver(need, "prod", controller.signal, { operation: async (_driver, captureScreenshot) => { await captureScreenshot(); }, screenshotOwner: owner });
+  assert.equal(await Promise.race([waiting, operation.then(() => "settled")]), undefined);
   controller.abort();
   release();
   await assert.rejects(operation, /aborted/);
@@ -149,9 +149,9 @@ it("refuses a task capture that resolves after cancellation", async () => {
 it("retains the task failure and failure-diagnostic and cleanup errors together", async () => {
   const { sessions, owner } = await world("capture-and-close");
   const primary = new Error("task operation failed");
-  await assert.rejects(sessions.withDriver(need, "prod", new AbortController().signal, async () => {
+  await assert.rejects(sessions.withDriver(need, "prod", new AbortController().signal, { operation: async () => {
     throw primary;
-  }, owner), error => {
+  }, screenshotOwner: owner }), error => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 3);
     assert.equal(error.cause, primary);

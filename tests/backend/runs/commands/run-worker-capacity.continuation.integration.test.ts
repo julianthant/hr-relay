@@ -10,7 +10,8 @@ import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../suppor
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import { childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import type { BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID, intakeFixtureDescriptor, intakeFixtureProjection } from "../../../support/fixtures/intake-workflow-fixture.js";
 import { reviewedIntakeFixture } from "../../../support/fixtures/intake-kernel-seams.js";
@@ -49,7 +50,7 @@ function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" 
   const scheduler = new ManualScheduler(clock), children: ScriptedWorkerChild[] = [], failures: Error[] = [];
   const workers = composeWorkerPool({
     admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
-    profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers, ids: { uuid: randomUUID },
+    profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers, ids: { uuid: randomUUID }, lifecycle,
     launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
     spawn: scriptedWorkerSpawner(children), onFault: error => { failures.push(error); },
     settleExit: member => reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database,

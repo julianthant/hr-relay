@@ -1,3 +1,4 @@
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import type { Page } from "playwright";
 import type { DuoCeremonyGate, DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
@@ -8,7 +9,6 @@ import type { SignInCheck, SignInStep } from "../../../models/trust/failure.js";
 import type { LoginResult } from "../../../models/sessions/session.js";
 
 export type BrowserLoginStep = SignInStep;
-
 
 type BrowserSignInCode = Extract<ErrorCatalogCode, `${string}_SIGN_IN_FAILED`>;
 export type BrowserLandingStallCode = Extract<ErrorCatalogCode,
@@ -33,17 +33,21 @@ export function ucpathMaintenanceFailureCode(observedUrl: string): "UCPATH_MAINT
   return "UCPATH_MAINTENANCE";
 }
 
-export class BrowserLoginError extends Error {
+export class BrowserLoginError extends CatalogedError<BrowserLoginFailureCode> {
+  readonly observedUrl: string;
+  readonly check?: SignInCheck | undefined;
+
   constructor(
     readonly system: BrowserSystemId,
     readonly step: BrowserLoginStep,
     readonly detail: string,
-    readonly observedUrl: string,
-    options?: ErrorOptions,
-    readonly code: BrowserLoginFailureCode = SIGN_IN_CODES[system],
-    readonly check?: SignInCheck,
+    { observedUrl, options, code = SIGN_IN_CODES[system], check }: {
+      observedUrl: string; options?: ErrorOptions | undefined; code?: BrowserLoginFailureCode; check?: SignInCheck | undefined;
+    },
   ) {
-    super(ERROR_CATALOG[code].text, options);
+    super(code, { disposition: "refused", retryable: false, wireText: "catalog" }, undefined, options);
+    this.observedUrl = observedUrl;
+    this.check = check;
     this.name = "BrowserLoginError";
   }
 }
@@ -66,8 +70,9 @@ export class DuoTerminalRefusalError extends BrowserLoginError {
   readonly path: string;
   readonly title: string;
 
-  constructor(system: BrowserSystemId, detail: string, observedUrl: string, options?: ErrorOptions, title = "") {
-    super(system, "duo-clearance", detail, observedUrl, options, "DUO_TERMINAL_REFUSAL");
+  constructor(system: BrowserSystemId, detail: string, observedUrl: string,
+    { options, title = "" }: { options?: ErrorOptions; title?: string } = {}) {
+    super(system, "duo-clearance", detail, { observedUrl, options, code: "DUO_TERMINAL_REFUSAL" });
     this.name = "DuoTerminalRefusalError";
     const url = URL.parse(observedUrl);
     this.host = url?.hostname ?? "unknown";
@@ -75,7 +80,6 @@ export class DuoTerminalRefusalError extends BrowserLoginError {
     this.title = title.replace(/https?:\/\/\S+/giu, "[URL]").slice(0, 200);
   }
 }
-
 
 export class BrowserLandingStallError extends BrowserLoginError {
   override readonly code: BrowserLandingStallCode;
@@ -87,7 +91,7 @@ export class BrowserLandingStallError extends BrowserLoginError {
     page: Readonly<{ host: string; path: string; title: string }>, options?: ErrorOptions) {
     const url = URL.parse(`https://${page.host}${page.path}`);
     const observedUrl = url === null || url.origin === "null" ? "" : `${url.origin}${url.pathname}`;
-    super(system, "duo-clearance", ERROR_CATALOG[code].text, observedUrl, options, code);
+    super(system, "duo-clearance", ERROR_CATALOG[code].text, { observedUrl, options, code });
     this.name = "BrowserLandingStallError";
     this.code = code;
     this.host = url?.hostname ?? "unknown";
@@ -106,7 +110,6 @@ export interface AuthenticatedApplicationEvidence {
 export type AuthenticationProbe =
   | Readonly<{ authenticated: true; evidence: AuthenticatedApplicationEvidence }>
   | Readonly<{ authenticated: false; observedUrl: string; reason: string; check: SignInCheck }>;
-
 
 export interface AuthenticationVerificationContext {
   readonly assertCurrent: () => void;

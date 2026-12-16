@@ -1,14 +1,22 @@
+import type { ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
+import { preflightRunnerTimeout, type PreflightRunnerTimeoutError } from "../../../../models/preflight/preflight.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import { workerPoolMember } from "../../../../models/run/worker-slot.js";
 import { PlannedWorkerCountSchema } from "../../../../rules/commands/commands.js";
+import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
 import type { WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
+import { recordWorkerLaunchTimeout } from "../../../runtime/workers/worker-admission-refusal.js";
 import { WorkerPoolError, WorkerSetupRefusedError, type WorkerMemberView, type WorkerPool } from "../../../runtime/workers/worker-pool.js";
+import { isSignInHoldCode } from "../../../runtime/workers/worker-sign-in-hold.js";
+import { cancelSignInHeldRuns, type SignInHoldCancellationInput } from "../../../runs/lifecycle/sign-in-hold-cancellation.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
+import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
-interface DemandInput {
-  readonly database: AuthorityDatabase;
+export type { SignInHoldCancellationInput };
+
+interface DemandInput extends SignInHoldCancellationInput {
   readonly maxWorkers: number;
   readonly pool: WorkerPool;
   readonly waiting: Set<string>;
@@ -16,14 +24,50 @@ interface DemandInput {
   readonly ensure: WorkerPoolRuntimeSeam["ensure"];
 }
 
+class WorkerLaunchTimeoutRefusal extends WorkerControlRefusal {
+  constructor(timeout: PreflightRunnerTimeoutError, cause: unknown) {
+    super(`PREFLIGHT_TIMEOUT (${timeout.check}). Check Settings › Preflight.`, { cause });
+  }
+}
+
+export async function prepareWorkerLaunch(input: WorkerPoolCompositionInput["preflight"], signal: AbortSignal, retryTimeout: boolean): Promise<void> {
+  if (input === undefined) return;
+  const check = async (): Promise<void> => {
+    await input.admission.prepare(input.currentScope(), signal);
+    input.admission.assertReady(input.currentScope());
+  };
+  try {
+    await check().catch((error: unknown) => {
+      if (!retryTimeout || signal.aborted || preflightRunnerTimeout(error) === undefined) throw error;
+      return check();
+    });
+  } catch (error) {
+    const timeout = retryTimeout && !signal.aborted ? preflightRunnerTimeout(error) : undefined;
+    if (timeout !== undefined) throw new WorkerLaunchTimeoutRefusal(timeout, error);
+    if (error instanceof PreflightAdmissionRefusal) throw new WorkerControlRefusal(error.message, { cause: error });
+    throw error;
+  }
+}
+
 export function openWorkerSlots(maxWorkers: number, views: readonly WorkerMemberView[]): number {
   return maxWorkers - views.filter(view => view.state !== "exited" || view.exit === undefined).length;
 }
 
-export function claimFailure(view: WorkerMemberView | undefined): "RUN_READ_UNAVAILABLE" | "OCR_PUBLICATION_REFUSED" | undefined {
+export function claimFailure(view: WorkerMemberView | undefined, admittedSince?: (at: string) => boolean): ErrorCatalogCode | undefined {
   const exit = view?.exit;
   if (exit?.outcome !== "crashed") return undefined;
-  return exit.failureCode === "RUN_READ_UNAVAILABLE" || exit.failureCode === "OCR_PUBLICATION_REFUSED" ? exit.failureCode : undefined;
+  const code = exit.failureCode;
+  if (code === "RUN_READ_UNAVAILABLE" || code === "OCR_PUBLICATION_REFUSED") return code;
+  return isSignInHoldCode(code) && admittedSince?.(exit.at) !== true ? code : undefined;
+}
+
+function runnableRuns(input: DemandInput, workflowId: string): readonly RunRecord[] {
+  const authority = input.database.authority;
+  return input.database.withAuthorityReadSnapshot(() => authority.runs.listNonTerminal().filter(run => isRunnable(authority, run, workflowId)));
+}
+
+function admittedAfter(runs: readonly RunRecord[], at: string): boolean {
+  return runs.some(run => Date.parse(run.envelope.enqueuedAt) > Date.parse(at));
 }
 
 function isRunnable(authority: AuthorityDatabase["authority"], run: RunRecord, workflowId: string): boolean {
@@ -48,15 +92,16 @@ function available(input: DemandInput, workflowId: string) {
     return view === undefined || view.state === "exited" && view.exit !== undefined
       && !(view.exit.outcome === "stopped" && view.exit.reason === "remove");
   });
-  const stopped = exited.filter(slot => claimFailure(views.get(slot.workerId)) === undefined);
-  const held = exited.flatMap(slot => claimFailure(views.get(slot.workerId)) ?? []);
+  const runnable = runnableRuns(input, workflowId);
+  const admittedSince = (at: string): boolean => admittedAfter(runnable, at);
+  const stopped = exited.filter(slot => claimFailure(views.get(slot.workerId), admittedSince) === undefined);
+  const held = exited.flatMap(slot => claimFailure(views.get(slot.workerId), admittedSince) ?? []);
   const closing = candidates.filter(slot => {
     const view = views.get(slot.workerId);
     return view?.state === "exited" && view.exit === undefined
       || view?.state === "stopping" && input.pool.waitForIdleStop(slot.workerId) !== undefined;
   }).length;
-  const demand = input.database.withAuthorityReadSnapshot(() => authority.runs.listNonTerminal().filter(run => isRunnable(authority, run, workflowId)).length);
-  return { size: slots.length, shortfall: Math.max(0, demand - free), stopped, held, closing, open: openWorkerSlots(input.maxWorkers, snapshot) };
+  return { size: slots.length, shortfall: Math.max(0, runnable.length - free), stopped, held, closing, open: openWorkerSlots(input.maxWorkers, snapshot) };
 }
 
 function running(input: DemandInput, workflowId: string): boolean {
@@ -72,11 +117,21 @@ function setupRefusal(input: DemandInput, workflowId: string): WorkerSetupRefusa
   return undefined;
 }
 
+async function prepareColdCapacity(input: DemandInput, workflowId: string): Promise<void> {
+  try { await input.preflight(); }
+  catch (error) {
+    if (error instanceof WorkerLaunchTimeoutRefusal && !running(input, workflowId)) {
+      recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error);
+    }
+    throw error;
+  }
+}
+
 async function ensureRunning(input: DemandInput, workflowId: string): Promise<void> {
   input.pool.wakeForWork(workflowId);
   let capacity = available(input, workflowId);
   if (capacity.shortfall > 0 && capacity.stopped.length > 0 && capacity.open > 0) {
-    await input.preflight();
+    await prepareColdCapacity(input, workflowId);
     capacity = available(input, workflowId);
   }
   const members = capacity.stopped.slice(0, Math.min(capacity.shortfall, Math.max(0, capacity.open)));
@@ -92,10 +147,20 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
   throw new WorkerControlRefusal("worker-start-failed");
 }
 
+function releaseSignInHold(input: DemandInput, view: WorkerMemberView): readonly string[] {
+  const exit = view.exit, { workerId, workflowId } = view.member;
+  if (exit?.outcome !== "crashed" || !isSignInHoldCode(exit.failureCode) || running(input, workflowId)) return [];
+  return cancelSignInHeldRuns(input, runnableRuns(input, workflowId), { workerId, code: exit.failureCode, at: exit.at });
+}
+
 export function createWorkerDemand(input: DemandInput) {
   return {
     running: (workflowId: string) => running(input, workflowId),
     setupRefusal: (workflowId: string) => setupRefusal(input, workflowId),
+    settleCrash: (view: WorkerMemberView, respawn: (view: WorkerMemberView) => void) => {
+      if (claimFailure(view) === undefined) respawn(view); else releaseSignInHold(input, view);
+    },
+    admittedSince: (workflowId: string, at: string) => admittedAfter(runnableRuns(input, workflowId), at),
     ensureRunning: (workflowId: string) => ensureRunning(input, workflowId),
     queuedWorkflows: (workflowIds: readonly string[]) => input.database.withAuthorityReadSnapshot(() => {
       const authority = input.database.authority;

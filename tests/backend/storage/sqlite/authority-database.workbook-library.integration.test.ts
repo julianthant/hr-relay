@@ -22,7 +22,7 @@ const workbook = { name: "Dates.xlsx", themes: [], hasFormulas: false, sheets: [
 async function fixture() {
   const profile = await createBoundProfileFixture();
   profiles.push(profile);
-  const open = () => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "workbook-test" }, clock);
+  const open = () => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "workbook-test" }, { clock });
   return { path: profile.path, open };
 }
 afterEach(async () => { for (const profile of profiles.splice(0)) await profile.close(); });
@@ -100,8 +100,9 @@ it.each(["head", "creation-value", "creation-missing"])("refuses corrupt workboo
       raw.exec("DROP TRIGGER workbook_creations_immutable; DROP TRIGGER workbook_creations_retained");
       if (corruption === "creation-value") raw.prepare("UPDATE workbook_creations SET payload_json='{}' WHERE id=?").run(first.libraryId);
       else raw.prepare("DELETE FROM workbook_creations WHERE id=?").run(first.libraryId);
-      for (const trigger of triggers) if (typeof trigger.sql === 'string' && /^CREATE TRIGGER workbook_creations_(?:immutable|retained)\b/u.test(trigger.sql)) raw.exec(trigger.sql);
-
+      triggers.forEach(trigger => {
+        if (typeof trigger.sql === 'string' && /^CREATE TRIGGER workbook_creations_(?:immutable|retained)\b/u.test(trigger.sql)) raw.exec(trigger.sql);
+      });
     }
   } finally { raw.close(); }
   assert.throws(f.open, error => error instanceof Error && error.cause instanceof WorkbookLibraryError

@@ -1,5 +1,5 @@
+import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs,{ copyFileSync,existsSync,lstatSync,readdirSync,readFileSync,renameSync,rmSync,writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -8,114 +8,37 @@ import { describe,it,vi } from "vitest";
 import { z } from "zod";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
-import { reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { NativeBrowserClosureUnprovedError } from "../../../../src/backend/runtime/browser/native-browser.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { isOfflineMaintenanceOperationActive,RuntimeAlreadyRunningError,RuntimeLifetimeLock,type OfflineMaintenanceOperation } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as nativeBrowserInventory from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { BrowserProfileStillClosingError } from "../../../../src/workflow-kit/session.js";
-import { testProcessImport } from "../../../support/compiled-process.js";
 import { createStorageRestoreTestWorld } from "../../../support/helpers/backend/storage-restore-world.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { AuthorityDatabase as FixtureAuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
-
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { createProfileSession } from "../../../../src/backend/profiles/profile-session.js";
-
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { acquireRecoveryRuntimeRestore,RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-
 import { CanonicalCredentialHeadSchema,createCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { credentialKeyCustody } from "../../../../src/backend/storage/configuration/credential-key-custody.js";
-import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
-
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService,OfflineRestoreFailure,resumeAutomaticAuthorityRestore } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { DuoCredentialRecordSchema } from "../../../../src/models/config/duo-credential-store.js";
 import { deriveSettingsPatchFingerprint,initialSettingsFileRecord,SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
-import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { runClaim } from "../../../../src/models/run/record.js";
-import { manualClock,systemClock,type Clock } from "../../../../src/rules/time/clock.js";
+import { manualClock, systemClock } from "../../../../src/rules/time/clock.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
-
 import { ATOMIC_WRITE_COMMIT,CONFIG_SNAPSHOT,WRITE_ATTEMPT,WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { createBoundProfileFixture,signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
-
+import { signInBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
-
 import { seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
-import { scaledMs } from "../../../support/time-scale.js";
-
-async function world(clock: Clock = systemClock) {
-  const fixture = await createBoundProfileFixture();
-  const profileId = fixture.admission.profileBinding.profileId;
-  const headPath = join(fixture.machine.stateRoot, "machine", "credential-keys", profileId + ".json");
-  const processLockRoot = join(fixture.workspace, rebuildRuntimeIsolation.processLockRoot);
-  let admission = fixture.admission;
-  const renew = (select = false) => {
-    if (select) createProfileRegistry(fixture.machine).advanceSession(profileId);
-    admission = fixture.machine.profiles.admitProfile(profileId); return admission;
-  };
-  const store = () => createCredentialStore({ admission, stateRoot: fixture.stateRoot });
-  const sources = new Map<string, AuthorityDatabase>(), completed = new Map<string, { profileId: string; epoch: number }>();
-  const newSession = () => createProfileSession({ admission: fixture.machine, machineRoot: fixture.machine.stateRoot,
-    activity: { hasUnquiescedWork: () => false },
-    prepareLogout(id, owner) {
-      const database = AuthorityDatabase.open(owner, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity-logout" }, clock, undefined, undefined, undefined,
-        createCredentialStore({ admission: owner, stateRoot: owner.stateRoot }));
-      sources.set(id, database);
-      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
-    },
-    closeStorage(id) { sources.get(id)?.close(); },
-    prepareLogoutContinuation(operation) { assert.equal(operation.profileId, profileId); },
-    completedLogout: id => completed.get(id),
-  });
-  const logout = async (token: string) => {
-    const result = currentSession.logOut(token, { at: "2026-10-21T12:01:00.000Z" });
-    assert.equal(result.state, "cancelling");
-    if (result.state !== "cancelling") throw new Error("fixture logout did not produce its actual operation");
-    const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(fixture.machine.stateRoot, "machine", "operations", `${result.operationId}.json`), "utf8")));
-    const database = sources.get(profileId); assert.ok(database);
-    const stopped = await database.logout.settlePendingLogout(fixture.machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
-    await stopped.complete();
-    completed.set(operation.operationId, { profileId, epoch: operation.sessionGeneration + 1 });
-    stopped.dispose();
-    return currentSession.resumeLogout(operation.operationId);
-  };
-  let currentSession = newSession();
-  const session = () => currentSession;
-  const signIn = () => {
-    currentSession = newSession();
-    const result = currentSession.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });
-    assert.equal(result.state, "active");
-    if (result.state !== "active") throw new Error("fixture-sign-in-refused");
-    renew(); return result;
-  };
-  const backup = async () => {
-    const database = AuthorityDatabase.open(admission, { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "restore-continuity" }, clock);
-    try {
-      const report = await new AuthorityBackupService(admission, database.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock)
-        .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
-      const manifest = report.manifests[0];
-      assert.ok(manifest);
-      return join(fixture.stateRoot, "backups", "authority", manifest.backupFileName + ".manifest.json");
-    } finally { database.close(); }
-  };
-  const operation = () => admission.machine.acquireOfflineMaintenance();
-  const restore = (projection: (path: string) => Promise<void> = async () => {}, replace = renameSync) => new OfflineAuthorityRestoreService(profileBrowserClosure, admission,
-    { authorityPath: fixture.path, suspectDirectory: join(fixture.stateRoot, "backups", "suspects"), busyTimeoutMs: 250, processLockRoot},
-    projection, clock, { copyFile: copyFileSync, atomicReplace: replace }, store());
-  let controllerClosure: Promise<void> | undefined;
-  const closeController = (): Promise<void> => controllerClosure ??= (async () => {
-    await currentSession.closeOnboarding(); currentSession.close(); await fixture.closeController();
-  })();
-  return { ...fixture, profileId, headPath, processLockRoot, renew, store, session, signIn, logout, backup, operation, restore, closeController, current: () => admission };
-}
+import { spawn } from "node:child_process";
+import { testProcessImport } from "../../../support/compiled-process.js";
+import { closeCustodyFixture, waitForFile, world } from "./profile-continuity-world.js";
 
 function childJob(script: string) {
   const child = spawn(process.execPath, ["--import", testProcessImport(), "--input-type=module", "-e", script], { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
@@ -124,19 +47,6 @@ function childJob(script: string) {
   child.stderr.resume();
   const done = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
   return { child, done, output: () => output };
-}
-async function waitForFile(path: string) {
-  const deadline = Date.now() + scaledMs(10_000);
-  while (!existsSync(path)) {
-    if (Date.now() > deadline) throw new Error("synthetic-child-barrier-unreached");
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-}
-
-async function closeCustodyFixture(close: () => Promise<void>, primary: { error: unknown } | undefined): Promise<void> {
-  try { await close(); }
-  catch (error) { throw new AggregateError(primary === undefined ? [error] : [primary.error, error], "completed-custody-fixture-close-failed", { cause: error }); }
-  if (primary !== undefined) throw primary.error;
 }
 
 describe("profile restore continuity", () => {
@@ -178,11 +88,19 @@ describe("profile restore continuity", () => {
       const protectedBytes = readFileSync(join(paths.stateRoot, "credentials", "protected.json"));
       const machineRoot = join(paths.repoRoot, rebuildRuntimeIsolation.stateRoot, "machine");
       const independent = () => Object.fromEntries(Object.entries(storageTree(machineRoot)).filter(([path]) => path !== "profiles.json"));
+      const store = storeOwner(paths.admission, paths.admission.profileBinding.profileId);
+      const before = requireStoreWitness(store), name = `stopped-store-${before.profileId}.json`;
       const independentBefore = independent();
+      assert.ok(independentBefore[name]);
       const restored = await drill.repairAutomatically(paths);
       assert.equal(restored.exitCode, 0, restored.output);
       assert.notDeepEqual(readFileSync(paths.authorityPath), corrupted);
-      assert.deepEqual(independent(), independentBefore);
+      const after = requireStoreWitness(store, paths.authorityPath), files = independent();
+      assert.notEqual(after.epoch, before.epoch);
+      assert.equal(after.fences, before.fences);
+      assert.ok(files[name]);
+      assert.notEqual(files[name], independentBefore[name]);
+      assert.deepEqual(files, { ...independentBefore, [name]: files[name] });
       assert.deepEqual(readFileSync(join(paths.stateRoot, "credentials", "protected.json")), protectedBytes);
       paths.renewAfterRestore();
       const current = drill.open(paths);
@@ -236,7 +154,7 @@ describe("profile restore continuity", () => {
     native.mockRestore(); inventoryProbe.mockRestore();
     try{
       if(operation!==undefined&&isOfflineMaintenanceOperationActive(operation)) {
-        await nativeBrowserInventory.probeRestoreProfileBrowsersClosed(f.current(),f.processLockRoot,operation,clock,profileBrowserClosure);
+        await nativeBrowserInventory.probeRestoreProfileBrowsersClosed(f.current(),f.processLockRoot,operation,{ clock, browserClosure: profileBrowserClosure });
         operation.release();
       }
       await f.close();
@@ -310,7 +228,7 @@ describe("profile restore continuity", () => {
     const f = await world();
     try {
       const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "restore-settings-unknown" };
-      let database = FixtureAuthorityDatabase.open(options, undefined, undefined, undefined, undefined, f.store());
+      let database = FixtureAuthorityDatabase.open(options, { credentials: f.store() });
       let expected: unknown;
       const settingsCommandId = randomUUID();
       try {
@@ -318,7 +236,7 @@ describe("profile restore continuity", () => {
           { stateRoot: f.stateRoot, artifactRoot: f.admission.artifactRoot });
         const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
         seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-          transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, f.path, 2, snapshot);
+          transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, f.path, { preferredPoolIndex: 2, snapshot });
         fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, f.path);
         const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId);
         assert.ok(run); const claim = runClaim(run); assert.ok(claim);
@@ -341,7 +259,7 @@ describe("profile restore continuity", () => {
       } finally { database.close(); }
       const manifestPath = await f.backup();
       await f.restore().restore({ manifestPath }, f.operation());
-      database = AuthorityDatabase.open(f.renew(true), options, undefined, undefined, undefined, undefined, f.store());
+      database = AuthorityDatabase.open(f.renew(true), options, { credentials: f.store() });
       try {
         assert.deepEqual({ settings: database.authority.settingsCurrent.get(), command: database.authority.commands.get(settingsCommandId),
           audit: database.authority.commandAudits.findByCommand(settingsCommandId), intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId),
@@ -638,7 +556,6 @@ describe("profile restore continuity", () => {
   });
 
 });
-
 
 it("releases consumed restore ownership if stopped-facade derivation fails before payload effects", async () => {
   const f = await world();

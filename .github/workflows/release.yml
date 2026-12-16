@@ -35,11 +35,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup-node
       - name: Prepare the package version and trust key
         run: |
           node --input-type=module <<'JS'
@@ -171,7 +167,6 @@ jobs:
           if [[ -z "$release" ]]; then
             gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
           else
-            # The existing Relay release command can publish this tag before its Mac packages are ready.
             read -r id draft <<< "$release"
             assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --paginate --slurp)
             for file in "${files[@]}"; do

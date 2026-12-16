@@ -1,5 +1,6 @@
 import { runSettlementColumns } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { projectActivityPopulation } from "../../../../src/dashboard/state/activity-population.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "csv-parse/sync";
@@ -43,11 +44,24 @@ const range = { from: "2026-10-01", to: "2026-10-01" };
 const at = "2026-10-01T12:00:00.000Z";
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0)) await dispose(); });
+type RunOptions = Omit<Parameters<typeof runRecordOf>[0], "seed">;
+
+function initialRun(seed: number, options: RunOptions) {
+  const { lifecycle, enqueuedAt: requestedEnqueue } = options;
+  const hasLifecycle = typeof lifecycle === "object" && lifecycle !== null;
+  const missingTiming = hasLifecycle && "endedAt" in lifecycle && typeof lifecycle.endedAt === "string" && lifecycle.endedAt < at;
+  const settledByTransition = hasLifecycle && "outcome" in lifecycle
+    && (lifecycle.outcome === "cancelled" || lifecycle.outcome === "discarded" || lifecycle.outcome === "superseded");
+  const source = runRecordOf({ seed, enqueuedAt: missingTiming ? "2026-10-01T11:00:00.000Z" : at, dryRun: true, displayName: `Person ${seed}`, ...options, ...(settledByTransition ? { lifecycle: { state: "queued" } } : {}) });
+  const record = RunRecordSchema.parse({ ...source, envelope: { ...source.envelope, enqueuedAt: requestedEnqueue ?? at } });
+  return { lifecycle, settledByTransition, record };
+}
+
 async function fixture() {
   const profile = await createBoundProfileFixture();
   const { path } = profile;
   const clock = manualClock(new Date(at));
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "activity-population-test" }, clock);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "activity-population-test" }, { clock });
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const raw = new DatabaseSync(path);
   raw.exec("PRAGMA foreign_keys=ON");
@@ -57,14 +71,9 @@ async function fixture() {
     let state = search.rebuild({ restart: true, limit: 500 }, database.getMeta().authorityGeneration, at);
     while (state.state === "building") state = search.rebuild({ restart: false, limit: 500 }, database.getMeta().authorityGeneration, at);
   };
-  const add = (seed: number, options: Omit<Parameters<typeof runRecordOf>[0], "seed"> = {}, failureCode = "FIXTURE_FAILURE", nodeId?: string) => {
-    const lifecycle = options.lifecycle;
-    const requestedEnqueue = options.enqueuedAt;
-    const missingTiming = lifecycle !== undefined && typeof lifecycle === "object" && lifecycle !== null && "endedAt" in lifecycle && typeof lifecycle.endedAt === "string" && lifecycle.endedAt < at;
-    const settledByTransition = lifecycle !== undefined && typeof lifecycle === "object" && lifecycle !== null && "outcome" in lifecycle
-      && (lifecycle.outcome === "cancelled" || lifecycle.outcome === "discarded" || lifecycle.outcome === "superseded");
-    const source = runRecordOf({ seed, enqueuedAt: missingTiming ? "2026-10-01T11:00:00.000Z" : at, dryRun: true, displayName: `Person ${seed}`, ...options, ...(settledByTransition ? { lifecycle: { state: "queued" } } : {}) });
-    let record = RunRecordSchema.parse({ ...source, envelope: { ...source.envelope, enqueuedAt: requestedEnqueue ?? at } });
+  const add = (seed: number, options: RunOptions = {}, failureCode = "FIXTURE_FAILURE", nodeId?: string) => {
+    const { lifecycle, settledByTransition, record: initial } = initialRun(seed, options);
+    let record = initial;
     let result;
     let failure;
     if (record.lifecycle.state === "terminal" && record.lifecycle.outcome === "done") {
@@ -328,16 +337,22 @@ describe("selected Analytics population", () => {
     const day = { day: "2026-10-01", runs: 7, outcomes: attention };
     expect(report.outcomeSplit).toEqual(attention);
     expect(report.days).toEqual([expect.objectContaining(day)]);
-    expect(report.workflows).toEqual([expect.objectContaining({ workflowId: "person-lookup", outcomes: attention, days: [expect.objectContaining(day)] })]);
+    expect(report.workflows).toEqual([expect.objectContaining({ workflowId: "person-lookup", outcomes: attention, open: 4, days: [expect.objectContaining(day)] })]);
+    expect(report.statuses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: "interrupted", runs: 1 }),
+      expect.objectContaining({ status: "blocked", runs: 1 }),
+    ]));
     const blockedOnChild = deriveRunStatus({ lifecycle: { state: "queued" }, delegationWait: { nodeId: "searching", state: "blocked" } });
     expect(blockedOnChild).toBe("blocked");
     const counted = createActivityAnalytics();
     counted.observe({ workflowId: "person-lookup", day: "2026-10-01", status: blockedOnChild, lifecycleState: "queued", durationMs: null });
     counted.observe({ workflowId: "person-lookup", day: "2026-10-01", status: "partial", lifecycleState: "terminal", durationMs: null });
     expect(counted.outcomeSplit()).toEqual({ done: 0, failed: 0, attention: 1 });
-    expect(counted.workflow("person-lookup").outcomes).toEqual({ done: 0, failed: 0, attention: 1 });
-    expect(counted.workflow("person-lookup").days).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 2, outcomes: { done: 0, failed: 0, attention: 1 } })]);
-    expect(counted.days()).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 2, outcomes: { done: 0, failed: 0, attention: 1 } })]);
+    counted.observe({ workflowId: "person-lookup", day: "2026-10-01", status: "interrupted", lifecycleState: "terminal", durationMs: null });
+    expect(counted.outcomeSplit()).toEqual({ done: 0, failed: 0, attention: 2 });
+    expect(counted.workflow("person-lookup").outcomes).toEqual({ done: 0, failed: 0, attention: 2 });
+    expect(counted.workflow("person-lookup").days).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 3, outcomes: { done: 0, failed: 0, attention: 2 } })]);
+    expect(counted.days()).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 3, outcomes: { done: 0, failed: 0, attention: 2 } })]);
   });
 
   it("keeps unregistered failure steps unavailable even when old log spans name them", async () => {
@@ -430,6 +445,19 @@ describe("selected Analytics population", () => {
     for (const served of [csv, JSON.stringify(report), JSON.stringify(population)]) expect(served).not.toMatch(/retired-workflow/u);
   });
 
+  it("returns the interrupted run counted by Needs attention for the same selection", async () => {
+    const f = await fixture();
+    const run = f.add(61, { lifecycle: { state: "terminal", outcome: "interrupted", endedAt: at } });
+    f.publish();
+    const selected = f.service.read(range);
+    const summary = projectActivityPopulation(selected);
+    expect(selected.report.outcomeSplit.attention).toBe(1);
+    expect(summary.outstanding).toBe(1);
+    expect(summary.workflows).toEqual([expect.objectContaining({ id: "person-lookup", outstanding: 1 })]);
+    const browse = f.service.readSelected(range, selected.snapshot.token, { metric: "outstanding", workflow: "person-lookup", page: 0 }).browse;
+    expect(browse).toMatchObject({ total: 1, totalMatches: 1, rows: [{ runId: run.envelope.runId, status: "interrupted" }] });
+  });
+
   it("pages the full range and browses exact metrics, search, sorting and selected run membership", async () => {
     const f = await fixture();
     for (let seed = 1; seed <= 506; seed++) f.add(seed);
@@ -444,17 +472,20 @@ describe("selected Analytics population", () => {
     const outstanding = f.service.readSelected(range, selected.snapshot.token, { metric: "outstanding", page: 25 }).browse;
     expect(outstanding).toMatchObject({ total: 507, totalMatches: 507, start: 500 });
     expect(outstanding?.rows).toHaveLength(7);
-    expect(outstanding?.rows.at(-1)?.status).toBe("blocked");
+    expect(outstanding?.rows).toContainEqual(expect.objectContaining({ runId: uuidOf(510), status: "interrupted" }));
     const request = { metric: "completed", page: 0, query: "  ZEBRA  ", sort: { column: "name", direction: "ascending" }, run: uuidOf(508) };
     const browse = f.service.readSelected(range, selected.snapshot.token, request).browse;
     expect(browse?.rows.map(row => row.title)).toEqual(["Zebra 1", "Zebra 2", "Zebra 10"]);
     expect(browse?.run?.runId).toBe(uuidOf(508));
     expect(browse?.identity).toMatchObject({ ...range, token: selected.snapshot.token, browse: request });
-    const descending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "descending" } }).browse;
-    expect(descending?.rows.map(row => row.durationMs)).toEqual([2000, 1000, null]);
-    const ascending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "ascending" } }).browse;
-    expect(ascending?.rows.map(row => row.durationMs)).toEqual([1000, 2000, null]);
-    expect(ascending?.identity.digest).not.toBe(descending?.identity.digest);
+    const assertDurationOrder = () => {
+      const descending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "descending" } }).browse;
+      expect(descending?.rows.map(row => row.durationMs)).toEqual([2000, 1000, null]);
+      const ascending = f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, sort: { column: "duration", direction: "ascending" } }).browse;
+      expect(ascending?.rows.map(row => row.durationMs)).toEqual([1000, 2000, null]);
+      expect(ascending?.identity.digest).not.toBe(descending?.identity.digest);
+    };
+    assertDurationOrder();
     expect(f.service.readSelected(range, selected.snapshot.token, { metric: "completed", page: 0, query: `zebra ${uuidOf(508)}` }).browse?.rows).toHaveLength(1);
     for (const invalid of [{ metric: "outstanding", page: 26 }, { metric: "completed", page: 0, run: uuidOf(1) }, { metric: "completed", page: 0, workflow: "absent" }, { metric: "completed", page: -1 }, { metric: "completed", page: 0, query: 1 }, { metric: "other", page: 0 }]) expect(() => f.service.readSelected(range, selected.snapshot.token, invalid)).toThrow(ActivityPopulationError);
     expect(f.service.readSelected(range, selected.snapshot.token, { metric: "failed", page: 0 }).browse?.total).toBe(0);

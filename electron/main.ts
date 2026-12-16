@@ -7,7 +7,6 @@ import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
 import { currentGeneration, startPinned } from "../scripts/build/output-lock.ts";
 
-// Electron's Node is too old for the backend, so it runs on a Node 26 sidecar (#1148).
 const STOP_TIMEOUT_MS = 5 * 60_000;
 const LIFECYCLE_TIMEOUT_MS = 5_000;
 const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
@@ -16,7 +15,6 @@ const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-
 
 app.setName("Relay");
 if (!app.commandLine.hasSwitch("user-data-dir")) {
-  // Default userData would be the production data workspace itself; keep Chromium's files in one subfolder of it.
   const userData = join(app.getPath("appData"), "Relay", "electron");
   mkdirSync(userData, { recursive: true, mode: 0o700 });
   app.setPath("userData", userData);
@@ -32,11 +30,9 @@ let updater: InstanceType<NonNullable<typeof mac>["MacUpdater"]> | undefined;
 let window: BrowserWindow | undefined;
 let backend: ChildProcess | undefined;
 let origin: string | undefined;
-// Asking leaves the backend's own exits to report as failures; only a confirmed stop ends the shell with them.
 let asking = false;
 let stopping = false;
 let exiting = false;
-// The dashboard keeps its session credential in memory; the shell reuses the one it last sent.
 let sessionCredential: string | undefined;
 
 function page(title: string, detail: string): string {
@@ -58,7 +54,6 @@ function sidecar(): { node: string; root: string } {
     const root = realpathSync(join(process.resourcesPath, "relay"));
     return { node: join(process.resourcesPath, "node", "bin", "node"), root };
   }
-  // The backend's runtime preflight refuses a node on PATH older than 26.
   return { node: "node", root: join(import.meta.dirname, "..") };
 }
 
@@ -82,11 +77,8 @@ function openBackendWindow(address: string | undefined, ready: boolean): void {
 async function startBackend(): Promise<void> {
   const { node, root } = sidecar();
   const env = app.isPackaged ? (await import("../src/models/config/secrets.ts")).workerBootstrapEnvironment() : undefined;
-  // npm run build:backend publishes the generation. In a checkout the shell selects it, starts the sidecar and pins it for both under the build
-  // lock, so no build prunes it while either lives; a packaged app's resources are never rebuilt.
   const outdir = join(root, "dist", "backend");
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
-  // A failed spawn reports on the next tick, before the handlers below attach; it is replayed once they do.
   let spawnError: Error | undefined;
   const start = (generation: string) => {
     const spawned = spawn(node, [join(generation, "relay-backend.js")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
@@ -101,6 +93,10 @@ async function startBackend(): Promise<void> {
     return;
   }
   const { child, pin } = started;
+  watchBackend(child, pin, spawnError);
+}
+
+function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: Error | undefined) {
   const unpin = () => { if (pin !== undefined) rmSync(pin, { force: true }); };
   const log = createWriteStream(bootLog, { mode: 0o600 });
   backend = child;
@@ -120,18 +116,15 @@ async function startBackend(): Promise<void> {
     failure ??= DashboardFailedSchema.safeParse(message).data?.reason;
   });
   child.once("error", error => {
-    // A failed spawn emits no exit, so it must release the backend here or Quit waits on it forever.
     if (child.pid === undefined) { backend = undefined; unpin(); log.end(`${error.message}\n`); }
     else log.write(`${error.message}\n`);
     showFailure(`The backend could not start: ${error.message}`);
   });
   child.once("exit", (code, signal) => {
-    // The backend leads its own process group; reap whatever it left, after a crash or a stop.
     try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
     log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
     backend = undefined;
     unpin();
-    // A clean exit nobody asked for is the dashboard's own Quit.
     if (code === 0 && signal === null && receipt !== undefined) { void finishShutdown(receipt.state === "clean"); return; }
     const stopFailed = stopping;
     stopping = false;
@@ -160,7 +153,6 @@ function stopTrial(): void {
   else if (!stopping) stopBackend(backend);
 }
 
-/** The number of active runs, or undefined when the backend cannot say. */
 async function activeRuns(): Promise<number | undefined> {
   if (window === undefined || window.isDestroyed() || origin === undefined || sessionCredential === undefined) return undefined;
   const { session } = window.webContents;

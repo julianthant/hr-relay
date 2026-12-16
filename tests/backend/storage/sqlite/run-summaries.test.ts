@@ -4,6 +4,7 @@ import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrat
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createRunSummaries } from "../../../../src/backend/storage/sqlite/run-summaries.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import type { z } from "zod";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -15,7 +16,7 @@ function fixture() {
   const db = new DatabaseSync(":memory:", { enableForeignKeyConstraints: false });
   databases.push(db);
   for (const migration of SQLITE_MIGRATIONS) for (const sql of migration.statements) db.exec(sql);
-  const add = (index: number, at: string, { parentRunId, ...options }: { cancelRequested?: true; parentRunId?: string } = {}) => {
+  const add = (index: number, at: string, { parentRunId, ...options }: { cancelRequested?: true; parentRunId?: string; lifecycle?: z.input<typeof RunRecordSchema>["lifecycle"] } = {}) => {
     const row = runRecordColumns(RunRecordSchema.parse({ ...QUEUED_RUN, ...options,
       envelope: { ...QUEUED_RUN.envelope, runId: `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`, itemId: `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`, enqueuedAt: at,
         ...(parentRunId === undefined ? {} : { parent: { runId: parentRunId, tracePrefix: QUEUED_RUN.envelope.traceId, edgeId: "searching" } }),
@@ -182,5 +183,21 @@ describe("native summary snapshots", () => {
     expect(summaries.query(1, { ...query, status: "blocked" }).items.map(row => row.runId)).toEqual([ids[1], ids[9]]);
     expect(summaries.query(1, { ...query, status: "queued", limit: 20 }).items.map(row => row.runId))
       .toEqual(ids.filter(id => !running.has(id) && !blocked.has(id)));
+  });
+
+  it("returns terminal interruptions from the interrupted filter and keeps parked writes on blocked", () => {
+    const f = fixture();
+    const interrupted = f.add(1, "2026-10-01T12:00:00.000Z", {
+      lifecycle: { state: "terminal", outcome: "interrupted", endedAt: "2026-10-01T12:05:00.000Z" },
+    });
+    const parked = f.add(2, "2026-10-01T12:00:00.000Z", {
+      lifecycle: {
+        state: "parked-write", writeIntentId: "30000000-0000-4000-8000-000000000002", intentGeneration: 1,
+        parkedAt: "2026-10-01T12:05:00.000Z", code: "unknown", message: "The save could not be confirmed.",
+      },
+    });
+    const query = { workflow: QUEUED_RUN.envelope.workflow, limit: 10 };
+    expect(f.summaries.query(1, { ...query, status: "interrupted" }).items.map(row => row.runId)).toEqual([interrupted]);
+    expect(f.summaries.query(1, { ...query, status: "blocked" }).items.map(row => row.runId)).toEqual([parked]);
   });
 });

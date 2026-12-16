@@ -1,4 +1,4 @@
-import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-command-fixtures.js";
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { randomUUID } from "node:crypto";

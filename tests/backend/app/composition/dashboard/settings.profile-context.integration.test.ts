@@ -28,7 +28,7 @@ it("preserves supported authenticated retained saved-but-inactive Settings acros
   const credentials = createCredentialStore({ admission: f.admission, stateRoot: f.stateRoot,
     });
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "profile-settings-test" },
-    clock, undefined, undefined, undefined, credentials);
+    { clock, credentials });
   try {
     const initial = database.withAuthorityReadSnapshot(() => readSettings(database.authority));
     const resolved = resolveConfigWithProvenance(initial.settings, hostFacts, clock, runtimeStoragePair);
@@ -67,7 +67,7 @@ it("preserves supported authenticated retained saved-but-inactive Settings acros
       assert.equal(reopened.settings.read().runtimeStatus.state, "restart-required");
       assert.deepEqual(reopened.database.withAuthorityReadSnapshot(() => reopened.database.authority.runtimeConfig.get()), active);
     } finally { await reopened.account.close(); reopened.database.close(); }
-    const inspection = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "profile-no-context-test" }, clock);
+    const inspection = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "profile-no-context-test" }, { clock });
     try {
       assert.equal(inspection.getMeta().profileId, f.admission.profileBinding.profileId);
       const unownedCommand = { ...command, commandId: randomUUID() };

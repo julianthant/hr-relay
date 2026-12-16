@@ -55,7 +55,6 @@ describe("actual factory and recipe signing scope", () => {
       const injectedGate: DuoCeremonyGate = { withCeremony: run => gate.withCeremony(async token => {
         if (mode === "retired") gate.dispose();
         if (mode === "expired") clock.advanceWall(Date.parse(token.expiresAt) - clock.nowMs() + 1);
-        // A structural copy deliberately has no repository-issued identity.
         const result = await run(mode === "forged" ? { ...token } : token);
         if (mode === "valid-and-cleared") {
           assertDuoCeremonyLeaseToken(token, { system: "ucpath" }); tokenStillCurrentAfterScope = true;
@@ -64,7 +63,7 @@ describe("actual factory and recipe signing scope", () => {
         return result;
       }) };
       const resource = await factoryFor({ ...config, features: { ...config.features, duoWebAuthn: true } }, fakeLauncher({ serviceWorker: broker.worker }),
-        bindings, undefined, undefined, undefined, source).open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod",
+        bindings, { duo: source }).open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod",
           configFingerprint: FingerprintSchema.parse("a".repeat(64)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: injectedGate });
       try {
         if (mode === "valid") assert.equal(await resource.authentication.authenticate("ucpath", {}), "logged-in");
@@ -82,17 +81,15 @@ it("requires the stored SSO password only when a login recipe submits it, never 
   const gate = await fixtureDuoCeremonyGate("ucpath", workerId, clock);
   const { withTempRuntime, factoryFor, fakeLauncher, recordingBindings } = createBrowserSessionFactoryFixtures(clock, randomUUID(), { schedule: () => ({ cancel() {} }) });
   await withTempRuntime(async ({ config }) => {
-    // No password is stored: any read of it throws, so a sign-in that completes never read it.
     let submitsForm = false;
     const baseBindings = recordingBindings();
     assert.ok(baseBindings.ucpath);
-    // The Duo-first branch of every recipe returns without touching the password; the form branch reads it at submission.
     const bindings = { ...baseBindings, ucpath: { ...baseBindings.ucpath, login: async (context: SystemLoginContext) => {
       assert.equal(context.credentials.userId, "fixture-user");
       if (submitsForm) assert.fail(`the form path read ${String(context.credentials.password.length)} password characters`);
       return "logged-in" as const;
     } } };
-    const resource = await factoryFor(config, fakeLauncher(), bindings, undefined, protectedSecretSource({ ucpathUserId: "fixture-user" }))
+    const resource = await factoryFor(config, fakeLauncher(), bindings, { protectedSecrets: protectedSecretSource({ ucpathUserId: "fixture-user" }) })
       .open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod",
         configFingerprint: FingerprintSchema.parse("a".repeat(64)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: gate });
     try {

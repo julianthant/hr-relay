@@ -39,10 +39,15 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createOcrApprovedSnapshotAdapter } from "../../../processing/providers/ocr-approved-snapshot-adapter.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
+import { WORKFLOW_REGISTRATIONS } from "../../../../workflows/registry.js";
 
 export type WorkerOcrAdapter = NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
 
-export function createRunResourcesFactory(input:Readonly<{
+const duoLoadDiagnosticWorkflows = Object.freeze(WORKFLOW_REGISTRATIONS
+  .filter(registration => "duoLoadDiagnostics" in registration && registration.duoLoadDiagnostics === true)
+  .map(({ definition }) => definition.id));
+
+type ResourcesInput = Readonly<{
  preflight?:RuntimePreflight;
  duo?:DuoSigningSource;
  nominatim:NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["geocode.nominatim"]> & { stop():Promise<void> };
@@ -59,13 +64,10 @@ export function createRunResourcesFactory(input:Readonly<{
  assertBrowserRoot:(root:string)=>void;
  createSessionFactory?:(profileAuthority:BrowserProfileAuthority)=>WorkerBrowserSessionFactory;
  onDebug?:(category:"session"|"duo",workerId:WorkerId,event:Pick<DebugEvent,"phase"|"correlationId">&Partial<Pick<DebugEvent,"code"|"durationMs"|"pinned"|"message"|"stack"|"reason">>)=>void;
-}>) {
- if(input.sessionFactory!==undefined&&input.createSessionFactory!==undefined)throw new Error("browser-session-factory-owner-conflict");
- const profiles=createBrowserProfileAuthority(input);
- const resolveDescriptor=input.resolveDescriptor??registeredWorkerDescriptor;
- const runWorkbooks=createRunWorkbookService({database:input.database,clock:input.clock,resolveDescriptor});
- const nominatim=input.nominatim;
- const compose=(config:Config)=>{
+}>;
+
+function baselineComposer(input: ResourcesInput, profiles: BrowserProfileAuthority) {
+ return (config:Config)=>{
   input.assertBrowserRoot(config.paths.browserProfileRoot);
   const composeCeremony=()=>composeDuoCeremonyGateFactory({config,...(input.duo===undefined?{}:{duo:input.duo}),leases:input.authority.duoCeremonyLeases,clock:input.clock,scheduler:input.scheduler,
    ...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("duo",workerId,event)})});
@@ -73,14 +75,23 @@ export function createRunResourcesFactory(input:Readonly<{
    ? {openGate:request=>composeCeremony().openGate(request)} satisfies DuoCeremonyGateFactory : composeCeremony());
   return Object.freeze({
    sessionFactory:input.sessionFactory??input.createSessionFactory?.(profiles)??new PlaywrightWorkerSessionFactory({config,protectedSecrets:input.protectedSecrets,isolation:input.isolation,clock:input.clock,scheduler:input.scheduler,newSessionId:()=>input.ids.uuid(),
-    ...profiles,...(input.browserHost===undefined?{}:{host:input.browserHost}),...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("session",workerId,event)})}),
+    ...profiles,duoLoadDiagnosticWorkflows,...(input.browserHost===undefined?{}:{host:input.browserHost}),...(input.onDebug===undefined?{}:{onDebug:(workerId,event)=>input.onDebug?.("session",workerId,event)})}),
    duoCeremony,
    taskDeadlineMs:config.timeouts.taskMs,sessionAcquireMs:config.timeouts.sessionAcquireMs,
    defaultBrowserMode:config.browser.headless?"headless":"headed",
-   providers:{adapters:Object.freeze({"ocr.extract":input.ocr,"geocode.census":createCensusGeocodeAdapter({clock:input.clock}),"geocode.nominatim":nominatim}),
+   providers:{adapters:Object.freeze({"ocr.extract":input.ocr,"geocode.census":createCensusGeocodeAdapter({clock:input.clock}),"geocode.nominatim":input.nominatim}),
     configSnapshots:input.authority.configSnapshots,idFactory:{next:()=>input.ids.uuid()}},
   });
  };
+}
+
+export function createRunResourcesFactory(input: ResourcesInput) {
+ if(input.sessionFactory!==undefined&&input.createSessionFactory!==undefined)throw new Error("browser-session-factory-owner-conflict");
+ const profiles=createBrowserProfileAuthority(input);
+ const resolveDescriptor=input.resolveDescriptor??registeredWorkerDescriptor;
+ const runWorkbooks=createRunWorkbookService({database:input.database,clock:input.clock,resolveDescriptor});
+ const nominatim=input.nominatim;
+ const compose=baselineComposer(input, profiles);
  let cachedBaseline:{fingerprint:string;resources:ReturnType<typeof compose>}|undefined;
  return Object.freeze({
   baseline:compose,
@@ -123,7 +134,6 @@ export function createRunResourcesFactory(input:Readonly<{
 export type BrowserProfileAuthority = Pick<BrowserSessionFactoryOptions, "slotOrdinal" | "admitProfile" | "duo" | "assertCurrent" | "browserRoots" | "browserOwner">;
 export function createBrowserProfileAuthority(input: Readonly<{duo?:DuoSigningSource;authority:AuthorityRepositories;admission:RuntimeAdmission;database:AuthorityDatabase;assertProfileOwner:(workerId:WorkerId)=>void}>): BrowserProfileAuthority {
  const browserRoots=createBrowserRoots(input.admission),profileId=input.admission.profileBinding.profileId;
- // The registry row says whether the directory was last signed in with this identity; the revision counts resets in this process.
  const revisions=new Map<string,number>();
  return {
     browserRoots,browserOwner:{database:input.database,profileId},

@@ -1,4 +1,17 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { createAssistantM1Service } from "../../../src/backend/assistant/service.js";
+import { AssistantChangeOutput } from "../../../src/backend/assistant/plugins/plugin.js";
+import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
+import { AssistantInferenceResultSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { assistantChainPlugin, createAssistantChains } from "../../../src/backend/assistant/chains.js";
+import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
+import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
+import { RunRecordSchema } from "../../../src/models/run/record.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
+import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
+import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 import { it } from "vitest";
 import { assertScenarioBudget, runAssistantScenario } from "../../support/helpers/assistant-scenario.js";
 import { activity, busyActivity } from "./scenarios/activity.js";
@@ -34,3 +47,267 @@ it("fails either budget below the measured conversation and names its biggest co
     });
   }
 });
+
+function chainStorage() {
+  const at = "2026-10-12T12:00:00.000Z";
+  const history = assistantM1HistoryFixture({ now: at, acceptedAt: at });
+  const { database } = history;
+  const { sessions } = history.proposals();
+  for (const statement of [...ASSISTANT_CHAIN_STATEMENTS, ...ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements]) database.exec(statement);
+  const repository = createAssistantChainRepository({ database, profileId: history.profileId, read: history.outer,
+    mutate: (_table, work) => history.outer(work).result });
+  return { database, repository, sessions, history, at, ...typedProposalFixture(history, at) };
+}
+
+function chainFixture() {
+  const storage = chainStorage();
+  const { history } = storage;
+  const controller = new AbortController(), conversationId = history.create();
+  const accepted = history.history.accept(history.input(conversationId));
+  assert.ok(accepted.state === "accepted");
+  return { ...storage, controller, conversationId, accepted };
+}
+
+it("stops the next lookup when cancellation follows the first completion", () => lookupStop("completion"));
+it("advances the lookup before a nested stop from the tool", () => lookupStop("tool"));
+
+async function lookupStop(timing: "completion" | "tool") {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, controller, conversationId, accepted, sessions, history, clock, owner } = fixture;
+  let statesAtStop: string[] | undefined;
+  function stop() {
+    statesAtStop = repository.latest(conversationId)?.steps.map(step => step.state);
+    controller.abort();
+  }
+  const chains = createAssistantChains({
+    store: { ...repository, recordProgress(input) {
+      const chain = repository.recordProgress(input);
+      if (timing === "completion" && input.step?.state === "done") queueMicrotask(stop);
+      return chain;
+    } },
+    clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => assert.fail() }, runs: { read: () => assert.fail() },
+    attachment: () => undefined, label: () => assert.fail(),
+    plugins: () => [{ domain: "people", tools: [{ kind: "read", tier: "read", name: "find_people", description: "Lookup",
+      parameters: z.strictObject({ query: z.string() }), output: z.strictObject({ people: z.array(z.never()), morePeople: z.boolean() }),
+      privacy: [], invoke: async () => {
+        if (timing === "tool" && repository.latest(conversationId)?.steps[0]?.state === "running") queueMicrotask(() => queueMicrotask(stop));
+        return { people: [], morePeople: false };
+      } }] }],
+  });
+  const result = await chains.propose({ steps: ["first", "second"].map(query => ({ kind: "lookup", query })) }, accepted,
+    { signal: controller.signal, conversationId, operatorText: "Look up both", actorId: LOCAL_OPERATOR_ACTOR_ID,
+      references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} }, () => assert.fail());
+  assert.deepEqual(statesAtStop, ["done", "running"]);
+  assert.equal(result.modelText, "Chain stopped.");
+  assert.deepEqual(chains.latest(conversationId)?.steps.map(step => step.state), ["done", "stopped"]);
+}
+
+it("finishes the session before a stop queued after its final wait", () => sessionStop("finished"));
+it("keeps the persisted stop while the session is waiting", () => sessionStop("waiting"));
+
+async function sessionStop(timing: "finished" | "waiting") {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, controller, conversationId, accepted, sessions, history, clock, owner, run, at } = fixture;
+  const queued = run(false);
+  const completed = RunRecordSchema.parse({ ...queued, version: 2, claimGeneration: 1, updatedAt: at,
+    lifecycle: { state: "terminal", outcome: "done", endedAt: at },
+    completion: { kind: "done", resultDigest: "a".repeat(64), schemaVersion: 1, expectedVersion: 1, authorizedAt: at,
+      claim: { workerId: "scenario-worker", claimGeneration: 1 } } });
+  let stateAtStop: string | undefined;
+  const chains = createAssistantChains({
+    store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => [queued] },
+    onRunChange(runId) {
+      queueMicrotask(() => chains.stopRun(runId));
+      return () => {};
+    },
+    runs: { read(runId) {
+      if (timing === "waiting") return { state: "present", run: queued, disposition: "live" };
+      queueMicrotask(() => queueMicrotask(() => {
+        chains.stopRun(runId);
+        stateAtStop = chains.latest(conversationId)?.state;
+      }));
+      return { state: "present", run: completed, disposition: "live" };
+    } },
+    attachment: () => undefined, label: () => "Person Lookup", plugins: () => [],
+  });
+  const result = await chains.propose({ steps: [{ kind: "session", workflow: "person-lookup", entry: "Synthetic lookup" }] }, accepted,
+    { signal: controller.signal, conversationId, operatorText: "Look up", actorId: LOCAL_OPERATOR_ACTOR_ID,
+      references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} }, workflow => workflow);
+  if (timing === "waiting") {
+    assert.equal(result.modelText, "Chain stopped.");
+    assert.equal(chains.latest(conversationId)?.state, "stopped");
+    assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "stopped"]);
+    return;
+  }
+  assert.equal(stateAtStop, "done");
+  assert.equal(result.modelText, "Chain finished.");
+  assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
+}
+
+it("finishes an approved save before cancellation queued after its result", () => saveStop("completed"));
+it("enters the approved step before a nested stop from approval", () => saveStop("approval"));
+it("records a successful save when the turn aborts before resumption", () => saveStop("result"));
+
+async function saveStop(timing: "completed" | "approval" | "result") {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, controller, conversationId, accepted, sessions, history, clock, owner, at } = fixture;
+  let stateAtStop: string | undefined;
+  const chains = createAssistantChains({
+    store: repository, clock, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    proposals: { ...owner, hasCurrentChainAnswer: () => true,
+      answerChain(attempt, signal, check, approve) {
+        if (timing !== "approval") return owner.answerChain(attempt, signal, check, approve);
+        return owner.answerChain(attempt, signal, check, approve).then(failure => {
+          queueMicrotask(() => queueMicrotask(stop));
+          return failure;
+        });
+      },
+      async runChainStep() {
+        if (timing === "completed") queueMicrotask(() => queueMicrotask(stop));
+        if (timing === "result") queueMicrotask(stop);
+        return { runIds: [], duplicateParts: [] };
+      },
+    },
+    session: { start: async () => assert.fail() }, runs: { read: () => assert.fail() },
+    attachment: () => undefined, label: () => "Separations", plugins: () => [owner.plugin],
+  });
+  let stepAtStop: string | undefined;
+  function stop() {
+    controller.abort();
+    const saved = repository.latest(conversationId);
+    stateAtStop = saved?.state;
+    stepAtStop = saved?.steps[0]?.state;
+  }
+  const context = { signal: controller.signal, conversationId, operatorText: "Prepare separations", actorId: LOCAL_OPERATOR_ACTOR_ID,
+    references: createAssistantReferenceTable(1), assertCurrent() {}, assertRetainedCurrent() {} } as const;
+  const preview: {
+    modelText: string;
+    parts: AssistantReplyPart[];
+    chainId?: string;
+    drafts?: Parameters<typeof chains.issue>[1];
+  } = await chains.propose({ steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] },
+    accepted, context, workflow => workflow);
+  assert.ok(preview.chainId !== undefined && preview.drafts !== undefined);
+  const renderedMessageId = randomUUID();
+  assert.ok(history.history.settle(accepted, { delivery: "answered",
+    usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    reply: { id: renderedMessageId, kind: "answer", parts: preview.parts, modelText: preview.modelText } }, at));
+  chains.issue(preview.chainId, preview.drafts, { conversationId, renderedMessageId,
+    sourceMessageId: accepted.acceptedTurn.messageId, revision: history.revision(conversationId) });
+  const shown = owner.open(conversationId)?.snapshot;
+  const chain = chains.latest(conversationId);
+  assert.ok(shown && chain);
+  const yes = history.history.accept({ ...history.input(conversationId, "Yes"), proposalAnswer: {
+    proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId, renderedDigest: shown.renderedDigest } });
+  assert.ok(yes.state === "accepted");
+  const result = await chains.answer(chain, yes, { ...context, operatorText: "Yes" });
+  assert.equal(stateAtStop, timing === "completed" ? "done" : "running");
+  assert.equal(stepAtStop, stateAtStop);
+  assert.equal(chains.latest(conversationId)?.state, "done");
+  assert.equal(result.modelText, "Chain finished.");
+  assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "started", "done"]);
+}
+
+it("starts the next inference before a nested Stop from a read", () => stopAtResult("read"));
+it("issues the durable chain preview before a late Stop", () => stopAtResult("chain"));
+it("records the model reply before a late Stop from bindings", () => stopAtResult("message"));
+it("applies the change callback before a late Stop", () => stopAtResult("change"));
+
+async function stopAtResult(kind: "read" | "chain" | "message" | "change") {
+  const fixture = chainStorage();
+  using _database = fixture.database;
+  const { history, repository, clock, owner, sessions } = fixture;
+  const conversationId = history.create(), messageId = randomUUID();
+  const model = "gpt-6.1-sol", catalog = { models: [{ slug: model, displayName: "Synthetic" }] };
+  const authority = { revision: 1, attemptGeneration: 1, availability: "available" } as const;
+  const usage = { state: "measured", inputTokens: 4, outputTokens: 2, totalTokens: 6 } as const;
+  const chains = createAssistantChains({
+    store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => assert.fail() }, runs: { read: () => assert.fail() },
+    attachment: () => undefined, label: () => "Separations", plugins: () => [owner.plugin],
+  });
+  let calls = 0, edits = 0, callsAtStop = 0, editsAtStop = 0;
+  let stopResult: unknown, previewAtStop: string | undefined;
+  function stop() {
+    callsAtStop = calls;
+    editsAtStop = edits;
+    previewAtStop = repository.latest(conversationId)?.state;
+    stopResult = service.changeTurn({ operation: "stop", conversationId, messageId });
+  }
+  function afterSettlement() {
+    queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => queueMicrotask(stop))));
+  }
+  const service = createAssistantM1Service({
+    history: () => history.history, atomic: history.outer, clock, actorId: LOCAL_OPERATOR_ACTOR_ID,
+    owner: () => ({ profileId: history.profileId(), epoch: history.epoch() }),
+    selectedModel: () => ({ preference: { slug: model, effort: "medium" }, assertCurrent() {} }),
+    facts: () => assistantWorkflowFacts([]), runReferenceLabel: () => "Synthetic", debugEvents: { emit() {} },
+    proposals: owner, chains: { ...chains, propose: (input, attempt, context, select) => chains.propose(input, attempt, context, select).then(progress => {
+      afterSettlement();
+      return progress;
+    }) },
+    account: {
+      readAuthority: async () => authority, revalidateAuthority: () => true, readAssistantModels: () => catalog,
+      listAssistantModels: async () => ({ catalog, authority }),
+      async inferAssistant() {
+        calls++;
+        const output = kind === "message" || calls > 1
+          ? { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Ready" }] }
+          : { type: "function_call", namespace: "relay", name: kind === "chain" ? "propose_chain" : `${kind}_fixture`, call_id: randomUUID(),
+            arguments: JSON.stringify(kind === "chain" ? { steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] } : { query: "value" }) };
+        return AssistantInferenceResultSchema.parse({ responseId: randomUUID(), model, usage, output: [output] });
+      },
+    },
+    tools: () => ({
+      plugins: [assistantChainPlugin(), { domain: "fixture", tools: [
+        { kind: "read", tier: "read", name: "read_fixture", description: "Read a value", parameters: z.strictObject({ query: z.literal("value") }),
+          output: z.strictObject({}), privacy: [], async invoke() {
+            queueMicrotask(() => queueMicrotask(stop));
+            return {};
+          } },
+        { kind: "change", tier: "write-local", name: "change_fixture", description: "Change a value", parameters: z.strictObject({ query: z.literal("value") }),
+          output: AssistantChangeOutput, privacy: [], async change() {
+            afterSettlement();
+            return (): AssistantReplyPart => {
+              edits++;
+              return { kind: "text", runs: [{ kind: "plain", text: "Changed" }] };
+            };
+          } },
+      ] }],
+      bindings() {
+        afterSettlement();
+        return [];
+      },
+    }),
+  });
+  const request = { conversationId, messageId, message: "Prepare", expectedRevision: history.revision(conversationId) };
+  const envelope = await service.respond(request, new AbortController().signal);
+  assert.ok(envelope.kind === "result");
+  assert.equal(callsAtStop, kind === "read" ? 2 : 1);
+  assert.equal(calls, callsAtStop);
+  if (kind === "read") {
+    assert.deepEqual(stopResult, { state: "updated" });
+    assert.ok(envelope.result.state === "no-reply");
+    assert.equal(envelope.result.reason, "ASSISTANT_CANCELLED");
+    assert.deepEqual(envelope.result.turn?.usage, { state: "measured", callCount: 2, inputTokens: 8, outputTokens: 4, totalTokens: 12 });
+  } else {
+    assert.deepEqual(stopResult, { state: "refused", code: "ASSISTANT_CONVERSATION_STALE" });
+    assert.ok(envelope.result.state === "answered");
+    assert.deepEqual(envelope.result.reply.usage, { ...usage, callCount: 1 });
+  }
+  if (kind === "change") assert.equal(editsAtStop, 1);
+  if (kind === "chain") {
+    assert.equal(previewAtStop, "waiting-for-yes");
+    assert.equal(repository.latest(conversationId)?.steps[0]?.state, "waiting-for-yes");
+    assert.equal(owner.open(conversationId)?.snapshot.chainSteps?.length, 1);
+  }
+  const repeat = await service.respond(request, new AbortController().signal);
+  assert.ok(repeat.kind === "delivery");
+  assert.ok(repeat.usage.state === "measured");
+  assert.equal(repeat.usage.callCount, callsAtStop);
+}

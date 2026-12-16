@@ -29,9 +29,9 @@ import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/wo
 import { registration as separations } from "../../../../src/workflows/separations/index.js";
 import { kualiReceiptEvidence } from "../../../support/fixtures/kuali-receipt-fixture.js";
 import {
-  absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID,
-  WriteFixturePrepare, WriteFixtureSaveCommit, WriteFixtureVerify, writeFixtureSessions,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  absentProbeEvidence, WRITE_FIXTURE_EID, WriteFixturePrepare, WriteFixtureSaveCommit, WriteFixtureVerify,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { createCapabilityWiringTestWorld } from "../../../support/helpers/backend/capability-wiring-world.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
@@ -96,7 +96,6 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     const settledEvidence = {
       descriptor, run: settled.run, result,
     };
-    // Seed the issued bytes independently of the public store's lookup so the baseline reaches the reopen step.
     const laterReceipt = deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: laterCheckpoints, writes: [write],
       readReusedWrite: () => write,
     }).receipt;
@@ -236,7 +235,7 @@ function reusedWriteReceipt() {
   const { record: result } = buildRunResult(descriptor, {
     ...sourceFields, envelope, version: completion.expectedVersion,
     lifecycle: { state: "running", workerId: completion.claim.workerId, claimedAt: source.createdAt, heartbeatAt: observedAt },
-  }, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), manualClock(new Date(observedAt)));
+  }, checkpoints.map(row => ({ state: "resolved", nodeId: row.nodeId, checkpoint: row })), { clock: manualClock(new Date(observedAt)) });
   const run = RunRecordSchema.parse({
     ...source, envelope, lifecycle: { state: "terminal", outcome: "done", endedAt: observedAt }, updatedAt: observedAt,
     completion: { ...completion, authorizedAt: observedAt, resultDigest: result.resultDigest },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import {
-StepOmissionsSchema,
+StepOmissionsSchema, orderOnlyOmission, stepOmissionPlaceholderFacts,
 planStepOmissions,
 stepOmissionCascade,
 stepOmissionFactsSchema,
@@ -118,7 +118,6 @@ describe("planStepOmissions", () => {
   it("refuses by name when an executing node reads a node the omission leaves unread", () => {
     const view = graph({ stepOmissions: [{ ...READING, produces: {}, skips: ["read", "fold"] }, WRITING] });
     const plan = planStepOmissions(view, [{ step: "reading", facts: { value: "typed" } }]);
-    // Both the gate and the approval fold read `fold`; each refusal names its own node.
     assert.deepEqual(plan.refusals.map(({ code, step }) => [code, step]), [
       ["dependency-omitted", "deciding"],
       ["dependency-omitted", "deciding"],
@@ -159,6 +158,7 @@ describe("planStepOmissions", () => {
 describe("stepOmissionCascade", () => {
   it("names the steps an omission forces out, to a fixpoint, and the step that blocks it", () => {
     const rows = stepOmissionCascade(graph());
+    assert.deepEqual([...rows.keys()], ["reading", "writing"]);
     assert.deepEqual(rows.get("reading"), { state: "omittable", forces: [] });
     assert.deepEqual(rows.get("writing"), { state: "omittable", forces: [] });
 
@@ -192,6 +192,64 @@ describe("order-only readers", () => {
   it("refuses a write after a write done by hand unless the step names it as only waiting", () => {
     assert.deepEqual(planStepOmissions(twoWrites(), [{ step: "sweeping", facts: {} }]).refusals.map(({ code, step }) => [code, step]),
       [["dependency-omitted", "writing"]]);
+    assert.equal(stepOmissionCascade(twoWrites(["write"])).get("sweeping")?.state, "omittable");
     assert.deepEqual(planStepOmissions(twoWrites(["write"]), [{ step: "sweeping", facts: {} }]).refusals, []);
   });
+});
+
+it("forces declared dependents without a data edge", () => {
+  const view = graph({ stepOmissions: [{ ...READING, alsoSkips: ["writing"] }, WRITING] });
+  assert.deepEqual(stepOmissionCascade(view).get("reading"), { state: "omittable", forces: ["writing"] });
+  const plan = planStepOmissions(view, [{ step: "reading", facts: { value: "typed" } }]);
+  assert.deepEqual(plan.refusals.map(row => row.step), ["writing"]);
+});
+
+it("scopes ordering exceptions to the omitted dependency", () => {
+  const specs = [{ ...READING, orderOnlyReaders: ["write"] }];
+  const entries = [{ step: "reading", facts: { value: "typed" } }];
+  assert.ok(orderOnlyOmission(specs, entries, "write", "read"));
+  assert.equal(orderOnlyOmission(specs, undefined, "write", "read"), false);
+  assert.equal(orderOnlyOmission(specs, entries, "write", "fold"), false);
+  assert.equal(orderOnlyOmission(specs, entries, "gate", "read"), false);
+});
+
+it("classifies all nodes without mutating the request", () => {
+  const view = graph();
+  const entries = StepOmissionsSchema.parse([{ step: "reading", facts: { value: "typed" } }, { step: "writing", facts: { transactionNumber: "T1" } }]);
+  const original = structuredClone(entries);
+  const plan = planStepOmissions(view, entries);
+  assert.deepEqual(plan.refusals, []);
+  assert.deepEqual(view.nodes.map(({ id }) => plan.asserted.has(id) ? "assert" : plan.omitted.has(id) ? "skip" : "run"),
+    ["skip", "assert", "run", "run", "skip", "assert"]);
+  assert.deepEqual(entries, original);
+});
+
+it("refuses a reader of a skipped gate", () => {
+  const deciding: StepOmissionSpec = { step: "deciding", form: { fields: [] }, produces: {}, skips: ["gate"], skipsGatesAndTransactions: true };
+  const plan = planStepOmissions(graph({ stepOmissions: [deciding] }), [{ step: "deciding", facts: {} }]);
+  assert.equal(plan.asserted.has("gate"), false);
+  assert.equal(plan.omitted.get("gate"), "deciding");
+  assert.equal(plan.refusals.length, 1);
+  assert.match(plan.refusals[0].message, /node "approve".*reads "gate"/u);
+});
+
+it("validates cascade probes without running producers", () => {
+  const spec = { ...READING, produces: { fold: () => assert.fail("producer ran during planning") } };
+  const facts = stepOmissionPlaceholderFacts(spec.form);
+  assert.deepEqual(stepOmissionFactsSchema(spec.form).parse(facts), facts);
+  const view = graph({ stepOmissions: [spec] });
+  assert.deepEqual(planStepOmissions(view, [{ step: spec.step, facts }]).refusals, []);
+  assert.deepEqual(stepOmissionCascade(view).get(spec.step), { state: "omittable", forces: [] });
+});
+
+it("stops the cascade at an internal unread edge", () => {
+  const view = graph({ stepOmissions: [{ ...READING, produces: {}, skips: ["read"] }, WRITING] });
+  assert.deepEqual(stepOmissionCascade(view).get("reading"), { state: "blocked", by: "reading", forces: [] });
+});
+
+it("marks a skipped evidence read as a stopping point", () => {
+  const steps = [{ ...READING, stop: "Original evidence required" }];
+  const entries = [{ step: "reading", facts: { value: "typed" } }];
+  assert.deepEqual([...planStepOmissions(graph({ stepOmissions: steps }), entries).stopped], ["read"]);
+  assert.equal(planStepOmissions(graph(), entries).stopped.size, 0);
 });

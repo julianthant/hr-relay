@@ -23,7 +23,7 @@ import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/modu
 import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
 import { Plan1Output, plan1Contract } from "../../../support/fixtures/plan1-operation-workflows.js";
-import { WriteFixtureCommit, WriteFixturePrepare } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WriteFixtureCommit, WriteFixturePrepare } from "../../../support/fixtures/write-sequencer-contracts.js";
 
 const Input = z.strictObject({ emplId: EidSchema, text: z.string(), mode: z.enum(["ok", "fail", "repeat", "confirmed"]), extra: z.boolean() });
 const CanonicalInput = defineCanonicalInput(Input, Input, [{ emplId: "10800000", text: "same", mode: "ok", extra: true }]);

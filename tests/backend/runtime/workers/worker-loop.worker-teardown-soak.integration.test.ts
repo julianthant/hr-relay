@@ -209,7 +209,7 @@ describe("worker-stop waits behind in-flight callbacks", () => {
     const factory = teardownFactory();
     const sessions = await teardownManager(factory);
 
-    await sessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, async () => "crm-read");
+    await sessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, { operation: async () => "crm-read" });
     let releaseOperation = (): void => undefined;
     const mayFinish = new Promise<void>((resolve) => {
       releaseOperation = resolve;
@@ -218,11 +218,11 @@ describe("worker-stop waits behind in-flight callbacks", () => {
     const started = new Promise<void>((resolve) => {
       markStarted = resolve;
     });
-    const inFlight = sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, async () => {
+    const inFlight = sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, { operation: async () => {
       markStarted();
       await mayFinish;
       return "ucpath-read";
-    });
+    } });
     await started;
 
     const closing = sessions.closeAll("worker-stop");
@@ -236,7 +236,7 @@ describe("worker-stop waits behind in-flight callbacks", () => {
       /browser sessions are already closing for worker-stop/,
     );
     await assert.rejects(
-      sessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, async () => "must not run"),
+      sessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, { operation: async () => "must not run" }),
       /cannot start while worker sessions are closing for worker-stop/,
     );
 
@@ -254,8 +254,8 @@ describe("poison-close paths survive teardown", () => {
     const sessions = await teardownManager(factory);
 
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, () =>
-        Promise.reject(new Error("injected task failure"))),
+      sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, { operation: () =>
+        Promise.reject(new Error("injected task failure")) }),
       (error: unknown) => error instanceof AggregateError
         && /ucpath operation and poison-close both failed/.test(error.message)
         && error.errors.some((failure: unknown) =>
@@ -265,15 +265,15 @@ describe("poison-close paths survive teardown", () => {
     );
     assert.deepEqual(sessions.activeSystems(), ["ucpath"]);
     await assert.rejects(
-      sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, async () => "must not run"),
+      sessions.withDriver(UCPATH_REUSE, "prod", NEVER_ABORTS, { operation: async () => "must not run" }),
       /ucpath browser session has an unresolved failed-close proof/,
     );
 
     const crmFactory = teardownFactory(["crm"]);
     const crmSessions = await teardownManager(crmFactory);
     await assert.rejects(
-      crmSessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, () =>
-        Promise.reject(new Error("injected crm task failure"))),
+      crmSessions.withDriver(CRM_REUSE, "prod", NEVER_ABORTS, { operation: () =>
+        Promise.reject(new Error("injected crm task failure")) }),
       /crm operation and poison-close both failed/,
     );
 

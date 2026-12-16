@@ -4,7 +4,8 @@ import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import { captureStoppedCanonicalCredentialHead } from "../../configuration/canonical-credential-store.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import type { RuntimeAdmission } from "../admission.js";
-import { AuthorityRestoreInputSchema, type AuthorityRestoreInput, type AuthorityRestoreVerifier } from "../installation.js";
+import type { AuthorityRestoreInput, AuthorityRestoreVerifier } from "../installation.js";
+import { AuthorityRestoreInputSchema } from "../installation-recovery.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { recordOf, type AdmissionAuthority, type IssueAdmission } from "./admission-record.js";
 import { readLaneFacet } from "./liveness-scope.js";
@@ -24,12 +25,13 @@ function assertRestoreBinding(custody: ProfileRestoreCustody, input: AuthorityRe
   }
 }
 
-export function profileRestoreCustody(machine: RuntimeAdmission, profileId: string) {
+export function profileRestoreCustody(machine: RuntimeAdmission, profileId: string, loss: AuthorityRestoreInput["profile"]["loss"]) {
   const custody: ProfileRestoreCustody = { pending: undefined, settled: false };
   const authority = {
-    captureRestoreContext: credentials => exclusiveInstallationLease(machine).captureProfileRestore(profileId, credentials),
+    captureRestoreContext: credentials => exclusiveInstallationLease(machine).captureProfileRestore(profileId, credentials, loss),
     beginAuthorityRestore: (input, restore) => {
-      if (input.profile.binding.profileId !== profileId || input.profile.binding.installationId !== machine.locator.installationId) {
+      if (canonicalJsonStringify(loss ?? null) !== canonicalJsonStringify(input.profile.loss ?? null)
+        || input.profile.binding.profileId !== profileId || input.profile.binding.installationId !== machine.locator.installationId) {
         throw new Error("profile-restore-binding-mismatch");
       }
       exclusiveInstallationLease(machine).beginAuthorityRestore(input, restore);

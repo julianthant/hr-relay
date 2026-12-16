@@ -21,7 +21,6 @@ const unsupported = (error: unknown) => error instanceof AuthorityFormatUnsuppor
 
 const ASSISTANT_MIGRATIONS = [ASSISTANT_HISTORY_MIGRATION, ASSISTANT_EFFORT_SCALE_MIGRATION, ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_GRANT_RETIREMENT_MIGRATION];
 
-// Unpublished builds stacked the assistant migrations on schema 22 (history at 23) or on the claim index 23 (history at 24); neither has staging's 24 and 25.
 const UNPUBLISHED = [[22, 1], [22, 2], [22, 3], [22, 4], [23, 1], [23, 2], [23, 3], [23, 4]] as const;
 
 it.each(UNPUBLISHED)("refuses an unpublished numbering on schema %s with %s assistant migrations before backup or upgrade changes its source", async (base, steps) => {
@@ -29,8 +28,12 @@ it.each(UNPUBLISHED)("refuses an unpublished numbering on schema %s with %s assi
   try {
     const database = new DatabaseSync(f.path);
     try {
-      for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7 && migration.version <= base) for (const statement of migration.statements) database.exec(statement);
-      for (const migration of ASSISTANT_MIGRATIONS.slice(0, steps)) for (const statement of migration.statements) database.exec(statement);
+      for (const statement of SQLITE_MIGRATIONS
+        .filter(migration => migration.version > 7 && migration.version <= base)
+        .flatMap(migration => migration.statements)) {
+        database.exec(statement);
+      }
+      for (const statement of ASSISTANT_MIGRATIONS.slice(0, steps).flatMap(migration => migration.statements)) database.exec(statement);
       database.prepare("UPDATE database_states SET schema_version=?").run(version);
       database.exec(`PRAGMA user_version=${String(version)}`);
       assert.throws(() => inspectNativeAuthority(database, version), unsupported);
@@ -50,8 +53,10 @@ it.each([23, 24, 25, 26, 27, 28])("upgrades canonical schema %s through the publ
   try {
     const database = new DatabaseSync(f.path);
     try {
-      for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7 && migration.version <= version) {
-        for (const statement of migration.statements) database.exec(statement);
+      for (const statement of SQLITE_MIGRATIONS
+        .filter(migration => migration.version > 7 && migration.version <= version)
+        .flatMap(migration => migration.statements)) {
+        database.exec(statement);
       }
       database.prepare("UPDATE database_states SET schema_version=?").run(version);
       database.exec(`PRAGMA user_version=${String(version)}`);
@@ -65,7 +70,7 @@ it.each([24, 25, 26, 27, 28])("ordinary open refuses unpublished assistant schem
   const f = await createBoundProfileFixture();
   const credentials = boundProfileCredentials(f.admission);
   const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "assistant-numbering-fixture" };
-  const open = () => AuthorityDatabase.open(f.admission, options, systemClock, undefined, undefined, undefined, credentials);
+  const open = () => AuthorityDatabase.open(f.admission, options, { clock: systemClock, credentials });
   try {
     open().close();
     const native = new DatabaseSync(f.path);
@@ -73,7 +78,6 @@ it.each([24, 25, 26, 27, 28])("ordinary open refuses unpublished assistant schem
       if (version === 28) restoreSchema28AssistantGrants(native);
       else if (version === 27) removeEmptySchema28Attachments(native);
       else regressSchema27EffortScale(native);
-      // History below 26, or 26 to 28 without staging's workbook selections.
       if (version >= 26) native.exec("DROP TABLE workflow_workbook_selections");
       else native.exec(`UPDATE database_states SET schema_version=${String(version)}; PRAGMA user_version=${String(version)}`);
     } finally { native.close(); }
@@ -87,7 +91,7 @@ it("ordinary open still requires the current schema for a canonical predecessor"
   const f = await createBoundProfileFixture();
   const credentials = boundProfileCredentials(f.admission);
   const options = { path: f.path, busyTimeoutMs: 250, migrationOwner: "assistant-numbering-current-only" };
-  const open = () => AuthorityDatabase.open(f.admission, options, systemClock, undefined, undefined, undefined, credentials);
+  const open = () => AuthorityDatabase.open(f.admission, options, { clock: systemClock, credentials });
   try {
     open().close();
     const native = new DatabaseSync(f.path);

@@ -1,7 +1,8 @@
+import { runBench, trials } from "./bench-result.js";
+import { benchGit, listenBench } from "./profile-launch.js";
 import { strictEqual } from "node:assert";
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer } from "node:http";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -14,12 +15,8 @@ import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
 
-const STALL_LIMIT_MS = 20;
-const BUILD_RATIO_LIMIT = 1.3;
-const READY_LIMIT_MS = 5000;
-const SAMPLES = 5;
-const SETTLE_MS = 300;
-
+const STALL_LIMIT_MS = 20, BUILD_RATIO_LIMIT = 1.3, READY_LIMIT_MS = 5000;
+const SAMPLES = 5, SETTLE_MS = 300;
 const CopyProfileSchema = z.enum(["staging", "development"]);
 const SampleSchema = z.strictObject({ wallMs: z.number().nonnegative(), stallMs: z.number().nonnegative() });
 const BuildPhasesSchema = z.strictObject({ foldMs: z.number().nonnegative(), buildMs: z.number().nonnegative(), serializeMs: z.number().nonnegative() });
@@ -27,8 +24,7 @@ const PhasesSchema = z.strictObject({ requestThread: BuildPhasesSchema, laneRead
 const RunSchema = z.strictObject({
   day: z.iso.date(), dayRuns: z.int().nonnegative(), timelineHighWater: z.int().nonnegative(),
   laneReadyMs: z.number().nonnegative(), coldFoldMs: z.number().nonnegative(), foldBeforeReady: z.boolean(),
-  laneDayBuilt: z.boolean(),
-  failedResponses: z.int().nonnegative(),
+  laneDayBuilt: z.boolean(), failedResponses: z.int().nonnegative(),
   laneBuildMs: z.number().nonnegative(), requestThreadBuildMs: z.number().nonnegative(),
   stampMs: z.array(z.number().nonnegative()), sse: z.array(SampleSchema), get: z.array(SampleSchema), bodyBytes: z.int().positive(),
   phases: PhasesSchema,
@@ -46,25 +42,13 @@ async function stalled<T>(work: () => Promise<T>): Promise<{ result: T; wallMs: 
   return { result, wallMs, stallMs: histogram.max / 1e6 };
 }
 
-function listen(server: Server): Promise<number> {
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (address === null || typeof address === "string") reject(new Error("queue-day-bench-listen"));
-      else resolve(address.port);
-    });
-  });
-}
-
-async function measure(workspace: string, lockPort: number, requestedDay: string | undefined): Promise<Run> {
+async function queueDependencies() {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
   const { createCredentialStore } = await import("../../src/backend/storage/configuration/credential-store.js");
-  const { AuthorityDatabase } = await import("../../src/backend/storage/sqlite/authority-database.js");
+  const { benchAdmission, benchAuthority, benchLane } = await import("./bench-store.js");
   const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
   const { createOperatorProjection, queueDayRead } = await import("../../src/backend/app/composition/dashboard/queue.js");
-  const { admitReadLane, openReadLane, prepareReadLaneStart, readLaneLogSources } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
+  const { admitReadLane, prepareReadLaneStart, readLaneLogSources } = await import("../../src/backend/storage/sqlite/read-lane-admission.js");
   const { composeQueueSummaries } = await import("../../src/backend/app/composition/dashboard/queue-summaries.js");
   const { composeNotificationReads } = await import("../../src/backend/app/composition/dashboard/notification-wiring.js");
   const { RunRecordService } = await import("../../src/backend/runs/lifecycle/run-record-service.js");
@@ -76,119 +60,148 @@ async function measure(workspace: string, lockPort: number, requestedDay: string
   const { Hono } = await import("hono");
   const { getRequestListener } = await import("@hono/node-server");
   const { systemIdFactory } = await import("../../src/rules/identity/identifiers.js");
+  return { acquireRuntimeLifetimeLock, benchAdmission, createCredentialStore, benchAuthority,
+    createDashboardReadHost, createOperatorProjection, queueDayRead, admitReadLane, benchLane, prepareReadLaneStart, readLaneLogSources, composeQueueSummaries,
+    composeNotificationReads, RunRecordService, createTransactionHistory, READABLE_WORKFLOW_MODULES, DESCRIPTORS, descriptorSetHash, createDashboardStreamHub,
+    registerQueueRoutes, registerShellRoutes, Hono, getRequestListener, systemIdFactory };
+}
+
+type QueueDependencies = Awaited<ReturnType<typeof queueDependencies>>;
+type QueueStore = { admission: ReturnType<QueueDependencies["benchAdmission"]>; database: ReturnType<QueueDependencies["benchAuthority"]> };
+
+async function measure(workspace: string, lockPort: number, requestedDay: string | undefined): Promise<Run> {
+  const deps = await queueDependencies();
+  const { acquireRuntimeLifetimeLock, benchAdmission, createCredentialStore, benchAuthority } = deps;
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   try {
-    const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("queue-day-bench-sign-in-required: sign in to the copy and quit without signing out");
       const admission = machine.profiles.admitProfile(activeProfileId);
-      try {
-        const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        const database = AuthorityDatabase.open(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 5000,
-          migrationOwner: "queue-day-bench" }, systemClock, undefined, undefined, undefined, credentials);
-        try {
-          const history = database.history.dashboardHistory();
-          if (history === database) throw new Error("queue-day-bench-history-required: import history with the profile copy command first");
-          const descriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
-          const reader = new RunRecordService({ database: history, clock: systemClock, ids: systemIdFactory,
-            publishQueued: () => { throw new Error("queue-day-bench-read-only"); }, resolveDescriptor: descriptors.resolve });
-          const servedReader = { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
-            summaries: { ...composeQueueSummaries(history), activity: () => { throw new Error("queue-day-bench-activity-unserved"); } } };
-          const appVersion = z.object({ version: z.string() }).parse(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))).version;
-          const options = { database: history, stateRoot: admission.stateRoot, clock: systemClock, appVersion,
-            descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)), ledger: createTransactionHistory(history.authority),
-            descriptors, reader: servedReader, listNotifications: composeNotificationReads(database, history).list, workerMembers: () => [] };
-
-          const laneReadPath = (readDay: string): z.infer<typeof BuildPhasesSchema> => {
-            const lane = admitReadLane(prepareReadLaneStart(admission, database, "navigation"));
-            try {
-              const opened = openReadLane(lane, 5000);
-              try {
-                const retain = () => { throw new Error("queue-day-bench-retain-unserved"); };
-                const context = { start: lane.start, native: opened.native, history: opened.history, nowMs: systemClock.nowMs(),
-                  processFacts: { workers: [], startupPending: [] }, snapshotAt: () => {}, retain, logs: readLaneLogSources(lane.start, 5000, retain) };
-                const inSnapshot = <T>(read: () => T): T => opened.history.withAuthorityReadSnapshot(() => lane.withProvedSource(read));
-                const folding = performance.now();
-                inSnapshot(() => queueDayRead.warm?.(context));
-                const foldMs = performance.now() - folding;
-                try { inSnapshot(() => queueDayRead.prebuild?.(context)); } catch (error) { void error; }
-                const building = performance.now();
-                const body = inSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day: readDay })));
-                const buildMs = performance.now() - building;
-                const serializing = performance.now();
-                JSON.stringify(body);
-                return { foldMs, buildMs, serializeMs: performance.now() - serializing };
-              } finally { opened.native.close(); }
-            } finally { lane.admission.release(); }
-          };
-
-          const folding = performance.now();
-          const local = createOperatorProjection(options);
-          local.ingestAuthority();
-          local.ingestFromTimeline();
-          const coldFoldMs = performance.now() - folding;
-          const day = requestedDay ?? busiestDay(local);
-          const building = performance.now();
-          const today = local.buildDashboardDayWire(day);
-          const requestThreadBuildMs = performance.now() - building;
-          const serializing = performance.now();
-          JSON.stringify(today);
-          const requestThread = { foldMs: coldFoldMs, buildMs: requestThreadBuildMs, serializeMs: performance.now() - serializing };
-          const timelineHighWater = history.authority.timelineEvents.highWaterMark();
-          const laneReadPathHere = laneReadPath(day);
-
-          await delay(SETTLE_MS);
-          const booting = performance.now();
-          const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"],
-            entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
-          try {
-            await lanes.ready;
-            const laneReadyMs = performance.now() - booting;
-            const main = createOperatorProjection({ ...options, readLanes: lanes });
-            main.ingestAuthority();
-            main.ingestFromTimeline();
-            const reading = performance.now();
-            const first = await main.requestDashboardDay(day);
-            const laneBuildMs = performance.now() - reading;
-            strictEqual(first.facts.position, main.position(), "queue-day-bench-authority-fold-mismatch");
-            const foldBeforeReady = laneBuildMs < coldFoldMs;
-            const laneDayBuilt = first.facts.built;
-
-            const stampMs: number[] = [];
-            for (let index = 0; index < SAMPLES; index++) {
-              const stamping = performance.now();
-              main.stampDay(day, first, first.dispatchCursor);
-              stampMs.push(performance.now() - stamping);
-            }
-
-            const hub = createDashboardStreamHub({ projection: main, backfillGaps: { detected: () => Promise.reject(new Error("queue-day-bench-gap")) } });
-            const app: DashboardApp = new Hono();
-            registerQueueRoutes(app, { startPlans: {} as Parameters<typeof registerQueueRoutes>[1]["startPlans"], queue: { day: (requested, request) => main.servedDashboardDay(requested, { signal: request.signal }) } });
-            registerShellRoutes(app, { bootstrap: {} as Parameters<typeof registerShellRoutes>[1]["bootstrap"],
-              search: {} as Parameters<typeof registerShellRoutes>[1]["search"], hub });
-            const server = createServer(getRequestListener(app.fetch, { overrideGlobalObjects: false }));
-            const port = await listen(server);
-            try {
-              const get: Run["get"] = [], sse: Run["sse"] = [];
-              let bodyBytes = 0, failedResponses = 0;
-              for (let index = 0; index < SAMPLES; index++) {
-                const served = await stalled(() => getDay(`http://127.0.0.1:${String(port)}/api/v1/dashboard?day=${day}`, day));
-                if (served.result === undefined) failedResponses += 1;
-                else { bodyBytes = served.result; get.push({ wallMs: served.wallMs, stallMs: served.stallMs }); }
-                const streamed = await stalled(() => streamSnapshot(`http://127.0.0.1:${String(port)}/events/v1?topics=dashboard-day:${day}`, day));
-                if (streamed.result) sse.push({ wallMs: streamed.wallMs, stallMs: streamed.stallMs });
-                else failedResponses += 1;
-              }
-              const laneWorkerAndTransferMs = laneBuildMs - laneReadPathHere.buildMs - laneReadPathHere.serializeMs;
-              return RunSchema.parse({ day, dayRuns: today.queueSurfaces.length, timelineHighWater, laneReadyMs, coldFoldMs, foldBeforeReady, laneDayBuilt, failedResponses,
-                laneBuildMs, requestThreadBuildMs, stampMs, sse, get, bodyBytes, phases: { requestThread, laneReadPathHere, laneWorkerAndTransferMs } });
-            } finally { hub.close(); await new Promise(resolve => server.close(resolve)); }
-          } finally { await lanes.close(); }
-        } finally { database.close(); }
-      } finally { admission.release(); }
+      return await measureProfile(admission);
     } finally { machine.release(); }
   } finally { await lock.close(); }
+  async function measureProfile(admission: QueueStore["admission"]) {
+    try {
+      const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+      const database = benchAuthority(admission, "queue-day-bench", credentials);
+      try { return await compareReads(deps, { admission, database }, requestedDay); } finally { database.close(); }
+    } finally { admission.release(); }
+  }
+}
+
+function projectionOptions(deps: QueueDependencies, { database, admission }: QueueStore) {
+  const { READABLE_WORKFLOW_MODULES, RunRecordService, systemIdFactory, composeQueueSummaries,
+    descriptorSetHash, DESCRIPTORS, createTransactionHistory, composeNotificationReads } = deps;
+  const history = database.history.dashboardHistory();
+  if (history === database) throw new Error("queue-day-bench-history-required: import history with the profile copy command first");
+  const descriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
+  const reader = new RunRecordService({ database: history, clock: systemClock, ids: systemIdFactory,
+    publishQueued: () => { throw new Error("queue-day-bench-read-only"); }, resolveDescriptor: descriptors.resolve });
+  const servedReader = { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
+    summaries: { ...composeQueueSummaries(history), activity: () => { throw new Error("queue-day-bench-activity-unserved"); } } };
+  const appVersion = z.object({ version: z.string() }).parse(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))).version;
+  return { database: history, stateRoot: admission.stateRoot, clock: systemClock, appVersion,
+    descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)), ledger: createTransactionHistory(history.authority),
+    descriptors, reader: servedReader, listNotifications: composeNotificationReads(database, history).list, workerMembers: () => [] };
+}
+
+function laneReadPath(deps: QueueDependencies, { admission, database }: QueueStore, readDay: string): z.infer<typeof BuildPhasesSchema> {
+  const { admitReadLane, prepareReadLaneStart, benchLane, readLaneLogSources, queueDayRead } = deps;
+  const lane = admitReadLane(prepareReadLaneStart(admission, database, "navigation"));
+  try {
+    const opened = benchLane(lane, 5000);
+    try {
+      const retain = () => { throw new Error("queue-day-bench-retain-unserved"); };
+      const context = { start: lane.start, native: opened.native, history: opened.history, nowMs: systemClock.nowMs(),
+        processFacts: { workers: [], startupPending: [] }, snapshotAt: () => {}, retain, logs: readLaneLogSources(lane.start, 5000, retain) };
+      const inSnapshot = <T>(read: () => T): T => opened.history.withAuthorityReadSnapshot(() => lane.withProvedSource(read));
+      const folding = performance.now();
+      inSnapshot(() => queueDayRead.warm?.(context));
+      const foldMs = performance.now() - folding;
+      try { inSnapshot(() => queueDayRead.prebuild?.(context)); } catch (error) { void error; }
+      const building = performance.now();
+      const body = inSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day: readDay })));
+      const buildMs = performance.now() - building;
+      const serializing = performance.now();
+      JSON.stringify(body);
+      return { foldMs, buildMs, serializeMs: performance.now() - serializing };
+    } finally { opened.native.close(); }
+  } finally { lane.admission.release(); }
+}
+
+async function compareReads(deps: QueueDependencies, store: QueueStore, requestedDay: string | undefined) {
+  const { createOperatorProjection, createDashboardReadHost } = deps;
+  const { admission, database } = store;
+  const options = projectionOptions(deps, store);
+  const folding = performance.now();
+  const local = createOperatorProjection(options);
+  local.ingestAuthority();
+  local.ingestFromTimeline();
+  const coldFoldMs = performance.now() - folding;
+  const day = requestedDay ?? busiestDay(local);
+  const building = performance.now();
+  const today = local.buildDashboardDayWire(day);
+  const requestThreadBuildMs = performance.now() - building;
+  const serializing = performance.now();
+  JSON.stringify(today);
+  const requestThread = { foldMs: coldFoldMs, buildMs: requestThreadBuildMs, serializeMs: performance.now() - serializing };
+  const timelineHighWater = options.database.authority.timelineEvents.highWaterMark();
+  const laneReadPathHere = laneReadPath(deps, store, day);
+  await delay(SETTLE_MS);
+  const booting = performance.now();
+  const lanes = createDashboardReadHost({ admission, database, clock: systemClock, lanes: ["navigation"],
+    entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
+  try {
+    await lanes.ready;
+    const laneReadyMs = performance.now() - booting;
+    const main = createOperatorProjection({ ...options, readLanes: lanes });
+    main.ingestAuthority();
+    main.ingestFromTimeline();
+    const reading = performance.now();
+    const first = await main.requestDashboardDay(day);
+    const laneBuildMs = performance.now() - reading;
+    strictEqual(first.facts.position, main.position(), "queue-day-bench-authority-fold-mismatch");
+    const foldBeforeReady = laneBuildMs < coldFoldMs;
+    const laneDayBuilt = first.facts.built;
+    const stampMs: number[] = [];
+    for (let index = 0; index < SAMPLES; index++) {
+      const stamping = performance.now();
+      main.stampDay(day, first, first.dispatchCursor);
+      stampMs.push(performance.now() - stamping);
+    }
+    return await sampleRoutes(deps, main, day, served => {
+      const laneWorkerAndTransferMs = laneBuildMs - laneReadPathHere.buildMs - laneReadPathHere.serializeMs;
+      return RunSchema.parse({ day, dayRuns: today.queueSurfaces.length, timelineHighWater, laneReadyMs, coldFoldMs, foldBeforeReady, laneDayBuilt,
+        laneBuildMs, requestThreadBuildMs, stampMs, ...served, phases: { requestThread, laneReadPathHere, laneWorkerAndTransferMs } });
+    });
+  } finally { await lanes.close(); }
+}
+
+async function sampleRoutes(deps: QueueDependencies, main: ReturnType<QueueDependencies["createOperatorProjection"]>, day: string,
+  validate: (served: Pick<Run, "failedResponses" | "get" | "sse" | "bodyBytes">) => Run) {
+  const { createDashboardStreamHub, Hono, registerQueueRoutes, registerShellRoutes, getRequestListener } = deps;
+  const hub = createDashboardStreamHub({ projection: main, backfillGaps: { detected: () => Promise.reject(new Error("queue-day-bench-gap")) } });
+  const app: DashboardApp = new Hono();
+  registerQueueRoutes(app, { startPlans: {} as Parameters<typeof registerQueueRoutes>[1]["startPlans"], queue: { day: (requested, request) => main.servedDashboardDay(requested, { signal: request.signal }) } });
+  registerShellRoutes(app, { bootstrap: {} as Parameters<typeof registerShellRoutes>[1]["bootstrap"],
+    search: {} as Parameters<typeof registerShellRoutes>[1]["search"], hub });
+  const server = createServer(getRequestListener(app.fetch, { overrideGlobalObjects: false }));
+  const port = await listenBench(server);
+  try {
+    const get: Run["get"] = [], sse: Run["sse"] = [];
+    let bodyBytes = 0, failedResponses = 0;
+    for (let index = 0; index < SAMPLES; index++) {
+      const served = await stalled(() => getDay(`http://127.0.0.1:${String(port)}/api/v1/dashboard?day=${day}`, day));
+      if (served.result === undefined) failedResponses += 1;
+      else { bodyBytes = served.result; get.push({ wallMs: served.wallMs, stallMs: served.stallMs }); }
+      const streamed = await stalled(() => streamSnapshot(`http://127.0.0.1:${String(port)}/events/v1?topics=dashboard-day:${day}`, day));
+      if (streamed.result) sse.push({ wallMs: streamed.wallMs, stallMs: streamed.stallMs });
+      else failedResponses += 1;
+    }
+    return validate({ failedResponses, sse, get, bodyBytes });
+  } finally { hub.close(); await new Promise(resolve => server.close(resolve)); }
 }
 
 async function getDay(url: string, day: string): Promise<number | undefined> {
@@ -265,11 +278,14 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   await runReadBenchOnClone(profile, entryPath, async workspace => {
     const runs: Run[] = [];
     for (let index = 0; index < count; index++) runs.push(await measure(workspace, 0, day));
+    const complete = RunSchema.extend({ stampMs: trials(SAMPLES), get: z.array(SampleSchema).length(SAMPLES), sse: z.array(SampleSchema).length(SAMPLES) });
+    runBench("queue day", { runs: z.array(complete).length(count) }, { runs });
     const report = { gate: "G1", runtime: "tsx (the dashboard:prod backend loader)", node: process.version, profile,
-      commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), host: { cpus: availableParallelism(), loadavg: loadavg() },
+      commit: benchGit(), host: { cpus: availableParallelism(), loadavg: loadavg() },
       summary: summarize(runs), runs };
     const path = join(process.cwd(), `queue-day-g1-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
     writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
     process.stdout.write(`${JSON.stringify(report.summary, null, 2)}\nwrote ${path}\n`);
+    return report.summary.verdict === "pass";
   });
 }

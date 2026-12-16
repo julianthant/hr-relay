@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import assert_m0 from "node:assert/strict";
 import { describe as describe_m0,it as it_m0 } from "vitest";
-import {
-queueBatches as queueBatches_m0,
-sortQueueBand as sortQueueBand_m0
-} from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueBatches as queueBatches_m0, queueItemLayout, queueBatches as queueBatches_m1 } from "../../../../src/dashboard/surfaces/queue/queue-batches-model.js";
+import { sortQueueBand as sortQueueBand_m0 } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
 import {
 QueueSurfaceWireSchema as QueueSurfaceWireSchema_m0,
 type QueueSurfaceWire as QueueSurfaceWire_m0
@@ -16,12 +14,13 @@ uuidOf as uuidOf_m0
 } from "../../../support/fixtures/dashboard/fixture-day.js";
 import { summaryFixture as summaryFixture_m0 } from "../../../support/helpers/backend/served-database-surfaces-fixtures.js";
 import { id as id_m0 } from "../../../support/helpers/database-foundation/fixtures.js";
-// @vitest-environment jsdom
 import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
 import { afterEach as afterEach_m1,describe as describe_m1,it as it_m1 } from "vitest";
-import { filterQueueSurfaces, queueItemLayout, queueMemberLines, attentionQueueKeys, queueBatches as queueBatches_m1,visibleQueueKeys as visibleQueueKeys_m1 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { queueMemberLines } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
+import { attentionQueueKeys, visibleQueueKeys as visibleQueueKeys_m1 } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel as QueuePanel_m1,type QueueViewState, type QueueHandlers as QueueHandlers_m1 } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueSurfaceWireSchema as QueueSurfaceWireSchema_m1,type QueueSurfaceWire as QueueSurfaceWire_m1 } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY as FIXTURE_DAY_m1,FIXTURE_NOW as FIXTURE_NOW_m1,uuidOf as uuidOf_m1 } from "../../../support/fixtures/dashboard/fixture-identity.js";
@@ -78,7 +77,6 @@ describe_m0("Queue consumes the served day boundary", () => {
 
       const wire = f.projection.buildDashboardDayWire("2026-09-09");
       const prioritySorted = wire.queueSurfaces.filter((s) => s.runId === bulkId || s.runId === interactiveId);
-      // Canonical order: interactive before bulk
       assert_m0.deepEqual(prioritySorted.map((s) => s.runId), [interactiveId, bulkId]);
 
 
@@ -111,7 +109,7 @@ async function render(rows: readonly QueueSurfaceWire_m1[], handlers: QueueHandl
   await act_m1(async () => root?.render(createElement_m1(QueuePanel_m1, { surfaces: rows, handlers,
     state: { nowIso: FIXTURE_NOW_m1, openWells: new Set<string>(), ...(selectedRunId === undefined ? {} : { selectedRunId }), ...view },
     actionsOf: surface => surface.actions,
-    workflowLabelOf: id => id === "person-lookup" ? "Person Lookup" : "Separations", panelLabel: rows[0]?.workflowId === "person-lookup" ? "Person Lookup" : "Separations", day: FIXTURE_DAY_m1,
+    workflowLabelOf: id => id === "person-lookup" ? "Person Lookup" : "Separations", panel: { panelLabel: rows[0]?.workflowId === "person-lookup" ? "Person Lookup" : "Separations", day: FIXTURE_DAY_m1 },
   })));
 }
 
@@ -220,6 +218,27 @@ function lookupRow(n: number, overrides: Record<string, unknown> = {}): QueueSur
 
 describe_m1("nondelegated Lookup batch presentation", () => {
   afterEach_m1(_afterEachFixture0);
+
+  it_m1.each([
+    { status: "done", digest: ["1 completed"], warning: false },
+    { status: "partial", digest: ["0 completed", "1 with warnings"], warning: true },
+  ] as const)("keeps the $status outcome when another person is cancelled", async ({ status, digest, warning }) => {
+    const rows = [
+      lookupRow(1, { status, ...(warning ? { warnings: { state: "present", count: 1, first: "Review the result" } } : {}) }),
+      lookupRow(2, { status: "cancelled" }),
+    ];
+    const batch = queueBatches_m1(rows)[0];
+    assert_m1.equal(batch?.status, status);
+
+    await render(rows);
+    const group = document.querySelector('[data-queue-batch-id]');
+    assert_m1.ok(group);
+    assert_m1.equal(group.getAttribute("aria-label"), "Person Lookup batch — done");
+    assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "1 of 2 done");
+    assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[1].runId}"]`)?.textContent ?? "", /Cancelled/u);
+    assert_m1.equal(group.querySelector('[title="Review the result"]') !== null, warning);
+    assert_m1.deepEqual([...document.querySelectorAll('[data-queue-digest] > span')].slice(1).map(span => span.textContent), digest);
+  });
 
   it_m1("uses session identity and aggregate timing as members change, preserving independent overlapping starts", () => {
     const alice = lookupRow(1, { status: "done", outcome: { label: "Active", tone: "success" }, endedAt: { state: "present", value: "2026-08-03T17:14:30.000Z" } });

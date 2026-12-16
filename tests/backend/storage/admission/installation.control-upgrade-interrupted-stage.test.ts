@@ -22,7 +22,8 @@ async function upgrade(workspace: string) {
   try {
     const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
-      return await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe);
+      return await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } },
+        { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: probe });
     } finally { stopped.release(); }
   } finally { await lifetime.close(); }
 }

@@ -2,7 +2,8 @@ import { z } from "zod";
 import { MIGRATED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_PROTECTED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_TEST_TARGET_ENVIRONMENT_KEYS } from "../config/catalog.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../config/host-display.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, SecretSpecSchema, DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PARENT_BUILD_ID_ENV, PREVIEW_RUNTIME_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
+import { BRANCH_BINDING_ENV, WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, SecretSpecSchema, DEVELOPMENT_DEBUG_MIRROR_ENV,
+  DISPOSABLE_PROFILE_WORKSPACE_ENV, PARENT_BUILD_ID_ENV, PREVIEW_RUNTIME_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
 
 const EnvironmentKeySchema = z.union([z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.enum(["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"])]);
 const PROCESS_MECHANICS_ENVIRONMENT_OWNER = "src/models/config/secrets.ts";
@@ -126,7 +127,7 @@ const SINGULAR_PROVIDER_MODEL_ENVIRONMENT_KEYS = [
 
 const TEST_ONLY_ENVIRONMENT_KEYS = [
   "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT",
-  "FLEET_RESULT_FILE", "FLEET_RERUN_FILES",
+  "FLEET_RESULT_FILE", "FLEET_RERUN_FILES", "PR_BODY",
   "TMPDIR", "TMP", "TEMP", "KEEP_TEST_TMP",
 ] as const;
 
@@ -149,9 +150,9 @@ const INERT_RETIRED_ENVIRONMENT_KEYS = [
 
 export const RETIRED_ENVIRONMENT_KEYS = deepFreeze([...MIGRATED_SETTINGS_ENVIRONMENT_KEYS]);
 
-const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE", "FLEET_RERUN_FILES"]);
-
+const DOCUMENTED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["FLEET_RESULT_FILE", "FLEET_RERUN_FILES", "PR_BODY"]);
 const TEST_ONLY_ENVIRONMENT_OWNERS = {
+  PR_BODY: ["tests/architecture/tooling/exception-growth.test.ts"],
   NODE_OPTIONS: ["tests/support/duo-ceremony-setup.ts", "tests/support/helpers/credential-keychain-fake.ts"],
   RELAY_TEST_KEYCHAIN: ["tests/support/helpers/credential-keychain-fake.ts"],
   RELAY_TEST_NATIVE: ["vitest.config.ts", "tests/architecture/tooling/guard-manifest.test.ts"],
@@ -183,18 +184,10 @@ const TEST_ONLY_ENVIRONMENT_OWNERS = {
 export const RUNTIME_ENVIRONMENT_EXACT = deepFreeze(RuntimeEnvironmentExactSpecSchema.array().parse([
   ...["ProgramFiles", "ProgramFiles(x86)"].map(key => ({ key, classification: "non-secret-config", disposition: "active",
     channel: "host-programs", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true })),
-  {
-    key: "LOCALAPPDATA",
-    classification: "direct-identifier",
-    disposition: "active",
-    channel: "host-storage",
-    owner: "src/models/config/secrets.ts",
-    documented: true,
-  },
-  { key: RUNTIME_PROFILE_ENV, classification: "non-secret-config", disposition: "active", channel: "host-storage",
-    owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
-  { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage",
-    owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: false },
+  { key: "LOCALAPPDATA", classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: "src/models/config/secrets.ts", documented: true },
+  { key: RUNTIME_PROFILE_ENV, classification: "non-secret-config", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
+  { key: BRANCH_BINDING_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
+  { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: false },
   { key: PREVIEW_RUNTIME_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage", owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
   {
     key: DEVELOPMENT_DEBUG_MIRROR_ENV,
@@ -270,6 +263,7 @@ export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReader
   { key: "ProgramFiles(x86)", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "LOCALAPPDATA", paths: ["src/models/config/secrets.ts"] },
   { key: RUNTIME_PROFILE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER, "scripts/dev/relay-start.ts"] },
+  { key: BRANCH_BINDING_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: PREVIEW_RUNTIME_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: DEVELOPMENT_DEBUG_MIRROR_ENV, paths: ["src/models/config/secrets.ts"] },
@@ -316,7 +310,10 @@ function computedReader(input: ComputedReaderInput): z.input<typeof ComputedEnvi
 
 export const COMPUTED_ENVIRONMENT_READERS = deepFreeze(ComputedEnvironmentReaderSchema.array().parse([
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "assertNoMigratedEnvironmentKeys", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: RETIRED_ENVIRONMENT_KEYS, families: [] } }),
-  computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "workerBootstrapEnvironment", accessKind: "bulk", occurrenceCount: 5, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: [...RETIRED_ENVIRONMENT_KEYS, HOST_PRIMARY_DISPLAY_ENV, RUNTIME_PROFILE_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, "LOCALAPPDATA"], families: [] } }),
+  computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "workerBootstrapEnvironment", accessKind: "bulk", occurrenceCount: 5,
+    expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor",
+    targets: { kind: "closed-targets", families: [],
+      exact: [...RETIRED_ENVIRONMENT_KEYS, HOST_PRIMARY_DISPLAY_ENV, RUNTIME_PROFILE_ENV, BRANCH_BINDING_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, "LOCALAPPDATA"] } }),
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "workerBootstrapEnvironment", accessKind: "unresolved", occurrenceCount: 1, expressionFingerprint: "72b51583d255ce06b58a1fb09a91cfed0e89cd4cf7406fc6dea176093c81757c", classification: "target-accessor", targets: { kind: "closed-process-mechanics", exact: WORKER_PROCESS_MECHANIC_KEYS } }),
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "hostAwareResolutionEnvironment", accessKind: "bulk", occurrenceCount: 2, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: [HOST_PRIMARY_DISPLAY_ENV], families: [] } }),
   computedReader({ path: "src/models/config/secrets.ts", enclosingSymbol: "hostAwareResolutionEnvironmentAsync", accessKind: "bulk", occurrenceCount: 2, expressionFingerprint: "a7f05948ce91ea69218acec2e51b3c4f2783ab3c908b4330831213b1f2b7c007", classification: "target-accessor", targets: { kind: "closed-targets", exact: [HOST_PRIMARY_DISPLAY_ENV], families: [] } }),
@@ -393,7 +390,7 @@ export function auditRuntimeEnvironmentInventory(input: unknown): readonly strin
       ? PROCESS_MECHANICS_ENVIRONMENT_OWNER
       : spec.channel === "host-programs" && ["ProgramFiles", "ProgramFiles(x86)"].includes(spec.key) && spec.classification === "non-secret-config"
       ? PROCESS_MECHANICS_ENVIRONMENT_OWNER
-      : spec.channel === "host-storage" && ["LOCALAPPDATA", DISPOSABLE_PROFILE_WORKSPACE_ENV, PREVIEW_RUNTIME_ENV].includes(spec.key) && spec.classification === "direct-identifier"
+      : spec.channel === "host-storage" && ["LOCALAPPDATA", BRANCH_BINDING_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PREVIEW_RUNTIME_ENV].includes(spec.key) && spec.classification === "direct-identifier"
       ? PROCESS_MECHANICS_ENVIRONMENT_OWNER
       : spec.channel === "process-ownership"
       ? "src/models/dashboard/dashboard-frontend-owner.ts"

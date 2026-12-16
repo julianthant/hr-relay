@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { createElement } from "react";
 import { describe, it } from "vitest";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
@@ -39,9 +39,7 @@ describe("served Logs wiring", () => {
       children: createElement(LogSample, { selection: selection() }) }) }));
     assert.match(document.body.textContent ?? "", /Did the write save\?/);
     assert.equal(document.querySelector('form[aria-label="Did the write save?"]')?.querySelectorAll("button").length, 2);
-    const jump = [...document.querySelectorAll("button")].find(button => button.textContent === "Resolve");
-    assert.ok(jump);
-    await act(async () => jump.click());
+    assert.equal([...document.querySelectorAll("header button")].some(button => button.textContent === "Resolve"), false);
     assert.equal(writes, 0);
   });
   it("retains held-probe evidence alongside the declared parked-write recovery actions", async () => {

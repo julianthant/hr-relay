@@ -3,6 +3,10 @@ import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 
+export function isStartupReceiptFile(name: string): boolean {
+  return /^(?:\.startup-inspection\.json|\.startup-inspection-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp)$/u.test(name);
+}
+
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const fileSchema = z.strictObject({ identity: z.string().min(1), main: hashSchema, wal: hashSchema.nullable() });
 export type StartupFile = z.infer<typeof fileSchema>;
@@ -38,11 +42,15 @@ function source(suffix, read) {
   } finally { fs.closeSync(fd); }
 }
 const chunk = Buffer.alloc(64 * 1024);
-function digest(fd, size) {
+function digest(fd, size, normalize) {
   const hash = createHash("sha256");
   for (let pos = 0; pos < size;) {
     const count = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - pos), pos);
     requireMatch(count > 0);
+    if (normalize && pos === 0) {
+      requireMatch(count >= 100);
+      chunk.fill(0, 24, 28); chunk.fill(0, 40, 44); chunk.fill(0, 92, 100);
+    }
     hash.update(chunk.subarray(0, count));
     pos += count;
   }
@@ -53,7 +61,6 @@ function bytes(fd, length) {
   requireMatch(fs.readSync(fd, data, 0, length, 0) === length);
   return data;
 }
-// Check the committed WAL frame chain and both copies of SQLite's index header for a dirty close.
 function verifyWal(wal) {
   const index = source("-shm", fd => bytes(fd, 96));
   requireMatch(index.subarray(0, 48).equals(index.subarray(48, 96)) && index[12] === 1);
@@ -87,7 +94,7 @@ function verifyWal(wal) {
 }
 const file = source("", (fd, stat) => ({
   identity: [stat.dev, stat.ino, stat.birthtimeNs].join(":"),
-  main: digest(fd, Number(stat.size)),
+  main: digest(fd, Number(stat.size), true),
 }));
 file.wal = source("-wal", (fd, stat) => {
   const size = Number(stat.size);

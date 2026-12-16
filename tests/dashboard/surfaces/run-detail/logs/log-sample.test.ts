@@ -19,8 +19,8 @@ import { queueParentFixture } from "../../../../support/helpers/dashboard/queue-
 import { DryRunPreviewWireSchema } from '../../../../../src/models/dashboard/run-detail.js';
 
 const { useRunWiring, projectRunLogs } = vi.hoisted(() => ({ useRunWiring: vi.fn(), projectRunLogs: vi.fn() }));
-vi.mock('../../../../../src/dashboard/state/client-context.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../../../src/dashboard/state/client-context.js')>(),
+vi.mock('../../../../../src/dashboard/state/client-context-model.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../../../src/dashboard/state/client-context-model.js')>(),
   useDashboardClient: () => ({}), useDashboardCommandBinding: () => undefined,
 }));
 vi.mock('../../../../../src/dashboard/state/run-wiring-adapter.js', () => ({ projectRunLogs, useRunWiring }));
@@ -28,6 +28,39 @@ vi.mock('../../../../../src/dashboard/surfaces/run-detail/review/review.js', () 
 
 type Arrival = Parameters<Parameters<InboxWiring['onPublication']>[0]>[0];
 const sample = (props: ComponentProps<typeof LogSample>) => createElement(TooltipProvider, null, createElement(LogSample, props));
+
+type PreviewState = 'none' | 'pending' | 'available' | 'unavailable';
+
+function previewOf(previewState: PreviewState) {
+  if (previewState === 'none') return undefined;
+  if (previewState === 'available') {
+    return DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full', stages: [{ id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
+  }
+  return DryRunPreviewWireSchema.parse(previewState === 'unavailable' ? { state: 'unavailable', reason: 'preview-not-completed' } : { state: 'pending' });
+}
+
+function assertFoundTransactions(container: HTMLElement): void {
+  const table = container.querySelector('[aria-label="UCPath found transactions"]'); assert.ok(table);
+  assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
+  assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
+  assert.match(table.textContent ?? '', /authority unverified/);
+  for (const label of ['Submitted', 'Not submitted']) {
+    const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
+    assert.ok(button?.disabled);
+  }
+  const check = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === 'Check again');
+  assert.ok(check); assert.equal(check.disabled, false);
+}
+
+function assertPreviewPlacement({ container, markup, previewState, trailingStep }: { container: HTMLElement; markup: string; previewState: PreviewState; trailingStep: boolean }): void {
+  assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, previewState === 'available' ? 1 : 0);
+  if (previewState === 'available') assert.match(container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '', /Not clicked/);
+  assert.doesNotMatch(markup, /Dry-run preview unavailable/);
+  if (!trailingStep) return;
+  const tail = markup.indexOf('Additional retained step'); assert.ok(tail > 0);
+  assert.ok(markup.indexOf('aria-label="UCPath found transactions"') < tail);
+  if (previewState === 'available') assert.ok(markup.indexOf('aria-label="Full dry-run preview"') > tail);
+}
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -72,22 +105,22 @@ describe('compact run headers', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: false, error: "These logs don't match this run." });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' }, onRetryLogs: () => undefined }));
+    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.match(markup, /These logs don&#x27;t match this run\./);
     assert.doesNotMatch(markup, /Couldn&#x27;t load logs/);
     assert.doesNotMatch(markup, /Retry/);
   });
 
-  it('keeps Retry for a failed read', () => {
+  it('leaves a retryable streamed read to the server', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: true, error: 'served logs unavailable' });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' }, onRetryLogs: () => undefined }));
+    const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.match(markup, /Couldn&#x27;t load logs\./);
-    assert.match(markup, /Retry/);
+    assert.doesNotMatch(markup, /Retry/);
   });
 
-  it.each([true, false])('renders the served child retry in the log header with current availability (%s)', available => {
+  it.each([true, false])('renders the served child retry in the log body with current availability (%s)', available => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Failed lookup' }, availableSections: ['logs'], childRetry: { label: 'Retry' } },
@@ -95,8 +128,12 @@ describe('compact run headers', () => {
     projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'));
-    assert.match(header, /aria-label="Retry"/);
-    assert.equal(/disabled=""/.test(header), !available);
+    assert.doesNotMatch(header, /aria-label="Retry"/);
+    const body = document.createElement('div');
+    body.innerHTML = markup;
+    const retry = body.querySelector<HTMLButtonElement>('[aria-label="Run actions"] button[aria-label="Retry"]');
+    assert.ok(retry);
+    assert.equal(retry.disabled, !available);
   });
 
   it.each([true, false])('clicks the served child Retry only when it is enabled (%s)', available => {
@@ -142,7 +179,7 @@ describe('compact run headers', () => {
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
-  it.each([true, false])('renders one root batch Retry in its own header and uses its separate callback (%s)', available => {
+  it.each([true, false])('renders one root batch Retry in its own log body and uses its separate callback (%s)', available => {
     const run: MockRun = { id: 'batch-header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), status: 'failed', parent: null,
       session: { state: 'present', itemScope: 'session', sessionId: '00000000-0000-4000-8000-000000000902', origin: { kind: 'start-plan', startPlanId: '00000000-0000-4000-8000-000000000903', actorId: 'local-operator' },
@@ -155,7 +192,8 @@ describe('compact run headers', () => {
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
-      const buttons = host.querySelectorAll<HTMLButtonElement>('header button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
+      const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
+      assert.ok(buttons[0].closest('header') === null);
       assert.equal(buttons[0].disabled, !available); act(() => buttons[0].click());
       assert.equal(onBatchMemberRetry.mock.calls.length, Number(available)); assert.equal(onAction.mock.calls.length, 0);
     } finally { act(() => root.unmount()); host.remove(); }
@@ -230,9 +268,7 @@ describe('compact run headers', () => {
   ] as const)('keeps UCPath findings and $previewState dry-run output at their own steps (trailing: $trailingStep)', ({ previewState, trailingStep }) => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const dryRunPreview = previewState === 'none' ? undefined : DryRunPreviewWireSchema.parse(previewState === 'available'
-      ? { state: 'available', coverage: 'full', stages: [{ id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] }
-      : previewState === 'unavailable' ? { state: 'unavailable', reason: 'preview-not-completed' } : { state: 'pending' });
+    const dryRunPreview = previewOf(previewState);
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] },
       logs: { ...(dryRunPreview === undefined ? {} : { dryRunPreview }) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn() });
     projectRunLogs.mockReturnValue({ steps: [{ id: 'parked-submit', time: '13:02:03', title: 'Write parked',
@@ -244,24 +280,8 @@ describe('compact run headers', () => {
           effectiveDate: '11/01/2026', submittedAt: '11/01/26 1:02:03.123456PM', detailVerified: true, match: 'exact' }] } } });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const container = document.createElement('div'); container.innerHTML = markup;
-    const table = container.querySelector('[aria-label="UCPath found transactions"]'); assert.ok(table);
-    assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
-    assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
-    assert.match(table.textContent ?? '', /authority unverified/);
-    for (const label of ['Submitted', 'Not submitted']) {
-      const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
-      assert.ok(button?.disabled);
-    }
-    const check = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === 'Check again');
-    assert.ok(check); assert.equal(check.disabled, false);
-    assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, previewState === 'available' ? 1 : 0);
-    if (previewState === 'available') assert.match(container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '', /Not clicked/);
-    assert.doesNotMatch(markup, /Dry-run preview unavailable/);
-    if (trailingStep) {
-      const tail = markup.indexOf('Additional retained step'); assert.ok(tail > 0);
-      assert.ok(markup.indexOf('aria-label="UCPath found transactions"') < tail);
-      if (previewState === 'available') assert.ok(markup.indexOf('aria-label="Full dry-run preview"') > tail);
-    }
+    assertFoundTransactions(container);
+    assertPreviewPlacement({ container, markup, previewState, trailingStep });
   });
 
   for (const status of ['failed', 'cancelled'] as const) it(`keeps the toast count when a ${status} dry run is closed and reopened`, async () => {

@@ -37,7 +37,7 @@ async function authorityPath(): Promise<string> {
 }
 
 function open(path: string): AuthorityDatabase {
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "permanent-key-test" }, CLOCK);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "permanent-key-test" }, { clock: CLOCK });
   databases.push(database);
   return database;
 }

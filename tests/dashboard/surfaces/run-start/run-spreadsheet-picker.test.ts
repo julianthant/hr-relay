@@ -17,8 +17,8 @@ it("shows the spreadsheet name and keeps worksheet selection and removal availab
   const onRemove = vi.fn();
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(SpreadsheetRow, {
     name: "Roster",
-    worksheets: [{ sheetId: "first", sheetName: "First" }, { sheetId: "last", sheetName: "Last" }],
-    picked: ["first"], mode: "one", busy: false, worksheetsReady: true, onWorksheets, onRemove }))));
+    sheets: { worksheets: [{ sheetId: "first", sheetName: "First" }, { sheetId: "last", sheetName: "Last" }],
+      picked: ["first"], mode: "one", ready: true, onChange: onWorksheets }, busy: false, onRemove }))));
   assert.match(host.textContent ?? "", /Roster/u);
   assert.ok(host.querySelector('button[aria-label="Roster version"]') === null);
   const worksheet = host.querySelector<HTMLButtonElement>('button[aria-label="Roster worksheet, First"]');

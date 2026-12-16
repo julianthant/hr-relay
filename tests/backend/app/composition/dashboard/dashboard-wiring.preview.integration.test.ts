@@ -178,7 +178,8 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     const unmeasured = { ...untimed, events: untimed.events.filter(event => event.t !== "span.ended" || event.kind !== "run") };
     await withOperationProof(() => seedPreviewHistory(fixture.admission, fixture.workspace, { fromDay: scenario.fromDay,
       build: () => ({ runs: [sample, unmeasured], batches: [], sessions: [], notifications: [{ ...fixtureNotice,
-        notificationId: archiveNoticeId, title: "Synthetic preview notice", dedupeFingerprint: FingerprintSchema.parse("f".repeat(64)) }] }) }));
+        notificationId: archiveNoticeId, title: "Synthetic preview notice", dedupeFingerprint: FingerprintSchema.parse("f".repeat(64)) }],
+        readOnlyWorkflows: plan.readOnlyWorkflows }) }));
     const archiveId = sample.run.envelope.runId;
     const archiveDay = searchPartitionDay(new Date(sample.run.envelope.enqueuedAt));
     await fixture.closeController();

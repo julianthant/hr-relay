@@ -5,7 +5,8 @@ import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-s
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { repeatEvidenceDigest } from "../../../../src/models/run/rerun.js";
 import { ProtectedInputBindingsSchema } from "../../../../src/models/write-safety/protected-input.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();

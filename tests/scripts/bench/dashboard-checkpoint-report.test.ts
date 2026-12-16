@@ -1,8 +1,11 @@
 import { expect, it } from "vitest";
+import { comparisonTable } from "../../../scripts/bench/dashboard-checkpoint-compare.js";
 import {
-  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, heapAttribution, heapBreakdownList, heapSites, laneAttribution, parseCpuProfile, parseTraceProfile, summarizeMeasure,
-  topInclusive, type CheckpointLaunch,
+  backendAttribution, backendWindows, checkpointMeasures, checkpointTable, frameLabel, laneAttribution, parseCpuProfile, summarizeMeasure,
+  SEEDED_BUNDLE_RSS_TARGETS, topInclusive, type CheckpointLaunch,
 } from "../../../scripts/bench/dashboard-checkpoint-report.js";
+import { heapBreakdownList } from "../../../scripts/bench/dashboard-checkpoint-heap-report.js";
+import { outOfOrderCpuProfile } from "../../support/fixtures/bench/out-of-order-cpu-profile.js";
 
 const checkout = "/checkout";
 const frame = (functionName: string, url = "") => ({ functionName, url, lineNumber: 9, columnNumber: 4 });
@@ -14,7 +17,7 @@ const cpuProfile = {
     { id: 4, callFrame: frame("step", "file:///checkout/node_modules/zod/index.js") },
     { id: 5, callFrame: frame("(idle)") },
   ],
-  startTime: 1_000_000, samples: [4, 3, 5, 4], timeDeltas: [1000, 2000, 4000, 8000],
+  startTime: 1_000_000, endTime: 3_700_000, samples: [4, 3, 5, 4], timeDeltas: [1000, 2000, 4000, 8000],
 };
 
 it("credits each sample once to every distinct function on its stack", () => {
@@ -33,24 +36,63 @@ it("limits inclusive time to a window and to own code", () => {
 });
 
 it("refuses a profile whose child node is missing", () => {
-  expect(() => parseCpuProfile({ ...cpuProfile, nodes: [{ id: 1, callFrame: frame("(root)"), children: [7] }] }))
-    .toThrow("checkpoint-profile-child-missing");
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes: [{ id: 1, callFrame: frame("(root)"), children: [7] }] })).toThrow("checkpoint-profile-child-missing");
 });
 
-it("reads the busiest sampled thread from trace events", () => {
-  const chunk = (id: string, samples: number[], timeDeltas: number[], named: string) => ({ name: "ProfileChunk", id, pid: 7, args: { data: {
-    cpuProfile: { nodes: [{ id: 1, callFrame: frame("(root)") }, { id: 2, parent: 1, callFrame: frame(named, "http://127.0.0.1:4000/assets/app.js") }], samples },
-    timeDeltas,
-  } } });
-  const profile = parseTraceProfile([
-    { name: "Profile", id: "0x1", pid: 7, args: { data: { startTime: 50 } } },
-    chunk("0x1", [2, 2], [100, 300], "render"),
-    chunk("0x2", [2], [50], "quiet"),
-    { name: "RunTask", pid: 7 },
-  ]);
-  expect(profile.startUs).toBe(50);
-  expect(topInclusive(profile, { checkout })).toEqual([{ name: "render (assets/app.js:10:5)", ms: 0.4 }]);
-  expect(() => parseTraceProfile([{ name: "RunTask" }])).toThrow("checkpoint-trace-profile-missing");
+it("refuses a missing CPU time delta while retaining a measured zero", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, timeDeltas: [0] })).toThrow("checkpoint-profile-delta-missing");
+  expect(topInclusive(parseCpuProfile({ ...cpuProfile, samples: [2], timeDeltas: [0] }), { checkout })[0]?.ms).toBe(0);
+});
+
+it.each([
+  ["missing end", undefined, [1000, 1000], "invalid"],
+  ["sample before its start", 1_002_000, [1000, -1001], "sample-before-start: timeDeltas[1]"],
+  ["fractional delta", 1_002_000, [1000, 0.5], "invalid"],
+  ["reversed interval", 999_999, [0, 0], "end-before-start"],
+  ["cumulative overrun", 1_001_999, [1000, 1000], "sample-after-end: timeDeltas[1]"],
+  ["missing delta", 1_002_000, [1000], "delta-missing: timeDeltas[1]"],
+] as const)("refuses an Inspector profile with a %s", (_reason, endTime, timeDeltas, error) => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [2, 2], endTime, timeDeltas })).toThrow(`checkpoint-profile-${error}`);
+});
+
+it("orders out-of-order samples by timestamp and attributes only non-negative intervals", () => {
+  const profile = parseCpuProfile(outOfOrderCpuProfile);
+  expect(profile.samples.map(({ atUs, delta }) => [atUs, delta])).toEqual([[1_001_000, 1000], [1_003_000, 2000], [1_005_000, 2000], [1_008_000, 3000]]);
+  expect(topInclusive(profile, { checkout })).toEqual([{ name: "serve (src/backend/serve.ts:10:5)", ms: 8 }, { name: "step (src/backend/step.ts:10:5)", ms: 4 }]);
+  expect(() => parseCpuProfile({ ...outOfOrderCpuProfile, endTime: 1_007_000 })).toThrow("checkpoint-profile-sample-after-end: timeDeltas[3]");
+});
+
+it("keeps same-named frames apart by URL and both coordinates, even on one stack", () => {
+  const local = { functionName: "load", url: "file:///checkout/src/a.ts", lineNumber: 0 };
+  const nodes = [{ id: 1, callFrame: frame("(root)"), children: [2, 4] }, { id: 2, callFrame: { ...frame("render"), lineNumber: 0, columnNumber: 0 }, children: [3] },
+    { id: 3, callFrame: frame("render") }, { id: 4, callFrame: { ...local, columnNumber: 4 }, children: [5] }, { id: 5, callFrame: { ...local, columnNumber: 0 } }];
+  const profile = parseCpuProfile({ ...cpuProfile, nodes, startTime: 0, endTime: 10_000, samples: [3, 2, 5], timeDeltas: [1000, 2000, 4000] });
+  expect(topInclusive(profile, { checkout })).toEqual([{ name: "load (src/a.ts)", ms: 4 }, { name: "load (src/a.ts)", ms: 4 }, { name: "render", ms: 3 }, { name: "render", ms: 1 }]);
+});
+
+it("refuses an empty backend CPU capture", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [], timeDeltas: [] })).toThrow("checkpoint-profile-samples-missing");
+});
+
+it("refuses backend CPU samples without a matching node", () => {
+  expect(() => parseCpuProfile({ ...cpuProfile, samples: [99], timeDeltas: [1] })).toThrow("checkpoint-profile-node-missing");
+});
+
+it.each(["functionName", "url", "lineNumber", "columnNumber"] as const)("refuses an Inspector frame missing its %s", field => {
+  const callFrame = Object.fromEntries(Object.entries(frame("render")).filter(([key]) => key !== field));
+  const nodes = [{ id: 1, callFrame: frame("(root)"), children: [2] }, { id: 2, callFrame }];
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [2], timeDeltas: [100] })).toThrow("checkpoint-profile-invalid");
+});
+
+it("rejects undeclared Inspector fields while retaining explicit anonymous frames", () => {
+  const child = { id: 2, callFrame: { ...frame(""), scriptId: "1" }, hitCount: 1 };
+  const parent = { id: 1, callFrame: frame("(root)"), children: [2] };
+  const profile = { ...cpuProfile, nodes: [parent, child], samples: [2], timeDeltas: [1000] };
+  expect(topInclusive(parseCpuProfile(profile), { checkout })).toEqual([{ name: "(anonymous)", ms: 1 }]);
+  expect(() => parseCpuProfile({ ...profile, unexpected: true })).toThrow("checkpoint-profile-invalid");
+  expect(() => parseCpuProfile({ ...profile, nodes: [parent, { ...child, unexpected: true }] })).toThrow("checkpoint-profile-invalid");
+  const callFrame = { ...child.callFrame, unexpected: true };
+  expect(() => parseCpuProfile({ ...profile, nodes: [parent, { ...child, callFrame }] })).toThrow("checkpoint-profile-invalid");
 });
 
 it.each([
@@ -107,30 +149,43 @@ it("builds one measure per screen read, stall, memory and quit figure", () => {
   expect(measures.get("Quit to verified backup (detached finisher)")?.samples).toEqual([31_000]);
 });
 
+it("reports missing OCR reads as unmeasured", () => {
+  const measures = checkpointMeasures([launch], ["Queue", "OCR review"]).map(summarizeMeasure);
+  const table = checkpointTable(measures);
+  expect(table).toContain("| OCR review warm read | ms | n/a | n/a | n/a–n/a | 0 | p95 ≤ 150 | unmeasured |");
+  expect(table).toContain("| Queue warm read | ms | 80.0 | 80.0 | 80.0–80.0 | 1 | p95 ≤ 150 | met |");
+});
+
+const rssRows = (launches: readonly CheckpointLaunch[], rssTargets?: typeof SEEDED_BUNDLE_RSS_TARGETS) =>
+  checkpointTable(checkpointMeasures(launches, ["Queue"], rssTargets === undefined ? {} : { rssTargets }).map(summarizeMeasure))
+    .split("\n").filter(row => row.startsWith("| Backend RSS at ready |") || row.startsWith("| Backend RSS added, ready to quit (peak) |"));
+const withRss = (readyMiB: number, peakMiB: number): CheckpointLaunch =>
+  ({ ...launch, probe: { ...launch.probe, rssReadyBytes: readyMiB * MiB, rssPeakBytes: peakMiB * MiB } });
+
+it("holds the seeded bundle RSS rows to 700 MiB at ready and 600 MiB added at p95", () => {
+  expect(rssRows([launch], SEEDED_BUNDLE_RSS_TARGETS)).toEqual([
+    "| Backend RSS at ready | MiB | 100 | 100 | 100–100 | 1 | p95 ≤ 700 | met |",
+    "| Backend RSS added, ready to quit (peak) | MiB | 64.0 | 64.0 | 64.0–64.0 | 1 | p95 ≤ 600 | met |",
+  ]);
+  expect(rssRows([withRss(701, 1_302)], SEEDED_BUNDLE_RSS_TARGETS)).toEqual([
+    "| Backend RSS at ready | MiB | 701 | 701 | 701–701 | 1 | p95 ≤ 700 | over |",
+    "| Backend RSS added, ready to quit (peak) | MiB | 601 | 601 | 601–601 | 1 | p95 ≤ 600 | over |",
+  ]);
+});
+
+it("keeps the copy report's RSS rows without targets", () => {
+  expect(rssRows([withRss(701, 1_302)])).toEqual([
+    "| Backend RSS at ready | MiB | 701 | 701 | 701–701 | 1 |  |  |",
+    "| Backend RSS added, ready to quit (peak) | MiB | 601 | 601 | 601–601 | 1 |  |  |",
+  ]);
+});
+
 it.each([
   ["Backend main heap committed at ready", 40], ["Backend worker heaps committed at ready", 10], ["Backend RSS outside V8 heaps at ready", 50],
   ["Backend main heap committed at peak RSS", 70], ["Backend worker heaps committed at peak RSS", 30], ["Backend RSS outside V8 heaps at peak RSS", 64],
 ])("splits backend RSS into %s", (name, mebibytes) => {
   const measure = checkpointMeasures([launch], ["Queue"]).find(entry => entry.name === name);
   expect(measure).toMatchObject({ unit: "MiB", samples: [mebibytes] });
-});
-
-const heapProfile = { head: { callFrame: frame("(root)"), selfSize: 0, children: [
-  { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: MiB, children: [
-    { callFrame: frame("parse", "file:///checkout/node_modules/zod/index.js"), selfSize: 6 * MiB, children: [
-      { callFrame: frame("load", "file:///checkout/src/backend/store.ts"), selfSize: 2 * MiB, children: [] },
-    ] },
-  ] },
-  { callFrame: frame("compile", "node:internal/vm"), selfSize: 3 * MiB, children: [] },
-] } };
-
-it("credits live heap bytes once to each own function on the allocation stack and to the allocating function", () => {
-  expect(heapSites(heapProfile, checkout)).toEqual({
-    totalBytes: 12 * MiB,
-    inclusive: ["- 9.0 MiB `load (src/backend/store.ts:10:5)`"],
-    self: ["- 6.0 MiB `parse (node_modules/zod/index.js:10:5)`", "- 3.0 MiB `load (src/backend/store.ts:10:5)`", "- 3.0 MiB `compile (node:internal/vm:10:5)`"],
-  });
-  expect(() => heapSites({ head: { callFrame: frame("(root)") } }, checkout)).toThrow();
 });
 
 it("lists the heap of every thread and the remainder outside the V8 heaps", () => {
@@ -140,13 +195,6 @@ it("lists the heap of every thread and the remainder outside the V8 heaps", () =
     "- relay-dashboard-read-queue: heap 8.0 MiB used of 10.0 MiB committed, external 1.0 MiB",
     "- relay-dashboard-read-detail: heap 12.0 MiB used of 20.0 MiB committed, external 0.0 MiB",
     "- outside the V8 heaps: 64.0 MiB",
-  ]);
-});
-
-it("titles each heap profile with its moment, thread and sampled size", () => {
-  const text = heapAttribution([{ moment: "ready", thread: "main", profile: heapProfile }], checkout);
-  expect(text.split("\n").slice(0, 3)).toEqual([
-    "**Live heap at ready, main: 12.0 MiB sampled**", "Own code, inclusive:", "- 9.0 MiB `load (src/backend/store.ts:10:5)`",
   ]);
 });
 
@@ -173,4 +221,43 @@ it("attributes a read lane's profile time before the window load, during the fir
     `**Read lane navigation-1, day stream response to Queue visible (100 ms)**\n- 170.0 ms ${serve}`,
   ]);
   expect(() => laneAttribution({ ...launch, reads: [] }, { name: "navigation-1", profile }, { backendStartUs: 0, checkout })).toThrow("checkpoint-queue-read-missing");
+});
+
+it("refuses a sampled Inspector stack ending at a disconnected second root", () => {
+  const nodes = [{ id: 1, callFrame: frame("(root)") }, { id: 2, callFrame: frame("render") }];
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [2], timeDeltas: [1] })).toThrow("checkpoint-profile-root-conflict");
+});
+
+it("rejects a cycle above a sampled node before attribution", () => {
+  const nodes = [{ id: 2, callFrame: frame("dispatch"), children: [3] }, { id: 3, callFrame: frame("render"), children: [2] }];
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes, samples: [3], timeDeltas: [1] })).toThrow("checkpoint-profile-cycle");
+});
+
+it.each([
+  { node: { id: 2, callFrame: frame("render") }, error: "checkpoint-profile-node-duplicate: 2" },
+  { node: { id: 6, callFrame: frame("other"), children: [2] }, error: "checkpoint-profile-parent-duplicate: 2" },
+])("refuses ambiguous backend stacks with $error", ({ node, error }) => {
+  expect(() => parseCpuProfile({ ...cpuProfile, nodes: [...cpuProfile.nodes, node] })).toThrow(error);
+});
+
+it("keeps Queue timing without attributing Queue work to an unobserved day stream", () => {
+  const missing = { ...launch, dayStream: undefined };
+  const profile = parseCpuProfile({ ...cpuProfile, startTime: 2_049_000, samples: [3], timeDeltas: [200_000] });
+  const report = laneAttribution(missing, { name: "navigation-1", profile }, { backendStartUs: 0, checkout });
+  expect(report.split("\n\n").slice(2)).toEqual([
+    "**Read lane navigation-1, first day stream, request to response (unmeasured)**",
+    "**Read lane navigation-1, day stream response to Queue visible (unmeasured)**",
+  ]);
+  expect(checkpointTable(checkpointMeasures([missing], ["Queue"]).map(summarizeMeasure))).toContain("| Queue first read | ms | 400 | 400 |");
+});
+
+it("withholds a mixed day-stream aggregate and compares both Queue paints", () => {
+  const timed = { ...launch, kind: "timed" as const };
+  const missing = { ...timed, dayStream: undefined };
+  const faster = { ...timed, dayStream: { requestEpochMs: 12_150, responseEpochMs: 12_200 } };
+  const rows = (first: CheckpointLaunch, second: CheckpointLaunch) => checkpointMeasures([first, second], ["Queue"]).map(summarizeMeasure);
+  const mixed = rows(timed, missing);
+  expect(mixed.find(row => row.name === "First day stream, request to response")).toMatchObject({ runs: 0 });
+  expect(mixed.find(row => row.name === "Launch to first Queue paint")).toMatchObject({ runs: 2, p95: 2400 });
+  expect(comparisonTable(mixed, rows(faster, faster))).toContain("| First day stream, request to response | ms | n/a | n/a | n/a–n/a | 0 | 50.0 | 50.0 | 50.0–50.0 | 2 | unmeasured |");
 });

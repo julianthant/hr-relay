@@ -27,7 +27,8 @@ import { initialSettingsFileRecord } from "../../../src/models/config/settings.j
 import { ConfigSnapshotRecordSchema } from "../../../src/models/config/snapshot.js";
 import { seedAtomicWriteOwner, currentAtomicWriteFixture, atomicWriteCheckpoint } from "../helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../helpers/write-fence-fixture.js";
-import { ATOMIC_WRITE_COMMIT, COMMAND_FIXTURES, CONFIG_SNAPSHOT, NOW, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../fixtures/phase1c-contract-fixtures.js";
+import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, NOW, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../fixtures/phase1c-command-fixtures.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 
 assert.ok(process.send !== undefined);
@@ -48,7 +49,7 @@ if (process.argv[2] === "worker") {
   const profile = await createBoundProfileFixture({ lifetime: lifetimeLock, sharedMachine: true });
   const authorityPath = realpathSync(profile.path);
   const processLockRoot = join(profile.workspace, rebuildRuntimeIsolation.processLockRoot);
-  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 250, migrationOwner: "storage-restore-attempt-worker" }, clock);
+  const database = AuthorityDatabase.open({ path: authorityPath, busyTimeoutMs: 250, migrationOwner: "storage-restore-attempt-worker" }, { clock });
   const closePhysicalDatabase = database.close.bind(database);
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock,
     { stateRoot: profile.stateRoot, artifactRoot: profile.admission.artifactRoot });
@@ -62,7 +63,7 @@ if (process.argv[2] === "worker") {
   const intent = accounting === undefined ? WRITE_INTENT_ATTEMPTING : { ...WRITE_INTENT_ATTEMPTING, bindingProof: proof, bindingProofDigest };
   const attempt = accounting === undefined ? WRITE_ATTEMPT : { ...WRITE_ATTEMPT, bindingProof: proof, bindingProofDigest };
   database.authority.commands.insert(COMMAND_FIXTURES[0]);
-  seedAtomicWriteOwner(database, commit, authorityPath, 1, snapshot);
+  seedAtomicWriteOwner(database, commit, authorityPath, { preferredPoolIndex: 1, snapshot });
   if (accounting !== undefined) {
     const queued = database.authority.runs.get(intent.runId); assert.ok(queued);
     assert.equal(queued.lifecycle.state, "claimed");

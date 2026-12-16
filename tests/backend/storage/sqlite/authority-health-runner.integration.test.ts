@@ -3,7 +3,8 @@ import { createCredentialDoctorWriter } from "../../../support/helpers/credentia
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
 import assert from "node:assert/strict";
 import { hash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { Worker } from "node:worker_threads";
@@ -22,9 +23,9 @@ import { IDLE_DOCTOR_WORKER_MS, inspectDoctorOffThread } from "../../../../src/b
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { PreflightObservationChangedError } from "../../../../src/rules/preflight/preflight-admission.js";
 import type { ReadinessSnapshotRequest } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
-import { COMMAND_FIXTURES, CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { CONFIG_SNAPSHOT, LATER, UUID_1, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, START_PLAN } from "../../../support/fixtures/phase1f-run-fixtures.js";
-
 const hooks = vi.hoisted(() => ({ offThread: undefined as ((run: () => Promise<unknown>) => Promise<unknown>) | undefined, beforePresence: undefined as (() => void) | undefined, inspectImage: undefined as (() => void) | undefined,
   rowScans: 0, referenceScans: 0, spanReads: 0, requests: [] as ReadinessSnapshotRequest[],
   inspectedPath: undefined as string | undefined, copiedImages: [] as string[] }));
@@ -89,8 +90,19 @@ const { fixture, snapshot } = createCredentialDoctorFixtures(cleanups);
 const writeCredentials = createCredentialDoctorWriter(COMMAND_ID, WRITE_ID);
 const CONTEXT = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
 
+function headerFreeDigest(image: Uint8Array) {
+  return hash("sha256", Buffer.from(image).fill(0, 24, 28).fill(0, 40, 44).fill(0, 92, 100));
+}
+
+function writeOwnerImage(f: Awaited<ReturnType<typeof fixture>>) {
+  const directory = mkdtempSync(join(tmpdir(), "owner-image-"));
+  cleanups.push(() => { rmSync(directory, { recursive: true, force: true }); });
+  const path = join(directory, "image.db");
+  return { path, image: f.database.backup.writeCommittedImage(path) };
+}
+
 function ownerProof(f: Awaited<ReturnType<typeof fixture>>) {
-  const proof = f.database.backup.serializeCommittedImage()?.startupProof;
+  const proof = writeOwnerImage(f).image?.startupProof;
   assert.ok(proof, "owner did not issue a startup proof");
   return proof;
 }
@@ -208,16 +220,27 @@ describe("live readiness with an attached owner", () => {
 
   it("ends a failed or aborted worker and serves the next pass from a fresh one", async () => {
     const f = await fixture();
-    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);
+    let ownerImageCause: string;
+    const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, {
+      writeCommittedImage(...args) {
+        try { return f.database.backup.writeCommittedImage(...args); } catch (error) {
+          const cause: unknown = error instanceof Error ? error.cause ?? error : undefined;
+          const detail = typeof cause === "object" && cause !== null && "output" in cause ? cause.output
+            : cause instanceof Error ? ("code" in cause ? cause.code : cause.message) : undefined;
+          ownerImageCause = /owner-image-(?:(?:source|companion|schema-cookie)-mismatch|source-handle-unproved)|authority-image-inside-transaction|database is locked|database is busy|disk I\/O error|unable to open database file|ETIMEDOUT|EAGAIN|ENOMEM|EACCES|EMFILE|ENFILE|ENOSPC|SIGKILL/u.exec(typeof detail === "string" ? detail : "")?.[0] ?? "unclassified";
+          throw error;
+        }
+      },
+    });
     await assert.rejects(inspectDoctorOffThread({ path: f.options.authorityPath, busyTimeoutMs: 100, preserved: Array.from({ length: 129 }, (_, index) => String(index)) }),
       /storage-doctor-worker-failed/u);
     assert.equal((await runner.run(CONTEXT)).state, "healthy");
     const aborted = new AbortController();
     hooks.offThread = run => { const pending = run(); aborted.abort(new Error("operator cancelled")); return pending; };
     await assert.rejects(runner.run({ ...CONTEXT, signal: aborted.signal }), /operator cancelled|aborted/u);
-    hooks.offThread = undefined;
+    hooks.offThread = undefined; ownerImageCause = "none";
     const after = await runner.run(CONTEXT);
-    assert.equal(after.state, "healthy", after.summary);
+    assert.equal(after.state, "healthy", `${after.summary}; owner-image child cause: ${ownerImageCause}`);
   });
 
   it("hands the worker only private copies that stay on disk until the worker replies", async () => {
@@ -365,9 +388,15 @@ describe("readiness through the owner's startup image proof", () => {
     const report = inspectReadinessSnapshot({ path: f.options.authorityPath, busyTimeoutMs: 100, startupProof });
     assert.equal(report.authority.state, "healthy");
     assert.equal(hooks.rowScans, 0);
+    hooks.offThread = () => {
+      const request = lastRequest();
+      assert.equal(headerFreeDigest(readFileSync(request.path)), startupProof.digest);
+      return Promise.resolve({ kind: "result", evidence: inspectReadinessSnapshot(request) });
+    };
     const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(CONTEXT);
     assert.equal(observation.state, "healthy", observation.summary);
     assert.deepEqual(lastRequest().startupProof, startupProof);
+    assert.equal(hooks.rowScans, 0, "the owner image written by the backup child should reproduce the owner's startup digest");
   });
 
   it.each(["cold", "warm"] as const)("reuses verified rows after a committed command changes the startup image on a %s worker", async worker => {
@@ -386,9 +415,9 @@ describe("readiness through the owner's startup image proof", () => {
     }
 
     f.database.authority.commands.insert(COMMAND_FIXTURES[0]);
-    const image = f.database.backup.serializeCommittedImage();
-    assert.ok(image);
-    assert.notEqual(hash("sha256", image.image), startupProof.digest);
+    const owned = writeOwnerImage(f);
+    assert.ok(owned.image);
+    assert.notEqual(headerFreeDigest(readFileSync(owned.path)), startupProof.digest);
     hooks.rowScans = 0;
 
     const observation = await runner.run(CONTEXT);
@@ -539,7 +568,7 @@ describe("readiness through the owner's startup image proof", () => {
     hooks.offThread = run => {
       const request = lastRequest();
       assert.deepEqual(request.startupProof, startupProof);
-      assert.notEqual(hash("sha256", readFileSync(request.path)), startupProof.digest);
+      assert.notEqual(headerFreeDigest(readFileSync(request.path)), startupProof.digest);
       return run();
     };
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup);

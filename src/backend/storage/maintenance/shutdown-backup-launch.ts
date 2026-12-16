@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
+import { inspectStoppedStore, storeOwner } from "../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { fsyncPath, writePrivateStage } from "../private-path.js";
@@ -58,9 +59,11 @@ export class AutomaticShutdownBackupError extends Error {
 
 type StartupReceiptIssuer = Readonly<{ machine: RuntimeAdmission; profileId: string; build: string }>;
 
-function issueStartupReceipt({ machine, profileId, build }: StartupReceiptIssuer, source: Readonly<{ assertUnchanged: () => void }>): void {
+type EvidencePlanClaim = ReturnType<typeof AuthorityDatabase.stopped.takeShutdownEvidencePlan>;
+
+function issueStartupReceipt({ machine, profileId, build }: StartupReceiptIssuer, source: Readonly<{ assertUnchanged: () => void }>, claim: EvidencePlanClaim): void {
   source.assertUnchanged();
-  AuthorityDatabase.stopped.issueShutdownStartupReceipt(machine, profileId, build);
+  AuthorityDatabase.stopped.issueShutdownStartupReceipt(machine, profileId, build, claim);
   try { source.assertUnchanged(); }
   catch (error) {
     AuthorityDatabase.stopped.removeShutdownStartupReceipt(machine, profileId);
@@ -79,7 +82,7 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
   const path = join(admission.stateRoot, "state.db");
   admission.upgrade.assertStoppedAuthorityBackup(path, processLockRoot);
   admission.checks.assertReadOnlyAuthorityDatabase(path);
-  AuthorityDatabase.stopped.removeShutdownStartupReceipt(receipt.machine, receipt.profileId);
+  const claim = AuthorityDatabase.stopped.takeShutdownEvidencePlan(receipt.machine, receipt.profileId, receipt.build);
   const source = createReadonlyAuthoritySnapshot(path);
   try {
     assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileSessionLeases(admission));
@@ -90,10 +93,10 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
         await browserClosure.probeClosed(...args);
         source.assertUnchanged();
       },
-    }, admission, operation, clock, processLockRoot);
+    }, admission, operation, { clock, processLockRoot });
     const { backupStoppedAuthority } = await import("./upgrade.js");
     source.assertUnchanged();
-    const report = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "graceful-drain");
+    const report = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "graceful-drain" });
     const manifest = report.manifests.at(-1);
     if (manifest === undefined) throw new Error("shutdown-backup-result-missing");
     const backupPath = join(admission.stateRoot, "backups", "authority", manifest.backupFileName);
@@ -102,7 +105,9 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
     source.assertUnchanged();
     await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
-    issueStartupReceipt(receipt, source);
+    source.assertUnchanged();
+    inspectStoppedStore(storeOwner(receipt.machine, receipt.profileId), "stop");
+    issueStartupReceipt(receipt, source, claim);
   } catch (error) {
     try { source.dispose(); }
     catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { snapshot: source }); }
@@ -111,13 +116,15 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
   source.dispose();
 }
 
-export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure, startupBuild }: {
+type LaunchOptions = {
   readonly withStoppedMachineStorage: <Result>(workspace: string, lifetime: RuntimeLifetimeLock,
     work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>) => Promise<Result>;
   readonly isStartupProfileHeld: (lifetime: RuntimeLifetimeLock, profileId: string) => boolean;
   readonly profileBrowserClosure: ProfileBrowserClosure;
   readonly startupBuild: () => string;
-}) {
+};
+
+function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure, startupBuild }: LaunchOptions) {
   function shutdownBackupPeople(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock) {
     return machine.readProfileRegistry().profiles.filter(profile => profile.lifecycle === "ready" && profile.credentialState === "saved" && !isStartupProfileHeld(lifetime, profile.profileId));
   }
@@ -141,7 +148,7 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
           const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
           await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(() =>
             backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure: profileBrowserClosure,
-              receipt: { machine, profileId: row.profileId, build: startupBuild() } })));
+              receipt: { machine, profileId: row.profileId, build: startupBuild() } })), join(admission.stateRoot, "state.db"));
           verified.add(row.profileId);
         }
         return verified;
@@ -152,6 +159,11 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
     }
   }
 
+  return { backupRegisteredPeopleAtCleanShutdown, shutdownBackupPeople, withStoppedMachineStorage };
+}
+
+export function createShutdownBackupLaunch(options: LaunchOptions) {
+  const { backupRegisteredPeopleAtCleanShutdown, shutdownBackupPeople, withStoppedMachineStorage } = registeredBackup(options);
   function detachedShutdownBackup(launch: Readonly<{ command: string; prefixArgs: readonly string[]; environment: NodeJS.ProcessEnv; cwd: string }>,
     spawnProcess: typeof spawn = spawn): ShutdownBackup {
     return async (workspace, lifetime) => {

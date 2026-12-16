@@ -1,4 +1,3 @@
-/** A served run decision: the server declares every option, its order, its hint and how it is sent, so a surface never hard-codes a choice. */
 import { z } from "zod";
 import { IsoInstantSchema, LocalDateSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { ActionConfirmWireSchema } from "./actions.js";
@@ -21,13 +20,9 @@ const Pattern = Text.superRefine((pattern, ctx) => {
 });
 
 export const DecisionSendSchema = z.discriminatedUnion("via", [
-  /* The section's own served action descriptor. */
   z.strictObject({ via: z.literal("action"), actionKey: Text }),
-  /* The run's queue-row descriptor (cancel, resume, recover). */
   z.strictObject({ via: z.literal("row-action"), actionKey: Text }),
-  /* `resolve-gate` on the parked gate node at the run version, with this declared arm. */
   z.strictObject({ via: z.literal("gate-arm"), gateNodeId: Text, expectedVersion: z.number().int().positive(), arm: Text }),
-  /* The failure's served start plan, previewed before it starts. */
   z.strictObject({ via: z.literal("start-plan") }),
   z.strictObject({ via: z.literal("command"), family: Text, type: Text }),
 ]);
@@ -38,17 +33,14 @@ export const CandidateTableWireSchema = z.strictObject({
   columns: z.array(z.strictObject({ id: Text, label: Text })).min(1),
   rows: z.array(z.strictObject({
     id: Text,
-    /* What the answered line prints for this row. */
     name: Text,
     sheetId: Text.optional(),
     rowId: Text.optional(),
     eid: z.string().regex(/^\d{8}$/u).optional(),
     chosenFrom: IdentityApprovalChoiceSchema.optional(),
-    /* The worksheet row number a typed row number matches. */
     rowNumber: z.number().int().positive().optional(),
     cells: z.array(z.strictObject({ columnId: Text, value: z.string(), tone: z.literal("attention").optional() })).min(1),
   })).min(1),
-  /* The fill row: a typed value names a served row; a `lookup` value instead starts a lookup for it, because the rows are shown masked. */
   typed: z.strictObject({ label: Text, placeholder: Text, pattern: Pattern, lookup: z.literal(true).optional() }).optional(),
 }).superRefine((table, context) => {
   const columns = new Set(table.columns.map(({ id }) => id));
@@ -70,11 +62,9 @@ export type DecisionInputWire = z.infer<typeof DecisionInputWireSchema>;
 export const DecisionOptionWireSchema = z.strictObject({
   id: Text,
   label: Text,
-  /* Only where the label alone is not enough. */
   hint: Text.optional(),
   recommended: z.literal(true).optional(),
   send: DecisionSendSchema,
-  /* Only the option that uses it; an option without one is submittable as is. */
   input: DecisionInputWireSchema.optional(),
   confirm: ActionConfirmWireSchema.optional(),
 });
@@ -95,10 +85,9 @@ export type DecisionAnswerWire = z.infer<typeof DecisionAnswerWireSchema>;
 export const RunDecisionWireSchema = z.strictObject({
   type: RunDecisionTypeSchema,
   title: Text,
-  /* The line after the title that names what is asked about this person or row. */
   context: Text.optional(),
-  /* The dropdown's label; served whenever the decision offers more than one choice. */
   choiceLabel: Text.optional(),
+  strip: z.strictObject({ label: Text, value: Text, outcome: Text }).optional(),
   options: z.array(DecisionOptionWireSchema),
   answer: DecisionAnswerWireSchema.optional(),
 }).superRefine((decision, context) => {

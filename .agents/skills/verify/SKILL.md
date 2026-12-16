@@ -21,7 +21,7 @@ Proves a change the way the operator uses it: sign in, Run, read Logs, check the
 
 ## Launch
 
-With the dashboard stopped, run `npm run verify:prelogin` before `npm run dashboard`. Start only with `npm run dashboard`. Never start the BFF and Vite by hand.
+In the main checkout on `development`, with the dashboard stopped, run `npm run verify:prelogin` before `npm run dashboard`. Start only with `npm run dashboard`. Never start the BFF and Vite by hand.
 
 ```bash
 EVID="$(git worktree list --porcelain | sed -n '1s/^worktree //p')/.work/verify/<workflow>-$(date +%F)"   # evidence survives cleanup
@@ -34,8 +34,6 @@ playwright-cli -s=verify open http://localhost:5174 --headed
 ```
 
 No separate worker step: dashboard boot launches no worker; Run starts the workflow's worker when none is live (Sessions › Add workers adds more).
-
-Start from the checkout that is meant to be previewed (`staging` or the PR branch in the main checkout); `.worktrees/` checkouts share the store and ports, so use them only when the operator says so.
 
 ## Doctor (read-only; run first, and again whenever something looks off)
 

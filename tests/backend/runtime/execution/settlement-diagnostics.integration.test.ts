@@ -6,7 +6,8 @@ import { WriteParkedError } from "../../../../src/backend/runtime/execution/run-
 import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { WorkerLogChannelError } from "../../../../src/backend/storage/events/log-mutations.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createRunExecutorTestWorld, directUcpathSearchFixtureTask, registryWithUcpathSearch } from "../../../support/helpers/backend/run-executor-world.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, recordingLogger, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";

@@ -112,7 +112,12 @@ const TimelinePositionSchema = z.number().int().nonnegative();
 const SnapshotEnvelopeSchema = z.strictObject({
   type: z.literal("snapshot"), topic: z.literal("dashboard-day"), cursor: ProjectionCursorSchema,
   position: TimelinePositionSchema, payload: DashboardDayWireSchema,
+  monthCountsPending: z.literal(true).optional(),
   rows: z.array(StreamRowSchema),
+}).superRefine((snapshot, context) => {
+  if (snapshot.monthCountsPending === true && snapshot.payload.monthCounts.length !== 0) {
+    context.addIssue({ code: "custom", path: ["payload", "monthCounts"], message: "pending month counts must be empty" });
+  }
 });
 const ChangeEnvelopeSchema = z.strictObject({
   type: z.literal("change"),
@@ -121,6 +126,10 @@ const ChangeEnvelopeSchema = z.strictObject({
   after: ProjectionCursorSchema,
   position: TimelinePositionSchema,
   day: DashboardDayPatchSchema.optional(),
+  monthCountResult: z.discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("available"), value: DashboardDayWireSchema.shape.monthCounts }),
+    z.strictObject({ state: z.literal("unavailable"), code: z.literal("DASHBOARD_READ_FAILED") }),
+  ]).optional(),
   rows: z.array(StreamRowSchema),
 });
 

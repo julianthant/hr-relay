@@ -1,4 +1,4 @@
-import { DISPLAY_STATUS_LABELS, displayStatusOf } from "../../models/dashboard/status-vocabulary.js";
+import { DISPLAY_STATUS_LABELS, queueDisplayOf } from "../../models/dashboard/status-vocabulary.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import type { QueueStatus } from "../surfaces/shared/status/status-model.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -10,6 +10,8 @@ import type { DashboardClient } from "../client/index.js";
 import type { NavbarData, NavbarSearchResult } from "../surfaces/shell/search/navbar-view-model.js";
 import type { PaletteSheet } from "../surfaces/shell/search/search-palette-model.js";
 import type { WorkbookLibraryEntry } from "../../models/dashboard/workbook-library.js";
+import { queueStatusWord } from "../surfaces/shell/search/search-run-status.js";
+import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { sheetOf } from "../surfaces/spreadsheets/design/sheets-v2-model.js";
 import { formatMonthDay } from "../lib/date-format.js";
 import { useWorkbookSession } from "./spreadsheet-wiring-adapter.js";
@@ -25,7 +27,6 @@ function nextCursorOf(page: CrossDateSearchPage): string | undefined {
   return page.nextCursor.value;
 }
 
-/** Opening a search reads one page; `readMoreSearch` reads the next on demand. */
 export async function readSearchSnapshot(client: Pick<DashboardClient, "searchRuns">, input: CrossDateSearchQueryInput, signal: AbortSignal): Promise<SearchSnapshot> {
   const query = CrossDateSearchQuerySchema.parse(input);
   const first = await client.searchRuns(query, signal);
@@ -54,26 +55,29 @@ export async function readMoreSearch(client: Pick<DashboardClient, "searchRuns">
 
 const SEARCH_STATE_TO_QUEUE: Readonly<Record<CrossDateSearchPage["results"][number]["state"], QueueStatus>> = {
   queued: "queued", claimed: "running", validating: "running", running: "running", "parked-gate": "awaiting-approval", "parked-write": "blocked",
-  done: "done", failed: "failed", interrupted: "blocked", cancelled: "cancelled", discarded: "cancelled", superseded: "cancelled",
+  done: "done", failed: "failed", interrupted: "interrupted", cancelled: "cancelled", discarded: "cancelled", superseded: "cancelled",
 };
 
-export function searchResults(snapshot: Pick<SearchSnapshot, "results">): readonly NavbarSearchResult[] {
+export function searchResults(snapshot: Pick<SearchSnapshot, "results">, openable?: ReadonlySet<string>): readonly NavbarSearchResult[] {
   return snapshot.results.map(row => ({ id: row.runId,
+    ...(openable !== undefined && row.registration.state === "registered" && !openable.has(row.workflowId) ? { unopenable: true } : {}),
     subject: row.displayTitle ?? (row.metadata.subject.state === "available" ? row.metadata.subject.value : searchMessage("SEARCH_SUBJECT_UNAVAILABLE")),
     workflow: row.registration.state === "registered" ? row.registration.label : UNAVAILABLE_WORKFLOW_LABEL,
-    day: row.partitionDay, state: DISPLAY_STATUS_LABELS[displayStatusOf(SEARCH_STATE_TO_QUEUE[row.state])],
+    day: row.partitionDay, state: DISPLAY_STATUS_LABELS[queueDisplayOf(SEARCH_STATE_TO_QUEUE[row.state])],
     ...(row.runNumber.state === "present" ? { publicId: String(row.runNumber.value) } : {}),
     destination: { kind: "run", runId: row.runId, day: row.partitionDay },
   }));
 }
 
-/** Served search may not know a run's subject; the queue row's own title fills it. */
-export function withQueueSubjects(results: readonly NavbarSearchResult[], titles: ReadonlyMap<string, string>): readonly NavbarSearchResult[] {
+export function withQueueRows(results: readonly NavbarSearchResult[], queue: ReadonlyMap<string, QueueSurfaceWire>): readonly NavbarSearchResult[] {
   const missing = searchMessage("SEARCH_SUBJECT_UNAVAILABLE");
-  return results.map(result => result.subject === missing && titles.has(result.id) ? { ...result, subject: titles.get(result.id)! } : result);
+  return results.map(result => {
+    const row = queue.get(result.id);
+    if (row === undefined) return result;
+    return { ...result, state: queueStatusWord(row), ...(result.subject === missing ? { subject: row.title } : {}) };
+  });
 }
 
-/** The library the Spreadsheets page lists, each at the version that page shows. */
 export const paletteSheets = (entries: readonly WorkbookLibraryEntry[]): readonly PaletteSheet[] =>
   entries.filter(entry => entry.state.origin.kind !== "unavailable" && !entry.state.removed).map(sheetOf)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(sheet => ({ id: sheet.id, name: sheet.name, detail: `v${sheet.version} · Updated ${formatMonthDay(sheet.updatedAt, undefined, "short")}` }));
@@ -88,7 +92,6 @@ export function workspaceSearchQuery(query: string, workflows: readonly Pick<Wor
   return base;
 }
 
-/** The saved library as palette rows, read while the palette is open. */
 export function useLibrarySheets(client: DashboardClient, enabled: boolean, authority?: object): Readonly<{ sheets: readonly PaletteSheet[]; unavailable?: string }> {
   const adapter = useWorkbookSession(client, authority);
   useEffect(() => { if (enabled) void adapter.loadCatalogOnly(); }, [adapter, enabled, authority]);
@@ -98,11 +101,10 @@ export function useLibrarySheets(client: DashboardClient, enabled: boolean, auth
   return failed ? { sheets, unavailable: searchMessage("SEARCH_LIBRARY_UNAVAILABLE") } : { sheets };
 }
 
-const NO_TITLES: ReadonlyMap<string, string> = new Map();
-/** A search is sent once the query has rested this long; typing and reopening send nothing in between. */
+const NO_QUEUE: ReadonlyMap<string, QueueSurfaceWire> = new Map();
 export const SEARCH_PAUSE_MS = 150;
 
-export function useSearchWiring({ client, enabled, query, today, epoch, workflows, titles = NO_TITLES }: { client: DashboardClient; enabled: boolean; query: string; today: string; epoch: object; workflows: readonly Pick<WorkflowBootstrapPrimitive, "id" | "label">[]; titles?: ReadonlyMap<string, string> }): NavbarData {
+export function useSearchWiring({ client, enabled, query, today, epoch, workflows, queue = NO_QUEUE }: { client: DashboardClient; enabled: boolean; query: string; today: string; epoch: object; workflows: readonly Pick<WorkflowBootstrapPrimitive, "id" | "label">[]; queue?: ReadonlyMap<string, QueueSurfaceWire> }): NavbarData {
   const request = useMemo(() => ({ client, enabled, query, epoch, workflows }), [client, enabled, query, epoch, workflows]);
   const active = useRef(request); active.current = request;
   const [settled, setSettled] = useState<{ request: typeof request; snapshot?: SearchSnapshot; more?: "failed" }>();
@@ -122,6 +124,7 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
     }, SEARCH_PAUSE_MS);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [client, enabled, query, today, workflows, request]);
+  const openable = useMemo(() => new Set(workflows.map(flow => flow.id)), [workflows]);
   const more = useCallback(() => {
     const current = settled;
     if (current?.request !== active.current || current.snapshot?.cursor === undefined || current.more === "failed" || paging.current) return;
@@ -143,8 +146,7 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
     if (current === undefined) return { today, counts: {}, results: [], loading: true };
     if (current.snapshot === undefined) return { today, counts: {}, results: [], unavailable: searchMessage("SEARCH_UNAVAILABLE") };
     const { snapshot } = current;
-    return { today, counts: {}, results: withQueueSubjects(searchResults(snapshot), titles), totalMatches: snapshot.totalMatches,
-      // A failed next page keeps the rows and stops asking.
+    return { today, counts: {}, results: withQueueRows(searchResults(snapshot, openable), queue), totalMatches: snapshot.totalMatches,
       ...(snapshot.cursor !== undefined && current.more !== "failed" ? { more } : {}) };
-  }, [settled, request, today, titles, more]);
+  }, [settled, request, today, queue, openable, more]);
 }

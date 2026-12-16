@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it } from "vitest";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
-import { queueMemberPresentation } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { queueMemberPresentation } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { mockQueueSurface } from "../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js";
 import { initialMockDraft } from "../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
@@ -20,7 +20,7 @@ it("titles a failed card's chip with the served sentence alone", async () => {
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(QueuePanel, { surfaces: [failed()], state: { nowIso: "2026-08-03T20:00:00.000Z", openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => "Onboarding", panelLabel: "Onboarding" } as never)));
+    await act(async () => root.render(createElement(QueuePanel, { surfaces: [failed()], state: { nowIso: "2026-08-03T20:00:00.000Z", openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => "Onboarding", panel: { panelLabel: "Onboarding" } } as never)));
     const titles = [...host.querySelectorAll("[title]")].map(node => node.getAttribute("title") ?? "");
     assert.ok(titles.includes(SENTENCE));
     assert.ok(titles.every(title => !/[[\]]|[A-Z]{2,}_[A-Z_]+|write state/u.test(title)));

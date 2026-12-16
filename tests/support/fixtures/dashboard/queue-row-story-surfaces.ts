@@ -1,4 +1,3 @@
-/** Served queue rows for the state gallery: one row per status, plus a group and its members. Browser-safe. */
 import { TERMINAL_QUEUE_STATUSES, type QueueStatusSchema, type QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import type { z } from "zod";
 import { createAwaitingQueueFixtures } from "../../helpers/dashboard/awaiting-queue-fixtures.js";
@@ -26,6 +25,7 @@ const PIPELINE: Record<QueueStatus, readonly [PipelineState, PipelineState, Pipe
   failed: ["done", "failed", "pending", "pending"],
   cancelled: ["done", "cancelled", "skipped", "skipped"],
   partial: ["done", "done", "done", "skipped"],
+  interrupted: ["done", "cancelled", "skipped", "skipped"],
 };
 const PIPELINE_STEPS = [["search", "Search"], ["cross-verify", "Cross Verification"], ["active-status", "Active Status"], ["crm-dates", "CRM Dates"]] as const;
 
@@ -51,7 +51,6 @@ function actionsFor(status: QueueStatus, rowRevision: number): unknown[] {
   return [cancel];
 }
 
-/** A served row in one status; `overrides` replaces any wire field. */
 export function queueStoryRow(status: QueueStatus, seed: number, overrides: Record<string, unknown> = {}): QueueSurfaceWire {
   const terminal = TERMINAL_QUEUE_STATUSES.has(status);
   const message = LIVE_MESSAGE[status];
@@ -85,7 +84,6 @@ const MEMBERS: readonly { seed: number; status: QueueStatus; title: string }[] =
   { seed: 44, status: "queued", title: "Morrow, Bea" },
 ];
 
-/** A group row that has fanned out to four people. */
 export const QUEUE_STORY_GROUP: QueueSurfaceWire = queueStoryRow("running", GROUP_SEED, {
   surfaceKind: "operation",
   panelKind: "group",
@@ -98,7 +96,6 @@ export const QUEUE_STORY_GROUP: QueueSurfaceWire = queueStoryRow("running", GROU
   actions: [],
 });
 
-/** The group's own people, each a served row that names its parent. */
 export const QUEUE_STORY_MEMBERS: readonly QueueSurfaceWire[] = MEMBERS.map(member => queueStoryRow(member.status, member.seed, {
   title: member.title,
   panelKind: "member",

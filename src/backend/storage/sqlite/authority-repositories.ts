@@ -213,7 +213,7 @@ export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs:
 
 type RunCheckpointRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
-  get(...key: [workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string]): RunCheckpointRecord | undefined;
+  get(key: { workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string }): RunCheckpointRecord | undefined;
   latest(workflowId: string, itemId: string, nodeId: string, runId?: string): RunCheckpointRecord | undefined;
   listByAttempt(
     workflowId: string,

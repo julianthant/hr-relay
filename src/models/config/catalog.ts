@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 
-/** The closed settings enumeration; route sets and capability budgets each occupy one row. */
 const CATALOG_ROWS = [
   {"key": "actor.id", "schema": "LocalOperatorActorSchema.id", "defaultKind": "contract", "editability": "deployment", "sensitivity": "ordinary", "restartScope": "process", "sourceClass": "runtime-isolation", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}], "currentSource": [{"kind": "code", "name": "code"}], "targetSource": {"kind": "code", "name": "code"}},
   {"key": "actor.label", "schema": "LocalOperatorActorSchema.label", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
@@ -74,6 +73,7 @@ const CATALOG_ROWS = [
   {"key": "preferences.shortcuts.bindings.next", "schema": "z.array", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}, {"module": "src/dashboard/state/person-preferences-model.ts", "purpose": "person appearance and shell"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
   {"key": "preferences.shortcuts.bindings.previous", "schema": "z.array", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}, {"module": "src/dashboard/state/person-preferences-model.ts", "purpose": "person appearance and shell"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
   {"key": "preferences.shortcuts.bindings.attention", "schema": "z.array", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}, {"module": "src/dashboard/state/person-preferences-model.ts", "purpose": "person appearance and shell"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
+  {"key": "preferences.shortcuts.bindings.assistant", "schema": "z.array", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}, {"module": "src/dashboard/state/person-preferences-model.ts", "purpose": "person appearance and shell"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
   {"key": "preferences.preventSleepWhileRunning", "schema": "z.boolean", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}, {"module": "src/dashboard/state/person-preferences-model.ts", "purpose": "person appearance and shell"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
   {"key": "preferences.confirmCloseDuringRun", "schema": "z.enum", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}, {"module": "src/dashboard/state/person-preferences-model.ts", "purpose": "person appearance and shell"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
   {"key": "preferences.notifications.runFinished", "schema": "z.enum", "defaultKind": "contract", "editability": "operator", "sensitivity": "ordinary", "restartScope": "generation", "sourceClass": "ordinary-settings", "consumers": [{"module": "src/backend/app/config/resolve.ts", "purpose": "leaf composition"}, {"module": "src/backend/runtime/settings/settings-runtime.ts", "purpose": "readback"}, {"module": "src/dashboard/state/person-preferences-model.ts", "purpose": "person appearance and shell"}], "currentSource": [{"kind": "document", "name": "settings.json"}], "targetSource": {"kind": "document", "name": "settings.json"}},
@@ -122,7 +122,7 @@ export const SettingsCatalogRowSchema = z.strictObject({
   }
 });
 
-export const SettingsCatalogSchema = z.array(SettingsCatalogRowSchema).length(79).superRefine((rows, context) => {
+export const SettingsCatalogSchema = z.array(SettingsCatalogRowSchema).length(80).superRefine((rows, context) => {
   const keys = rows.map((row) => row.key);
   if (new Set(keys).size !== rows.length) {
     context.addIssue({ code: "custom", message: "settings catalog repeats a key" });
@@ -130,12 +130,10 @@ export const SettingsCatalogSchema = z.array(SettingsCatalogRowSchema).length(79
 });
 
 export const SETTINGS_CATALOG = deepFreeze(SettingsCatalogSchema.parse(CATALOG_ROWS));
-/** Test-target canary environment names are explicitly refused. */
 export const RETIRED_TEST_TARGET_ENVIRONMENT_KEYS = deepFreeze([
   "HRAUTO_TEST_SUBJECT_SEPARATIONS_KUALI_FINALIZATION_CANARY_DOCUMENT_NUMBER",
   "HRAUTO_TEST_SUBJECT_PERSON_LOOKUP_CANARY_EID",
 ] as const);
-/** Environment names explicitly refused by the current configuration boundary. */
 export const RETIRED_ROUTE_ENVIRONMENT_KEYS = deepFreeze([
   "HRAUTO_KUALI_TEST_URL", "HRAUTO_NEW_KRONOS_TEST_URL", "HRAUTO_CRM_TEST_URL",
   "HRAUTO_ONBASE_TEST_URL", "HRAUTO_UCPATH_TEST_URL", "HRAUTO_I9_TEST_URL",
@@ -159,7 +157,6 @@ type Relative<Prefix extends string, Path extends string> = Prefix extends ""
   ? Path : Path extends `${Prefix}.${infer Rest}` ? Rest : never;
 type OrdinaryMember<Prefix extends string> = Head<Relative<Prefix, OrdinaryKey>>;
 
-/** Missing generated schema references fail before any catalog field can disappear. */
 export function ordinarySettingsObject<Prefix extends string, Shape extends z.ZodRawShape>(
   prefix: Prefix,
   schema: z.ZodObject<Shape>,

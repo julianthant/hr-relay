@@ -74,9 +74,7 @@ describe("served Logs wiring", () => {
     for (const comparison of gate.comparisons) for (const basis of [comparison.label, comparison.request, comparison.ucpath]) assert.ok(text.includes(basis), basis);
     assert.doesNotMatch(text, /\d{8}/u);
     assert.equal(sent.length, 0); assert.equal(refreshed, 0);
-    const review = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Review"); assert.ok(review);
-    await act(async () => { review.click(); await new Promise(resolve => setTimeout(resolve, 10)); });
-    assert.ok(document.activeElement?.contains(block)); assert.equal(document.activeElement?.getAttribute("tabindex"), "-1");
+    assert.equal([...document.querySelectorAll("header button")].some(button => button.textContent === "Review"), false);
     assert.equal(sent.length, 0);
     const approve = [...block.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gate.decision!.options[0].label); assert.ok(approve); assert.equal(approve.disabled, false);
     await act(async () => approve.click());

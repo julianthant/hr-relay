@@ -81,7 +81,9 @@ it.each([
   const connection = await hub.connect({ day: DAY });
   const snapshot = connection.initial.find(envelope => envelope.type === "snapshot") ?? await connection.next();
   assert.ok(snapshot?.type === "snapshot");
-  const row = snapshot.rows.find(candidate => candidate.model === "settings");
+  const update = snapshot.rows.length === 0 ? await connection.next() : snapshot;
+  assert.ok(update?.type === "snapshot" || update?.type === "change");
+  const row = update.rows.find(candidate => candidate.model === "settings");
   assert.ok(row?.value.state === "unavailable");
   assert.equal(row.value.error.code, "DASHBOARD_READ_FAILED");
   assert.equal(row.value.error.retryable, true);

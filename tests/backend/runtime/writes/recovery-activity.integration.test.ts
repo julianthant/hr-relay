@@ -21,10 +21,12 @@ import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createWriteRecoveryTestWorld } from "../../../support/helpers/backend/write-recovery-world.js";
 import { ManualScheduler, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { UUID_5, UUID_6, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { buildWriteFixtureRegistry, WriteFixtureProbe, WRITE_FIXTURE_EID, WRITE_FIXTURE_FINGERPRINT,
-  WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, unknownProbeVerdict,
-  writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode,
-  writeFixtureSessions, writeFixtureSessionManager } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { buildWriteFixtureRegistry, writeFixtureSessions, writeFixtureSessionManager } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  WriteFixtureProbe, WRITE_FIXTURE_EID, WRITE_FIXTURE_FINGERPRINT, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID,
+  WRITE_FIXTURE_WORKFLOW_ID, unknownProbeVerdict,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profiles = createProfileFixtureSet();
 const world = createWriteRecoveryTestWorld(profiles.create);
@@ -60,7 +62,7 @@ async function fixture(snapshot = false) {
     },
     releaseRunConfigFingerprint: () => { events.push("released"); },
     closeAll: async () => { events.push("closed"); },
-    withDriver: async (_need, _instance, _signal, operation) => withBrowserActionSession(UUID_6, async () => {
+    withDriver: async (_need, _instance, _signal, { operation }) => withBrowserActionSession(UUID_6, async () => {
       return await operation({ system: "ucpath" }, async () => {
         events.push("captured");
         if (failCapture) throw new TaskError(WriteFixtureProbe.id, "BROWSER_SCREENSHOT_CAPTURE_FAILED", "Synthetic required capture failure");
@@ -85,7 +87,6 @@ describe("durable recovery activity authority", () => {
     f.h.world.probeResults.push(unknownProbeVerdict(openedAt));
     assert.equal((await executeRecoveryProbe(f.input)).state, "unknown");
     const records = readTimelineRecords(f.h.database.authority.timelineEvents, 0, WRITE_FIXTURE_RUN_ID).records;
-    // Notes are log rows: the store publishes them to the log writer instead of keeping them as run evidence.
     const notes = logs.timeline().flatMap((append, index) => append.payload.kind === "note"
       ? [TimelineEventRecordSchema.parse({ ...append, cursor: index + 1 })] : []);
     assert.deepEqual(records.map(record => record.payload.kind), ["recovery-activity-started", "recovery-activity-ended"]);
@@ -105,7 +106,7 @@ describe("durable recovery activity authority", () => {
       page: ({ after = 0, through = Infinity }: { after?: number; through?: number }) => notes.filter(record => record.cursor > after && record.cursor <= through) };
     const page = buildRunLogsSection({ timeline: noteLog,
       projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => writeFixtureDescriptor },
-    } as unknown as RunDetailQueryDeps, WRITE_FIXTURE_RUN_ID, undefined, f.input.run);
+    } as unknown as RunDetailQueryDeps, WRITE_FIXTURE_RUN_ID, undefined, { authority: f.input.run });
     assert.equal(page.section, "logs");
     if (page.section !== "logs") throw new Error("expected recovery logs");
     assert.deepEqual(page.payload.rows?.map(row => row.native?.eventId), notes.map(record => record.eventId));

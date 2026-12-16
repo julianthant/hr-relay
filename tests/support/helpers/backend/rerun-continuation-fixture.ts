@@ -8,7 +8,8 @@ import { defineWorkflowDescriptor, descriptorRuntimeNodes, type AnyWorkflowDescr
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor } from "../../fixtures/source-bound-read-fixtures.js";
-import { writeFixtureMemoDescriptor, WRITE_FIXTURE_EID } from "../../fixtures/write-sequencer-fixtures.js";
+import { writeFixtureMemoDescriptor } from "../../fixtures/write-sequencer-descriptors.js";
+import { WRITE_FIXTURE_EID } from "../../fixtures/write-sequencer-contracts.js";
 import type { sourceBoundHarness } from "../../fixtures/integration/source-bound-fixtures.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 

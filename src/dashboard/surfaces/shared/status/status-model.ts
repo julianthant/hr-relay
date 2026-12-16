@@ -1,10 +1,9 @@
-/** The eight statuses as the SHELL's chrome consumes them — label, accessible name,
- * icon and tone, folded once out of `DS_STATUS` so the queue chip */
 import type { ComponentType, SVGProps } from "react";
-import { cn } from "../../../lib/utils.js";
-import { DS_STATUS, dsStatusAccessibleName, dsStatusText, type DsStatus } from "../../../ds/ui.js";
+import { cn } from "../../../lib/class-names.js";
+import { type DsStatus } from "../../../ds/ui.js";
+import { DS_STATUS, dsStatusAccessibleName, dsStatusText } from "../../../ds/primitives/status-model.js";
 import {
-  displayStatusOf,
+  queueDisplayOf,
 } from "../../../../models/dashboard/status-vocabulary.js";
 import type { z } from "zod";
 import type { QueueStatusSchema, StepInterruptWire } from "../../../../models/dashboard/projection.js";
@@ -12,27 +11,20 @@ import type { OutcomeWireSchema } from "../../../../models/dashboard/run-detail.
 
 export type QueueStatus = z.infer<typeof QueueStatusSchema>;
 
-/** One grouping for the queue's Needs you header and its Needs you filter: runs stopped on a decision, a parked write or an error. */
-export const NEEDS_YOU_STATUSES: readonly QueueStatus[] = ["awaiting-approval", "blocked", "failed"];
+export const NEEDS_YOU_STATUSES: readonly QueueStatus[] = ["awaiting-approval", "blocked", "failed", "interrupted"];
 
 export type OutcomeWire = z.infer<typeof OutcomeWireSchema>;
 
 export type TerminalOutcomeResult = Extract<OutcomeWire, { state: "terminal" }>["result"];
 
-export type ProposedStatus = ReturnType<typeof displayStatusOf>;
+export type ProposedStatus = ReturnType<typeof queueDisplayOf>;
 
 export interface ProposedStatusSpec {
   label: string;
-  /** The name an `aria-label` must use. Equals `label` for six of the eight
- * statuses; `doneWarnings` announces `Done with warnings` so it cannot */
   accessibleLabel: string;
   icon: ComponentType<SVGProps<SVGSVGElement>>;
-  /** Color alone — for a parent that wraps icon + text. Never put `iconClass` on that parent */
   soloTone: string;
-  /** The icon's class when it is rendered ALONE on a panel surface (a row's
- * leading glyph), spin included. Not the in-chip tone — see `soloTone`. */
   iconClass: string;
-  /** what this status means for the operator */
   meaning: string;
 }
 
@@ -54,22 +46,17 @@ export const PROPOSED_STATUS: Record<ProposedStatus, ProposedStatusSpec> = Objec
 ) as Record<ProposedStatus, ProposedStatusSpec>;
 
 export function dsStatusOf(status: QueueStatus): DsStatus {
-  return displayStatusOf(status);
+  return queueDisplayOf(status);
 }
 
-/** A collapsed row must say how OLD the decision is, not just that there is one.
- * "Waiting on you" is a state */
 export function statusText(status: ProposedStatus, age?: string): string {
   return dsStatusText(status, age);
 }
 
-/** The same status as a screen reader must hear it. Every `aria-label` (and
- * every `title` that stands in for one) names a status through THIS function */
 export function statusAccessibleName(status: ProposedStatus, age?: string): string {
   return dsStatusAccessibleName(status, age);
 }
 
-/** The served interrupt, in the operator's words. No sentence when the server sent none. */
 export function stepInterruptLabel(interrupt: StepInterruptWire | undefined): string | undefined {
   if (interrupt?.step === "finish-write") return "Finishing the save first";
   if (interrupt?.action === "pause") return "This step will restart";

@@ -132,7 +132,6 @@ const PATCH = CheckpointPatchSchema.parse({
   reason: "operator verified the EID against the paper form",
 });
 
-/* ── 2. the kernel save ──────────────────────────────────────────────────── */
 
 function queuedRunFor(descriptor: AnyWorkflowDescriptor, runId?: string, attempt = 1, injected?: readonly unknown[]) {
   return {
@@ -158,7 +157,6 @@ function queuedRunFor(descriptor: AnyWorkflowDescriptor, runId?: string, attempt
   };
 }
 
-/* ── 3. the executor consume ─────────────────────────────────────────────── */
 
 async function executorHarness(descriptor: AnyWorkflowDescriptor) {
   const authority = await openAuthorityHarness();
@@ -206,13 +204,11 @@ describe("executor consume — injected corrections at replay", () => {
     const descriptor = editDescriptor();
     const harness = await executorHarness(descriptor);
     const { database } = harness.authority;
-    // Run 1 executes fresh, writing the original checkpoint at attempt 1.
     database.authority.runs.enqueue(queuedRunFor(descriptor));
     const first = claim(database, descriptor);
     const original = await executeClaimedRun(harness.deps, { ...first, signal: SIGNAL });
     assert.equal(original.state, "done");
 
-    // Run 2 resumes the item at attempt 2 carrying the accepted patch.
     database.authority.runs.enqueue(queuedRunFor(descriptor, RUN2_ID, 2, [PATCH]));
     const second = claim(database, descriptor);
     const corrected = await executeClaimedRun(harness.deps, { ...second, signal: SIGNAL });
@@ -220,11 +216,11 @@ describe("executor consume — injected corrections at replay", () => {
 
 
     const row = database.authority.runCheckpoints.get(
-      String(descriptor.id),
-      QUEUED_RUN.envelope.itemId,
-      "extract",
-      2,
-      second.claim.claimGeneration,
+      { workflowId: String(descriptor.id),
+      itemId: QUEUED_RUN.envelope.itemId,
+      nodeId: "extract",
+      attempt: 2,
+      claimGeneration: second.claim.claimGeneration },
     );
     assert.ok(row !== undefined);
     assert.equal(row.claimGeneration, second.claim.claimGeneration);

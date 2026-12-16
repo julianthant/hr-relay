@@ -3,7 +3,7 @@ import { afterEach,describe,it } from "vitest";
 import type { WriteResolutionContext } from "../../../../src/backend/runs/commands/write-resolution-command.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { UUID_6 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 
 const disposers: (() => Promise<void>)[] = [];

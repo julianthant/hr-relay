@@ -20,7 +20,7 @@ compilation stays browser-safe, and shared code edits never invalidate Retry, Re
 
 The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
-`composeRegisteredWorkflow` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
+`compileRegisteredWorkflow` in `workflow-descriptors.ts` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
 registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
 
 The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable source under `src/backend`,
@@ -86,6 +86,35 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Pass the readiness signal to pending waits and await `stop()` before the next case.
+Set `env` to supply the full child environment. Standard streams use pipes. With
+`stdio: "ipc"`, the readiness callback can also wait for a child message. Shutdown sends
+`"stop"` over the connected channel before group signals, within the same stop budget.
+Set `reportForcedStop: true` when the harness requires a graceful exit. A forced TERM or
+KILL then counts as a child exit failure even during startup.
+With `skipTerm: true`, the child gets the whole IPC stop window before KILL. Without
+IPC this option sends KILL immediately. Use `expectedExit` for an exit code or signal
+that the test itself asserts. Use `ownedChildFailures` to unpack only aggregates created
+by the helper. For workers that the production spawner starts in the parent group,
+register `ownWorkerChild` at spawn and await its direct-child stop after pool shutdown
+and before closing the database or releasing the profile.
+Elapsed time determines readiness and release timeouts, including late rejections.
+A single failure is rethrown unchanged. With multiple failures, `AggregateError.cause` and
+`errors[0]` hold the original failure, followed by the other failures in `errors`.
+Shutdown waits for the direct child's `close` event before releasing files. On Windows it
+force-stops a remaining child directly. On POSIX the helper also owns the process group.
+It sends TERM, then KILL at the stop deadline if needed, and requires `ESRCH` from a group
+existence check. Descendants that leave the group or start a new session are outside its
+scope. Missing closure proof or an expired deadline prevents release and fails shutdown.
+Signaling, reaping and release share `stopMs` plus a two-second grace. Release gets at most
+`stopMs` from the remaining time. In `release(signal, assertActive)`, pass the signal to
+cancellable operations and call `assertActive()` after waits before changing files. It checks
+elapsed time even when the abort timer has yet to run. Keep folders unique to each case.
+The [import guard](../../tests/architecture/tooling/child-process-imports.test.ts) caps direct
+`child_process` imports at the recorded count for each existing importer and zero for new files.
+Lower the baseline when removing imports and delete entries when their last import disappears.
+
 Shared reusable fixtures, helpers, and executable child entrypoints live under
 `tests/support/{fixtures,helpers,processes}/`. Architecture fixtures and helpers may sit beside
 their guard owner. `tests/architecture/tooling/test-data-ownership.test.ts` checks shared-data
@@ -94,17 +123,34 @@ credential, provider, database, and browser effects occur only through admitted 
 `tests/architecture/tooling/test-runtime-root-isolation.test.ts` rejects test filesystem mutations
 rooted in real runtime paths and requires browser factories to use isolated profile roots.
 
+Add an interleaving case for every new or changed async open, close, or teardown path. Use
+`tests/support/helpers/interleaving-harness.ts` and wrap the injected async dependencies at the
+path under test. Give each replay fresh state. The harness discovers the dependency calls on a
+successful open, holds each call's result in a separate replay, and starts close before letting
+the open finish. After both settle it checks for retained resources and names
+the failing dependency and call position. If the contract requires a resource to be gone at the
+instant close resolves, capture that state in the close callback.
+
 Retain each test that uniquely protects a failure mode. Consolidation requires the same failure
 mode, seam, and oracle, with a mapped surviving test that still fails for the defect. Expected
 answers remain independent of the producer under test. Tests never rewrite tracked generated files
 in place. Generator behavior is exercised in scratch directories so parallel
 readers cannot observe temporary corruption or silently repaired inputs.
 
+Only the operator runs `npm run speed:profile` on the main Mac under Fleet custody of `timing-window`.
+The [speed profile](../../scripts/bench/README.md#operator-speed-profile) reports each target
+on a private clone or seeded store. The `operator-speed-profile` architecture guard keeps the
+command out of workflows, tests, hooks, Fleet configuration and other npm scripts. Task CI
+exercises the measurement library on seeded data without enforcing host timing targets.
+
 The dashboard checkpoint (`scripts/bench/dashboard-checkpoint.ts`, described in `scripts/bench/README.md`)
 holds the backend memory budget: on the built backend bundle, backend RSS p95 over five timed launches is at most
 700 MiB at ready and at most 600 MiB added from ready to peak. A later checkpoint checks both. Checkpoint figures
 taken with `--tsx`, including the earlier ones on #2658, #2664, #2665 and #2669, are not comparable with bundle
 figures.
+
+Dashboard read, storage doctor and timeline log writer workers use a 24 MiB V8 young-generation
+limit. Process RSS also includes the old generation and native allocations.
 
 Vitest fixtures and mock scenes use `America/Los_Angeles` explicitly. Mock browser contexts
 use the same zone, so reviewed local dates and times do not depend on the host's time zone.
@@ -130,7 +176,7 @@ Scenario declarations in workflow contracts supply graph metadata. The configure
 | `npm run test:unit -- <paths>` | `vitest run --project unit --passWithNoTests=false`. |
 | `npm run test:integration -- <paths>` | `vitest run --project integration --passWithNoTests=false`. |
 | `npm run test:architecture -- <paths>` | `vitest run --project architecture --passWithNoTests=false`. |
-| `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. Full CI on the staging push uses shard reports instead of this package command. |
+| `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. The staging-to-main release check uses shard reports instead of this package command. |
 | `npm run test:perf` | `vitest run --project perf --passWithNoTests=false`. |
 | `npm run test:watch` | Interactive `vitest` on unit, integration, architecture and perf. |
 | `npm run perf:dashboard` | `TZ=UTC tsx tests/perf/dashboard-benchmark.ts`. |
@@ -146,23 +192,31 @@ arguments include `--no-experimental-webstorage`, avoiding process-global Node l
 The worker default belongs to the root configuration so CLI limits apply to every named project.
 Project/file/suite and full behavior or refusal titles remain visible. Short units do not emit
 per-assertion progress messages. Multi-stage harnesses may emit stable phase markers.
-`development.yml` (`Development`) calls `checks.yml` with kind `fast` on `task/**` pushes and runs the `feasibility` plan on `feasibility/**` pushes. Pushes to `development` run every eligible affected test of the first-parent merge delta and file one Bug per red run listing every red file with its shard job link.
-`pr.yml` (`Pull request`) calls it for fix, chore and Dependabot heads into development. The
-fast plan selects lint, static, privacy, three unit shards, two architecture shards and the
-affected integration shards (at most eight). Browser-facing Task pushes also select smoke.
-The `development` result verifies the plan and fails for failed or cancelled dependencies.
-`PR metadata` checks names and the workflow allowlist on all development PRs and the closing
-line on Task PRs. Task PRs use the `development` result from the push at the head SHA.
+`development.yml` (`Development`) runs the fast plan on every [working branch push](../engineering/branches-and-checks.md#workflows-and-checks).
+The [full-suite runner](#full-suite-runner) covers pushes to `development`.
+The fast plan combines lint, static and privacy in `checks`. A coder push selects two unit shards,
+one architecture shard and at most one affected integration shard, with no smoke. A landing head
+is a pushed merge commit whose second parent is an ancestor of or equal to the pinned
+`development` commit. It selects two unit shards, two architecture shards and up to six affected
+integration shards. Browser-facing changes on landing heads also select smoke outside that cap.
+Path filters determine which suites run. The coder shard keeps every eligible changed integration
+test and every test the selector explicitly requires for the changed sources, even when their
+estimated total exceeds 300 seconds. Other affected files fill the remaining time in dependency
+order. A file that does not fit leaves room for a smaller one. Landing runs pack files in order
+with a 300-second target per shard. Both plans list files past the cap and native or serial
+exclusions in the run summary. The job deadline is 20 minutes.
+The `development` gate requires checks, docs, every selected proof and
+a skipped result for each omitted job. All development PRs use the result from the head push.
+`pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
+all development PRs and the closing line on Task PRs.
 The preview seeding integration test runs in the ordinary integration job. It seeds each registered
 scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
 stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
-`full.yml` (`Full`) runs on each push to `staging` and on operator dispatch from `staging`, and calls
-`checks.yml` with kind `full`.
-`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It calls the `portable` plan. The gate depends on `names`, `checks`, and `full-proof`. For both heads, `full-proof` succeeds without looking up a full run; the staging push runs it.
-`production.yml` (`Production`) keeps main pull requests, CodeQL on main pushes and operator
-manual starts with a required title. It calls `checks.yml` with kind `portable` for staging releases and `release` for hotfix and manual releases. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
-The callers share the same test job definitions and typed selection/result/timing policy in
+`staging.yml` (`Staging`) admits `development` and the `main` release sync into `staging`. It defines the `portable` jobs. The gate requires `names` and the final `unit` proof to succeed.
+`production.yml` (`Production`) runs its own release jobs on pull requests into `main` and operator
+manual starts with a required title. `codeql.yml` supplies the separate required `codeql` check on pull requests into `main` and scans pushes to `main`. A ready staging release selects every suite and collects coverage. The `production` gate refuses failed/cancelled checks and pull request heads other than `staging` or `hotfix/*`.
+The workflows share local actions and the typed selection, result and timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
 `scripts/test/ci-files.ts` names the native
@@ -190,10 +244,9 @@ Other native files count half because two workers share them.
 | integration | Ubuntu | 30 | integration files except `NATIVE_FILES`, `SERIAL_FILES`, and `SERIAL_STORAGE_FILES`, plus `LINUX_NATIVE_FILES` |
 | perf | Ubuntu | 1 | `npm run test:perf` on ready Staging/Production pull requests |
 | smoke | Ubuntu | 1 | `npm run test:smoke` on the built dashboard on ready Staging/Production pull requests |
-| native | macOS on the staging full run, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
+| native | macOS on ready staging release, ready hotfix, and manual release runs | 5 | `SERIAL_FILES` alone, `SERIAL_STORAGE_FILES` alone, then native unit and other integration files |
 
-Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. The job-level whole-pipeline FIFO
-admission and draft policy are described in [branches and checks](../engineering/branches-and-checks.md).
+Full staging runs also include `lint`, `static`, `privacy`, `perf` and `smoke`. [Branches and checks](../engineering/branches-and-checks.md) describes the Staging queue and draft policy.
 Each shard downloads the same `ci-balancing` input and uploads Vitest JSON reports as `durations-*`.
 Report basenames include the runner OS and selection group, so merged artifacts preserve both platforms.
 For a file reported by both platforms, the shared timing map retains the slower observation regardless
@@ -220,7 +273,7 @@ npm run test:pc -- --sha <full-sha>
 npm run test:pc -- --sha <full-sha> --files tests/<path>.test.ts tests/<path>.integration.test.ts
 ```
 
-`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `checks.yml` and keeps test temp in `/dev/shm`. The host needs Node satisfying `package.json`, Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
+`--sha` may come before or after `--files`. `FLEET_RESULT_FILE` names the result path. Before preparation, `test:pc` refuses a Node version below the `engines.node` floor in `package.json`, prints both versions and exits with code 2. The command runs `npm ci`, installs Chromium, builds the dashboard and runs Vitest with three workers. It takes `RELAY_TEST_RAM_MB` and `RELAY_TEST_TIME_SCALE` from `scripts/test/test-settings.json`, refuses to run when either key is missing, and keeps test temp in `/dev/shm`. The CI test jobs load the same file into their environment through `scripts/test/test-settings.ts`, so the runner and CI cannot disagree. The host also needs Git, one initial `npm ci` and Chromium's libraries (`npx playwright install --with-deps chromium`).
 
 The suite is every unit, integration and architecture file outside `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES`. `LINUX_NATIVE_FILES` stay in, as on the Ubuntu shards. `--files` runs only the named suite files. For automatic confirmation, Fleet sets `FLEET_RERUN_FILES` to the path of a nonempty JSON array of suite paths and passes only `--sha`. Both selectors reject paths outside the suite, and the command accepts only one selector per invocation.
 
@@ -229,6 +282,23 @@ The suite is every unit, integration and architecture file outside `NATIVE_FILES
 | 0 | every file passed | written |
 | 1 | at least one file is red | written |
 | 2 | the run could not start or finish (arguments, HEAD mismatch, preparation, a missing or inconsistent report) | absent |
+
+Confirmation and red-on-base use [one Vitest adapter](../../scripts/test/vitest-api.ts) to match
+each path to a single project and run exact specifications. Confirmation rejects duplicate or
+missing results and files with no collected cases. A skipped or unstarted case counts as a platform
+skip only when its file and full title are in [the platform-skip list](../../scripts/test/platform-skips.json)
+and the listed platform is not the host's. Every other skipped, todo or pending case is a run error
+named by file and title, and so is a listed case that is not collected or that runs on another host.
+Add each new platform-gated case to the list with the one platform it runs on. A unit test
+over [the skip-list loader](../../scripts/test/platform-skips.ts) fails task CI when an entry names
+a missing file or a title that no declared test in that file produces, so a rename or removal
+updates the list in the same PR. The skip summary and
+every error print even when a file fails. Errors only in red files keep the red receipt; any other
+error prevents a receipt. Cases a failed `beforeAll` stopped stay under their file's red row.
+Failed files retain the first diagnostic, including nested suite and hook failures.
+The [adapter guard](../../tests/architecture/tooling/vitest-api.test.ts) keeps runner discovery and
+report parsing there, including summary counts and the JSON success flag. The existing duration
+artifact reader retains its current fields.
 
 The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
@@ -243,22 +313,35 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 }
 ```
 
-`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request.
+`error` is the first reported error in the file's task tree, including nested suites and tests, with checkout and temp paths replaced by `<root>` and `<tmp>`. `fingerprint` hashes the message without its stack, temp names, identifiers and numbers, so one cause keeps one value across runs and files. The runner requires exactly one result per selected file and clears any old result before validating the request. A Vitest unhandled error that names a file makes that file red with the error. Vitest names the file in a crashed worker's `while running test file` cause or in the error's `VITEST_TEST_PATH`. An unhandled error that names no file, or a file Vitest left unfinished, gives exit 2 with the errors on stderr.
 
 ### CI scheduling
 
+On working branches, `checks` runs lint and typecheck first. When the plan selects architecture,
+the same job runs the formatting and exception-growth checks, touched-file comments and
+deleted-comment obligations, child-process imports and private-module imports. It runs the
+original Vitest files with their planted cases. The architecture shards exclude those four files.
+All test shards and platform proofs wait for `checks` to pass. The docs job can run alongside it.
+Staging and Production keep the four files in their architecture shards.
+
+On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
+Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
+storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
+`NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
+registration or a registered proof is missing from Vitest. The gate requires success for matching
+changes and a skipped job otherwise.
+
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
-hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5`; `tests/support/time-scale.ts` multiplies the
+hang guards. CI sets `RELAY_TEST_TIME_SCALE=2.5` from `scripts/test/test-settings.json`; `tests/support/time-scale.ts` multiplies the
 Vitest test and hook limits, test wait helpers and the browser deadlines tests pass to product code by it.
 Local runs use 1. Product defaults are unchanged. Remaining steps run after a failed serial proof
 unless the workflow is cancelled, preserving failure visibility, and any shard failure fails its suite.
 
-PR filtering uses these rules. Static and privacy run on the fast, portable, release, and full plans. Feasibility runs typecheck and architecture shards. Lint runs except on draft Development
-pull requests. Ready Staging and Production pull requests also run perf and smoke in separate
+Lint, static checks and privacy run on all three plans. Ready Staging and Production pull requests also run perf and smoke in separate
 Ubuntu jobs, including Markdown-only changes. Both jobs install Chromium,
 build the dashboard and use tmpfs for test temp, like an Ubuntu integration shard. Drafts and
-manual releases select neither job. Draft PRs select only affected unit files;
+manual releases select neither job. Draft Staging and Production PRs select only affected unit files;
 `ready_for_review` triggers all applicable suites. Only operator-started manual full-release
 dispatches bypass the draft limit.
 
@@ -274,24 +357,77 @@ dispatches bypass the draft limit.
 | Mock scene helpers, fixtures or entrypoints | Unit, integration and architecture; unit and integration also import these. |
 | Local or perf test files only | Architecture; local remains machine-only. Ready Staging/Production PRs also run perf and smoke. |
 
-Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture; a path literal that names no tracked fixture fails the planner with that path. Drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
-Hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
+Select the union for mixed changes. Development uses fast affected integration selection when integration applies. Affected selection follows runtime imports, string-literal paths and segmented `join`/`resolve(process.cwd(), ...)` paths to `tests/support/processes/` fixtures a test starts as child processes, and `new URL("<relative>", import.meta.url)` literals a fixture or helper in `tests/support/processes/` or `tests/support/helpers/` uses to start a sibling fixture. It also follows `new URL("<relative>", import.meta.url)` literals and segmented `join`/`resolve(process.cwd(), "scripts", ...)` paths from any file to a script under `scripts/`, and `new URL("<relative>", import.meta.url)` literals a module in `src/` or `scripts/` uses to start a worker or child entry, so a test that starts a script is selected when any module that script imports or starts changes. The planner follows literal `"scripts/..."` entries passed to `fork`, `spawn`, `spawnSync`, `execFile` or `execFileSync`, including the script after Node or tsx options in an inline argument array. It ignores script names used as fixture data or as arguments after the entry. A path literal that names no tracked fixture or script fails the planner with that path. Staging and Production drafts select only affected unit files among the test suites. Staging PRs from `development` execute the portable plan plus perf and smoke.
+Staging, hotfix and manual releases also select native work. Production accepts `staging` and `hotfix/*` pull request heads. Operator manual releases select all routine
 native suites. Machine-readable docs count as configuration. Release authorization belongs to the
-root check rules. Protected branch pushes do not repeat CI, except that a push to `development` runs every eligible affected test of its first-parent merge delta.
+root check rules. Protected branch pushes do not repeat CI.
 
-All three event entries use per-PR/manual-branch workflow concurrency with cancellation enabled;
-Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks. New pushes supersede older runs for the
-same key. Development has no shared admission lane. Staging admits one complete reusable call
-through the `ci-runners` FIFO; Production uses `release-runners`. Both use `queue: max` and
-`cancel-in-progress: false`; no callee reacquires admission.
+The [red-on-base planner](../../scripts/test/red-on-base.ts) reads two committed trees with
+`node --import tsx scripts/test/red-on-base.ts <base> <head>`. Its JSON lists new or changed
+`it` and `test` declarations by file. The plan uses literal title values, title templates
+including `${...}` placeholders, and the source text of other title expressions. Case comparison
+ignores trailing commas. The plan reports native and
+serial exclusions by list name, with `SERIAL_STORAGE_FILES` taking precedence on overlap. It lists
+explicit `.skip` and `.todo` declarations as case deltas for the caller to handle. Invalid refs
+and syntax errors fail planning. The command emits the plan without running any tests.
 
-`checks.yml` defines test jobs once. Development runs its `development` gate in the caller using
-the shared plan and job results.
-Fast plans skip the shared `unit` and integration/architecture summary jobs and fold their proofs
-into the caller gate. Portable, release, and full plans retain the suite summaries. Release and full plans add unit proofs. Selected portable
+On `task/**` pushes, the fast plan's `red-on-base` job uses the development commit pinned by
+the plan job as its base. It overlays only the listed test files from the merged tree onto that
+commit and runs the listed declarations on Ubuntu. The proof creates Vitest from the base's own `vitest.config.ts` and
+classifies every changed test path, including a path with no case change, with
+`project.matchesTestGlob`. A path that no base project matches fails the job with
+`not collected by any Vitest project`. It builds exactly one specification per listed file with the
+matching project's `createSpecification`, so no filter can load a sibling file whose path shares a
+prefix. A parameterized declaration must fail for every
+collected row. A passing, skipped or missing result fails the job unless an exception covers it.
+The result must match the collected ID, module, declaration line and column, and full case name.
+Proof runs override configured and per-test retries and repeats with zero. The disposable overlay
+records handler entry after fixture resolution. A red result requires one entry, the same error
+escaping the handler and the test function, and exactly one recorded error. Setup, teardown,
+suite and module errors invalidate proof. Unattributed failures report `ambiguous` and exit 1.
+The summary retains known hook names, for example `ambiguous: hook-failed (afterEach)`. A listed file that cannot import or collect on the base
+counts every listed case in it as red with `collect-failed` and the first error line. No trailer is
+needed for that case. A pending or skipped case (`.skip`, `.todo`, a filtered title) fails the job
+with its reason.
+The job summary records results and exclusions. GitHub error annotations identify each refused
+case, missing result and uncollected file. Trailer errors name the commit and point to the listed
+test file or, when no file is available, the proof script. A successful proof emits no error
+annotations. An empty plan succeeds.
+
+Before every push, run the planner on the committed branch.
+
+```sh
+node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD
+```
+
+Each line shows the file, case title and either `trailer: <reason>` or `needs red on base`.
+The command checks trailers without running tests. Add a Git trailer for each listed case you
+did not write to fail first, including moves, splits, renames and harness-only changes.
+Match the file and case title exactly and give a nonempty reason. Use `all` only when the
+whole ticket changes no behavior. Run the command again after committing trailers.
+
+```text
+Red-On-Base-Exception: {"file":"tests/path.test.ts","case":"case title","reason":"Explains why the case can already pass"}
+Red-On-Base-Exception: {"all":true,"reason":"Moves tests with no behavior change"}
+```
+
+CI reads trailers from every non-merge commit in `<merge-base>..HEAD`. An exception remains in
+effect after Fleet merges development into the task branch. Malformed trailers or exceptions
+that match no planned case fail the job and name the commit.
+
+Development metadata runs in a separate group from fast checks, so edits do not cancel fast checks.
+New pushes supersede older runs for the same key. Development has no shared admission lane.
+CodeQL cancels superseded runs for the same pull request.
+Staging queues complete runs in `ci-runners` and Production queues complete runs in `release-runners`.
+Both queues use `queue: max` and `cancel-in-progress: false`, including updates to the same PR.
+
+`development.yml`, `staging.yml` and `production.yml` define fast, portable and release jobs respectively.
+All three pass the selected suites and shard numbers to
+[local composite actions](../../.github/actions/). The `development` gate verifies the fast plan directly
+from its job results. Portable and release plans retain the suite summaries. Release plans add unit proofs. Selected portable
 suites require Ubuntu success; selected full-release unit/integration also require native
 success. Expected omissions must be exactly skipped; malformed selectors, matrix counts and
-missing outputs fail. The shared final job for portable and release plans uses one checkout/install to check proofs,
+missing outputs fail. Each portable or release plan uses one checkout/install to check proofs,
 merge durations, publish timings only after all proofs pass, and perform final verification. It has no separate timings job.
 
 Fast plans reuse full-check timings without publishing an artifact. Timing discovery enumerates
@@ -300,14 +436,19 @@ successful histories together and uses the newest retained artifact. Valid no-hi
 no-retained-artifact cases use the committed seed. API and download errors fail CI.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
-integration and architecture with the union of the exact CI selections. `tests/scripts/test/ci-files.test.ts`
-proves the selections give each file to exactly one job, so selected paths need no Vitest sharding.
+integration and architecture with the union of the exact CI selections.
+`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan without
+further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
+and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
-`tests/scripts/test/ci-files.workflow.test.ts` exercises event entry filters, supersession, transitive
-admission and caller gates. `tests/scripts/test/ci-files.shared-workflow.test.ts` exercises shared
+`tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
+`tests/scripts/test/ci-files.fifo.workflow.test.ts` checks CodeQL supersession and the Staging and Production queues.
+`tests/scripts/test/ci-files.prefix.workflow.test.ts` checks that the `deps/`, `perf/` and `spike/`
+push workflows start only on their prefix, list only their own jobs and that Spike has no gate.
+`tests/scripts/test/ci-files.shared-workflow.test.ts` reads composite steps and checks portable and release
 selection, timing history, shard membership, coverage, proof gates and timing publication. Source/API-list checks are not the Actions graph proof: the operator reviews
 the actual published staging graph to confirm no release workflow is loaded.
-Full CI merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
+A ready staging-to-main release merges Ubuntu and macOS shard reports using `scripts/ci/full-coverage.ts` and enforces the configured floors.
 
 ## 3. Private test temporary directory
 
@@ -363,12 +504,15 @@ The run's retained result and receipt are distinct from emitted progress events.
 
 ### 3.15 Local values and egress checks
 
-`tests/architecture/logs/redaction-surface-scan.test.ts` audits declared surface origins.
+`tests/architecture/logs/redaction-surface-scan.test.ts` checks the declared origins of each surface.
+It uses `redaction-custody.ts` for settings and workbook boundaries, `redaction-egress.ts` for
+display and provider checks, and `notification-trigger-events.ts` for event fixtures.
 Canary tests for the receipt, provenance collector, and workbook library mirror their backend modules.
 `tests/architecture/logs/no-secret-values-in-logs.test.ts` checks secret
 interpolation and diagnostic boundaries. Complete local operator evidence retains supplied values;
 provider prompts and OS notifications have separate egress restrictions. The source owners are
-`src/rules/redaction/redaction.ts`, the receipt producers under `src/backend/runs/provenance/`,
+`src/rules/redaction/redaction.ts` and its schemas in `src/rules/redaction/redaction-schemas.ts`,
+the receipt producers under `src/backend/runs/provenance/`,
 and notification producers under `src/backend/runs/notifications/`.
 
 `tests/architecture/logs/redaction-surface-scan.workbook.test.ts` pins the exact 55
@@ -389,6 +533,38 @@ and refusal arms, rather than sampling a few shapes.
 The [root check rules](../../AGENTS.md#testing-instructions) own focused work, documentation-only validation,
 pre-review checks and release gates. The assigned brief supplies exact paths and commands.
 
+Before review, commit the task changes and check the draft from the worktree root.
+Supply the ticket number and the path to the main checkout’s draft.
+
+```sh
+npm run names:check -- --issue "$issue" --draft "$draft" --owned 'scripts/ci/names-check*.ts'
+```
+
+Repeat `--owned` for each ticket pathspec and each always-allowed pattern in `fleet.toml`.
+A directory includes its descendants.
+Quote globs so Git receives the same pattern Fleet uses. The command compares
+`HEAD` with its merge base with `origin/development`. It lists every changed path outside those
+patterns, including both sides of a move. Omit the patterns to list all paths. The draft needs
+one standalone `Closes #<issue>` line starting in column one in a top-level paragraph.
+Leave a blank line before it after a list or quote and before any following horizontal rule.
+Put each declaration and reason on its own line in a top-level paragraph. Headings, lists,
+quotes and their continuations do not count. The check reads visible text, including decoded
+character references. It ignores code, HTML, reference definitions, link destinations,
+image attributes and titles.
+
+- For an existing JSON object in `tests/architecture/` or `docs/guard-inventory.json`,
+  list each added, removed or changed top-level key once, even in owned files.
+  Use `<path>#/<key>`, escaping `~` as `~0` and `/` as `~1` within the key.
+  For example, use `docs/guard-inventory.json#/guards` for a guard change and
+  `tests/architecture/tooling/helpers/source-size-ceilings.json#/files` for a file ceiling
+  reduction. A nested edit or array reorder counts as a change to its top-level key.
+- Give the filename alone for a root array, an added or removed JSON file, or any other
+  changed architecture file, including TypeScript helpers and fixtures. Reviewers check
+  individual rows and counts in the diff.
+- Put `Reason: <explanation>` immediately below each implied filename or one of its key
+  declarations. For example, use `Reason: Update the import after moving the module.`
+  One nonempty explanation per file suffices. The reviewer checks whether it justifies the edit.
+
 Coverage selects unit, integration and architecture without perf. The perf project runs without
 coverage instrumentation. Focused success covers only selected files. Required broad checks
 remain assigned to the finalizer; a resource refusal leaves a check unrun.
@@ -406,26 +582,166 @@ results describe their observation time, rather than current external readiness.
 files with recursive discovery of `tests/architecture/`. Missing or duplicate registrations and
 entries for missing files fail the check.
 
+Register each CI entry point in `scripts/ci/` with a `ciFile` on its guard or repository check.
+The inventory and package scripts identify entry points. Workflow text is outside this check.
+The [exception growth guard](../../tests/architecture/tooling/exception-growth.test.ts) compares
+JSON pins and the reviewed catch register against the development merge base. It checks SQL
+counts in the [SQL register](../../tests/architecture/storage/fixtures/table-sql-owner/exceptions.json)
+and compares caller access for files present at both revisions. All matching private owners
+must allow a caller. Removing the last owner opens the file to every caller and needs a ruling.
+Adding protection or deleting the file needs no ruling for private access.
+A private caller can transfer its access when it loses both the permission and the import,
+and the new caller adds the same import clause for that target. A reviewed catch can move
+or change its fingerprint when both fingerprints match their source, the old catch disappears
+and the new catch retains the same kind and count. The guard pairs exact fingerprints first,
+then compares the complete try statement or promise catch call without comments or whitespace
+between tokens. Any other change to the protected operation, the handler or its default
+needs a ruling. Each removed entry can account for one addition.
+Never increase an existing baseline ceiling. For an approved addition or SQL pin increase,
+copy the reported identity array into `key` in
+[`exception-rulings.json`](../../tests/architecture/tooling/helpers/exception-rulings.json).
+Include the repository-relative `path`, exact new `count` and a `ruling` link to the operator's
+issue comment in this repository. Reviewers verify the decision behind the link.
+Remove spent rows.
+
+For additions to top-level or exported arrays and sets under `tests/architecture/`, put the
+file path, `Ruling:` and the issue-comment URL together on one line in the PR body.
+The architecture check enforces these declarations when it receives `PR_BODY`. Without it,
+the check prints the files needing a ruling. Reviewers verify the linked decisions.
+The guard also rejects new fixture re-exports, joined statements and
+lines over 200 columns excluding literal content. After matching unchanged findings within
+each file, it pairs each removed joined statement or long line with one identical addition
+elsewhere in the diff. Extra copies still fail.
+
 A new guard accompanies a real recurring mistake. Its production target, violating fixture,
 inventory row, and owning documentation land together. A positive control establishes the valid
 case; a negative control establishes that the actual guard rejects the defect. An active scanner
 must resolve a nonempty production file set. A literal name, comment, or unused function is not
 executable enforcement.
 
+The [text parsing guard](../../tests/architecture/tooling/text-parsing.test.ts) counts newline splits
+and multiline regular expressions in JavaScript and TypeScript under `scripts/ci/`, `scripts/test/`
+and `tests/architecture/`. Lower the [per-file counts](../../tests/architecture/tooling/helpers/text-parsing-baseline.json)
+when removing uses. Read Markdown through [markdown-tree.ts](../../scripts/ci/markdown-tree.ts).
+Use `markdownBlocks` for CommonMark and GFM nodes, `draftLines` for top-level PR prose and
+`markdownPage` for documentation links, table cells and source lines.
+
+The [benchmark clone guard](../../tests/architecture/tooling/bench-clones.test.ts) reserves
+child process imports for the [launcher](../../scripts/bench/profile-launch.ts) and rejects
+fixed local ports. The [clone lifecycle](../../scripts/bench/profile-clone.ts) owns preparation.
+[Store access](../../scripts/bench/bench-store.ts) and [SQLite opens](../../scripts/bench/bench-sqlite.ts)
+require a path in the active clone. The [result schema](../../scripts/bench/bench-result.ts)
+checks each benchmark’s declared trials before it grades the samples. The lifecycle rebases settings before the callback runs. The launcher
+filters the child environment and obtains the port from child readiness or the bound server.
+
+[Clone lifecycle tests](../../tests/scripts/bench/profile-clone.lifecycle.test.ts) exercise the
+launcher and child with synthetic workspaces. A matching closure receipt releases the working
+copy even when a timing gate fails. A started child without proof of closure keeps its copy
+for [manual verification](../../scripts/bench/README.md).
+
+The `read-order` repository check replaces a SQLite file during a read, writes between heartbeat
+pages and delivers command and foreground responses in both orders. A replaced snapshot cannot
+publish. The command executor publishes only the current day request, even when an older
+unslotted readback succeeds last. An unchanged authority reuses
+the successful heartbeat retry. The stale-key control must repeat the walk and fail the reuse check.
+
+The [dashboard deadline guard](../../tests/architecture/dashboard/dashboard-deadline.test.ts)
+restricts `Promise.race` to the [client deadline module](../../src/dashboard/client/read-deadline.ts).
+Read deadlines abort the underlying request.
+
 `touched-file-comments` scans the committed TypeScript files a task changes under `src/`,
 `scripts/`, `tests/`, and `electron/` against the development merge base. It reports each
 comment by path and line. Files changed only on import lines are exempt. The scanner allows
-shebangs, coverage directives, and lint and type suppressions with a reason. A kept comment
-must match the approved path and exact text in
+shebangs, coverage directives, lint and type suppressions with a reason, and a first-line
+`// @vitest-environment <name>` directive. Leave directives out of
 [`kept-comments.json`](../../tests/architecture/tooling/helpers/kept-comments.json).
+
+Each exception needs the repository `path`, exact one-line comment `text` including delimiters,
+an HTTPS `source` URL for the fact and the Relay issue-comment URL for the operator `ruling`.
+The guard checks new and retained entries, including unchanged files. Each entry must be unique
+and match exactly one comment token. Remove the entry when the comment goes away. Reviewers
+verify the linked evidence and approval. CI checks URL format offline.
+
+The same scan checks removed requirements, including deleted files, block comments and
+consecutive comment lines. It looks for must, before, after, only, never, require, requires, cannot,
+order, ordering and at module initialization. For each removed requirement, put one line in
+the Task PR body. Use the original block's starting line. Cite each deleted sentence once.
+Unknown locations, mismatched sentences, malformed lines and duplicate citations fail.
+
+When several sentences share a location, use `Obligation:` for each one. Include the exact
+deleted sentence with whitespace collapsed. Cite repeated copies of the same sentence at
+that location once. If several sentences match the start of a citation, exactly one must
+leave a valid reference. The compact form `Proof:` can omit the sentence only when the
+location has a single occurrence. Both forms accept test, type, lint and `none`
+references. The prefix determines the form even when a sentence or test title contains a
+vertical bar or the word `none`.
+
+```text
+Obligation: src/example.ts:4 | Save before loading the module. | test tests/example.test.ts | saves first
+Obligation: src/profile.ts:8 | Only use known profiles. | type src/profile.ts | Profile
+Proof: src/logger.ts:2 | lint .oxlintrc.json | no-debugger
+Proof: src/report.ts:5 | none | Records the reviewer's clearance.
+Obligation: src/list.ts:7 | Alias only. | none | Names an alias for the same registration.
+Obligation: src/list.ts:7 | Example only. | none | Describes sample data.
+```
+
+If the scanner flags a note that states no behaviour, use `none | <reason>` as the reference.
+Give a nonblank reason of at most 200 characters on one line. Draft and closing-line checks
+list these declarations under “No-behaviour declarations for review”.
+
+**Reviewer checklist** — Read each deleted note and its reason. Accept each `none` or raise
+FIX. Always raise FIX if the deleted text states required behaviour.
+
+For enforcement references, use the exact literal case title from the test registration, the type alias or interface name,
+or the enabled rule ID in `.oxlintrc.json` or `.oxlintrc.shape.json`. For parameterized tests,
+use the title template. The case, declaration or rule setting must exist at the topic head and
+change against the development merge base. Moving it within the file does not count.
+Disabled tests and suites do not count. Reviewers judge whether the cited change enforces the requirement.
+
+The architecture check looks for changed candidates on push. The Task metadata check verifies
+each reference against those candidates. Draft mode (`npm run names:check -- --draft pr-body.md`)
+runs the same check against the merge base of `HEAD` with `origin/development`, so a passing draft
+gets the same verdict from the Task metadata check. `npm run names:check -- --closing-line < pr-body.md`
+also requires the closing line. When passing a branch name locally, check out that
+branch first. In a shallow PR merge checkout the command fetches the parents’ history first.
+Historical prose and descriptive table legends can use “before” or “after” without requiring enforcement.
+
+`loosened-assertions` compares changed TypeScript test files against the development ratchet base.
+It matches literal test titles within their suites and reports the original file, line and test title
+when a kept case loses a direct `expect` assertion, uses a weaker matcher, or gains `.skip` or `.todo`.
+Deleting a case or moving it to a different file is outside this comparison. The check is heuristic.
+Review still checks changes to assertion helpers, computed titles and expected values.
+
+Record an operator-approved exception in
+[`loosened-assertion-rulings.json`](../../tests/architecture/tooling/helpers/loosened-assertion-rulings.json)
+using the reported `path`, `title`, the trimmed original source `line` and the issue-comment URL as
+`ruling`. Each entry applies to one violation in the current comparison. An unused entry fails
+the check only when its test file appears in the diff against the base. Follow the
+[cleanup rule](../../tests/architecture/AGENTS.md#baselines) for consumed entries.
 
 `one-home-enums` scans literal Zod enum sets across source modules, including options declared
 as module-level constant arrays. Share the owning schema
 across process and wire boundaries and derive narrower readers from that schema. Each exception
 names one declaration, its literal set and the reason it must stay independent or protected.
 
+`cataloged-errors` checks every class under `src/` whose instances are assignable to `Error`.
+A class that declares its own `code` or assigns `this.code` in its constructor must extend
+`CatalogedError` or `CatalogedAggregateError`. The rule applies regardless of the code's type or value.
+An inherited member alone does not count. The base requires a disposition, retry flag and wire text
+source. The table in `failure-http.ts` maps each disposition to an HTTP status. Typecheck rejects a
+missing disposition.
+Classes that predate the rule are pinned at exact counts in
+[`cataloged-errors-baseline.json`](../../tests/architecture/tooling/helpers/cataloged-errors-baseline.json).
+The guard also pins the `instanceof` branches in `failure-status.ts` and `service-failure.ts` to the
+failures that carry no catalog code and the read model error.
+`CredentialMaintenanceHold` uses the refused disposition. `CanonicalCredentialError` uses the failed
+disposition. Both use catalog text and set the retry flag to false. The mapper preserves the retryable
+503 for `DashboardReadModelError` with code `DASHBOARD_READ_MODEL_UNAVAILABLE`.
+
 `smoke-config` keeps `test:smoke` on the seeded Playwright config, limits it to the gallery and smoke
 projects under `tests/smoke`, and rejects live dashboard ports and direct workflow starts in smoke sources.
+Before the dashboard starts, the smoke fixture sets the page’s build stamp to `smoke` and the short
+Git commit. Branch names can contain words the smoke checks reject in operator text.
 
 Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
 preview scenario in a child process and serve the built dashboard from the real backend over that store
@@ -441,8 +757,8 @@ A schema version on `development` is frozen. Use a new migration for shape chang
 `names-check` (`tests/architecture/tooling/names-check.test.ts`) runs the shipped `names:check`
 command over the shared table in `tests/support/helpers/names-check-cases.ts`. A wrong name was
 reaching CI and spending a full run. Allowed branches are `main`, `staging`, `development`, `dependabot/*`,
-`task/<kebab>/<kebab>`, `fix/<kebab>-<kebab>`, `chore/<kebab>-<kebab>`, `hotfix/<kebab>-<kebab>`, and `design/<kebab>`. A development pull request head must be `fix/*`, `chore/*`,
-`dependabot/*`, or `task/<kebab>/<kebab>`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
+`task/<kebab>/<kebab>`, `landing/<kebab>`, `design/<kebab>`, and `<prefix>/<kebab>-<kebab>` for `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `perf`, `test`, `deps`, `revert`, `hotfix` and `spike`. A development pull request head must be
+`task/<kebab>/<kebab>`, [`landing/<kebab>`](../engineering/branches-and-checks.md#branch-protection), `dependabot/*`, or one of those prefixes other than `hotfix` and `spike`. Only `development` (or `main`, the release sync) targets `staging`. A pull request title must be `<Area>: <text>`. A conventional title such as
 `feat(ci): add names check` is rejected. An origin branch that already matches
 `task/<feature>/<lane>` stays valid when its lane is an older name. A worktree folder is
 `.worktrees/<feature>` or `.worktrees/<feature>.<lane>`. Staging runs that command in its first
@@ -450,12 +766,45 @@ job. On development PRs, the independent `PR metadata` job runs it and requires 
 `Closes #<issue>` line for Task heads. Title and body edits at the same head rerun the check.
 `--all` lists off-pattern local branches and linked worktrees without deleting them.
 
-`allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in
-`PR metadata` job and in the shared static CI job for portable and release pull requests.
-The approved paths under `.github/workflows/` are `checks.yml`, `development.yml`, `full.yml`,
-`pr.yml`, `staging.yml` and `production.yml`. Adding another workflow requires `needs-human` on
+`allowed-workflows` (`tests/architecture/tooling/allowed-workflows.test.ts`) exercises the check in the
+`PR metadata` job and in the static jobs for portable and release pull requests.
+The approved paths under `.github/workflows/` are `codeql.yml`,
+`dependency-audit.yml`, `development.yml`, `perf.yml`, `pr.yml`, `production.yml`,
+`release.yml`, `spike.yml` and `staging.yml`. Adding another workflow requires `needs-human` on
 the pull request and a reviewed update to the exact workflow layout assertion. Applying or
 removing a label reruns the metadata check on development PRs.
+
+Before every `fleet done --pushed` or `fleet done --prepare-metadata`, run the [draft metadata check](../../AGENTS.md#setup-commands) on the exact head you hand off.
+The `docs-impact` check compares committed changes since the merge base with `origin/development`
+to paths and links in `docs/reference/`. It reports references on lines Git retains in the page diff,
+including references to deleted files and both names of a renamed file. Each reference resolves to
+one path. The check searches for paths under the section or row owner in both revisions before
+falling back to the repository root. A shortened path can identify a file or
+directory when its suffix is unique. Moving or removing the directory flags its reference.
+Editing a file inside the directory keeps the directory reference valid.
+The check ignores exact registry and baseline paths listed in `DOCS_IMPACT_EXEMPT` in
+`scripts/ci/names-check.ts`. A change to any other file named in the same passage still
+flags it. A link identifies its destination. A filename in a code block counts on the line
+where it appears. Update each reported passage.
+If the page still describes the behavior, give a specific reason of at least three words on its own
+line in the draft, for example `Docs unaffected: docs/reference/stores.md — Only the test fixture moved.`
+Start at column zero and write the explanation in prose. The check reports the line number for
+TODOs, template prompts and any use of `Docs unaffected` outside a declaration, including in
+lists, code examples and HTML comments.
+The PR metadata job checks the task body against the proposed merge and its first parent.
+
+With no draft, `docs-existence` (`scripts/ci/docs-existence.ts`, tested by `tests/scripts/ci/docs-existence.test.ts`) is the second
+half of `docs:check`. Documents were naming scripts, pages and files that did not exist. It prints one line per problem
+and fails on:
+
+- `npm run <name>` in a tracked Markdown file or under `scripts/` with no matching script in `package.json`. A
+  placeholder such as `npm run test:<suite>` matches any script with that prefix.
+- a page under `docs/` linked from neither `docs/README.md` nor its folder's `README.md`.
+- a path in [the codebase map](codebase-structure.md) that is not tracked. A path is a backticked folder ending in `/`
+  or a file with a known extension. In a table's first column it resolves from the repository root, from the section's
+  "relative to" folder or beside an earlier path in the cell. In other cells a path with a folder resolves from the
+  row's folder or its parents, that section folder, the root or `src/`. A bare name, and every path in prose, matches
+  the end of any tracked path. `dist/`, `node_modules/`, `.work/` and `*.local.json` are not checked.
 
 Removal names where the invariant goes and updates its inventory entry and consumers in the same
 change. The manifest protects against accidental removal or glob orphaning. It cannot prevent a
@@ -475,6 +824,10 @@ also fails a function named `use*` declared in a surface or app `.tsx` file, exp
 live in the sibling `*-model.ts`.
 
 The `src-imports-no-tests` guard fails when a module under `src/` imports from `tests/` or from a path named `mocks`.
+
+In `scripts/bench/` and `scripts/test/`, shape lint rejects `?? 0`, `|| 0` and `?? []` so missing
+measurements and incomplete runs stay visible. Check for missing samples before grading a run.
+Initialize counters and groups explicitly when the first observation arrives.
 
 The `source-size-ceilings` guard counts physical lines in TypeScript files under `src/`, `scripts/`,
 `tests/` and `electron/`. The first matching role sets the file budget, from 200 to 600 lines for
@@ -508,10 +861,27 @@ to the manifest against development: a frozen re-export-only file must already o
 and a frozen pair must already be an import there; a pair whose target development already listed as
 private is refused, so those lists only shrink.
 
+### Branch prefix scope
+
+`branch-scope` (`tests/scripts/ci/branch-scope.test.ts`) exercises the rules the `PR metadata` job applies to a
+development pull request through `scripts/ci/branch-scope.ts`. The scope check validates the development head before applying path and label rules.
+
+| Prefix | Rule |
+| --- | --- |
+| `landing/` | A Fleet batch may combine paths from several members. Each member keeps its own prefix rules. |
+| `ci/` | The pull request carries the `needs-human` label. |
+| `docs/` | Every changed file is Markdown or sits under `docs/`. |
+| `test/` | No file under `src/` changes. |
+| `refactor/` | Every line with `expect` or `assert` in a changed test file survives unchanged. A line may move between test files. |
+
+The other prefixes carry no scope rule.
+
 ### 5.1 Required source scanners
 
-`tests/architecture/tooling/helpers/ratchet-arms.ts` owns the nine scanners named in
-`rebuildRatchetActivation.requiredGuardNames`. `guard-manifest.test.ts` runs each over the real tree
+`tests/architecture/tooling/helpers/ratchet-arms.ts` dispatches the nine scanners named in
+`rebuildRatchetActivation.requiredGuardNames`. In the same folder, `ratchet-specs.ts` selects files
+and supplies fixtures. `ratchet-imports.ts` checks cycles and layering, and `ratchet-source.ts`
+parses source files. `guard-manifest.test.ts` runs each scanner over the real tree
 and its own violating scratch fixture. The scanners are not separate inventory guard files.
 
 | Scanner | Current scope | Refusal |
@@ -630,6 +1000,14 @@ where relevant. A visible assertion pairs with an independent wire or authority 
 A storage statement over a table that grows with runs uses an index or a bound, which the store
 query plan guard checks. A new index lands in a forward migration that names the statement it
 serves. A whole-table read kept by design records its reason in the guard's audit.
+Startup checks scan stored runs, failures and receipts once per inspection. Each nonempty page
+executes one failure query and one receipt query, reusing both statements on the same connection.
+Each returned receipt still requires a settlement check. Lifecycle snapshots load each requested
+run or manifest once and exclude commands that mention it only in unrelated nested fields.
+The guard counts one projection decode per candidate. Only selected commands and their required
+pause and audit rows may incur full payload decodes. The fixture pins SQLite reads per table, prepares and
+executions per normalized statement, JSON parses per column and Zod validations per row schema.
+An unexpected statement, schema or unattributed JSON parse fails the comparison.
 
 The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
 each table's schema owner. Keep table SQL in the declaring module, the migration runner
@@ -651,10 +1029,9 @@ not silent passes.
 
 Workflow execution uses the signed-in dashboard Run surface and its canonical start-plan,
 command and worker composition. `src/models/trust/dry-run-scenario.ts` owns rehearsal
-declarations; `tests/support/helpers/dry-run-scenario-fixtures.ts` owns verification-only evidence
-assertions and orchestration. Its injected operations use current canonical owners; it grants no
-runtime authority. `src/backend/app/dry-run/manifests.ts` retains manifests used to validate
-committed test-target inputs.
+declarations. Under `tests/support/helpers/`, `dry-run-evidence.ts` checks the evidence and
+`dry-run-runner.ts` coordinates the injected operations. The runner grants no runtime authority.
+`src/backend/app/dry-run/manifests.ts` retains manifests used to validate committed test-target inputs.
 
 The `dry-run-preview` arm requires a transaction graph with preparation-only support for every transaction.
 Full preview evidence accounts for every declared node and retains the ordered previewed transaction IDs.

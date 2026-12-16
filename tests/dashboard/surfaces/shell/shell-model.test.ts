@@ -1,13 +1,11 @@
-
 import assert_m0 from "node:assert/strict";
 import { describe as describe_m0,it as it_m0 } from "vitest";
 import {
 buildSessionPanelView as buildSessionPanelView_m0,
-poolFactsForWorkflow as poolFactsForWorkflow_m0,
 sessionMembershipForWorker as sessionMembershipForWorker_m0,
-sessionPoolGroupFor as sessionPoolGroupFor_m0,
 workerBrowserView as workerBrowserView_m0
-} from "../../../../src/dashboard/surfaces/shell/shell-model.js";
+} from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
+import { poolFactsForWorkflow as poolFactsForWorkflow_m0, sessionPoolGroupFor as sessionPoolGroupFor_m0 } from "../../../../src/dashboard/surfaces/sessions/session-pool-model.js";
 import { DashboardDayWireSchema as DashboardDayWireSchema_m0,type DashboardDayWire as DashboardDayWire_m0 } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m0,uuidOf as uuidOf_m0 } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
 
@@ -27,7 +25,7 @@ import { WorkflowCountWireSchema as WorkflowCountWireSchema_m1 } from "../../../
 import assert_m2 from "node:assert/strict";
 import { describe as describe_m2,it as it_m2 } from "vitest";
 import { WORKER_STOP_REASON_LABEL as WORKER_STOP_REASON_LABEL_m2 } from "../../../../src/dashboard/surfaces/sessions/worker-stop-reason-label.js";
-import { WORKER_TONE as WORKER_TONE_m2 } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
+import { WORKER_TONE as WORKER_TONE_m2 } from "../../../../src/dashboard/surfaces/sessions/session-panel-model.js";
 
 
 
@@ -222,8 +220,6 @@ describe_m0("Session Panel authority joins", () => {
       slots: [],
       unindexedCards: [],
     });
-    // The by-id fold IS the roster's fold: a workflow the roster already
-    // holds answers identically through either door.
     assert_m0.deepEqual(
       sessionPoolGroupFor_m0("person-lookup", day.workerCards, day.workerPools),
       buildSessionPanelView_m0(day.queueSurfaces, day.workerCards, day.workerPools).poolGroups[0],
@@ -298,7 +294,9 @@ describe_m1("totalCount — the `All` segment", () => {
     expect_m1(totalCount_m1(counts)).toBe(4);
     expect_m1(statusPillOrder_m1(counts, "all")).toContain("cancelling");
     expect_m1(statusPillOrder_m1([], "cancelling")).toContain("cancelling");
-    expect_m1(statusPillOrder_m1([], "all")).toHaveLength(8);
+    expect_m1(statusPillOrder_m1([], "all")).toEqual([
+      "queued", "running", "awaiting-approval", "blocked", "done", "partial", "failed", "interrupted", "cancelled",
+    ]);
   });
 
   it_m1("folds the SAME array the pills render, and matches the served row total", () => {

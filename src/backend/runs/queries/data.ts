@@ -1,20 +1,19 @@
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import type { JsonValue } from "../../../rules/validation/canonical-json.js";
+import { scalarAtPath, provenanceFor, originOf } from "./checkpoint-values.js";
 import {
   ContextDataSectionSchema,
   RunDetailSectionResponseSchema,
   type RunDetailSectionResponse,
 } from "../../../models/dashboard/run-detail.js";
 import { ContractFieldPathSchema } from "../../../models/task/task-contract.js";
-import { BrowserSystemIdSchema, NodeIdSchema } from "../../../rules/identity/ids.js";
+import { NodeIdSchema } from "../../../rules/identity/ids.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView } from "./run-detail-types.js";
 import { runDataObservationsForRun } from "./run-logs.js";
 import { TargetNotFoundError } from "../commands/refusals.js";
-import { typedMarkOf } from "./run-detail/typed-values.js";
 import type { z } from "zod";
 
 type ContextDataPayload = z.infer<typeof ContextDataSectionSchema>;
@@ -36,81 +35,9 @@ function requireLiveDataRun(deps: RunDetailQueryDeps, runId: string): RunRecord 
   return existence.run;
 }
 
-function isJsonRecord(value: JsonValue): value is { readonly [key: string]: JsonValue } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-type ScalarLookup =
-  | { kind: "scalar"; value: string | number | boolean }
-  | { kind: "absent" }
-  | { kind: "not-scalar" };
-
-function scalarAtPath(output: JsonValue, fieldPath: string): ScalarLookup {
-  let current: JsonValue = output;
-  for (const part of fieldPath.split(".")) {
-    if (!isJsonRecord(current) || !Object.hasOwn(current, part)) return { kind: "absent" };
-    current = current[part]!;
-  }
-  if (isJsonRecord(current) && (current.kind === "profile" || current.kind === "protected-store" || current.kind === "test-data-local"
-    || current.kind === "legacy-protected-input" || current.state === "withheld-protected-input")) {
-    return { kind: "scalar", value: JSON.stringify(current) };
-  }
-  return typeof current === "string" || typeof current === "number" || typeof current === "boolean"
-    ? { kind: "scalar", value: current }
-    : { kind: "not-scalar" };
-}
-
 export function displayScalar(value: string | number | boolean): string {
   const text = String(value);
   return text.length === 0 ? "(empty)" : text;
-}
-
-type FactProvenanceWire = Pick<ContextDataEntry, "observedAt" | "source" | "correctedAt" | "assertedStep" | "typedMark">;
-
-function provenanceFor(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, stored: RunCheckpointRecord, fieldPath: string): FactProvenanceWire {
-  let best: RunCheckpointRecord["provenance"][number] | undefined;
-  for (const point of stored.provenance) {
-    const path = String(point.path);
-    if (path !== fieldPath && !fieldPath.startsWith(path + ".")) continue;
-    if (best === undefined || path.length > String(best.path).length) best = point;
-  }
-  const asserted = stored.assertion === undefined ? {} : {
-    assertedStep: String(stored.assertion.step),
-    ...(descriptor === undefined ? {} : { typedMark: typedMarkOf(run, descriptor, String(stored.assertion.step), String(stored.nodeId), fieldPath) }),
-  };
-  if (best === undefined) return asserted;
-  return {
-    observedAt: best.observedAt,
-    source: best.source,
-    ...(best.correctedAt === undefined ? {} : { correctedAt: best.correctedAt }),
-    ...asserted,
-  };
-}
-
-type ContextDataOriginWire = Pick<ContextDataEntry, "origin" | "freshness">;
-
-function originOf(
-  descriptor: RunDetailDescriptorView | undefined,
-  nodeId: string,
-  fieldPath: string,
-): ContextDataOriginWire {
-  const origin = descriptor?.dataOrigins?.find((entry) =>
-    entry.nodeId === nodeId && (entry.role === undefined || entry.role === "task" || entry.role === "commit"));
-  if (origin === undefined) return {};
-  const bound = origin.freshness?.find((entry) => entry.fieldPath === fieldPath);
-  return {
-    origin: {
-      nodeId: NodeIdSchema.parse(origin.nodeId),
-      step: origin.step,
-      dir: origin.dir,
-      ...(origin.system === undefined ? {} : { system: BrowserSystemIdSchema.parse(origin.system) }),
-    },
-    ...(bound === undefined
-      ? {}
-      : { freshness: { maxAge: bound.maxAge, override: bound.override, feeds: origin.feeds.map((feed) => ({
-        nodeId: NodeIdSchema.parse(feed.nodeId), label: feed.label,
-      })) } }),
-  };
 }
 
 function outputSchemaHashOf(descriptor: AnyWorkflowDescriptor, nodeId: string): string | undefined {
@@ -144,14 +71,17 @@ function malformedEntry(label: string, nodeId: string, fieldPath: string,
   };
 }
 
-function entryOf(
-  run: RunRecord,
-  rows: readonly RunCheckpointRecord[],
-  descriptor: RunDetailDescriptorView | undefined,
-  exactDescriptor: AnyWorkflowDescriptor,
-  field: Readonly<{ nodeId: string; fieldPath: string; label: string }>,
-  archived: boolean,
-): ContextDataEntry | undefined {
+type FieldContext = {
+  run: RunRecord;
+  descriptor: RunDetailDescriptorView;
+  exactDescriptor: AnyWorkflowDescriptor;
+  archived: boolean;
+};
+
+type DataField = Readonly<{ nodeId: string; fieldPath: string; label: string }>;
+
+function entryOf(context: FieldContext, rows: readonly RunCheckpointRecord[], field: DataField): ContextDataEntry | undefined {
+  const { run, archived } = context;
   const coordinate = {
     nodeId: NodeIdSchema.parse(field.nodeId),
     fieldPath: ContractFieldPathSchema.parse(field.fieldPath),
@@ -170,7 +100,11 @@ function entryOf(
       valueRedacted: "Not recorded for this run",
     };
   }
-  const stored = selected;
+  return storedEntry(context, selected, field, coordinate);
+}
+
+function storedEntry(context: FieldContext, stored: RunCheckpointRecord, field: DataField, coordinate: ContextDataEntry["coordinate"]): ContextDataEntry | undefined {
+  const { run, exactDescriptor, archived } = context;
   if (stored.workflowId !== run.envelope.workflow || stored.itemId !== run.envelope.itemId
     || stored.nodeId !== field.nodeId || stored.runId !== run.envelope.runId
     || stored.attempt !== run.envelope.attempt
@@ -186,6 +120,11 @@ function entryOf(
     return archived ? undefined : malformedEntry(field.label, field.nodeId, field.fieldPath, "output-schema-mismatch");
   }
 
+  return fieldValue(context, stored, field, coordinate);
+}
+
+function fieldValue(context: FieldContext, stored: RunCheckpointRecord, field: DataField, coordinate: ContextDataEntry["coordinate"]): ContextDataEntry | undefined {
+  const { run, descriptor, exactDescriptor, archived } = context;
   const provenance = provenanceFor(run, archived ? undefined : exactDescriptor, stored, field.fieldPath);
   if (archived && provenance.source === undefined) return undefined;
   const lookup = scalarAtPath(stored.output.value, field.fieldPath);
@@ -219,6 +158,30 @@ function entryOf(
   };
 }
 
+function checkpointEntries(context: FieldContext, database: NonNullable<RunDetailQueryDeps["canonical"]>["database"]) {
+  const { run, descriptor } = context;
+  const fields = typeof descriptor.capabilities?.editData === "object"
+    ? descriptor.capabilities.editData.fields
+    : [];
+  return database.withAuthorityReadSnapshot(() => {
+    const rowsByNode = new Map<string, readonly RunCheckpointRecord[]>();
+    for (const field of fields) {
+      const nodeId = String(field.nodeId);
+      if (!rowsByNode.has(nodeId)) {
+        rowsByNode.set(nodeId, database.authority.runCheckpoints.listByAttempt(
+          run.envelope.workflow, run.envelope.itemId, nodeId, run.envelope.attempt,
+        ));
+      }
+    }
+    return fields.flatMap((field) => {
+      const nodeId = String(field.nodeId);
+      const entry = entryOf(context, rowsByNode.get(nodeId) ?? [],
+        { nodeId, fieldPath: field.fieldPath, label: field.label });
+      return entry === undefined ? [] : [entry];
+    });
+  });
+}
+
 function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): ContextDataPayload {
   const existence = readDataRun(deps, runId);
   if (existence.state === "absent") throw new TargetNotFoundError("DATA_SOURCE_absent");
@@ -244,26 +207,7 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
   }
   const archived = exactDescriptor.version !== run.envelope.descriptorVersion
     || exactDescriptor.contractFingerprint !== run.envelope.contractFingerprint;
-  const fields = typeof descriptor.capabilities?.editData === "object"
-    ? descriptor.capabilities.editData.fields
-    : [];
-  const entries = database.withAuthorityReadSnapshot(() => {
-    const rowsByNode = new Map<string, readonly RunCheckpointRecord[]>();
-    for (const field of fields) {
-      const nodeId = String(field.nodeId);
-      if (!rowsByNode.has(nodeId)) {
-        rowsByNode.set(nodeId, database.authority.runCheckpoints.listByAttempt(
-          run.envelope.workflow, run.envelope.itemId, nodeId, run.envelope.attempt,
-        ));
-      }
-    }
-    return fields.flatMap((field) => {
-      const nodeId = String(field.nodeId);
-      const entry = entryOf(run, rowsByNode.get(nodeId) ?? [], descriptor, exactDescriptor,
-        { nodeId, fieldPath: field.fieldPath, label: field.label }, archived);
-      return entry === undefined ? [] : [entry];
-    });
-  });
+  const entries = checkpointEntries({ run, descriptor, exactDescriptor, archived }, database);
   if (archived && entries.length === 0 && observations.length === 0) {
     return ContextDataSectionSchema.parse({ runId, state: "unavailable", reason: "descriptor-mismatch", entries, observations });
   }

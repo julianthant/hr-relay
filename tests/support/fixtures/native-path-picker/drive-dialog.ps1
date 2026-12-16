@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $authorized = $false
@@ -26,7 +27,6 @@ try {
   if ([Console]::ReadLine() -cne 'AUTHORIZE') { throw 'NATIVE_PICKER_BINDING_NOT_AUTHORIZED' }
   $authorized = $true
   if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_AUTHORIZED_ENUMERATION' }
-  $watch = [Diagnostics.Stopwatch]::StartNew()
   $scope = [System.Windows.Automation.TreeScope]::Descendants
   $pidCondition = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $targetPid)
@@ -60,19 +60,35 @@ try {
   $nativeOpen = $null
   $dialogHandle = [IntPtr]::Zero
   $ready = $false
+  $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+  [Console]::WriteLine('DRIVER_READY')
+  [Console]::Out.Flush()
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $phase = 'acquire'
   while (-not $ready) {
     Check-Deadline
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_DIALOG_READY' }
-    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-      [System.Windows.Automation.TreeScope]::Children, $condition)
-    if ($windows.Count -gt 1) { throw 'NATIVE_PICKER_AMBIGUOUS_DIALOG' }
-    if ($windows.Count -eq 1) {
-      $window = $windows.Item(0)
+    if ($needsFile) {
+      $handle = [NativePickerDialogControl]::FindDialog($targetPid)
+      if ($dialogHandle -ne [IntPtr]::Zero -and $handle -ne $dialogHandle) { throw 'NATIVE_PICKER_OWNED_DIALOG_UNAVAILABLE' }
+      if ($handle -ne [IntPtr]::Zero -and $null -eq $window) {
+        $dialogHandle = $handle
+        $window = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
+        if ($window.Current.ProcessId -ne $targetPid -or $window.Current.NativeWindowHandle -ne $dialogHandle.ToInt32()) {
+          throw 'NATIVE_PICKER_DIALOG_OWNER_MISMATCH'
+        }
+      }
+    } else {
+      $windows = $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)
+      if ($windows.Count -gt 1) { throw 'NATIVE_PICKER_AMBIGUOUS_DIALOG' }
+      $window = if ($windows.Count -eq 1) { $windows.Item(0) }
+    }
+    if ($null -ne $window) {
+      $phase = 'controls'
       if ($needsOk) { $ok = Find-Control $window '1' ([System.Windows.Automation.ControlType]::Button) }
       if ($needsCancel) { $cancel = Find-Control $window '2' ([System.Windows.Automation.ControlType]::Button) }
       if ($needsFile) {
         $fileName = Find-Control $window '1148' ([System.Windows.Automation.ControlType]::Edit)
-        $dialogHandle = [IntPtr]::new($window.Current.NativeWindowHandle)
         $nativeOpen = [NativePickerDialogControl]::InspectOpenButton($dialogHandle, $targetPid)
       }
       $ready = (-not $needsOk -or $null -ne $ok) -and (-not $needsCancel -or $null -ne $cancel) -and
@@ -92,11 +108,14 @@ try {
   if ($request.action -eq 'select') {
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_ACTION' }
     if ($needsFile) {
+      $phase = 'filename'
+      [NativePickerDialogControl]::RequireDialog($dialogHandle, $targetPid)
       $fileValue.SetValue([string]$request.path)
       if ($fileValue.Current.Value -cne $request.path) { throw 'NATIVE_PICKER_FILENAME_VALUE_MISMATCH' }
     }
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_ACTION' }
     if ($needsFile) {
+      $phase = 'accept'
       $commandResult = [NativePickerDialogControl]::SelectFile($dialogHandle, $targetPid)
       [Console]::Error.WriteLine((@{ nativeCommand = @{ message = 273; controlId = 1; notification = 0; result = $commandResult } } | ConvertTo-Json -Compress))
     } else { $okInvoke.Invoke() }
@@ -104,6 +123,7 @@ try {
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_ACTION' }
     $cancelInvoke.Invoke()
   } elseif ($request.action -ne 'abort') { throw 'NATIVE_PICKER_UNKNOWN_ACTION' }
+  $phase = 'exit'
   while (-not $target.HasExited) {
     Check-Deadline
     Start-Sleep -Milliseconds 25
@@ -112,6 +132,7 @@ try {
 } catch {
   $failure = $_.Exception.Message
   if ($authorized) {
+    [Console]::Error.WriteLine("phase=$phase exited=$($target.HasExited) acquired=$($null -ne $window)")
     try {
       if ($target.HasExited -or $null -eq $window) {
         [Console]::Error.WriteLine('NATIVE_PICKER_OWNED_DIALOG_UNAVAILABLE')

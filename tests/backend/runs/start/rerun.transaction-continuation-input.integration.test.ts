@@ -9,7 +9,11 @@ import { DelegationEdgeIdSchema, EidSchema } from "../../../../src/rules/identit
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { sourceBoundReadContract, sourceBoundReadDescriptor } from "../../../support/fixtures/source-bound-read-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  absentProbeEvidence, WriteFixtureCommit, WriteFixturePrepare, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY_DIGEST,
+  WRITE_FIXTURE_NODE_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { ContinuationInput as Input, continuationMetadata as metadata, operatorRecover, runOwnedTransactionEffects, staleChildDescriptor, staleRead } from "../../../support/helpers/backend/rerun-continuation-fixture.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -57,10 +61,10 @@ for (const child of [true, false]) for (const changed of [false, true]) it(`R-${
       scenarioIds: [...staleRead.scenarios, ...writes.corpus.scenarioIds],
       tasks: [{ id: staleRead.id, effect: staleRead.effect }, ...writes.corpus.tasks],
     });
-  }, undefined, undefined, undefined, child ? [staleChildDescriptor] : [], undefined, true);
+  }, undefined, { childDescriptors: child ? [staleChildDescriptor] : [], durableSpans: true });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID }));
   if (!child) hooks.onCheck = () => h.clock.advanceWall(1);
   assert.equal((await h.execute(source)).state, "failed");
   const failed = h.fresh(source), parent = operatorRecover({ ...h, failed });
@@ -135,7 +139,7 @@ it("omits a stored conditional dependency that the completed consumer never saw"
   });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID }));
   assert.equal((await h.execute(source)).state, "failed");
   h.clock.advanceWall(1);
   const failed = h.fresh(source), next = operatorRecover({ ...h, failed });
@@ -175,10 +179,10 @@ it("reuses a retained delegation whose conditional prerequisite depends on a nod
       scenarioIds: [...sourceBoundReadContract.scenarios, ...writes.corpus.scenarioIds],
       tasks: [{ id: sourceBoundReadContract.id, effect: sourceBoundReadContract.effect }, ...writes.corpus.tasks],
     });
-  }, undefined, undefined, undefined, [sourceBoundReadDescriptor], undefined, true);
+  }, undefined, { childDescriptors: [sourceBoundReadDescriptor], durableSpans: true });
   cleanups.push(h.dispose);
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  const source = h.start(h.proposal(undefined, undefined, false, WRITE_FIXTURE_EID));
+  const source = h.start(h.proposal(undefined, undefined, false, { eid: WRITE_FIXTURE_EID }));
   assert.equal((await h.execute(source)).state, "yielded-delegation");
   const [child] = h.database.authority.runs.listChildren(source.envelope.runId); assert.ok(child);
   assert.equal((await h.execute(child)).state, "done");

@@ -17,8 +17,8 @@ async function checkpointedStore() {
   cleanups.push(() => profile.close());
   const options = { path: profile.path, busyTimeoutMs: 250, migrationOwner: "observed-open" };
   const credentials = boundProfileCredentials(profile.admission);
-  const openSync = () => AuthorityDatabase.open(profile.admission, options, undefined, undefined, undefined, undefined, credentials);
-  const openObserved = () => AuthorityDatabase.openObserved(profile.admission, options, undefined, undefined, undefined, undefined, credentials);
+  const openSync = () => AuthorityDatabase.open(profile.admission, options, { credentials });
+  const openObserved = () => AuthorityDatabase.openObserved(profile.admission, options, { credentials });
   const seeded = openSync();
   try {
     seeded.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
@@ -49,6 +49,12 @@ it("reuses the closing checkpoint through the observed open and turns the event 
   expect(timerFired).toBe(false);
   expect(await observedOpenScans(() => opening)).toBe(false);
   expect(timerFired).toBe(true);
+});
+
+it("reuses the inspection across an unchanged observed open, synchronous close and observed reopen", async () => {
+  const store = await checkpointedStore();
+  expect(await observedOpenScans(store.openObserved)).toBe(false);
+  expect(await observedOpenScans(store.openObserved)).toBe(false);
 });
 
 it("fully inspects through the observed open when the startup file changed after the checkpoint", async () => {

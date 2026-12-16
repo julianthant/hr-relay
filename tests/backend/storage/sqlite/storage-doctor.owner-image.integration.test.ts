@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcesses from "node:child_process";
 import { randomUUID } from "node:crypto";
-import fs, { openSync, readSync, writeSync, closeSync, statSync, copyFileSync, renameSync } from "node:fs";
+import { openSync, readSync, writeSync, closeSync, statSync, copyFileSync, renameSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -51,7 +51,7 @@ function journalWrite(f: Fixture): void {
 function checkpointDuringSnapshotRead(f: Fixture, raceAt?: number) {
   const seen = new WeakSet<DatabaseSync>();
   const state = { snapshots: 0, raced: false };
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
   const prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringRace(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     if (!seen.has(this) && SNAPSHOT_DIRECTORY.test(this.location() ?? "")) {
@@ -95,7 +95,7 @@ async function backupChangedDuringRead(f: Fixture, owner: Fixture["database"]["b
   const backupPath = join(f.options.backupDirectory, manifest.backupFileName);
   const readers = new Set<string>();
   let changed = false;
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
   const prepare = DatabaseSync.prototype.prepare;
   const reading = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringBackupChange(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     const location = this.location() ?? "";
@@ -174,13 +174,13 @@ const BINDING_SQL = "SELECT installation_id AS installationId,profile_id AS prof
 
 function duringBindingRead(effect: () => void) {
   const state = { fired: false, imageDirectory: undefined as string | undefined };
-  const actualWrite = fs.writeFileSync;
-  vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
-    if (typeof file === "string" && SNAPSHOT_DIRECTORY.test(file) && state.imageDirectory === undefined) state.imageDirectory = dirname(file);
-    actualWrite(file, data, options);
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (Array.isArray(args) && typeof args[2] === "string" && args[2].includes("PRAGMA schema_version") && typeof args[4] === "string"
+      && SNAPSHOT_DIRECTORY.test(args[4]) && state.imageDirectory === undefined) state.imageDirectory = dirname(args[4]);
+    return actualSpawn(command, args, options);
   });
   syncBuiltinESMExports();
-  // eslint-disable-next-line @typescript-eslint/unbound-method
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy calls the original prepare with the database receiver.
   const prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function prepareDuringBinding(this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
     if (!state.fired && args[0] === BINDING_SQL && state.imageDirectory !== undefined && dirname(this.location() ?? "") === state.imageDirectory) {
@@ -222,4 +222,33 @@ it("rejects the pass as changed when another database is renamed onto the path d
   await assert.rejects(doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup),
     (error: unknown) => error instanceof StorageDoctorObservationChangedError);
   assert.equal(race.fired, true);
+});
+
+it.each(["copy failure", "timeout"] as const)("reports an owner image %s in readiness after one authority capture", async failure => {
+  const f = await fixture();
+  const captures: string[] = [];
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (Array.isArray(args) && typeof args[2] === "string") {
+      if (args[3] === f.options.authorityPath && args[2].includes("PRAGMA schema_version")) {
+        captures.push("owner image");
+        if (failure === "copy failure") return actualSpawn(command, ["-e", "process.exit(1)"], options);
+        assert.equal(options?.timeout, 5_000);
+        assert.equal(options?.killSignal, "SIGKILL");
+        const stalled = actualSpawn(command, ["-e", "setInterval(() => {}, 1000)"], { ...options, timeout: 300 });
+        assert.ok(stalled.error && "code" in stalled.error);
+        assert.equal(stalled.error.code, "ETIMEDOUT");
+        return stalled;
+      }
+      if (args[2].includes("source.descriptor") && typeof args[4] === "string" && args[4].includes(JSON.stringify(f.options.authorityPath))) {
+        captures.push("file copy");
+      }
+    }
+    return actualSpawn(command, args, options);
+  });
+  syncBuiltinESMExports();
+  const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup, true);
+  if (report.authority.state !== "degraded") throw new Error("owner-image-failure-unreported");
+  assert.equal(report.authority.cause.summary, "authority-readonly-owner-image-failed");
+  assert.deepEqual(captures, ["owner image"]);
+  assert.deepEqual(report.authorityUpgrades, { state: "unavailable", cause: report.authority.cause });
 });

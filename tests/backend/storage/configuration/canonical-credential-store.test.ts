@@ -98,3 +98,14 @@ it("retains an unproved source closure from an inner liveness check", () => {
   assert.throws(() => f.store.readRecord("protected"), error => error instanceof Error && error.cause === failure);
   assert.equal(f.retainSourceClosure.mock.calls[0]?.[0], failure);
 });
+
+it("refuses an erased head before consulting the active key", () => {
+  const f = fixture();
+  const erased = { ...f.binding, schemaVersion: 1, state: "erased", generation: 1, operationId: randomUUID(),
+    key: { ...f.binding, schemaVersion: 2, keyId: f.material.keyId, keyDigest: "a".repeat(64) },
+    counters: [], retired: [], planDigest: "b".repeat(64) };
+  writeFileSync(f.headPath, JSON.stringify(erased));
+  assert.throws(() => f.store.readRecord("protected"), CanonicalCredentialError);
+  assert.equal(vi.mocked(credentialKeyCustody.read).mock.calls.length, 0);
+  assert.deepEqual(JSON.parse(readFileSync(f.headPath, "utf8")), erased);
+});

@@ -19,6 +19,7 @@ const StreamQuerySchema = z.strictObject({
     }).pipe(z.strictObject({ day: DateOnlySchema, run: RunIdSchema.optional() })),
   cursor: ProjectionCursorSchema.optional(),
   projectionGeneration: PositiveIntegerTextSchema.pipe(PositiveIntSchema).optional(),
+  deferMonthCounts: z.literal("true").optional(),
 });
 
 const StreamResumeSchema = z.strictObject({
@@ -68,7 +69,8 @@ export function registerShellEventRoute(app: DashboardApp, deps: Pick<ShellRoute
       lastEventId: c.req.header("Last-Event-ID") ?? query.cursor,
       lastProjectionGeneration: rawGeneration === undefined ? query.projectionGeneration : Number(rawGeneration),
     });
-    const connection = await deps.hub.connect({ ...query.topics, ...resume }, c.req.raw.signal);
+    const connection = await deps.hub.connect({ ...query.topics, ...resume,
+      ...(query.deferMonthCounts === undefined ? {} : { deferMonthCounts: true }) }, c.req.raw.signal);
     const stream = dashboardEventStreamBody(connection, lifecycle);
     return new Response(stream, {
       status: 200,

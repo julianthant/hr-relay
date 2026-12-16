@@ -44,7 +44,7 @@ export async function recoverRegisteredPersonCrash(dependencies: CrashRecoveryDe
     let database: AuthorityDatabase | undefined, primary: { error: unknown } | undefined;
     try {
       if (startupRecoveryIdle(admission, operation, clock)) return;
-      await probeRestoreProfileBrowsersClosed(admission, join(workspace, rebuildRuntimeIsolation.processLockRoot), operation, clock, profileBrowserClosure);
+      await probeRestoreProfileBrowsersClosed(admission, join(workspace, rebuildRuntimeIsolation.processLockRoot), operation, { clock, browserClosure: profileBrowserClosure });
       database = openStoppedStartupRecovery(machine, admission, clock);
       reconcileStoppedStartupCrash({ machine, admission, database, clock, lock: lifetime });
     } catch (error) { primary = { error }; }

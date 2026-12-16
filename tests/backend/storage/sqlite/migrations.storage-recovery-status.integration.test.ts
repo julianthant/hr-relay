@@ -15,8 +15,8 @@ it("distinguishes byte verification from current release eligibility", async () 
   const f = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-09-10T20:00:00Z"));
   try {
-    AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "current-eligibility" }, clock).close();
-    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "current-backup" }, clock);
+    AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "current-eligibility" }, { clock }).close();
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 500, migrationOwner: "current-backup" }, { clock });
     try { await new AuthorityBackupService(database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock)
       .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration }); }
     finally { database.close(); }

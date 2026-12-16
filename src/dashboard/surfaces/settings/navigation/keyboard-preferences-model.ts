@@ -3,19 +3,18 @@ import { NEUTRAL_PERSON_PREFERENCES, ShortcutPreferencesSchema, type ShortcutPre
 import { PersonPreferencesContext, usePersonPreferences, type PersonPreferencesPort } from "../../../lib/person-preferences.js";
 
 export const SHORTCUT_ACTIONS = [
-  { id: 'search', title: 'Search runs', defaults: ['/'] },
-  { id: 'start', title: 'Start a run', defaults: ['r'] },
-  { id: 'next', title: 'Next run', defaults: ['j', 'ArrowDown'] },
-  { id: 'previous', title: 'Previous run', defaults: ['k', 'ArrowUp'] },
-  { id: 'attention', title: 'Next run needing you', defaults: ['n'] },
+  { id: 'search', title: 'Search' },
+  { id: 'start', title: 'Start run' },
+  { id: 'next', title: 'Next run' },
+  { id: 'previous', title: 'Previous run' },
+  { id: 'attention', title: 'Next run needing you' },
+  { id: 'assistant', title: 'Open assistant' },
 ] as const;
 export type ShortcutAction = typeof SHORTCUT_ACTIONS[number]['id'];
-/** The assistant composer's send key; Command and Ctrl both count as the modifier. */
 export const SEND_SHORTCUT_OPTIONS = [{ value: 'enter', label: 'Enter' }, { value: 'mod-enter', label: '⌘Enter' }] as const;
 export const SEND_SHORTCUT_TERMS = 'send shortcut';
 export { type ShortcutPreferences } from "../../../../models/config/person-preferences.js";
 export const DEFAULT_SHORTCUT_PREFERENCES = NEUTRAL_PERSON_PREFERENCES.shortcuts;
-/** A refused shortcut change, carrying the one sentence the operator reads. */
 export class ShortcutRefusedError extends Error {
   constructor(readonly sentence: string) { super(sentence); this.name = "ShortcutRefusedError"; }
 }
@@ -45,5 +44,5 @@ export function shortcutActionForEvent(event: Pick<KeyboardEvent, 'key' | 'metaK
   return SHORTCUT_ACTIONS.find(action => chord !== null && preferences.bindings[action.id].includes(chord))?.id;
 }
 export function shortcutLabel(chord: string): string {
-  return chord.replaceAll('Meta+', '⌘').replaceAll('Ctrl+', '⌃').replaceAll('Alt+', '⌥').replaceAll('Shift+', '⇧').replace('ArrowDown', '↓').replace('ArrowUp', '↑').replace(' ', 'Space');
+  return chord.replace(/(?<=\+)[a-z]$/u, letter => letter.toUpperCase()).replaceAll('Meta+', '⌘').replaceAll('Ctrl+', '⌃').replaceAll('Alt+', '⌥').replaceAll('Shift+', '⇧').replace('ArrowDown', '↓').replace('ArrowUp', '↑').replace(' ', 'Space');
 }

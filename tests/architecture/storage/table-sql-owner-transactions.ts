@@ -5,6 +5,7 @@ export type TransactionExceptions = Readonly<Record<string, Readonly<Record<stri
 export const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
   [`${SQLITE}authority-database/evidence-schema-conversion.ts`]: { "commitEvidenceSchemaConversion: BEGIN EXCLUSIVE": "Appends the sealed conversion after rechecking the stopped source." },
   [`${SQLITE}authority-database/flat-queued-run-cancellation.ts`]: { "cancelInTransaction: BEGIN IMMEDIATE": "Cancels the captured queued runs and writes their terminal evidence atomically under stopped custody." },
+  [`${SQLITE}authority-database/native-closure.ts`]: { "ownerImageScript/pinSourceCookie: BEGIN": "Pins the source schema cookie and the online backup of the owner image to one read snapshot in the detached child." },
   [`${SQLITE}authority-database/native-open.ts`]: { "prepareOpenedDatabase: BEGIN": "Validates the opened authority in one committed snapshot." },
   [`${SQLITE}authority-database/native-schema.ts`]: { "runMigrations: BEGIN EXCLUSIVE": "Publishes schema and upgrade evidence atomically under exclusive custody." },
   [`${SQLITE}authority-database/startup-checkpoints.ts`]: { "captureClosingCheckpoint: BEGIN": "Captures closing startup authority and its change position in one read snapshot." },

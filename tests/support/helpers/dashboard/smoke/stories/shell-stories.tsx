@@ -1,12 +1,10 @@
-/** Shell surface stories: the startup loader, the notices over the dashboard, the queue column when it has no queue, the
- * workflow rail, search, and the Pause-all and Log out dialogs. The real components run on fixtures and a client that never answers. */
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
-import { KeptDayMark } from "../../../../../../src/dashboard/app/loaded-app.js";
+import { KeptDayMark } from "../../../../../../src/dashboard/app/workspace-queue-column.js";
 import { QueueHeader } from "../../../../../../src/dashboard/surfaces/queue/queue-header.js";
-import { PausedRunsStrip, QuitDialog } from "../../../../../../src/dashboard/surfaces/queue/queue-toolbar.js";
+import { QuitDialog } from "../../../../../../src/dashboard/surfaces/queue/queue-toolbar.js";
 import { HubShell } from "../../../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { StartupLoading } from "../../../../../../src/dashboard/surfaces/shell/startup-loading.js";
 import { WorkflowRail } from "../../../../../../src/dashboard/surfaces/shell/workflow-rail.js";
@@ -21,10 +19,8 @@ import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-/** The search palette's input draws no focus ring, and its filter chips and result list are not keyboard stops. */
 const PALETTE_FOCUS_BREAK = { "named-and-focusable": "#532" } as const;
 
-/** The app raises a notice after its data answers, never on first paint; the toast host only hears notices raised once it has mounted. */
 function LateNotice(props: ComponentProps<typeof Notice>) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -40,7 +36,6 @@ const STARTUP = {
     ready: 'text="Taking longer than usual"', clock: true, play: page => page.clock.runFor(SLOW_STARTUP_MS) },
 } satisfies Record<StartupState, Story>;
 
-/** Notices that sit over the dashboard until what raised them is gone. */
 type Banner = "unreachable" | "quitting" | "no-worker";
 const BANNER = {
   unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Can.t reach Relay/',
@@ -51,7 +46,6 @@ const BANNER = {
     render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker. Open Sessions." /></StoryFrame> },
 } satisfies Record<Banner, Story>;
 
-/** What the queue column shows when it has no queue to draw. */
 type QueueSlot = "failed" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
@@ -80,44 +74,37 @@ const RAIL = {
 } satisfies Record<RailState, Story>;
 
 type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
-const header = (title: string, changed: boolean, play?: Story["play"], extra: Partial<Story> = {}, dayMark?: ReactNode): Story => ({ title, ready: '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }), ...extra,
-  render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop} day={changed ? "2026-10-29" : "2026-10-30"} today="2026-10-30" onDay={noop}
-    sort={changed ? "oldest" : "attention"} order={changed ? "oldest" : "newest"} onSort={noop} active={changed ? ["failed"] : ["all"]} counts={[]} onFilter={noop} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
-// Opened by keyboard on the last item: it takes the menu's Tab stop, and arrows from it walk the rest without opening a submenu.
+const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
+  title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop} days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
+    options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
   await page.getByRole("button", { name: /^Options/ }).press("Enter");
   await page.getByRole("menu", { name: "Queue options" }).waitFor();
   await page.keyboard.press("End");
 };
 const HEADER = {
-  "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]' }, <KeptDayMark />),
+  "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
   "options-open": header("The Options menu open: Date, Sort by, Status, Attention first, Reset", false, openOptions),
   "options-changed": header("The queue header with options changed from their defaults", true),
   "options-changed-open": header("The Options menu open with Date, Sort by and Status changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
 
-type PausedState = "one" | "several" | "resume-unavailable";
-const paused = (title: string, count: number, onResumeAll?: () => void): Story => ({ title, ready: ".queue-paused-strip",
-  render: () => <StoryFrame><div className="dashboard-queue-column"><PausedRunsStrip count={count} onResumeAll={onResumeAll} /></div></StoryFrame> });
-const PAUSED = {
-  one: paused("One run paused, offered Resume all", 1, noop), several: paused("Several runs paused", 3, noop),
-  "resume-unavailable": paused("Runs paused while Resume all cannot be sent", 3),
-} satisfies Record<PausedState, Story>;
-
 type ToggleState = "off" | "on" | "off-hover" | "on-hover" | "focus" | "locked-on" | "disabled-off" | "disabled-on";
-const toggle = (title: string, checked: boolean, disabled: boolean, play?: Story["play"], locked = false): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><Panel><PanelBody className="p-[var(--ds-space-base)]"><Switch label="Dry run" checked={checked} disabled={disabled} locked={locked} onCheckedChange={noop} /></PanelBody></Panel></StoryFrame> });
+const toggle = (title: string, checked: boolean, disabled: boolean | "locked", play?: Story["play"]): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><Panel><PanelBody className="p-[var(--ds-space-base)]">
+    <Switch label="Dry run" checked={checked} disabled={disabled !== false} locked={disabled === "locked"} onCheckedChange={noop} />
+  </PanelBody></Panel></StoryFrame> });
 const point: Story["play"] = page => page.locator(".ds-switch-row").hover();
 const TOGGLE = {
   off: toggle("A toggle that is off", false, false), on: toggle("A toggle that is on: blue track, white knob", true, false),
   "off-hover": toggle("A toggle that is off, under the pointer", false, false, point), "on-hover": toggle("A toggle that is on, under the pointer", true, false, point),
   focus: toggle("A toggle with keyboard focus: a ring with a gap", true, false, page => page.keyboard.press("Tab")),
-  "locked-on": toggle("A required toggle held on, with a lock in its knob", true, true, undefined, true),
+  "locked-on": toggle("A required toggle held on, with a lock in its knob", true, "locked"),
   "disabled-off": toggle("A toggle that is off and unavailable", false, true), "disabled-on": toggle("A toggle that is on and unavailable", true, true),
 } satisfies Record<ToggleState, Story>;
 
-/** Search open on the given filter, or on the given answer from the served search. */
 function searchStory(title: string, data: keyof typeof SEARCH_STORY_DATA, play: Story["play"], ready = 'input[aria-label="Search Relay"]'): Story {
   return { title, ready, play, knownFailures: PALETTE_FOCUS_BREAK, render: () => <StoryFrame><aside className="workspace-rail"><div className="workspace-rail-header"><div className="workspace-rail-actions"><RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={noop} onWorkflow={noop} onResult={noop} /></div></div></aside></StoryFrame> };
 }
@@ -148,4 +135,4 @@ const DIALOG = {
     <HubShell settingsOpen={false} logoutOpen onLogoutOpenChange={noop} onLogout={noop} /></DashboardClientProvider></StoryFrame> },
 } satisfies Record<ShellDialog, Story>;
 
-export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, paused: PAUSED, toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });
+export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });

@@ -32,7 +32,7 @@ const shutdownBackupAfterProbe = (probeClosed: typeof profileBrowserClosure.prob
   startupBuild: currentBuildId,
 }).backupRegisteredPeopleAtCleanShutdown;
 
-it("validates the stopped source once and independently verifies the written shutdown backup", async () => {
+it.each(["matching", "different", "unavailable"] as const)("verifies a shutdown backup with a %s copy digest", async digest => {
   const fixture = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const profileId = fixture.admission.profileBinding.profileId;
@@ -40,16 +40,28 @@ it("validates the stopped source once and independently verifies the written shu
   fixture.admission.release();
   fixture.machine.release();
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
-  const fullInspections = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
-  let sourceInspections: number | undefined;
-  const backup = shutdownBackupAfterProbe((...args) => {
-    sourceInspections = fullInspections();
-    return profileBrowserClosure.probeClosed(...args);
+  const images = vi.spyOn(DatabaseSync.prototype, "serialize");
+  const checks = () => sql.mock.calls.filter(([query]) => query === "PRAGMA quick_check(1)").length;
+  const scans = () => sql.mock.calls.filter(([query]) => query === "SELECT * FROM command_audits ORDER BY id").length;
+  let source: number[] | undefined, faultObserved = false;
+  const backup = shutdownBackupAfterProbe(async options => {
+    source = [checks(), scans()];
+    await profileBrowserClosure.probeClosed(options);
+    if (digest !== "matching") images.mockImplementationOnce(() => {
+      faultObserved = true;
+      if (digest === "unavailable") throw new Error("fixture-image-unavailable");
+      return Buffer.alloc(128);
+    });
   });
   try {
     assert.deepEqual(await backup(fixture.workspace, fixture.lifetime, clock), new Set([profileId]));
-    const inspections = fullInspections();
-    const name = readdirSync(directory).find(value => value.endsWith(".shutdown.sqlite.manifest.json"));
+    assert.deepEqual(source, [1, 1], "fully inspect the stopped source before probing its browsers");
+    assert.equal(faultObserved, digest !== "matching");
+    const copyScans = digest === "matching" ? 1 : 2;
+    assert.deepEqual([checks(), scans()], [2, copyScans], "check both databases and only reuse the domain scan on a digest match");
+    const names = readdirSync(directory).filter(value => value.endsWith(".shutdown.sqlite.manifest.json"));
+    assert.equal(names.length, 1);
+    const [name] = names;
     assert.ok(name);
     await withStoppedMachineStorage(fixture.workspace, fixture.lifetime, (machine, owned) => {
       const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
@@ -58,15 +70,16 @@ it("validates the stopped source once and independently verifies the written shu
       assert.equal(manifest.profileId, profileId);
       return Promise.resolve();
     });
-    assert.deepEqual([sourceInspections, inspections], [1, 2], "check the source once before probing browsers and the written copy once");
+    assert.deepEqual([checks(), scans()], [3, copyScans + 1], "the restore verifier independently runs both checks");
   } finally {
+    images.mockRestore();
     sql.mockRestore();
     await fixture.close();
   }
 });
 
 type Fixture = Awaited<ReturnType<typeof createBoundProfileFixture>>;
-type ProbeOwner = Parameters<typeof profileBrowserClosure.probeClosed>[4];
+type ProbeOwner = Parameters<typeof profileBrowserClosure.probeClosed>[0]["owner"];
 
 const changes: { custody: string; refusal: string; change: (fixture: Fixture, owner: ProbeOwner) => void }[] = [
   { custody: "source file identity", refusal: "authority-readonly-source-changed", change(fixture) {
@@ -87,9 +100,10 @@ it.each(changes)("refuses to publish a shutdown backup after a change to the $cu
   const fixture = await createBoundProfileFixture();
   fixture.admission.release();
   fixture.machine.release();
-  const backup = shutdownBackupAfterProbe(async (...args) => {
-    await profileBrowserClosure.probeClosed(...args);
-    change(fixture, args[4]);
+  const backup = shutdownBackupAfterProbe(async options => {
+    const { owner } = options;
+    await profileBrowserClosure.probeClosed(options);
+    change(fixture, owner);
   });
   try {
     await assert.rejects(backup(fixture.workspace, fixture.lifetime), error => {
@@ -110,7 +124,9 @@ afterEach(async () => {
 
 const restartClock = manualClock(new Date("2026-10-15T20:00:00.000Z"));
 
-async function restartInspections(workspace: string, profileId: string) {
+const evidenceScan = "SELECT * FROM run_checkpoints ORDER BY run_id,node_id";
+
+async function restartScans(workspace: string, profileId: string) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
@@ -122,8 +138,13 @@ async function restartInspections(workspace: string, profileId: string) {
   });
   try {
     await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, restartClock);
-    return { full, held: isStartupProfileHeld(lifetime, profileId) };
+    return { full, held: isStartupProfileHeld(lifetime, profileId), scanned: sql.mock.calls.some(([query]) => query === evidenceScan) };
   } finally { startup.mockRestore(); sql.mockRestore(); await lifetime.close(); }
+}
+
+async function restartInspections(workspace: string, profileId: string) {
+  const { full, held } = await restartScans(workspace, profileId);
+  return { full, held };
 }
 
 async function quit(workspace: string, probeClosed: typeof profileBrowserClosure.probeClosed = (...args) => profileBrowserClosure.probeClosed(...args)) {
@@ -142,7 +163,7 @@ async function afterWorkSession(withRun = false) {
   cleanups.push(() => f.close());
   if (withRun) {
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-receipt" },
-      undefined, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+      { credentials: boundProfileCredentials(f.admission) });
     try {
       database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
       database.authority.runs.enqueue(runRecordOf({ seed: 1, workflow: "person-lookup" }));
@@ -156,11 +177,21 @@ async function afterWorkSession(withRun = false) {
   return { f, profileId, receipt };
 }
 
-it("lets the first start after a day's work reuse the quit-time inspection", async () => {
+it("lets the first start after a day's work reuse the quit-time inspection and evidence-plan claim", async () => {
   const { f, profileId, receipt } = await afterWorkSession();
   assert.deepEqual(await quit(f.workspace), new Set([profileId]));
   assert.ok(existsSync(receipt));
-  assert.deepEqual(await restartInspections(f.workspace, profileId), { full: 0, held: false });
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: false });
+});
+
+it("drops the evidence-plan claim when the quit image changed its inputs and scans on the next start", async () => {
+  const { f, profileId, receipt } = await afterWorkSession(true);
+  const later = "strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+1 second')";
+  write(f.path, `UPDATE runs SET updated_at=${later}, lifecycle_json=json_set(lifecycle_json,'$.updatedAt',${later})`);
+  assert.deepEqual(await quit(f.workspace), new Set([profileId]));
+  assert.ok(existsSync(receipt));
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: true });
+  assert.deepEqual(await restartScans(f.workspace, profileId), { full: 0, held: false, scanned: false });
 });
 
 type WorkSession = Awaited<ReturnType<typeof afterWorkSession>>;
@@ -174,8 +205,8 @@ function killAfterInspection({ f }: WorkSession): Promise<void> {
     import { createShutdownBackupLaunch } from "./src/backend/storage/maintenance/shutdown-backup-launch.ts";
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({ withStoppedMachineStorage, isStartupProfileHeld: () => false,
-      startupBuild: currentBuildId, profileBrowserClosure: { ...profileBrowserClosure, async probeClosed(...args) {
-        await profileBrowserClosure.probeClosed(...args);
+      startupBuild: currentBuildId, profileBrowserClosure: { ...profileBrowserClosure, async probeClosed(options) {
+        await profileBrowserClosure.probeClosed(options);
         process.kill(process.pid, "SIGKILL");
       } } });
     await backupRegisteredPeopleAtCleanShutdown(process.argv[1], lifetime);
@@ -190,8 +221,8 @@ const interruptedQuits: { end: string; withRun?: true; held: boolean; interrupt:
     await assert.rejects(quit(f.workspace), AutomaticShutdownBackupError);
   } },
   { end: "a crash after the inspection", held: false, async interrupt({ f }) {
-    await assert.rejects(quit(f.workspace, async (...args) => {
-      await profileBrowserClosure.probeClosed(...args);
+    await assert.rejects(quit(f.workspace, async options => {
+      await profileBrowserClosure.probeClosed(options);
       throw new Error("shutdown-crash-fixture");
     }), AutomaticShutdownBackupError);
   } },

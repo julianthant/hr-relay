@@ -14,6 +14,9 @@ const portableResults = { changes: { result: "success" }, lint: { result: "succe
 const releaseResults = { ...portableResults, macos: { result: "success" },
   "unit-proofs": { result: "success" } };
 
+const success = { result: "success" };
+const fastResults = { changes: success, checks: success, docs: success, "red-on-base": success, ubuntu: success, smoke: { result: "skipped" } };
+
 function cli(command: string, input: unknown, results?: unknown) {
   return spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"),
     fileURLToPath(new URL("../../../scripts/test/ci-plan.ts", import.meta.url)), command, JSON.stringify(input),
@@ -21,55 +24,84 @@ function cli(command: string, input: unknown, results?: unknown) {
 }
 
 describe("flat CI plan", () => {
-  it("plans only three unit and two architecture shards for development, with a unit-only draft", () => {
-    const fast = context("fast", { base: "development", head: "task/ci/test", affected: none });
+  it("plans two unit shards and one architecture shard for coder pushes, rejecting draft and pull request contexts", () => {
+    const fast = context("fast", { base: "development", head: "task/ci/test", event: "push", affected: none });
     const plan = createCiPlan(fast);
     expect(plan.ubuntu.include).toEqual([
-      { suite: "unit", shard: 1, shards: 3 }, { suite: "unit", shard: 2, shards: 3 }, { suite: "unit", shard: 3, shards: 3 },
-      { suite: "architecture", shard: 1, shards: 2 }, { suite: "architecture", shard: 2, shards: 2 },
+      { suite: "unit", shard: 1, shards: 2 }, { suite: "unit", shard: 2, shards: 2 },
+      { suite: "architecture", shard: 1, shards: 1 },
     ]);
     expect(plan).toMatchObject({ workflow: "fast", lint: true, integration: false, perf: false, smoke: false,
-      fullRelease: false, macos: { include: [] }, testJobs: 5 });
-    const draft = createCiPlan({ ...fast, draft: true });
-    expect(draft).toMatchObject({ lint: false, unit: true, architecture: false, integration: false, testJobs: 3 });
-    expect(draft.ubuntu.include.every(row => row.suite === "unit")).toBe(true);
-    for (const invalid of [{ ...fast, base: "staging" }, { ...fast, event: "workflow_dispatch" }]) {
-      expect(() => createCiPlan(invalid)).toThrow("Fast CI requires a development pull request.");
+      fullRelease: false, coverage: false, macos: { include: [] }, testJobs: 3 });
+    for (const invalid of [{ ...fast, draft: true }, { ...fast, base: "staging" }, { ...fast, event: "workflow_dispatch" },
+      { ...fast, event: "pull_request" }]) {
+      expect(() => createCiPlan(invalid)).toThrow("Fast CI requires a working branch push.");
     }
-    expect(createCiPlan({ ...fast, event: "push", head: "task/ci/push" })).toEqual(plan);
+    expect(createCiPlan({ ...fast, head: "task/ci/push" })).toEqual(plan);
     expect(() => createCiPlan({ ...fast, affected: undefined })).toThrow("Only fast CI takes the affected integration plan.");
     expect(() => createCiPlan(context("portable", { affected: none }))).toThrow("Only fast CI takes the affected integration plan.");
-    for (const invalid of [{ ...fast, event: "push", head: "fix/ci" }, context("portable", { event: "push", head: "task/ci/push" })]) {
-      expect(() => createCiPlan(invalid)).toThrow("Push CI runs only fast checks on task branches.");
+    for (const invalid of [{ ...fast, event: "push", head: "spike/ci" }, context("portable", { event: "push", head: "task/ci/push" })]) {
+      expect(() => createCiPlan(invalid)).toThrow("working branch push");
     }
   });
 
-  it("runs the selector's integration shards with their files on ready fast runs only", () => {
+  it("runs the selector's integration shards with their files on fast pushes only", () => {
     const shards = [["tests/a.integration.test.ts", "tests/b.integration.test.ts"], ["tests/c.integration.test.ts"]];
     const affected = { core: false, shardCount: 2, shards };
-    const fast = context("fast", { base: "development", head: "task/ci/push", event: "push",
+    const fast = context("fast", { base: "development", head: "task/ci/push", event: "push", landing: true,
       filters: { ...filters, shared: "false" }, affected });
     const plan = createCiPlan(fast);
     expect(plan.ubuntu.include).toEqual(shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
     expect(plan).toMatchObject({ integration: true, unit: false, architecture: false, testJobs: 2 });
-    expect(createCiPlan({ ...fast, filters }).testJobs).toBe(7);
-    expect(createCiPlan({ ...fast, event: "pull_request", head: "task/ci/x", draft: true, filters })).toMatchObject({ integration: false, testJobs: 3 });
+    expect(createCiPlan({ ...fast, filters }).testJobs).toBe(6);
+    expect(() => createCiPlan({ ...fast, landing: false })).toThrow("Affected shard count");
+    expect(() => createCiPlan({ ...fast, event: "pull_request", draft: true })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [[]] } })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [["src/a.ts"]] } })).toThrow();
   });
 
-  it("selects smoke for matching task pushes and requires it in their proof", () => {
+  it.each([{ landing: false, width: 1, cap: 1 }, { landing: true, width: 2, cap: 6 }])(
+    "verifies the full fast matrix for landing=$landing", ({ landing, width, cap }) => {
+      const shards = Array.from({ length: cap }, (_, i) => [`tests/${i}.integration.test.ts`]);
+      const push = context("fast", { event: "push", base: "development", head: "task/ci/push", landing,
+        filters: { ...filters, smoke: "true" }, affected: { core: true, shardCount: 8, shards } });
+      const plan = createCiPlan(push);
+      expect(plan.testJobs).toBe(2 + width + cap);
+      expect(plan.ubuntu.include).toEqual([
+        { suite: "unit", shard: 1, shards: 2 }, { suite: "unit", shard: 2, shards: 2 },
+        ...Array.from({ length: width }, (_, i) => ({ suite: "architecture", shard: i + 1, shards: width })),
+        ...shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: cap, files })),
+      ]);
+      expect(() => createCiPlan({ ...push, affected: { core: true, shardCount: 8, shards: [...shards, ["tests/extra.ts"]] } })).toThrow();
+      const results = { ...fastResults, smoke: landing ? success : fastResults.smoke };
+      expect(cli("verify", plan, results).status).toBe(0);
+      expect(cli("verify", plan, { ...results, smoke: landing ? fastResults.smoke : success }).status).toBe(1);
+      const incomplete = { ...plan, testJobs: plan.testJobs - 1, ubuntu: { include: plan.ubuntu.include.slice(1) } };
+      expect(cli("verify", incomplete, results).status).toBe(1);
+    });
+
+  it("requires explicit evidence when every ordinary file exceeds the coder target", () => {
+    const affected = { core: true, shardCount: 1, shards: [], allPastCap: true };
+    const push = context("fast", { base: "development", head: "task/ci/push", event: "push", affected });
+    const plan = createCiPlan(push);
+    expect(plan).toMatchObject({ integration: false, testJobs: 3 });
+    expect(() => verifyCiResults(plan, fastResults)).not.toThrow();
+    expect(() => createCiPlan({ ...push, landing: true })).toThrow();
+    expect(() => createCiPlan({ ...push, affected: { ...affected, allPastCap: false } })).toThrow();
+  });
+
+  it("selects smoke only for matching landing heads and requires it in their proof", () => {
     const push = context("fast", { event: "push", base: "development", head: "task/ci/push", affected: none });
-    const matched = { ...push, filters: { ...filters, smoke: "true" } };
+    const matched = { ...push, landing: true, filters: { ...filters, smoke: "true" } };
     const plan = createCiPlan(matched);
     expect(plan).toMatchObject({ perf: false, smoke: true });
+    expect(createCiPlan({ ...matched, landing: false }).smoke).toBe(false);
+    expect(createCiPlan({ ...push, landing: true }).smoke).toBe(false);
     expect(createCiPlan(push).smoke).toBe(false);
-    expect(createCiPlan({ ...matched, event: "pull_request", head: "task/ci/x" }).smoke).toBe(false);
+    expect(() => createCiPlan({ ...matched, event: "pull_request" })).toThrow();
     expect(() => createCiPlan({ ...push, filters: { ...filters, smoke: "invalid" } })).toThrow("Path-filter outputs");
 
-    const skipped = { result: "skipped" };
-    const results = { ...portableResults, integration: skipped, architecture: skipped, macos: skipped,
-      "unit-proofs": skipped, unit: skipped, perf: skipped };
+    const results = { ...fastResults, smoke: portableResults.smoke };
     expect(() => verifyCiResults(plan, results)).not.toThrow();
     for (const result of ["failure", "cancelled", "skipped"]) {
       expect(() => verifyCiResults(plan, { ...results, smoke: { result } })).toThrow("CI smoke must be success.");
@@ -128,36 +160,33 @@ describe("flat CI plan", () => {
     expect(createCiPlan(context("release", { head: "hotfix" })).fullRelease).toBe(false);
   });
 
-  it("plans the staging push full run with every suite, perf, smoke and native shards", () => {
-    const full = { workflow: "full", event: "push", base: "development", head: "staging", draft: false, filters: {} };
-    const plan = createCiPlan(full);
-    expect(plan).toMatchObject({ workflow: "full", fullRelease: true, lint: true, perf: true, smoke: true,
+  it("plans the staging-to-main release with every suite, perf, smoke, native shards and coverage", () => {
+    const cut = context("release", { head: "staging", filters: { ...filters, shared: "false" } });
+    const plan = createCiPlan(cut);
+    expect(plan).toMatchObject({ workflow: "release", fullRelease: true, coverage: true, lint: true, perf: true, smoke: true,
       unit: true, integration: true, architecture: true, testJobs: 40 });
     expect(plan.ubuntu.include.filter(row => row.suite === "integration")).toHaveLength(30);
     expect(plan.macos.include).toEqual(createCiPlan(context("release")).macos.include);
-    expect(() => verifyCiResults(plan, releaseResults)).not.toThrow();
-    expect(publishTimings(plan, releaseResults)).toBe(true);
-    for (const job of ["macos", "unit-proofs", "perf", "smoke"]) {
-      expect(() => verifyCiResults(plan, { ...releaseResults, [job]: { result: "skipped" } })).toThrow();
+    const results = { ...releaseResults, coverage: { result: "success" } };
+    expect(() => verifyCiResults(plan, results)).not.toThrow();
+    expect(publishTimings(plan, results)).toBe(true);
+    for (const job of ["macos", "unit-proofs", "perf", "smoke", "coverage"]) {
+      expect(() => verifyCiResults(plan, { ...results, [job]: { result: "skipped" } })).toThrow();
     }
-    expect(createCiPlan({ ...full, event: "workflow_dispatch" })).toEqual(plan);
-    for (const invalid of [{ ...full, event: "workflow_dispatch", head: "task/ci/x" }, { ...full, head: "task/ci/x" }, { ...full, head: "development" },
-      { ...full, event: "schedule" }, { ...full, event: "pull_request" }, { ...full, workflow: "release" },
+    expect(() => verifyCiResults(plan, releaseResults)).toThrow("CI coverage must be success.");
+    expect(createCiPlan({ ...cut, draft: true })).toMatchObject({ fullRelease: true, coverage: false,
+      unit: false, integration: false, perf: false, smoke: false, testJobs: 0 });
+    for (const other of [context(), context("release"), context("release", { event: "workflow_dispatch", base: "", head: "", filters: {} })]) {
+      expect(createCiPlan(other).coverage).toBe(false);
+    }
+    for (const invalid of [{ ...cut, workflow: "full" }, { ...cut, workflow: "feasibility" }, { ...cut, event: "schedule" },
       context("portable", { event: "schedule" }), context("fast", { event: "workflow_dispatch" })]) {
       expect(() => createCiPlan(invalid)).toThrow();
     }
   });
 
-  it("runs staging-to-main releases on the portable suite without native shards", () => {
-    const release = createCiPlan(context("portable", { base: "main", head: "staging" }));
-    expect(release).toEqual(createCiPlan(context()));
-    expect(release).toMatchObject({ fullRelease: false, macos: { include: [] }, testJobs: 35 });
-    expect(createCiPlan(context("release", { head: "staging" })).fullRelease).toBe(false);
-    expect(() => createCiPlan(context("portable", { base: "main", head: "hotfix/x" }))).toThrow();
-  });
-
   it("refuses incorrect entry contexts and incomplete filters", () => {
-    for (const input of [context("portable", { base: "main" }), context("portable", { event: "workflow_dispatch" }),
+    for (const input of [context("portable", { base: "main" }), context("portable", { base: "main", head: "staging" }), context("portable", { event: "workflow_dispatch" }),
       context("release", { base: "staging" }), context("portable", { filters: {} }), context("portable", { filters: { ...filters, unit: "unknown" } })]) {
       expect(() => createCiPlan(input)).toThrow();
     }
@@ -182,11 +211,11 @@ describe("flat CI plan", () => {
 describe("flat CI failure fences", () => {
   it("folds fast proofs into the development gate and rejects unsuccessful or missing results", () => {
     const skipped = { result: "skipped" };
-    for (const draft of [false, true]) {
-      const plan = createCiPlan(context("fast", { base: "development", draft, affected: none }));
-      const positive: Record<string, { result: string }> = { ...portableResults,
-        lint: { result: draft ? "skipped" : "success" }, integration: skipped, architecture: skipped,
-        macos: skipped, "unit-proofs": skipped, unit: skipped, perf: skipped, smoke: skipped };
+    const push = { event: "push", base: "development", affected: none };
+    for (const prefix of ["task", "feat", "fix", "chore", "ci", "docs", "refactor", "perf", "test", "deps", "revert", "dependabot"]) {
+      const plan = createCiPlan(context("fast", { ...push, head: prefix + "/ci/demo" }));
+      expect(plan.redOnBase).toBe(prefix === "task");
+      const positive: Record<string, { result: string }> = { ...fastResults, "red-on-base": prefix === "task" ? success : skipped };
       expect(() => verifyCiResults(plan, positive)).not.toThrow();
       for (const job of Object.keys(positive)) {
         for (const result of ["failure", "cancelled", positive[job].result === "success" ? "skipped" : "success"]) {
@@ -197,10 +226,11 @@ describe("flat CI failure fences", () => {
         expect(() => verifyCiResults(plan, missing)).toThrow();
       }
     }
-    const omitted = createCiPlan(context("fast", { base: "development", filters: { ...filters, shared: "false" }, affected: none }));
+    const omitted = createCiPlan(context("fast", { ...push, head: "docs/guide", filters: { ...filters, shared: "false" } }));
     expect(omitted.testJobs).toBe(0);
-    expect(() => verifyCiResults(omitted, { ...portableResults, ubuntu: skipped, integration: skipped,
-      architecture: skipped, macos: skipped, "unit-proofs": skipped, unit: skipped, perf: skipped, smoke: skipped })).not.toThrow();
+    const results = { ...fastResults, ubuntu: skipped, "red-on-base": skipped };
+    expect(() => verifyCiResults(omitted, results)).not.toThrow();
+    expect(() => verifyCiResults(omitted, { ...results, ubuntu: success })).toThrow("CI ubuntu must be skipped.");
   });
 
   it("requires every proof, and publishes timings only after every proof passes", () => {
@@ -255,7 +285,7 @@ describe("flat CI failure fences", () => {
 
   it("refuses malformed selectors, matrices and timing counts", () => {
     const plan = createCiPlan(context());
-    for (const field of ["unit", "integration", "architecture", "fullRelease", "lint", "perf", "smoke"]) {
+    for (const field of ["unit", "integration", "architecture", "fullRelease", "coverage", "redOnBase", "lint", "perf", "smoke"]) {
       for (const value of [undefined, "false", 1, {}]) {
         expect(() => verifyCiResults({ ...plan, [field]: value }, portableResults)).toThrow();
       }

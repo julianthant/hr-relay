@@ -129,7 +129,7 @@ async function fixture() {
     {stateRoot,artifactRoot:profile.admission.artifactRoot});
   const snapshot={ ...PREFERENCES_SNAPSHOT,configSnapshotId:UUID_1,revision:1,fingerprint:resolved.fingerprint,capturedAt:NOW,capturedBy:"local-operator",config:resolved.config,provenance:resolved.provenance};
   const options={path,busyTimeoutMs:5000,migrationOwner:"native-snapshot-proof"};
-  const database=AuthorityDatabase.open(admission,options,clock,undefined,undefined,undefined,credentials);
+  const database=AuthorityDatabase.open(admission,options,{ clock, credentials });
   try{database.authority.runtimeConfig.initialize(snapshot);}finally{database.close();}
   const open=fs.openSync,protectedPath=join(stateRoot,"credentials","protected.json");
   vi.spyOn(fs,"openSync").mockImplementation((...args)=>{
@@ -141,7 +141,7 @@ async function fixture() {
   return {root,admission,credentials,machine:profile.machine,lifetime:profile.lifetime,clock,snapshot,options,path};
 }
 function applySettings(f:Awaited<ReturnType<typeof fixture>>){
-  const database=AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials);
+  const database=AuthorityDatabase.open(f.admission,f.options,{ clock: f.clock, credentials: f.credentials });
   try{return database.withAuthorityTransaction(repositories=>{
     const patch={"browser.headless":{set:false}};
     const command=CommandRequestSchema.parse({commandId:UUID_2,requestedAt:NOW,requestedBy:"local-operator",source:"dashboard",family:"settings",type:"apply-settings",
@@ -158,7 +158,8 @@ describe("native selected configuration proof",()=>{
 afterEach(_afterEachFixture0);
 
   it("reads and reopens exact unchanged config bytes through genuine initialized command/audit/snapshot links",async()=>{
-    const f=await fixture();const database=AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials);
+    const f=await fixture();
+    const database=AuthorityDatabase.open(f.admission,f.options,{ clock: f.clock, credentials: f.credentials });
     try {
       expect(database.authority.configSnapshots.get(UUID_1)).toEqual(f.snapshot);
       expect(database.authority.runtimeConfig.get()?.configFingerprint).toBe(sha256Hex(canonicalJsonStringify(f.snapshot.config)));
@@ -188,7 +189,7 @@ afterEach(_afterEachFixture0);
   });
   it("admits an unchanged genuine saved revision with its exact ordinary command and audit",async()=>{
     const f=await fixture(),saved=applySettings(f);
-    const database=AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials);
+    const database=AuthorityDatabase.open(f.admission,f.options,{ clock: f.clock, credentials: f.credentials });
     try{expect(database.authority.settingsCurrent.get()).toEqual(saved);}finally{database.close();}
   });
   it.each(["wrong-links","missing-current"])("refuses contradictory saved settings at inspection and open before credential effects: %s",async fault=>{
@@ -201,7 +202,7 @@ afterEach(_afterEachFixture0);
     }finally{raw.close();}
     effects.credentials=0;
     expect(()=>AuthorityDatabase.stopped.inspectExistingReadOnly(f.admission,f.path,250)).toThrow(/settings.*failed native record validation/u);
-    expect(()=>AuthorityDatabase.open(f.admission,f.options,f.clock,undefined,undefined,undefined,f.credentials)).toThrow(/settings.*failed native record validation/u);
+    expect(()=>AuthorityDatabase.open(f.admission,f.options,{ clock: f.clock, credentials: f.credentials })).toThrow(/settings.*failed native record validation/u);
     expect(effects.credentials).toBe(0);
   });
 

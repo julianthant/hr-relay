@@ -1,4 +1,3 @@
-/** Browser-safe names shared by preflight registry metadata, command results and dashboard wire schemas; the executable registry lives in `runtime-dependencies.ts`. */
 import { z } from "zod";
 import { InstanceSelectionSchema } from "../run/envelope.js";
 import {
@@ -24,7 +23,6 @@ export {
   type RuntimeCapability,
 } from "../../rules/preflight/preflight-semantics.js";
 
-/** The closed, browser-safe result shape; registry semantics remain server-side. */
 export const PreflightResultWireSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("pass"), check: PreflightCheckIdSchema, summary: z.string().min(1), availableFor: PreflightProviderFeaturesSchema.optional() }),
   z.strictObject({
@@ -52,7 +50,6 @@ function duplicateValues(values: readonly string[]): readonly string[] {
   }))];
 }
 
-/** The browser receives the exact report bytes but cannot compose the runtime registry; structural strictness stays here and registry validation layers on the server. */
 export const PreflightReportWireSchema = z.strictObject({
   configFingerprint: FingerprintSchema,
   descriptorFingerprint: FingerprintSchema.optional(),
@@ -95,10 +92,10 @@ export type PreflightReadinessWire = z.infer<typeof PreflightReadinessWireSchema
 export const PreflightRefusalCodeSchema = z.enum(["PREFLIGHT_OBSERVATION_CHANGED", "PREFLIGHT_BLOCKED", "PREFLIGHT_TIMEOUT"]);
 export const WorkerPreflightRefusalSchema = z.strictObject({
   state: z.literal("preflight-refused"), code: PreflightRefusalCodeSchema, runId: RunIdSchema.optional(),
+  reason: z.enum(["blocked", "unavailable", "scope-mismatch"]).optional(),
   summary: z.string().min(1).max(4096).optional(),
 });
 export type WorkerPreflightRefusal = z.infer<typeof WorkerPreflightRefusalSchema>;
-/** What a standing worker is waiting out. Cleared on the next claim or idle poll. */
 export const WorkerRefusalStandingSchema = z.strictObject({
   code: PreflightRefusalCodeSchema,
   summary: z.string().min(1).max(4096).optional(),
@@ -119,7 +116,6 @@ export const PreflightRerunCommandRequestSchema = z.strictObject({
   }),
 });
 
-/** Keep the server's semantic result and browser wire result on one strict envelope factory. */
 export function createPreflightRerunCommandResultSchema<ReportSchema extends z.ZodType>(report: ReportSchema) {
   return z.strictObject({
     state: z.literal("completed"),

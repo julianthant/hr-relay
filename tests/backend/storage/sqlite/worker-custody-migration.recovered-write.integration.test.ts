@@ -1,3 +1,4 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
@@ -10,7 +11,7 @@ import { commandFromRow } from "../../../../src/backend/storage/sqlite/command-r
 import { nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { authenticateParkedWriteResolution } from "../../../../src/rules/write-safety/parked-resolution.js";
-import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { writePredecessorWorkerLifetimes } from "../../../support/fixtures/storage/predecessor-worker-custody.js";
 import { restoreSchema22WorkerCustodyFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -22,7 +23,6 @@ afterEach(cleanup);
 
 type FenceSpan = Extract<ExecutorSpanEvent, { t: "transaction.fenced" }>;
 
-/** A worker-claimed run whose UNKNOWN write was settled by an authenticated read-only recheck; `extra` spans join the timeline before it moves to schema 22. */
 async function recovered(extra: (fence: FenceSpan) => readonly unknown[] = () => []) {
   const h = await roundTrip(); await h.park();
   const intent = parkedIntent(h.database);
@@ -37,9 +37,7 @@ async function recovered(extra: (fence: FenceSpan) => readonly unknown[] = () =>
   const fence = h.spans().flatMap(event => event.t === "transaction.fenced" ? [event] : [])[0];
   assert.ok(fence);
   const timeline = createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock });
-  // The worker's span sink persists the fence; the conversion reads it from the timeline.
   for (const event of [fence, ...extra(fence)]) timeline.emit(ExecutorSpanEventSchema.parse(event));
-  // The fixture worker's release is proved on current authority before the file moves to schema 22.
   stopSyntheticDatabaseWorkers({ database: h.database, path: h.profile.path });
   detachBoundFixtureWorkers(h.database);
   const raw = new DatabaseSync(h.profile.path);
@@ -80,7 +78,8 @@ it("keeps the committed write evidence through a verified backup and the startup
   raw.close();
   const profileId = h.profile.admission.profileBinding.profileId;
   h.database.close(); h.profile.admission.release();
-  assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, h.profile.machine, profileId, { primaryDisplay: null }, systemClock)).state, "upgraded");
+  prepareUnenrolledPredecessor(h.profile.machine, profileId);
+  assert.equal((await upgradeProfileAtStartup(profileBrowserClosure, h.profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock: systemClock })).state, "upgraded");
   const after = new DatabaseSync(h.profile.path, { readOnly: true });
   try {
     assert.equal(after.prepare("SELECT 1 FROM runs WHERE id=?").get(WRITE_FIXTURE_RUN_ID), undefined);

@@ -78,7 +78,7 @@ for (const target of ["lock", "parent"] as const) it.skipIf(process.platform !==
 describe("G ordered publication and durable intent", () => {
   it("preserves two independent enqueues and a later enqueue while one destination writer is active", async () => {
     const f = await fixture();
-    const second = AuthorityDatabase.open({ path: f.path.replace("retention.xlsx", "state.db"), busyTimeoutMs: 250, migrationOwner: "g-second" }, f.clock);
+    const second = AuthorityDatabase.open({ path: f.path.replace("retention.xlsx", "state.db"), busyTimeoutMs: 250, migrationOwner: "g-second" }, { clock: f.clock });
     try {
       f.db.authority.artifactOutbox.insert(update(1));
       second.authority.artifactOutbox.insert(update(2));
@@ -120,7 +120,7 @@ describe("G ordered publication and durable intent", () => {
       const intended = f.file().prepared; assert.ok(intended);
       assert.ok((await f.read(intended.artifact)).length > 0);
       const destination = readFileSync(f.path);
-      const restarted = AuthorityDatabase.open({ path: join(f.root, "state.db"), busyTimeoutMs: 250, migrationOwner: "g-restart" }, f.clock);
+      const restarted = AuthorityDatabase.open({ path: join(f.root, "state.db"), busyTimeoutMs: 250, migrationOwner: "g-restart" }, { clock: f.clock });
       try {
         await assert.rejects(f.make(restarted).projectOutbox([id(2)]), /prepared-conflict/u);
         restarted.authority.artifactOutbox.insert(update(3));
@@ -242,4 +242,22 @@ describe("G ordered publication and durable intent", () => {
       assert.equal(f.file().versions.length, 2);
     } finally { await f.dispose(); }
   });
+});
+
+it("rolls back both head and acknowledgement after replacement and refuses replay", async () => {
+  const f = await fixture();
+  try {
+    const old = await f.seed();
+    f.db.authority.artifactOutbox.insert(update(2));
+    const projector = f.make(f.db, undefined, point => {
+      if (point === "after-ack") throw new Error("interrupt settlement");
+    });
+    await assert.rejects(projector.projectOutbox([id(2)]), /interrupt settlement/u);
+    const replaced = readFileSync(f.path);
+    assert.notDeepEqual(replaced, old.bytes);
+    assert.deepEqual(f.file().head, old.head);
+    assert.equal(f.db.authority.artifactOutbox.get(id(2))?.state, "pending");
+    await assert.rejects(f.make().projectOutbox([id(2)]), /prepared-conflict/u);
+    assert.deepEqual(readFileSync(f.path), replaced);
+  } finally { await f.dispose(); }
 });

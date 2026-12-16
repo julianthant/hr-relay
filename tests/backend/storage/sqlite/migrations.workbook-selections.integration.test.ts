@@ -1,7 +1,8 @@
 import { HistoricalCapturedWorkbookWriteSourceSchema } from '../../../../src/models/dashboard/workbooks-historical.js';
 import { applyOlderBuildStatements } from '../../../support/fixtures/storage/older-build-authority.js';
 import { installRetainedMergeFixture } from '../../../support/fixtures/storage/retained-workbook-merge.js';
-import { removeSchema30WorkbookPinTags, withCurrentWorkbookLayout } from '../../../support/fixtures/storage/historical-run-schema.js';
+import { removeSchema30WorkbookPinTags } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { withCurrentWorkbookLayout } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';

@@ -1,3 +1,4 @@
+import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
@@ -81,15 +82,16 @@ it.each([
     return { ...retainedEvidence(predecessor), guard };
   })();
 
+  prepareUnenrolledPredecessor(world.machine, world.admission.profileBinding.profileId);
   let mutated = false;
   const upgrade = upgradeProfileAtStartup(profileBrowserClosure, world.machine, world.admission.profileBinding.profileId,
-    { primaryDisplay: null }, clock, stage => {
+    { hostFacts: { primaryDisplay: null }, clock, onStage: stage => {
       if (stage !== "readback" || field === null) return;
       using database = new DatabaseSync(world.authorityPath);
       const change = database.prepare("UPDATE runs SET lifecycle_json=json_set(lifecycle_json,?,?) WHERE id=?").run(field, value, runId);
       assert.equal(Number(change.changes), 1);
       mutated = true;
-    });
+    } });
   if (field !== null) {
     await assert.rejects(upgrade, { message: "profile-stopped-upgrade-resources-changed" });
     assert.equal(mutated, true);
@@ -125,7 +127,7 @@ it.each([
   }
 
   const upgraded = AuthorityDatabase.open(world.admission, { path: world.authorityPath, busyTimeoutMs: 250,
-    migrationOwner: "backup-test" }, clock, undefined, undefined, undefined, world.credentials);
+    migrationOwner: "backup-test" }, { clock, credentials: world.credentials });
   try {
     resumeSystemPausedRuns(upgraded, runService(upgraded));
     assert.deepEqual(upgraded.authority.runs.get(runId), paused);

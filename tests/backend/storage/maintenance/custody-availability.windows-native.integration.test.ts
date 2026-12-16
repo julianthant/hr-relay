@@ -4,20 +4,24 @@ import { createHash, randomUUID } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join, relative } from "node:path";
-import { describe, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, it, vi } from "vitest";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { AuthorityBackupService, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { AuthorityBackupService, verifiedBackupFiles, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { inspectOpenDatabase, openAuthorityBackupSourceReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StorageMaintenanceCustodyUnavailableError, type StorageMaintenanceOperation } from "../../../../src/backend/storage/maintenance/custody-availability.js";
 import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RegisteredPersonUpgradeRefusedError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
+import { createProfileOnboarding, type DuoDraft } from "../../../../src/backend/profiles/profile-onboarding.js";
+import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
+import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { createProfileRegistry, withProfileLock } from "../../../../src/backend/profiles/registry.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { createBoundProfileFixture, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { syntheticOnboardingDuo, createBoundProfileFixture, boundProfileCredentials, registerBoundProfile, unregisterBoundProfile } from "../../../support/helpers/admission-fixture.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -31,6 +35,7 @@ import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/s
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
+import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -62,12 +67,29 @@ function workspaceSnapshot(root: string): Record<string, string> {
   return entries;
 }
 
-function watchPayloadReads(paths: readonly string[]) {
-  const watched = new Set(paths), reads = vi.spyOn(nativeFs, "openSync");
+const payloadObserver: { reads?: ReturnType<typeof spyOnOpenSync>; watchers: number } = { watchers: 0 };
+
+function spyOnOpenSync() {
+  const reads = vi.spyOn(nativeFs, "openSync");
   syncBuiltinESMExports();
+  return reads;
+}
+
+function watchPayloadReads(paths: readonly string[]) {
+  const watched = new Set(paths), reads = payloadObserver.reads ??= spyOnOpenSync(), start = reads.mock.calls.length;
+  payloadObserver.watchers += 1;
+  let open = true;
   return {
-    assertUnread() { assert.deepEqual(reads.mock.calls.filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
-    close() { reads.mockRestore(); syncBuiltinESMExports(); },
+    assertUnread() { assert.deepEqual(reads.mock.calls.slice(start).filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
+    close() {
+      if (!open) return;
+      open = false;
+      payloadObserver.watchers -= 1;
+      if (payloadObserver.watchers > 0) return;
+      payloadObserver.reads = undefined;
+      reads.mockRestore();
+      syncBuiltinESMExports();
+    },
   };
 }
 
@@ -76,7 +98,7 @@ function parkUnknown(database: AuthorityDatabase, path: string, stateRoot: strin
     { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
   const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
   seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, 2, snapshot);
+    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, { preferredPoolIndex: 2, snapshot });
   fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, path);
   const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId); assert.ok(run);
   const claim = runClaim(run); assert.ok(claim);
@@ -89,7 +111,15 @@ function parkUnknown(database: AuthorityDatabase, path: string, stateRoot: strin
   return { intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), run: database.authority.runs.get(run.envelope.runId) };
 }
 
-async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBoundProfileFixture>>, createdAt: string) {
+function copyBackupLog(root: string, backup: string, name: "timeline" | "dashboard") {
+  const source = join(root, `${name}.db`), target = `${backup}.${name}.db`;
+  assert.equal(lstatSync(`${source}-wal`, { throwIfNoEntry: false })?.size ?? 0, 0);
+  copyFileSync(source, target, constants.COPYFILE_EXCL);
+  const bytes = readFileSync(target);
+  return { byteSize: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof openProfile>>, createdAt: string) {
   assert.equal(existsSync(`${f.path}-wal`), false, "close the owned SQLite writer before copying test bytes");
   assert.equal(existsSync(`${f.path}-shm`), false);
   const binding = f.admission.profileBinding, directory = join(f.stateRoot, "backups", "authority");
@@ -104,6 +134,7 @@ async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBound
   renameSync(stagedPath, path);
   const bytes = readFileSync(path);
   const manifest = AuthorityBackupManifestSchema.parse({ kind: "hrauto-authority-backup", manifestVersion: 4,
+    logFiles: { timeline: copyBackupLog(f.stateRoot, path, "timeline"), dashboard: copyBackupLog(f.stateRoot, path, "dashboard") },
     backupFileName, sourceDatabaseIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding }),
     applicationId: observed.applicationId, schemaVersion: observed.schemaVersion, ...binding,
     pageCount: observed.pageCount, authorityGeneration: observed.authorityGeneration,
@@ -118,14 +149,113 @@ async function writeInspectedTestBackup(f: Awaited<ReturnType<typeof createBound
   writePrivateStage(manifestPath, Buffer.from(JSON.stringify(manifest)));
   const verified = await verifyBackupManifestAtPath(f.admission, manifestPath);
   assert.deepEqual(verified.manifest, manifest); assert.equal(verified.backupPath, path);
-  return { path, manifestPath, manifest };
+  return { path, manifestPath, files: verifiedBackupFiles(verified) };
+}
+
+let seed: Awaited<ReturnType<typeof createBoundProfileFixture>>;
+let seedProfileId: string;
+let template: string;
+
+async function openProfile(held?: RuntimeLifetimeLock) {
+  const { workspace, stateRoot, path } = seed;
+  createPrivateDirectory(workspace, { mode: 0o700 });
+  await using files = new AsyncDisposableStack();
+  files.defer(() => nativeFs.rmSync(workspace, { recursive: true }));
+  await using setup = new AsyncDisposableStack();
+  nativeFs.cpSync(template, workspace, { recursive: true });
+  const lifetime = held ?? await RuntimeLifetimeLock.acquire(0);
+  if (!held) setup.defer(() => lifetime.close());
+  const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  setup.defer(() => machine.release());
+  const admission = machine.profiles.admitProfile(seedProfileId);
+  setup.defer(() => admission.release());
+  registerBoundProfile(admission, machine);
+  setup.defer(() => unregisterBoundProfile(admission));
+  const controller = files.use(setup.move());
+  const cleanup = files.move();
+  return { workspace, stateRoot, path, lifetime, machine, admission,
+    closeController: () => controller.disposeAsync(),
+    close: () => cleanup.disposeAsync(),
+  };
+}
+
+async function finishSeed({ machine, admission }: typeof seed) {
+  const [operation] = machine.machine.readProfileOperations();
+  assert.ok(operation?.kind === "sign-up" && operation.onboarding);
+  const { operationId, profileId, onboarding } = operation;
+  assert.equal(profileId, admission.profileBinding.profileId);
+  assert.equal(operation.phase, "applying");
+  assert.equal(onboarding.abort, undefined);
+  assert.equal(onboarding.finish, undefined);
+  assert.deepEqual(onboarding.attempts, []);
+  let draft: DuoDraft = { operationId, profileId, accountId: onboarding.accountId, generation: onboarding.generation,
+    attempts: onboarding.attempts, sealed: false, aborted: false, settle: "confirm" };
+  const store = createDuoCredentialStore(admission, clock);
+  const owner = createProfileOnboarding({
+    clock, provider: syntheticOnboardingDuo(), store: () => store,
+    read: () => draft,
+    update: (_id, change) => {
+      const next = change(draft);
+      draft = { ...draft, attempts: next.attempts };
+      return next.result;
+    },
+    publicState: () => assert.fail("unexpected browser state request"),
+    failureDiagnostic: error => { throw error; },
+    onFailure: () => assert.fail("fixture enrollment failed"),
+    onEvent: () => assert.fail("unexpected browser event"),
+  });
+  try {
+    await owner.start(operationId, "key");
+    const [attempt] = draft.attempts;
+    assert.ok(attempt);
+    owner.confirm(operationId, "key", attempt.attemptId);
+  } finally { await owner.close(); }
+  owner.assertClosed();
+  owner.verifyProved(draft);
+  const finished = SignUpOperationSchema.parse({ ...operation, phase: "publishing", onboarding: {
+    ...onboarding, attempts: draft.attempts, finish: { finishId: randomUUID(), finishedAt: clock.now().toISOString() },
+  } });
+  return withProfileLock(machine.stateRoot, () => {
+    const registry = createProfileRegistry(machine);
+    machine.machine.publishProfileOperation(finished);
+    const publication = machine.profiles.admitProfilePublication(operationId);
+    try { registry.publishSignUp(finished, publication); }
+    finally { publication.release(); }
+    machine.machine.publishProfileOperation(operationId);
+    registry.advanceSession(profileId, "profile-activated");
+    return profileId;
+  });
 }
 
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusal", () => {
+  beforeAll(async () => {
+    seed = await createBoundProfileFixture({ pending: "onboarding" });
+  });
+
+  beforeAll(async () => {
+    seedProfileId = await withOperationProof(() => finishSeed(seed));
+    const registry = seed.machine.readProfileRegistry();
+    assert.equal(registry.activeProfileId, seedProfileId);
+    const row = registry.profiles.find(profile => profile.profileId === seedProfileId);
+    assert.equal(row?.lifecycle, "ready");
+    assert.equal(row?.credentialState, "saved");
+    assert.equal(row?.duoState, "ready");
+    assert.ok(row?.registration.onboardingCompletion);
+    assert.deepEqual(seed.machine.machine.readProfileOperations(), []);
+    await seed.closeController();
+    const destination = `${seed.workspace}.ready`;
+    renameSync(seed.workspace, destination);
+    template = destination;
+  });
+
+  afterAll(async () => {
+    await seed?.close();
+    if (template) nativeFs.rmSync(template, { recursive: true, force: true });
+  });
+
   it("refuses service and direct backup capture while preserving source and credentials", async () => {
-    const f = await createBoundProfileFixture();
-    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const f = await openProfile();
+    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
     const credential = join(f.stateRoot, "credentials", "protected.json");
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
     try {
@@ -140,7 +270,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
   });
 
   it("refuses ready-account deletion while preserving registry and credential files", async () => {
-    const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
+    const f = await openProfile(), profileId = f.admission.profileBinding.profileId;
     const epoch = createProfileRegistry(f.machine).advanceSession(null);
     f.admission.release();
     const registry = f.machine.readProfileRegistry(), key = join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`);
@@ -153,7 +283,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
   });
 
   it("boots current profiles and closes runtime before reporting the unavailable shutdown backup", async () => {
-    const f = await createBoundProfileFixture(), port = f.lifetime.port;
+    const f = await openProfile(), port = f.lifetime.port;
     f.admission.release(); f.machine.release();
     try {
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
@@ -171,9 +301,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     } finally { await f.close(); }
   });
   it("refuses a readable public restore before payload capture and preserves UNKNOWN evidence", async () => {
-    const f = await createBoundProfileFixture();
-    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-readable-restore" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const f = await openProfile();
+    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-readable-restore" }, { clock, credentials: boundProfileCredentials(f.admission) });
     let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
@@ -186,7 +315,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       }, async () => { assert.fail("Windows refusal must precede projection rebuild"); }, clock, undefined, boundProfileCredentials(f.admission));
       operation = f.admission.machine.acquireOfflineMaintenance();
       const before = workspaceSnapshot(f.workspace);
-      reads = watchPayloadReads([candidate.path, candidate.manifestPath, join(f.stateRoot, "credentials", "protected.json"),
+      reads = watchPayloadReads([...candidate.files, candidate.manifestPath, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${f.admission.profileBinding.profileId}.json`)]);
       await assert.rejects(restore.restore({ manifestPath: candidate.manifestPath }, operation), error => assertRefusal(error, "restore"));
       reads.assertUnread(); reads.close(); reads = undefined;
@@ -194,8 +323,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       assert.equal(existsSync(join(f.stateRoot, "backups", "suspects")), false);
       assert.throws(() => operation?.assertAvailable());
       f.admission.assertLive(); f.lifetime.assertHeld();
-      const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-unknown-readback" }, clock,
-        undefined, undefined, undefined, boundProfileCredentials(f.admission));
+      const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-unknown-readback" },
+        { clock, credentials: boundProfileCredentials(f.admission) });
       try {
         assert.deepEqual(reopened.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), unknown.intent);
         assert.deepEqual(reopened.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId), unknown.run);
@@ -204,9 +333,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
   });
 
   it("preserves a valid pending backup retirement before reading or unlinking retained payload", async () => {
-    const f = await createBoundProfileFixture();
-    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-pending-retirement" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const f = await openProfile();
+    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-pending-retirement" },
+      { clock, credentials: boundProfileCredentials(f.admission) });
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
       parkUnknown(database, f.path, f.stateRoot);
@@ -217,7 +346,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const marker = `${oldest.manifestPath}.retiring`;
       renameSync(oldest.manifestPath, marker);
       const before = workspaceSnapshot(f.workspace);
-      reads = watchPayloadReads([marker, ...backups.flatMap(backup => [backup.path, backup.manifestPath])]);
+      reads = watchPayloadReads([marker, ...backups.flatMap(backup => [...backup.files, backup.manifestPath])]);
       await assert.rejects(resumeShutdownBackupRetirement(f.admission, clock), error => assertRefusal(error, "backup-retirement"));
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
@@ -227,7 +356,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
   });
 
   it("refuses a valid schema 19 startup upgrade before credential capture or backup publication", async () => {
-    const lifetime = await RuntimeLifetimeLock.acquire(0), f = await createBoundProfileFixture({ lifetime });
+    const lifetime = await RuntimeLifetimeLock.acquire(0), f = await openProfile(lifetime);
     const binding = f.admission.profileBinding, key = join(f.machine.stateRoot, "machine", "credential-keys", `${binding.profileId}.json`);
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
@@ -240,13 +369,21 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
         assert.equal(observed.schemaVersion, 19); assert.equal(observed.installationId, binding.installationId); assert.equal(observed.profileId, binding.profileId);
       } finally { raw.close(); }
       const before = workspaceSnapshot(f.workspace);
+      const bootLog = join(f.workspace, rebuildRuntimeIsolation.stateRoot, "logs", "boot.jsonl");
+      const previous = readFileSync(bootLog);
       reads = watchPayloadReads([key, join(f.stateRoot, "credentials", "protected.json")]);
       await assert.rejects(upgradeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock), error => {
         assert.ok(error instanceof RegisteredPersonUpgradeRefusedError);
         return assertRefusal(error.cause, "schema-upgrade");
       });
       reads.assertUnread(); reads.close(); reads = undefined;
-      assert.deepEqual(workspaceSnapshot(f.workspace), before);
+      const current = readFileSync(bootLog);
+      assert.deepEqual(current.subarray(0, previous.length), previous);
+      const { payload } = TimelineAppendSchema.parse(JSON.parse(current.toString("utf8", previous.length)));
+      assert.equal(payload.kind, "debug");
+      const { category, phase, area, reason } = payload.event;
+      assert.deepEqual({ category, phase, area, reason }, { category: "boot", phase: "started", area: "profile-startup-upgrade", reason: "admission" });
+      assert.deepEqual(workspaceSnapshot(f.workspace), { ...before, [relative(f.workspace, bootLog)]: createHash("sha256").update(current).digest("hex") });
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
       const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime);
       try { machine.assertLive(); } finally { machine.release(); }
@@ -255,14 +392,14 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
   });
 
   it("refuses a held profile layout migration before profile or credential capture", async () => {
-    const f = await createBoundProfileFixture(), profileId = f.admission.profileBinding.profileId;
+    const f = await openProfile(), profileId = f.admission.profileBinding.profileId;
     const operation = f.machine.machine.acquireOfflineMaintenance(); operation.consume();
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
       const before = workspaceSnapshot(f.workspace);
       reads = watchPayloadReads([f.path, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`)]);
-      await assert.rejects(f.machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, { primaryDisplay: null }),
+      await assert.rejects(f.machine.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure, profileId, restore: operation, clock, hostFacts: { primaryDisplay: null } }),
         error => assertRefusal(error, "layout-migration"));
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);

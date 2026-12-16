@@ -39,11 +39,11 @@ async function captures(fixture: Awaited<ReturnType<typeof trustWorld>>) {
   } };
 }
 
-function startTimeline(fixture: Awaited<ReturnType<typeof trustWorld>>) {
+async function startTimeline(fixture: Awaited<ReturnType<typeof trustWorld>>) {
   const startupCleanups: StartupCleanup[] = [];
   const loggingRepository = fixture.database.authority.timelineEvents;
   const clock = fixture.world.clock;
-  const runtime = composeDashboardTimeline({ database: fixture.database, clock, loggingRepository,
+  const runtime = await composeDashboardTimeline({ database: fixture.database, clock, loggingRepository,
     projection: fixture.world.projection, startupCleanups, admission: fixture.profile.admission,
     lifecycle: fixture.service, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
   return { ...runtime, async stop() { for (const cleanup of startupCleanups.reverse()) await cleanup(); } };
@@ -51,7 +51,7 @@ function startTimeline(fixture: Awaited<ReturnType<typeof trustWorld>>) {
 
 it("removes expired ordinary diagnostic rows and bytes at dashboard start", async () => {
   const fixture = await trustWorld();
-  let timeline: ReturnType<typeof startTimeline> | undefined;
+  let timeline: Awaited<ReturnType<typeof startTimeline>> | undefined;
   try {
     const run = fixture.create(820);
     fixture.cancel(run, 821);
@@ -62,7 +62,7 @@ it("removes expired ordinary diagnostic rows and bytes at dashboard start", asyn
     assert.equal(existsSync(path), true);
     clock.advanceWall(31 * DAY_MS);
 
-    timeline = startTimeline(fixture);
+    timeline = await startTimeline(fixture);
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId), undefined);
 
     assert.equal(existsSync(path), false, "the expired diagnostic file must be removed with its row");
@@ -74,7 +74,7 @@ it("removes expired ordinary diagnostic rows and bytes at dashboard start", asyn
 
 it("keeps rows and files for not-due, pinned, active, shared and pending diagnostics", async () => {
   const fixture = await trustWorld();
-  let timeline: ReturnType<typeof startTimeline> | undefined;
+  let timeline: Awaited<ReturnType<typeof startTimeline>> | undefined;
   const capture = await captures(fixture);
   let prepared: DiagnosticBundle | undefined;
   try {
@@ -93,7 +93,7 @@ it("keeps rows and files for not-due, pinned, active, shared and pending diagnos
     fixture.world.clock.advanceWall(31 * DAY_MS);
     const notDue = await operatorRequestedCapture(capture.request(run.envelope.runId, '{"recent":true}'));
 
-    timeline = startTimeline(fixture);
+    timeline = await startTimeline(fixture);
 
     for (const bundle of [pinned, activeBundle, shared, sharedPin, pending, notDue]) {
       assert.ok(fixture.database.authority.diagnosticBundles.get(bundle.bundleId), `retain row ${bundle.bundleId}`);
@@ -109,7 +109,7 @@ it("keeps rows and files for not-due, pinned, active, shared and pending diagnos
 it("sweeps diagnostics and requests log pruning daily on an unref'd timer and clears it on cleanup", async () => {
   const fixture = await trustWorld();
   const logs = captureLogs(fixture.database);
-  let timeline: ReturnType<typeof startTimeline> | undefined;
+  let timeline: Awaited<ReturnType<typeof startTimeline>> | undefined;
   try {
     const run = fixture.create(820);
     fixture.cancel(run, 821);
@@ -128,7 +128,7 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
     const bundle = await operatorRequestedCapture(capture.request(run.envelope.runId, '{"daily":true}'));
     clock.advanceWall(29 * DAY_MS);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    timeline = startTimeline(fixture);
+    timeline = await startTimeline(fixture);
     clearInterval(timeline.timelineTimer);
     assert.equal(timeline.diagnosticRetentionTimer.hasRef(), false);
     const [startup, ...later] = logs.prunes();
@@ -163,7 +163,7 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
 it.each(["bytes", "rows"])("records one debug event per failed %s sweep and keeps the timer running", async phase => {
   const fixture = await trustWorld();
   const logs = captureLogs(fixture.database);
-  let timeline: ReturnType<typeof startTimeline> | undefined;
+  let timeline: Awaited<ReturnType<typeof startTimeline>> | undefined;
   try {
     const run = fixture.create(820);
     fixture.cancel(run, 821);
@@ -175,7 +175,7 @@ it.each(["bytes", "rows"])("records one debug event per failed %s sweep and keep
       ? vi.spyOn(fixture.database.custody, "sweepOrdinaryDiagnostics").mockImplementation(fail)
       : vi.spyOn(fixture.service, "purge").mockImplementation(fail);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    timeline = startTimeline(fixture);
+    timeline = await startTimeline(fixture);
     clearInterval(timeline.timelineTimer);
     const failures = () => logs.debug().filter(record =>
       record.payload.kind === "debug" && record.payload.event.area === "diagnostic-retention");

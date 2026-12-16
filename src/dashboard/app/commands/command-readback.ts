@@ -1,23 +1,47 @@
-/** Waits before each read of a command's settled state after its outcome came back unknown. */
+import { readWithDeadline } from "../../client/read-deadline.js";
+import { DashboardClientError } from "../../client/errors.js";
+import { unslottedReads, type DashboardClient } from "../../client/index.js";
+
 export const READBACK_WAITS_MS: readonly number[] = [0, 250, 750, 1500];
-/** A read that has not answered by then counts as failed, so a stalled read never holds a control. */
 export const READBACK_READ_DEADLINE_MS = 3000;
+export const RETRIED_READ_DEADLINE_MS = 10_000;
 
-/** `work`, or a READBACK_DEADLINE rejection once the deadline passes first. */
-export async function withDeadline<T>(work: Promise<T>, ms = READBACK_READ_DEADLINE_MS): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("READBACK_DEADLINE")), ms); })]);
-  } finally { clearTimeout(timer); }
-}
+const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-/** Reads until `settled` holds or the waits run out; the last good read wins, undefined when every read failed. */
-export async function readBack<T>(read: () => Promise<T>, settled: (value: T) => boolean = () => true, waits = READBACK_WAITS_MS): Promise<T | undefined> {
+export async function readBack<T>(read: (signal: AbortSignal) => Promise<T>, settled: (value: T) => boolean = () => true, waits = READBACK_WAITS_MS): Promise<T | undefined> {
   let last: T | undefined;
   for (const wait of waits) {
-    await new Promise(resolve => setTimeout(resolve, wait));
-    try { last = await withDeadline(read()); } catch { continue; }
+    await pause(wait);
+    try { last = await readWithDeadline(read, "READBACK_DEADLINE", READBACK_READ_DEADLINE_MS); } catch { continue; }
     if (settled(last)) return last;
   }
   return last;
+}
+
+const transientRead = (error: unknown): boolean => error instanceof DashboardClientError
+  && (error.kind === "network" || error.retryable);
+
+async function retriedRead<T>(read: (signal: AbortSignal) => Promise<T>, waits: readonly number[]): Promise<T> {
+  let failure: unknown;
+  for (const wait of waits) {
+    if (wait > 0) await pause(wait);
+    try { return await readWithDeadline(read, "READBACK_DEADLINE", RETRIED_READ_DEADLINE_MS); } catch (error) {
+      if (!transientRead(error)) throw error;
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+type ReadbackReads = Pick<DashboardClient, "runDetail" | "runSection" | "dashboardDay" | "itemAttemptHistory" | "applicationLifecycle" | "resumeCommandResult">;
+
+export function readbackClient(client: DashboardClient, waits = READBACK_WAITS_MS): DashboardClient {
+  const retried = <T>(read: (reads: ReadbackReads) => Promise<T>) => retriedRead(signal => read(unslottedReads(client, signal) ?? client), waits);
+  return { ...client,
+    runDetail: (...args) => retried(reads => reads.runDetail(...args)),
+    runSection: (...args) => retried(reads => reads.runSection(...args)),
+    dashboardDay: (...args) => retried(reads => reads.dashboardDay(...args)),
+    itemAttemptHistory: (...args) => retried(reads => reads.itemAttemptHistory(...args)),
+    applicationLifecycle: (...args) => retried(reads => reads.applicationLifecycle(...args)),
+    resumeCommandResult: (...args) => retried(reads => reads.resumeCommandResult(...args)) };
 }

@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync, StatementSync } from "node:sqlite";
+import { it, vi } from "vitest";
+import { composeProfileActivity } from "../../../../../src/backend/profiles/profile-runtime.js";
+import { requireLifecycleApplied, RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { runRecordOf } from "../../../../support/helpers/backend/dashboard-run-seeds.js";
+import { openAuthorityHarness } from "../../../../support/helpers/phase1f-executor-harness.js";
+
+it("seeks one audit per unfinished run at shutdown despite a large settled journal", async () => {
+  const fixture = await openAuthorityHarness();
+  const { database, clock, profile } = fixture;
+  try {
+    const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID },
+      publishQueued: () => { throw new Error("unexpected enqueue"); } });
+    const finished = 256, active = 3;
+    database.withAuthorityTransaction(({ runs }) => {
+      for (let seed = 1; seed <= finished + active; seed++) {
+        const run = runRecordOf({ seed, enqueuedAt: clock.now().toISOString() });
+        runs.enqueue(run);
+        if (seed <= finished) requireLifecycleApplied(lifecycle.transition({
+          commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
+          lifecycle: { state: "terminal", outcome: "cancelled", endedAt: clock.now().toISOString() },
+        }));
+      }
+    });
+    assert.deepEqual(database.authority.runs.countByTerminal(), { finished, active });
+    using raw = new DatabaseSync(fixture.path, { readOnly: true });
+    assert.ok(Number(raw.prepare("SELECT count(*) AS n FROM command_audits").get()?.n) >= finished);
+    const activity = composeProfileActivity({ database, clock, lifecycle, admission: profile.admission,
+      supervisor: { snapshot: () => [], stopAll: async () => [] } });
+    const reads = vi.spyOn(StatementSync.prototype, "all");
+    try {
+      activity.requestShutdown(profile.admission.profileBinding.profileId);
+      await activity.awaitCancellation();
+      const queries = reads.mock.contexts.filter(statement => statement instanceof StatementSync).map(statement => statement.sourceSQL)
+        .filter(sql => /FROM command_audits\b.*WHERE command_id = \?/u.test(sql));
+      assert.equal(queries.length, active);
+      for (const sql of new Set(queries)) {
+        assert.match(sql, /INDEXED BY command_audits_command_idx/u);
+        const plan = raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(randomUUID());
+        assert.ok(plan.some(row => row.detail === "SEARCH command_audits USING INDEX command_audits_command_idx (command_id=?)"));
+      }
+      assert.equal(database.authority.runs.listByPauseState("paused").length, active);
+    } finally { reads.mockRestore(); }
+  } finally { await fixture.dispose(); }
+});

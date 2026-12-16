@@ -1,6 +1,6 @@
+// @vitest-environment jsdom
 import { isQueueMember } from "../../../../src/models/dashboard/queue-parent.js";
 import { createAwaitingQueueFixtures } from "../../../support/helpers/dashboard/awaiting-queue-fixtures.js";
-// @vitest-environment jsdom
 import assert_m0 from 'node:assert/strict';
 import { act as act_m0,createElement as createElement_m0 } from 'react';
 import { createRoot as createRoot_m0,type Root as Root_m0 } from 'react-dom/client';
@@ -8,12 +8,12 @@ import { it as it_m0 } from 'vitest';
 import { QueuePanel as QueuePanel_m0,type QueueHandlers as QueueHandlers_m0,type QueueViewState as QueueViewState_m0 } from '../../../../src/dashboard/surfaces/queue/queue.js';
 import { FIXTURE_NOW as FIXTURE_NOW_m0 } from '../../../support/helpers/dashboard/mock-world/fixture-identity.js';
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m0 } from '../../../support/helpers/dashboard/mock-world/fixture-queue.js';
-// @vitest-environment jsdom
 import assert_m1 from "node:assert/strict";
 import { createElement as createElement_m1 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m1 } from "react-dom/server";
 import { describe as describe_m1,it as it_m1 } from "vitest";
-import { orderMembers as orderMembers_m1,type QueueSurfaceWire as MemberSurfaceWire_m1 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
+import { orderMembers as orderMembers_m1 } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
+import type { QueueSurfaceWire as MemberSurfaceWire_m1 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { QueueRow as QueueRow_m1 } from "../../../../src/dashboard/surfaces/queue/queue-row.js";
 import { QueueSurfaceWireSchema as QueueSurfaceWireSchema_m1,type QueueSurfaceWire as QueueSurfaceWire_m1 } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_NOW as FIXTURE_NOW_m1 } from "../../../support/helpers/dashboard/mock-world/fixture-identity.js";
@@ -48,7 +48,7 @@ try {
   let handlers: QueueHandlers_m0 = { onSelect() {} };
   host = document.createElement('div'); document.body.append(host); root = createRoot_m0(host);
   const draw = () => act_m0(() => root?.render(createElement_m0(QueuePanel_m0, { surfaces: rows, state, handlers,
-    actionsOf, workflowLabelOf: label, panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day })));
+    actionsOf, workflowLabelOf: label, panel: { panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day } })));
   draw(); assert_m0.equal(renders.length, 3); renders.length = 0;
   state = { ...state, selectedRunId: rows[0].runId }; handlers = { ...handlers }; draw();
   assert_m0.deepEqual(renders, [rows[0].runId]); renders.length = 0;
@@ -79,7 +79,7 @@ try {
   host = document.createElement('div'); document.body.append(host); root = createRoot_m0(host);
   const draw = (selectedRunId: string) => act_m0(() => root?.render(createElement_m0(QueuePanel_m0, { surfaces,
     state: { nowIso: FIXTURE_NOW_m0, openWells: wells, selectedRunId }, handlers,
-    workflowLabelOf: label, panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day })));
+    workflowLabelOf: label, panel: { panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day } })));
   draw(members[0].runId);
   const selected = () => [...host!.querySelectorAll('tbody button[aria-pressed="true"]')].map(button => button.closest('tr')?.getAttribute('data-demo-row-id'));
   assert_m0.deepEqual(selected(), [members[0].runId]);
@@ -105,7 +105,7 @@ try {
   const actionsOf = (row: typeof first) => row.actions;
   host = document.createElement('div'); document.body.append(host); root = createRoot_m0(host);
   const draw = (surfaces: readonly typeof first[]) => act_m0(() => root?.render(createElement_m0(QueuePanel_m0, {
-    surfaces, state, handlers, actionsOf, workflowLabelOf: label, panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day,
+    surfaces, state, handlers, actionsOf, workflowLabelOf: label, panel: { panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day },
   })));
   draw([first, newest]);
   assert_m0.equal(host.querySelector('[data-demo-row-id]')?.getAttribute('data-demo-row-id'), first.runId);
@@ -148,13 +148,13 @@ describe_m1("approved mixed queue presentation", () => {
     assert_m1.ok(body);
     assert_m1.equal(body.querySelector("[data-demo-row-title]")?.textContent, row.title);
     assert_m1.equal(body.firstElementChild?.querySelector("svg:not(.lucide-flask-conical)") === null, true);
-    assert_m1.ok(body.querySelector("[data-queue-labels] svg.lucide-flask-conical"));
+    assert_m1.ok(body.querySelector("[data-queue-labels] svg.lucide-flask-conical") === null);
     assert_m1.ok(body.firstElementChild?.querySelector("[data-queue-labels]")?.textContent?.includes("Dry run"));
     assert_m1.ok(host.textContent?.includes("test"));
     assert_m1.ok(host.textContent?.includes("Done"));
     assert_m1.equal(host.querySelector('[aria-label^="What is this row"]') === null, true);
     assert_m1.equal(body.querySelector('[aria-label^="Attempts for"]') === null, true);
-    assert_m1.equal(host.querySelector('[aria-label^="Attempts for"]')?.textContent, "#1");
+    assert_m1.equal(host.querySelector('span[title="Attempt 1"]')?.textContent, "#1");
     const identity = [...host.querySelectorAll('span[title]')].find(element => element.getAttribute('title') === row.traceId);
     assert_m1.ok(identity);
     assert_m1.match(identity.textContent ?? "", /^[A-Z0-9]+\d{8}$/u);

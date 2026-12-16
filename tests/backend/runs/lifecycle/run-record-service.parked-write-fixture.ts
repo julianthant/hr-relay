@@ -10,7 +10,7 @@ import type { WriteResolutionContext } from "../../../../src/backend/runs/comman
 import { inspectNormalAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase, detachBoundFixtureWorkers, registerBoundFixtureWorker } from "../../../support/helpers/synthetic-database-admission.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { type RunRecord, RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { capturedInstantClock } from "../../../../src/rules/time/clock.js";
@@ -19,7 +19,7 @@ import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/f
 import { COMMITTED_OUTCOME, CONFIG_SNAPSHOT, LATER, LATEST, LEDGER_PAYLOAD, NOW, SPAN_OUTBOX_PAYLOAD, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
 
@@ -78,7 +78,10 @@ function seedParkedRun(db: AuthorityDatabase, path: string) {
     lifecycle:{state:"parked-write",writeIntentId:WRITE_INTENT_ATTEMPTING.writeIntentId,intentGeneration:1,
       parkedAt:NOW,code:"unknown",message:"offline indeterminate probe"}});
   const admitted=testAdmittedWorker(db,capturedInstantClock(NOW),{path,workflow:run.envelope.workflow,poolIndex:1,browserSystems:[]});
-  const worker=admitted.workerId;
+  return db.withAuthorityTransaction(() => parkFixtureAttempt(db, run, admitted.workerId));
+}
+
+function parkFixtureAttempt(db: AuthorityDatabase, run: RunRecord, worker: string) {
   db.authority.runs.enqueue({...run,version:1,claimGeneration:0,lifecycle:{state:"queued"}});
   const claim=db.authority.runs.claimNext({workflow:run.envelope.workflow,workerId:worker,now:NOW});
   expect(claim.state).toBe("claimed");
@@ -173,7 +176,8 @@ export async function fixture(faultStep?:string) {
   const profile=await profiles.create();
   const path=profile.path;
   mkdirSync(join(profile.stateRoot,"locks"),{recursive:true,mode:0o700});
-  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},undefined,{afterStorageStep:step=>{if(step === activeFault)throw new Error("resolution-storage-fault");}});
+  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},
+    { writeCommitHooks: {afterStorageStep:step=>{if(step === activeFault)throw new Error("resolution-storage-fault");}} });
   let db=open();
   let closed=false;
   let bindWorkers=()=>{};

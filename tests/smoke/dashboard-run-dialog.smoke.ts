@@ -1,4 +1,3 @@
-/** Run dialog smoke: Start run opens for every workflow, holds later stages until input, and closes cleanly. */
 import { DESKTOP_VIEWPORTS, WORKFLOW_LABELS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -14,7 +13,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         await dashboard.openStartDialog();
         await dashboard.dialog.getByRole("navigation", { name: "Workflow" }).getByRole("button", { name: label, exact: true }).click();
         await expect(dashboard.dialog.getByRole("banner")).toContainText(label);
-        // The Input stage can contain a second region named Input for the text entry.
         await expect(dashboard.dialog.getByRole("region", { name: "Input", exact: true }).first()).toBeVisible();
         await expect(dashboard.dialog).toBeInViewport({ ratio: 1 });
       });
@@ -25,10 +23,9 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 test("a sidebar + opens the dialog with its workflow selected in the list", async ({ dashboard }) => {
   await dashboard.open();
   const label = WORKFLOW_LABELS.at(-1) ?? "";
-  // The rail starts collapsed below 1200px, and the sidebar + lives on the expanded rows.
   const expand = dashboard.page.getByRole("button", { name: "Expand sidebar" });
   if (await expand.isVisible()) await expand.click();
-  await dashboard.page.getByRole("button", { name: `Start a ${label} run`, exact: true }).click();
+  await dashboard.page.getByRole("button", { name: `Start run: ${label}`, exact: true }).click();
   await expect(dashboard.dialog.getByRole("navigation", { name: "Workflow" }).locator('[aria-current="page"]')).toHaveAccessibleName(label);
 });
 

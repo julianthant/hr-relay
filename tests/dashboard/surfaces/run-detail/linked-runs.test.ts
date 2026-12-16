@@ -38,7 +38,7 @@ describe("Logs header linked runs", () => {
   const mount = async (row: Row, onOpen = vi.fn()) => {
     const host = document.createElement("div"); document.body.append(host);
     const root = createRoot(host); roots.push(root);
-    await act(async () => root.render(createElement(LogPanel, { title: "Avery", steps: [], timeline: [], linkedRuns: linkedRunEntries(row), onOpenLinkedRun: onOpen })));
+    await act(async () => root.render(createElement(LogPanel, { title: "Avery", steps: [], timeline: [], header: { linkedRuns: linkedRunEntries(row), onOpenLinkedRun: onOpen } })));
     return { host, root, onOpen, button: () => host.querySelector<HTMLButtonElement>('button[aria-label^="Linked runs"]') };
   };
   const rows = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] ul button')];

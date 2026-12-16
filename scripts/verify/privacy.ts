@@ -54,6 +54,16 @@ function isScopedExample(rule: string, path: string | undefined, value: string):
   return scopedExamples.has(`${rule}:${path}:${digest}`);
 }
 
+function containsRemovedName(words: string[]) {
+  for (const { wordCount, digests } of removedSubjectNames) {
+    for (let start = 0; start <= words.length - wordCount; start++) {
+      const name = words.slice(start, start + wordCount).join(" ");
+      if (digests.has(hash("sha256", name, "hex"))) return true;
+    }
+  }
+  return false;
+}
+
 function hasRemovedSubjectName(text: string): boolean {
   const normalized = text
     .replace(/\\[tnrvf]|&(?:nbsp|#160|#xa0);/giu, " ")
@@ -64,12 +74,7 @@ function hasRemovedSubjectName(text: string): boolean {
     .normalize("NFC").toLowerCase();
   for (const [phrase] of normalized.matchAll(namePhrases)) {
     const words = phrase.replace(/\.(?=[,\s]|$)/gu, "").split(/[,\s]+/u);
-    for (const { wordCount, digests } of removedSubjectNames) {
-      for (let start = 0; start <= words.length - wordCount; start++) {
-        const name = words.slice(start, start + wordCount).join(" ");
-        if (digests.has(hash("sha256", name, "hex"))) return true;
-      }
-    }
+    if (containsRemovedName(words)) return true;
   }
   return false;
 }
@@ -108,10 +113,9 @@ function decodeText(content: Buffer): string[] {
     let evenZeros = 0;
     let oddZeros = 0;
     for (let index = 0; index < content.length; index++) {
-      if (content[index] === 0) {
-        if (index % 2) oddZeros++;
-        else evenZeros++;
-      }
+      if (content[index] !== 0) continue;
+      if (index % 2) oddZeros++;
+      else evenZeros++;
     }
     if (oddZeros > content.length / 4 && evenZeros < content.length / 20) encodings.push("utf-16le");
     if (evenZeros > content.length / 4 && oddZeros < content.length / 20) encodings.push("utf-16be");
@@ -124,6 +128,56 @@ function decodeText(content: Buffer): string[] {
   return [...new Set(texts)];
 }
 
+function inspectValues(valueText: string, path: string, rules: Set<string>, syntheticPath: boolean) {
+  inspectDeploymentText(valueText, rules, path);
+  for (const { rule, pattern } of valueRules) {
+    for (const match of valueText.matchAll(pattern)) {
+      const value = (match[1] ?? match[2]).replaceAll("-", "").toUpperCase();
+      const digest = createHash("sha256").update(value).digest("hex");
+      const approved = rule === "birth-date" || rule === "subject-name"
+        ? scopedExamples.has(`${rule}:${path}:${digest}`)
+        : syntheticPath && allowedTokens[rule].has(digest);
+      if (!approved) rules.add(rule);
+    }
+  }
+}
+
+function inspectText(text: string, path: string, rules: Set<string>) {
+  if (hasRemovedSubjectName(text)) rules.add("removed-subject-name");
+  const credentials = [
+    ...Array.from(text.matchAll(credentialPattern), ([value]) => value),
+    ...Array.from(text.matchAll(apiKeyAssignment), ([, , quoted, bare]) => quoted ?? bare),
+  ];
+  if (credentials.some(value => credentialCanaries.get(path) !== createHash("sha256").update(value).digest("hex"))) {
+    rules.add("credential-value");
+  }
+  if (hasUnreviewedRegistryName(path, text)) rules.add("subject-name");
+  const syntheticPath = path.startsWith("tests/") || sourcePaths.has(path);
+  for (const valueText of new Set([text, text.replace(/<[^>]*>/gu, " ")])) {
+    inspectValues(valueText, path, rules, syntheticPath);
+  }
+}
+
+function trackedTexts(path: string, content: Buffer, rules: Set<string>) {
+  const digest = createHash("sha256").update(content).digest("hex");
+  const reviewedFixture = fixtureFiles.get(path) === digest;
+  if (/(?:^|\/)\.local-private(?:\/|$)/u.test(path)) rules.add("private-directory");
+  if (/(?:^|\/)\.env(?:\.[^/]*)?$/iu.test(path)) rules.add("environment-file");
+  if (/\.(?:xlsx?|csv|tsv|pdf)$/iu.test(path) && !reviewedFixture) rules.add("private-document");
+  if (isCredentialPath(path) && publicConfigFiles.get(path) !== digest) rules.add("credential-file");
+  return decodeTrackedFile(path, content, reviewedFixture, rules);
+}
+
+function decodeTrackedFile(path: string, content: Buffer, reviewedFixture: boolean, rules: Set<string>) {
+  const binaryImage = (/\.png$/iu.test(path) && content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+    || (/\.webp$/iu.test(path) && content.subarray(0, 4).equals(Buffer.from("RIFF")) && content.subarray(8, 12).equals(Buffer.from("WEBP")));
+  if (binaryImage && !reviewedFixture) rules.add("unreviewed-raster");
+  const texts = binaryImage ? [content.toString("utf8").replaceAll("\0", "")]
+    : reviewedFixture ? [] : decodeText(content);
+  if (!binaryImage && !reviewedFixture && !texts.length) rules.add("unsupported-text-encoding");
+  return texts;
+}
+
 export function inspectTrackedFile(path: string, content: Buffer): PrivacyFinding[] {
   const rules = new Set<string>();
   inspectDeploymentText(path, rules);
@@ -134,43 +188,7 @@ export function inspectTrackedFile(path: string, content: Buffer): PrivacyFindin
   if (path.search(credentialPattern) !== -1 || path.search(apiKeyAssignment) !== -1) rules.add("credential-value");
   const reportedPath = rules.size ? "[redacted tracked path]" : path;
   if (rules.size) rules.add("sensitive-filename");
-  const digest = createHash("sha256").update(content).digest("hex");
-  const reviewedFixture = fixtureFiles.get(path) === digest;
-  if (/(?:^|\/)\.local-private(?:\/|$)/u.test(path)) rules.add("private-directory");
-  if (/(?:^|\/)\.env(?:\.[^/]*)?$/iu.test(path)) rules.add("environment-file");
-  if (/\.(?:xlsx?|csv|tsv|pdf)$/iu.test(path) && !reviewedFixture) rules.add("private-document");
-  if (isCredentialPath(path) && publicConfigFiles.get(path) !== digest) rules.add("credential-file");
-  const binaryImage = (/\.png$/iu.test(path) && content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
-    || (/\.webp$/iu.test(path) && content.subarray(0, 4).equals(Buffer.from("RIFF")) && content.subarray(8, 12).equals(Buffer.from("WEBP")));
-  if (binaryImage && !reviewedFixture) rules.add("unreviewed-raster");
-  const texts = binaryImage ? [content.toString("utf8").replaceAll("\0", "")]
-    : reviewedFixture ? [] : decodeText(content);
-  if (!binaryImage && !reviewedFixture && !texts.length) rules.add("unsupported-text-encoding");
-  for (const text of texts) {
-    if (hasRemovedSubjectName(text)) rules.add("removed-subject-name");
-    const credentials = [
-      ...Array.from(text.matchAll(credentialPattern), ([value]) => value),
-      ...Array.from(text.matchAll(apiKeyAssignment), ([, , quoted, bare]) => quoted ?? bare),
-    ];
-    if (credentials.some(value => credentialCanaries.get(path) !== createHash("sha256").update(value).digest("hex"))) {
-      rules.add("credential-value");
-    }
-    if (hasUnreviewedRegistryName(path, text)) rules.add("subject-name");
-    const syntheticPath = path.startsWith("tests/") || sourcePaths.has(path);
-    for (const valueText of new Set([text, text.replace(/<[^>]*>/gu, " ")])) {
-      inspectDeploymentText(valueText, rules, path);
-      for (const { rule, pattern } of valueRules) {
-        for (const match of valueText.matchAll(pattern)) {
-          const value = (match[1] ?? match[2]).replaceAll("-", "").toUpperCase();
-          const digest = createHash("sha256").update(value).digest("hex");
-          const approved = rule === "birth-date" || rule === "subject-name"
-            ? scopedExamples.has(`${rule}:${path}:${digest}`)
-            : syntheticPath && allowedTokens[rule].has(digest);
-          if (!approved) rules.add(rule);
-        }
-      }
-    }
-  }
+  for (const text of trackedTexts(path, content, rules)) inspectText(text, path, rules);
   return [...rules].sort().map((rule) => ({ path: reportedPath, rule }));
 }
 

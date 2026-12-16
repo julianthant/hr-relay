@@ -4,10 +4,9 @@ import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/w
 import { createWriteSequencer, WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import {
-  absentProbeEvidence, buildWriteFixtureRegistry, recordingLogger, WRITE_FIXTURE_NOW, WriteFixtureVerify,
-  writeFixtureDriverDeclaration, writeFixtureSaveDescriptor,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_OBSERVATION, WriteFixtureVerify } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, recordingLogger, writeFixtureDriverDeclaration } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
@@ -24,6 +23,7 @@ it("holds the fenced lease and attempt through the verifier deadline and rejects
     async run({ ctx }) {
       started.resolve(ctx.signal);
       await finish.promise;
+      await ctx.driver.read(WRITE_FIXTURE_OBSERVATION);
       return WriteFixtureVerify.example;
     },
   });
@@ -45,7 +45,7 @@ it("holds the fenced lease and attempt through the verifier deadline and rejects
   });
   const execution = assert.rejects(withBoundRunConfigFingerprint(h.manager, run.envelope.configFingerprint,
     () => sequencer.executeTransaction(contextFor(run, claim, writeFixtureSaveDescriptor)),
-    "headless", { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint }),
+    { browserMode: "headless", screenshotContext: { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint } }),
   error => error instanceof WriteParkedError && error.parkCode === "unknown");
 
   try {
@@ -68,6 +68,7 @@ it("holds the fenced lease and attempt through the verifier deadline and rejects
     await execution;
   }
 
+  assert.equal(h.world.events.at(-1), `subject-read:${WRITE_FIXTURE_OBSERVATION}`);
   const parked = intentByKey(h.database);
   assert.ok(parked?.status === "parked");
   assert.equal(parked.parkedCode, "unknown");

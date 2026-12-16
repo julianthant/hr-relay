@@ -31,6 +31,8 @@ Use the matching guard and baseline for the finding.
 | [Dead code](tooling/dead-code.test.ts) | [Knip findings by issue kind and path](tooling/helpers/dead-code-baseline.json) |
 | [Duplication](tooling/duplication.test.ts) | [jscpd duplicated lines by path](tooling/helpers/duplication-baseline.json) |
 | [Touched-file comments](tooling/touched-file-comments.test.ts) | [Kept comments by path and exact text](tooling/helpers/kept-comments.json) |
+| [Loosened assertions](tooling/loosened-assertions.test.ts) | [Operator rulings by file, title and source line](tooling/helpers/loosened-assertion-rulings.json) |
+| [Catalogued errors](models/cataloged-errors.test.ts) | [Classes assignable to `Error` with their own `code` by path](tooling/helpers/cataloged-errors-baseline.json) |
 
 - Keep every recorded value equal to the checkout's measurement. On checks targeting `development`,
   keep each entry and each rule or size-kind total at or below its value at the merge base with
@@ -43,3 +45,5 @@ Use the matching guard and baseline for the finding.
   the lowered entries in the architecture shards of task CI.
 - Adding a kept comment requires an operator ruling. Record the verified source for the fact in
   the PR body.
+- Remove a consumed loosened-assertion ruling in the PR that uses it or in a follow-up PR after
+  it lands.
