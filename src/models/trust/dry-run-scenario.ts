@@ -1,15 +1,7 @@
 import { z } from "zod";
 import { TransactionSubjectMatchSchema } from "../events/span-wire.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import {
-  ErrorCodeSchema,
-  FailureFingerprintSchema,
-  FingerprintSchema,
-  NodeIdSchema,
-  ScenarioIdSchema,
-  WorkflowIdSchema,
-  slugSchema,
-} from "../../rules/identity/ids.js";
+import { ErrorCodeSchema, FailureFingerprintSchema, FingerprintSchema, NodeIdSchema, ScenarioIdSchema, WorkflowIdSchema, slugSchema } from "../../rules/identity/ids.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { DryRunSubjectLabelSchema } from "./dry-run-scenario-result.js";
@@ -17,9 +9,7 @@ import { AlreadyPresentProofSourceSchema } from "../write-safety/write-resolutio
 import { DryRunReceiptExpectationSchema, LiveReadReceiptExpectationSchema } from "./dry-run-receipt-expectations.js";
 export { DryRunReceiptExpectationSchema, LiveReadReceiptExpectationSchema } from "./dry-run-receipt-expectations.js";
 
-/** What a manifest case's subject IS, across every workflow that has a dry-run pair; the vocabulary is one closed list because the runner, the corpus and the evaluator must agree. */
 export const DryRunSubjectKindSchema = z.enum([
-  // `separations-kuali-finalization` — the scenario matrix's arms.
   "ordinary",
   "already-present",
   "no-active-job",
@@ -27,12 +17,10 @@ export const DryRunSubjectKindSchema = z.enum([
   "subject-mismatch",
   "name-differs",
   "concurrent-jobs",
-  // `separations` — the acceptance roles docs 03.2/03.3 map their targets into.
   "full-chain-dry-run",
   "future-dated",
   "controlled-commit-candidate",
   "pending-termination",
-    // `person-lookup` — the transaction-free `live-read` arm: one search by EID.
   "search-by-eid",
 ]);
 
@@ -56,7 +44,6 @@ export const DryRunCheckpointExpectationSchema = z.strictObject({
   keyedBy: z.array(CheckpointKeyPartSchema).min(1),
 });
 
-/** Exactly the three facts the evaluator compares; the boundary refuses an extra one, because a claim nobody checks is worse than a claim that fails. */
 export const DryRunGateExpectationSchema = z.strictObject({
   gate: NodeIdSchema,
   decision: slugSchema("dry-run gate decision must be kebab-case"),
@@ -109,7 +96,6 @@ const CaseIdentityFields = {
     nodes: z.array(NodeIdSchema).min(1).refine(nodes => new Set(nodes).size === nodes.length,
       "screenshot nodes must be unique and ordered"),
   }).optional(),
-    /* The positive no-write proof, as an exact zero delta over the three write-authority tables; both arms carry it, because a preview mints no intent and a live read has none to mint. */
   durableDeltas: z.strictObject({
     writeIntents: z.literal(0),
     writeAttempts: z.literal(0),
@@ -117,7 +103,6 @@ const CaseIdentityFields = {
   }),
 } as const;
 
-/** The transaction-preview arm's case: a preview terminal and the arm the transaction settled to. */
 export const DryRunScenarioCaseSchema = z.strictObject({
   ...CaseIdentityFields,
   receipt: DryRunReceiptExpectationSchema,
@@ -125,7 +110,6 @@ export const DryRunScenarioCaseSchema = z.strictObject({
   preview: DryRunPreviewExpectationSchema,
 });
 
-/** The transaction-free arm's terminal: the ORDINARY workflow result, bound to the descriptor's own declared result schema, or a node-bound failure. */
 export const LiveReadTerminalExpectationSchema = z.discriminatedUnion("lifecycle", [
   z.strictObject({
     lifecycle: z.literal("done"),
@@ -170,7 +154,6 @@ const ManifestIdentityFields = {
   recordedBy: z.string().min(1),
 } as const;
 
-/** A dry-run declaration chooses exactly ONE arm from the compiled graph: `dry-run-preview` when the graph has a transaction node, `live-read` when it has none. */
 export const DryRunPreviewManifestSchema = z.strictObject({
   ...ManifestIdentityFields,
   arm: z.literal("dry-run-preview"),
@@ -194,7 +177,6 @@ export type DryRunPreviewManifest = z.infer<typeof DryRunPreviewManifestSchema>;
 export type LiveReadManifest = z.infer<typeof LiveReadManifestSchema>;
 export type DryRunScenarioCase = z.infer<typeof DryRunScenarioCaseSchema>;
 export type LiveReadScenarioCase = z.infer<typeof LiveReadScenarioCaseSchema>;
-/** Either arm's case, as the runner and runtime select it by subject label. */
 export const DryRunScenarioAnyCaseSchema = z.union([DryRunScenarioCaseSchema, LiveReadScenarioCaseSchema]);
 export type DryRunScenarioAnyCase = z.infer<typeof DryRunScenarioAnyCaseSchema>;
 export type DryRunCheckpointExpectation = z.infer<typeof DryRunCheckpointExpectationSchema>;

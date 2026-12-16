@@ -24,7 +24,7 @@ The [codebase map](codebase-structure.md) owns exact paths and dependency direct
 
 ### 2.1 Core types
 
-`src/models/task/task-contract.ts` owns `TaskEffectSchema`, `SubjectBindingSpecSchema`,
+`src/models/task/task-contract.ts` exports `TaskEffectSchema`, `SubjectBindingSpecSchema`,
 `FreshnessPolicySchema`, `ProvenancePolicySchema`, and `defineTaskContract`.
 Every contract has the following fields.
 
@@ -275,7 +275,7 @@ Error presentation and the shared failure catalog belong to [dashboard surfaces]
 `TaskIdSchema` in `src/rules/identity/ids.ts` validates
 `<registered-store>/<kebab-case-operation>` and `workflow:<workflow-id>/<kebab-case-operation>`.
 `taskId` retains the string literal in `LiteralTaskId`; `NamespaceOf<C>` derives the namespace.
-`EFFECT_VERBS` in `src/models/task/task-contract.ts` enforces this table.
+`EFFECT_VERBS` in `src/models/task/task-validation.ts` enforces this table.
 
 | Effect | Allowed leading verbs |
 | --- | --- |

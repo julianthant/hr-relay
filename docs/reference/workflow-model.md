@@ -574,7 +574,7 @@ execution evaluate the same condition; a skipped gate creates no operator decisi
 
 ## 4. Run lifecycle and gates
 
-`src/models/run/record.ts` defines the durable states `queued`, `claimed`, `validating`, `running`,
+`src/models/run/run-lifecycle.ts` defines the durable states `queued`, `claimed`, `validating`, `running`,
 `parked-gate`, `parked-write`, and `terminal`. Terminal outcomes are `done`, `failed`, `cancelled`,
 `discarded`, `interrupted`, and `superseded`. `runTransitionViolation` checks legal edges.
 A terminal `interrupted` run may return to `queued`. An ordinary retry creates another run.

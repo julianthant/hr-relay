@@ -157,7 +157,7 @@ function bind(deps: StartPlanServiceDeps, repositories: AuthorityRepositories, {
     const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, { planned: record.planned,
       acknowledgment: ingress.warningAcknowledgment, stepOmissions: record.stepOmissions, schemaReader: deps.authorityRead.runLifecycle?.evidenceSchemaHash });
     record = StartPlanRecordSchema.parse({ ...record, rerun, inputFingerprint: derivePlannedInputFingerprint(
-      record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, rerun, record.stepOmissions, record.testSubject) });
+      record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, { ...record, rerun }) });
   } else if (ingress.warningAcknowledgment !== undefined) {
     throw new Error("warning acknowledgment requires a Rerun source");
   }

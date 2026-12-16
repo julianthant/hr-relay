@@ -1,10 +1,7 @@
-/** Declared evidence classification: redaction is schema-owned, and a receipt's facts are classified where they are declared rather than at the UI. */
 import { z } from "zod";
-import { JsonValueSchema, type JsonValue } from "../../rules/validation/canonical-json.js";
-import { AdmittedAnswerSchema } from "../ocr/extraction.js";
-import { OCR_FORMS } from "../ocr/form-registry.js";
+import { EvidenceLeafPathSchema, EvidenceValueScopeSchema, type EvidenceLeaf, type EvidenceValueScope } from "./evidence-leaf.js";
+import { maskObservedOcrSsn } from "./observed-ocr.js";
 import { CompareReferenceFields, referenceComparisonForGate } from "../processing/workbooks/reference-fields.js";
-import { GateIdSchema, TaskIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
 import {
   DataClassificationSchema,
   EvidenceTransformSchema,
@@ -29,29 +26,8 @@ import { evidenceScopeKey } from "./evidence-classification/support/row-builders
 import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
 import { workStudyRows } from "./evidence-classification/work-study.js";
 
-export { evidenceScopeKey };
-
-/** Where a leaf came from. A path only means something inside one of these. */
-export const EvidenceValueScopeSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-input"), workflowId: WorkflowIdSchema }),
-  z.strictObject({ kind: z.literal("workflow-result"), workflowId: WorkflowIdSchema }),
-  z.strictObject({ kind: z.literal("task-output"), taskId: TaskIdSchema }),
-    /* A gate's stored result payload, scoped by `(workflow, gate)` and NOT by a task id, because a gate owns no contract: its result schema is declared on the gate node itself. */
-  z.strictObject({
-    kind: z.literal("gate-result"),
-    workflowId: WorkflowIdSchema,
-    gateId: GateIdSchema,
-  }),
-    /* A commit contract's completion proof, scoped by the COMMIT task id, not by the verify task that may have read it: the proof schema is the commit contract's own declaration. */
-  z.strictObject({ kind: z.literal("write-proof"), taskId: TaskIdSchema }),
-]);
-export type EvidenceValueScope = z.infer<typeof EvidenceValueScopeSchema>;
-
-/** `ContractFieldPath`'s grammar, unbranded — the same paths provenance uses. */
-export const EvidenceLeafPathSchema = z.string().regex(
-  /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$/,
-  "evidence leaf path must be a dot-delimited camelCase object path",
-);
+export { evidenceScopeKey, maskObservedOcrSsn };
+export { EvidenceLeafPathSchema, EvidenceValueScopeSchema, evidenceLeaves, type EvidenceLeaf, type EvidenceValueScope } from "./evidence-leaf.js";
 
 export const EvidenceFieldClassificationSchema = z.strictObject({
   scope: EvidenceValueScopeSchema,
@@ -59,7 +35,6 @@ export const EvidenceFieldClassificationSchema = z.strictObject({
   classification: DataClassificationSchema,
   transform: EvidenceTransformSchema,
 }).superRefine((entry, context) => {
-  // Reject invalid sensitivity/transform pairings at declaration, before any run.
   if (!evidenceTransformAllowed(entry.classification, entry.transform)) {
     context.addIssue({
       code: "custom",
@@ -100,41 +75,6 @@ for (const entry of EVIDENCE_FIELD_CLASSIFICATIONS) {
   BY_SCOPE_AND_PATH.set(key, entry);
 }
 
-export const EvidenceLeafSchema = z.strictObject({
-  /** The dotted path, in the same vocabulary `FactProvenance.path` uses. */
-  path: EvidenceLeafPathSchema,
-  /** The leaf's own camelCase name, which is what `EvidenceFact.field` accepts. */
-  field: z.string().regex(/^[a-z][A-Za-z0-9]*$/),
-  /** Strictly JSON: a value that cannot serialize cannot be evidence. */
-  value: JsonValueSchema,
-});
-export type EvidenceLeaf = z.infer<typeof EvidenceLeafSchema>;
-
-/** Arrays and empty objects are leaves; sorted paths keep equivalent JSON receipts byte-stable. */
-export function evidenceLeaves(value: unknown, prefix = ""): readonly EvidenceLeaf[] {
-  if (Array.isArray(value) || value === null || typeof value !== "object") {
-    return [leafOf(prefix, value)];
-  }
-  const entries = Object.entries(value).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-  if (entries.length === 0) return [leafOf(prefix, value)];
-  return entries.flatMap(([key, child]) => evidenceLeaves(
-    child,
-    prefix.length === 0 ? key : `${prefix}.${key}`,
-  ));
-}
-
-function leafOf(path: string, value: unknown): EvidenceLeaf {
-  if (path.length === 0) {
-    throw new Error("an evidence leaf must be named; a bare scalar or array has no field identity");
-  }
-  const field = path.split(".").at(-1);
-  if (field === undefined || !/^[a-z][A-Za-z0-9]*$/.test(field)) {
-    throw new Error(`evidence leaf "${path}" has no camelCase field name`);
-  }
-  return Object.freeze(EvidenceLeafSchema.parse({ path, field, value }));
-}
-
-/** The declared classification, or a loud refusal naming the exact gap. */
 export function classifyEvidenceLeaf(
   scope: EvidenceValueScope,
   path: string,
@@ -153,7 +93,6 @@ export function classifyEvidenceLeaf(
   return entry;
 }
 
-/** Classified inputs use leaf names; redacted outputs use full paths. */
 export function redactEvidenceLeaf(
   scope: EvidenceValueScope,
   leaf: EvidenceLeaf,
@@ -178,32 +117,6 @@ export function redactEvidenceLeaf(
   return RedactedFieldSchema.parse({ ...field, key: leaf.path });
 }
 
-/** OCR answer paths that carry the canonical SSN on any registered form. */
-const OCR_SSN_ANSWER_PATHS: ReadonlySet<string> = new Set(Object.values(OCR_FORMS).flatMap(({ fields }) =>
-  fields.filter(({ canonicalFieldId }) => canonicalFieldId === "ssn").map(({ path }) => path)));
-
-const OCR_SSN_MASK = "[SSN masked]";
-
-/** An admitted OCR answer is one array member, below the leaf the `ssn` guard sees, so each is classified by its own field: an SSN answer's raw, canonical value and read text are masked in place, keeping every leaf address that observation origins name. */
-function maskOcrSsnAnswers(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(maskOcrSsnAnswers);
-  if (value === null || typeof value !== "object") return value;
-  const answer = AdmittedAnswerSchema.safeParse(value);
-  if (answer.success && OCR_SSN_ANSWER_PATHS.has(answer.data.path)) {
-    if (answer.data.state === "read") return { ...answer.data, raw: OCR_SSN_MASK, value: OCR_SSN_MASK };
-    if (answer.data.state === "unreadable") return { ...answer.data, raw: OCR_SSN_MASK, reason: OCR_SSN_MASK };
-    return answer.data;
-  }
-  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, maskOcrSsnAnswers(child)]));
-}
-
-/** An observed field as timeline, Context Data and Logs may hold it: no OCR SSN, including in rows retained before this rule. */
-export function maskObservedOcrSsn(field: z.infer<typeof RedactedFieldSchema>): z.infer<typeof RedactedFieldSchema> {
-  if (field.state !== "allowed") return field;
-  return RedactedFieldSchema.parse({ ...field, value: maskOcrSsnAnswers(field.value) });
-}
-
-/** The observation copy of a leaf: OCR authority keeps the original answers; timeline, Context Data and Logs never receive an OCR SSN. */
 export function redactObservedEvidenceLeaf(
   scope: EvidenceValueScope,
   leaf: EvidenceLeaf,
