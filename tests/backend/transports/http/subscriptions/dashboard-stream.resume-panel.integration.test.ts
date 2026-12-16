@@ -2,16 +2,19 @@ import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createNotificationInbox } from "../../../../../src/backend/runs/notifications/inbox.js";
 import type { NotificationObservationStatus } from "../../../../../src/backend/runs/notifications/observation.js";
+import { readCommittedRunNotes } from "../../../../../src/backend/runs/queries/run-detail.js";
+import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { createDashboardStreamHub, type DashboardStreamConnection, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { notificationSourceEventOf, notificationWireOf, type NotificationWire } from "../../../../../src/models/dashboard/notification-wire.js";
 import { EditableSettingsWireSchema, type EditableSettingsWire } from "../../../../../src/models/dashboard/settings-editor.js";
 import { NotificationPublicationWireSchema, type DashboardStreamEnvelope, type StreamRow } from "../../../../../src/models/dashboard/subscription.js";
+import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
 import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import baseDocument from "../../../../support/fixtures/dashboard/settings-story-document.json" with { type: "json" };
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
-import { claimRunOf, DAY, queuedEventOf, taskEventsOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { claimRunOf, DAY, queuedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
 import { heldReader, manualTimers } from "./dashboard-stream.panel-reader.js";
 
@@ -71,10 +74,19 @@ async function harness(options: Readonly<{ pending: readonly SyncModel[]; maxPen
   const list = rowSource<NotificationWire[]>([], options.pending.includes("notification-list"));
   const settings = rowSource(settingsAt(2), options.pending.includes("settings"));
   const reader = heldReader(), timers = manualTimers();
+  let noteListener: ((notes: readonly TimelineEventRecord[]) => void) | undefined;
   const hub = createDashboardStreamHub({
     projection: world.projection, maxPending: options.maxPending, schedule: timers.schedule, clock: { monotonicMs: () => 0 },
     backfillGaps: { detected: () => assert.fail("unexpected backfill gap") },
-    runPanels: { read: (runId, signal) => reader.read(runId, signal), describeRefusal: failureStatus },
+    runPanels: { read: (runId, signal) => reader.read(runId, signal), describeRefusal: failureStatus,
+      committedNotes: {
+        subscribe: listener => {
+          noteListener = listener;
+          return () => { noteListener = undefined; };
+        },
+        project: (runId, records) => readCommittedRunNotes({ runReader: world.runReader, descriptors: { resolve: () => ({}) } }, runId, records),
+      },
+    },
     notificationStatus: status.source, notificationList: list.source, settings: settings.source,
     notificationPublications: { subscribe: callback => inbox.onPublication(callback), target: () => ({ kind: "storage" }), project: publication => {
       const { notification, event, sourceId, durable } = publication;
@@ -90,7 +102,14 @@ async function harness(options: Readonly<{ pending: readonly SyncModel[]; maxPen
     hub.connect({ day: DAY, run: OPEN_RUN, lastEventId: cursor, lastProjectionGeneration: world.projection.generation() });
   const publish = (identity: string) =>
     inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: world.clock.now().toISOString() });
-  return { world, hub, reader, timers, status, list, settings, resume, publish };
+  const commitNote = (message: string) => {
+    createNoteTimelineWriter({ repository: world.timeline, clock: world.clock }).emitNote({ workflow: "person-lookup",
+      address: { runId: OPEN_RUN, traceId: traceOf(2), attempt: 1, spanPath: traceOf(2) }, level: "step", message });
+    const note = world.timeline.page({ runId: OPEN_RUN }).findLast(record => record.payload.kind === "note");
+    assert.ok(note !== undefined && noteListener !== undefined);
+    noteListener([note]);
+  };
+  return { world, hub, reader, timers, status, list, settings, resume, publish, commitNote };
 }
 
 type Harness = Awaited<ReturnType<typeof harness>>;
@@ -259,5 +278,43 @@ describe("a resumed stream whose run panel is ready first", () => {
     settings.reads[0].resolve(settingsAt(3));
     await tick();
     assert.equal(resumed.pending, 0, "a read owed before the reset is not delivered after it");
+  });
+
+  it("counts each note that passes the pending row toward the live bound", async () => {
+    const { world, reader, settings, resume, commitNote } = await harness({ pending: ["settings"], maxPending: 2 });
+    const resumed = await resume();
+    await panelBeforeRows(resumed, reader, 3);
+    for (const message of ["first", "second", "third"]) commitNote(message);
+    assert.equal(resumed.pending, 1, "the third undelivered note collapses the queue to one reset");
+    const reset = await resumed.next();
+    assert.ok(reset?.type === "reset-required");
+    assert.equal(reset.reason, "cursor-expired");
+    assert.equal(reset.cursor, world.projection.cursor());
+    settings.reads[0].resolve(settingsAt(3));
+    await tick();
+    assert.equal(resumed.pending, 0, "the discarded row is not delivered when its read settles");
+  });
+
+  it("keeps the pending row outside the live bound after notes pass it", async () => {
+    const { reader, settings, resume, commitNote } = await harness({ pending: ["settings"], maxPending: 2 });
+    const resumed = await resume();
+    const panel = await panelBeforeRows(resumed, reader, 3);
+    const nextNote = async () => {
+      const envelope = await resumed.next();
+      assert.ok(envelope?.type === "run-notes");
+      return envelope.notes.map(note => note.message);
+    };
+    commitNote("first");
+    commitNote("second");
+    assert.deepEqual(await nextNote(), ["first"]);
+    commitNote("third");
+    assert.equal(resumed.pending, 3, "two live notes and the handoff's row fit");
+    assert.deepEqual(await nextNote(), ["second"]);
+    assert.deepEqual(await nextNote(), ["third"]);
+    settings.reads[0].resolve(settingsAt(3));
+    const row = await readyChange(resumed);
+    assert.equal(row.after, panel.cursor);
+    assert.equal(settingsRevision(row), 3);
+    assert.equal(resumed.pending, 0);
   });
 });
