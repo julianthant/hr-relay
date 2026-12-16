@@ -73,9 +73,13 @@ export function branchEnvironment(branch: BranchLaunch | undefined) {
   return { [RUNTIME_PROFILE_ENV]: `branch:${binding.branch}`, [BRANCH_BINDING_ENV]: JSON.stringify({ id, binding }) };
 }
 
-export function resolveCheckoutProfile(checkout: string): CheckoutProfile {
+export function checkoutBranch(checkout: string): string {
   const git = checkoutGit(checkout);
-  const branch = git(["branch", "--show-current"]) || detachedBranch(checkout, git);
+  return git(["branch", "--show-current"]) || detachedBranch(checkout, git);
+}
+
+export function resolveCheckoutProfile(checkout: string): CheckoutProfile {
+  const branch = checkoutBranch(checkout);
   if (branch === "staging" || branch === "development") return { profile: branch };
   const registered = findBranch(branchProfilesRoot(currentApplicationDataHostFacts()), branch);
   if (registered === undefined) throw new CheckoutProfileMissingError(checkout, branch);

@@ -47,7 +47,7 @@ const strictOwners = new Map<string, readonly string[]>([
     "src/backend/runs/queries/run-detail-types.ts",
     "src/backend/runs/queries/run-detail/receipts-failures.ts",
     "src/backend/app/composition/dashboard/dashboard-commands.ts",
-    "src/backend/app/composition/dashboard/preview-reads.ts",
+    "src/backend/app/composition/dashboard/seeded-reads.ts",
     "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/trust.ts",
     "src/backend/app/composition/dashboard/write-safety.ts",

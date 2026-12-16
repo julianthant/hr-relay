@@ -209,7 +209,7 @@ The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
 all development PRs and the closing line on Task PRs.
-The preview seeding integration test runs in the ordinary integration job. It seeds each registered
+The seeded dashboard integration test runs in the ordinary integration job. It seeds each registered
 scenario into a fresh temporary store and reads it through the dashboard backend. A PR that changes
 stored data must update its affected scenarios in the same PR.
 Edits and label changes rerun only metadata, independently of any in-progress fast checks.
@@ -744,7 +744,7 @@ Before the dashboard starts, the smoke fixture sets the page’s build stamp to 
 Git commit. Branch names can contain words the smoke checks reject in operator text.
 
 Each smoke spec names its data with `test.use({ scenario })`. `empty`, `everyday` and `needs-you` seed the
-preview scenario in a child process and serve the built dashboard from the real backend over that store
+scenario in a child process and serve the built dashboard from the real backend over that store
 (`scenario-host.ts`). `live-lifecycle` is the hand-built world whose runs the `drive` helpers move; its
 `seed(world)` and synthetic runtime configuration stay while specs need live run rows. A failed spec saves
 its last frame under `tests/smoke/.output/states/`, the folder CI uploads.
