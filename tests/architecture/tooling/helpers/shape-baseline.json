@@ -43,8 +43,7 @@
     "src/backend/storage/sqlite/workbook-library-repository.ts": 5,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 3,
     "src/backend/storage/sqlite/write-commit-contracts.ts": 1,
-    "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1,
-    "src/models/runtime/runtime-environment.ts": 1
+    "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1
   },
   "eslint/max-depth": {
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,
@@ -105,8 +104,7 @@
     "src/backend/storage/sqlite/timeline-repository.ts": 1,
     "src/backend/storage/sqlite/transaction-history.ts": 1,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 4,
-    "src/backend/storage/sqlite/worker-slots.ts": 1,
-    "src/models/runtime/runtime-environment.ts": 1
+    "src/backend/storage/sqlite/worker-slots.ts": 1
   },
   "eslint/max-nested-callbacks": {
     "src/backend/storage/sqlite/workbook-library-repository.ts": 3

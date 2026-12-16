@@ -39,7 +39,7 @@ export const ProfileRegistryDocumentSchema = z.strictObject({
 });
 export type ProfileRegistryDocument = z.infer<typeof ProfileRegistryDocumentSchema>;
 
-export const ProfileSelectionChangeReasonSchema = z.enum([
+const ProfileSelectionChangeReasonSchema = z.enum([
   "profile-activated", "profile-sign-in-refused", "profile-logout-requested", "profile-logout-continuation",
   "profile-registry-published", "profile-incomplete-reclassified", "profile-authority-restored", "profile-startup-held",
 ]);

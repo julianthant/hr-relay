@@ -13,7 +13,7 @@ import {
   LocalProviderAdapterSpecSchema, LOCAL_PROVIDER_ADAPTER_SPECS, FeatureRuntimeSpecSchema, FEATURE_RUNTIME_SPECS,
 } from "./runtime-specs.js";
 
-export const RuntimeDependencySpecSchema = z.strictObject({
+const RuntimeDependencySpecSchema = z.strictObject({
   id: RuntimeDependencyIdSchema,
   kind: z.enum(["runtime", "browser", "config", "path", "storage", "port", "endpoint", "secret", "provider", "feature"]),
   requirement: z.enum(["blocking", "optional"]),
@@ -87,7 +87,7 @@ export const RUNTIME_DEPENDENCIES = deepFreeze(RuntimeDependencySpecSchema.array
   ...providerDependencies(),
 ]));
 
-export const PreflightCheckSpecSchema = z.strictObject({
+const PreflightCheckSpecSchema = z.strictObject({
   id: PreflightCheckIdSchema,
   scope: z.enum(["dashboard", "executor", "workflow", "system", "feature"]),
   severity: z.enum(["warning", "error"]),

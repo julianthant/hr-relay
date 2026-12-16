@@ -10,21 +10,15 @@ import { PredecessorRunEnvelopeSchema, RunEnvelopeSchema } from "./envelope.js";
 
 import { RunLifecycleSchema, RunDelegationRefreshSchema, isClaimedRunState } from "./run-lifecycle.js";
 export {
-  type RequeueCause,
-  type RunOutcome,
   RunStateSchema,
   type RunState,
   RunLifecycleSchema,
   type RunLifecycle,
-  ClaimedRunStateSchema,
-  type ClaimedRunState,
   isClaimedRunState,
   isTerminalRunState,
-  TERMINAL_RUN_REQUEUES,
   runTransitionViolation,
   delegationDependencyTransitionViolation,
   RunDelegationRefreshSchema,
-  type RunDelegationRefresh,
 } from "./run-lifecycle.js";
 export { RunOutcomeSchema } from "./lifecycle-vocabulary.js";
 

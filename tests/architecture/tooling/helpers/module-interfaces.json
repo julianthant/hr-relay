@@ -2352,6 +2352,23 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/runtime",
+      "interfaces": ["src/models/runtime/runtime-environment.ts"],
+      "private": [
+        "src/models/runtime/environment-audit.ts",
+        "src/models/runtime/environment-keys.ts",
+        "src/models/runtime/environment-readers.ts",
+        "src/models/runtime/environment-schemas.ts"
+      ],
+      "privateImporters": [
+        "src/models/runtime/runtime-environment.ts",
+        "src/models/runtime/environment-audit.ts",
+        "src/models/runtime/environment-keys.ts",
+        "src/models/runtime/environment-readers.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/models/task",
       "interfaces": ["src/models/task/task-contract.ts"],
       "private": ["src/models/task/task-definition.ts", "src/models/task/task-validation.ts"],

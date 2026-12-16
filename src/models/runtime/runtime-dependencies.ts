@@ -19,9 +19,7 @@ export {
   LocalProviderAdapterSpecSchema, LOCAL_PROVIDER_ADAPTER_SPECS, FeatureRuntimeSpecSchema, FEATURE_RUNTIME_SPECS,
 } from "./runtime-specs.js";
 export {
-  RuntimeDependencySpecSchema,
   RUNTIME_DEPENDENCIES,
-  PreflightCheckSpecSchema,
   PREFLIGHT_CHECKS,
   RuntimeDependencyRegistrySchema,
   RUNTIME_DEPENDENCY_REGISTRY,

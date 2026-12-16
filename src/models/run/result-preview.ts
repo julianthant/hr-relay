@@ -14,7 +14,7 @@ export const RunDryRunPreviewResultSchema = z.strictObject({
 });
 export type RunDryRunPreviewResult = z.infer<typeof RunDryRunPreviewResultSchema>;
 
-export const RunPreviewStepSchema = z.union([DryRunStepSchema,
+const RunPreviewStepSchema = z.union([DryRunStepSchema,
   z.strictObject({ nodeId: NodeIdSchema, state: z.literal("delegation-preview") }),
 ]);
 export const RunDelegatedDryRunPreviewResultSchema = z.strictObject({

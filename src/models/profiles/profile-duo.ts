@@ -15,7 +15,7 @@ export const DuoPortalDiagnosticCodeSchema = z.enum([
   "copy-signin-duo-scope", "copy-signin-duo-gate-unavailable", "copy-signin-duo-phone-already-requested", "copy-signin-duo-push-unanswered",
   "copy-signin-duo-device-list-unavailable", "copy-signin-duo-method-unavailable", "copy-signin-duo-receipt-unavailable",
 ]);
-export const DuoDiagnosticCodeSchema = z.enum([
+const DuoDiagnosticCodeSchema = z.enum([
   ...DuoPortalDiagnosticCodeSchema.options,
   "ONBOARDING_DUO_ALREADY_STARTED",
   "ONBOARDING_DUO_BROKER_BUSY",
@@ -51,7 +51,7 @@ export const DUO_SCREENS = ["duo-error", "trust-prompt", "push-sent", "device-li
 export const DuoScreenSchema = z.enum(DUO_SCREENS);
 export const DuoFrameOriginSchema = z.enum(["duo", "ucsd-duo", "ucsd-sso", "not-allowlisted"]);
 export const COPY_DUO_FRAME_LIMIT = 32;
-export const CopyDuoScreenSchema = z.strictObject({
+const CopyDuoScreenSchema = z.strictObject({
   stage: z.enum(["gate", "push-options", "after-push"]),
   screen: z.enum([...DUO_SCREENS, "capture-timeout"]),
   frames: z.array(DuoFrameOriginSchema).max(COPY_DUO_FRAME_LIMIT),

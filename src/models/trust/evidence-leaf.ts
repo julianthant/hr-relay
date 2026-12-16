@@ -20,7 +20,7 @@ export const EvidenceLeafPathSchema = z.string().regex(
   "evidence leaf path must be a dot-delimited camelCase object path",
 );
 
-export const EvidenceLeafSchema = z.strictObject({
+const EvidenceLeafSchema = z.strictObject({
   path: EvidenceLeafPathSchema,
   field: z.string().regex(/^[a-z][A-Za-z0-9]*$/),
   value: JsonValueSchema,

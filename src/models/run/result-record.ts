@@ -38,8 +38,8 @@ export const RunTerminalEvidenceResultSchema = z.discriminatedUnion("kind", [
     appliedVersion: PositiveIntSchema,
   }),
 ]);
-export const RUN_TERMINAL_EVIDENCE_SCHEMA_HASH = deriveSchemaHash(RunTerminalEvidenceResultSchema, "output");
-export type RunTerminalEvidenceResult = z.infer<typeof RunTerminalEvidenceResultSchema>;
+const RUN_TERMINAL_EVIDENCE_SCHEMA_HASH = deriveSchemaHash(RunTerminalEvidenceResultSchema, "output");
+type RunTerminalEvidenceResult = z.infer<typeof RunTerminalEvidenceResultSchema>;
 
 const terminalEvidenceSchemaHashes: ReadonlySet<string> = new Set([
   "491980e23e4128e69e199f95f6a56ef735cc08e5419b2c5d587143e2621d18ec",

@@ -19,8 +19,7 @@ import type { DependencyRecord } from "../../rules/workflow/dependencies.js";
 import { GateSourceKindSchema } from "../workflow/gates.js";
 import { RunOutcomeSchema, RequeueCauseSchema } from "./lifecycle-vocabulary.js";
 
-export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
-export type RequeueCause = z.infer<typeof RequeueCauseSchema>;
+type RunOutcome = z.infer<typeof RunOutcomeSchema>;
 
 export const RunStateSchema = z.enum([
   "queued",
@@ -105,8 +104,8 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
 });
 export type RunLifecycle = z.infer<typeof RunLifecycleSchema>;
 
-export const ClaimedRunStateSchema = z.enum(["claimed", "validating", "running"]);
-export type ClaimedRunState = z.infer<typeof ClaimedRunStateSchema>;
+const ClaimedRunStateSchema = z.enum(["claimed", "validating", "running"]);
+type ClaimedRunState = z.infer<typeof ClaimedRunStateSchema>;
 
 export function isClaimedRunState(state: RunState): state is ClaimedRunState {
   return ClaimedRunStateSchema.safeParse(state).success;
@@ -126,7 +125,7 @@ const LEGAL_RUN_TRANSITIONS: ReadonlyMap<RunState, readonly RunState[]> = new Ma
   ["terminal", ["queued"]],
 ]);
 
-export const TERMINAL_RUN_REQUEUES = Object.freeze({
+const TERMINAL_RUN_REQUEUES = Object.freeze({
   "interrupted-requeue": Object.freeze(["interrupted"] as const),
   "delegation-refresh-reopen": Object.freeze(["done", "failed"] as const),
 });
@@ -178,4 +177,4 @@ export const RunDelegationRefreshSchema = z.strictObject({
   retryCommandIds: z.array(CommandIdSchema).min(1),
 }).refine(value => new Set(value.retryCommandIds).size === value.retryCommandIds.length,
   { message: "delegation refresh retries must be unique" });
-export type RunDelegationRefresh = z.infer<typeof RunDelegationRefreshSchema>;
+type RunDelegationRefresh = z.infer<typeof RunDelegationRefreshSchema>;

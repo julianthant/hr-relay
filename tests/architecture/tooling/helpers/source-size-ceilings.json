@@ -19,8 +19,7 @@
     "src/backend/storage/sqlite/storage-doctor.ts": 378,
     "src/backend/storage/sqlite/timeline-repository.ts": 303,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 757,
-    "src/backend/storage/sqlite/worker-custody-migration.ts": 327,
-    "src/models/runtime/runtime-environment.ts": 494
+    "src/backend/storage/sqlite/worker-custody-migration.ts": 327
   },
   "functions": {
     "src/backend/storage/sqlite/assistant-history.ts#createAssistantM1HistoryRepository": 413,

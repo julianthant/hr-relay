@@ -23,7 +23,7 @@ import { RunOutcomeSchema, TerminalNotRunReasonSchema } from "./lifecycle-vocabu
 
 import { isRunPreviewSchemaHash } from "./result-preview.js";
 
-export const ResolvedTerminalDependencySchema = z.strictObject({
+const ResolvedTerminalDependencySchema = z.strictObject({
   state: z.literal("resolved"),
   nodeId: NodeIdSchema,
   checkpoint: z.strictObject({
@@ -42,13 +42,13 @@ export const ResolvedTerminalDependencySchema = z.strictObject({
   operationSources: z.array(z.strictObject({ path: ContractFieldPathSchema, identity: DeclaredActionIdentitySchema })).optional(),
 });
 
-export const NotRunTerminalDependencySchema = z.strictObject({
+const NotRunTerminalDependencySchema = z.strictObject({
   state: z.literal("not-run"),
   nodeId: NodeIdSchema,
   reason: TerminalNotRunReasonSchema,
 });
 
-export const AssertedTerminalDependencySchema = z.strictObject({
+const AssertedTerminalDependencySchema = z.strictObject({
   state: z.literal("asserted"),
   nodeId: NodeIdSchema,
   step: z.string().min(1),
@@ -73,7 +73,7 @@ export const ChildTerminalDependencySchema = z.strictObject({
   operationLineage: z.array(z.strictObject({ path: ContractFieldPathSchema, inputs: z.array(OperationInputLineageSchema).min(1) })).optional(),
 });
 
-export const DelegationTerminalMemberSchema = z.strictObject({
+const DelegationTerminalMemberSchema = z.strictObject({
   dependencyId: DependencyIdSchema,
   settlement: RefreshedRunSettlementSchema.optional(),
   runId: RunIdSchema, itemId: ItemIdSchema, workflowId: WorkflowIdSchema,
@@ -110,7 +110,7 @@ export const DelegationTerminalDependencySchema = DelegationReceiptSchema.superR
   }
 });
 
-export const GateTerminalDependencySchema = z.strictObject({
+const GateTerminalDependencySchema = z.strictObject({
   state: z.literal("gate-resolved"),
   nodeId: NodeIdSchema,
   gate: z.strictObject({ runId: RunIdSchema, gateId: GateIdSchema }),

@@ -27,7 +27,7 @@ import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
 import { workStudyRows } from "./evidence-classification/work-study.js";
 
 export { evidenceScopeKey, maskObservedOcrSsn };
-export { EvidenceLeafPathSchema, EvidenceValueScopeSchema, EvidenceLeafSchema, evidenceLeaves, type EvidenceLeaf, type EvidenceValueScope } from "./evidence-leaf.js";
+export { EvidenceLeafPathSchema, EvidenceValueScopeSchema, evidenceLeaves, type EvidenceLeaf, type EvidenceValueScope } from "./evidence-leaf.js";
 
 export const EvidenceFieldClassificationSchema = z.strictObject({
   scope: EvidenceValueScopeSchema,
