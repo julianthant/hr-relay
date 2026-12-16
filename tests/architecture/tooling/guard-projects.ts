@@ -252,7 +252,7 @@ export const SAFETY_CRITICAL_FILES = [
   ...["worker-loop", "worker-turn", "worker-sessions", "session-acquisition", "session-control", "session-driver-lease", "session-registry"]
     .map(file => `src/backend/runtime/workers/${file}.ts`),
   "src/**/*recovery*.ts",
-  ...["write-resolution-binding", "write-input-rebuild", "write-sequencer", "write-runtime", "bounded-task", "idempotency-probe", "receipt-citations"]
+  ...["parked-write-target", "write-resolution-binding", "write-input-rebuild", "write-sequencer", "write-runtime", "bounded-task", "idempotency-probe", "receipt-citations"]
     .map((file) => `src/backend/runtime/writes/${file}.ts`),
   ...[
     "inline-write-recovery", "saved-effect-verification", "settled-write-reuse", "transaction-admission",
