@@ -156,9 +156,15 @@ function prepareHealthWrite({ database, signal }: HealthInput) {
   const stop = () => controller.abort(cancelled);
   signal?.addEventListener("abort", stop, { once: true });
   const retain = () => signal?.removeEventListener("abort", stop);
-  const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal)
+  let unusedClosed = false;
+  const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal, () => { unusedClosed = true; })
     .catch((error: unknown) => ({ error })).finally(retain);
-  return { records, result, retain, cancelled, async fail(reason: unknown) {
+  async function stopIdle() {
+    controller.abort(cancelled);
+    const outcome = await result;
+    if ("error" in outcome && outcome.error !== cancelled && !unusedClosed) throw outcome.error;
+  }
+  return { records, result, retain, cancelled, stopIdle, async fail(reason: unknown) {
     controller.abort(reason);
     const outcome = await result;
     if ("error" in outcome && outcome.error !== cancelled && outcome.error !== reason) throw outcome.error;
@@ -204,7 +210,7 @@ export function createNotificationHealthObserver(input: HealthInput) {
     if (stopped()) {
       const idle = prepared;
       prepared = undefined;
-      return idle?.fail(idle.cancelled);
+      return idle?.stopIdle();
     }
     if (mode === "prepare") {
       prepared ??= prepareHealthWrite(input);

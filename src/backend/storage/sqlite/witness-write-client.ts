@@ -12,6 +12,7 @@ const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("settled"), generation: z.int().positive() }),
 ]);
 
+type WriteOptions = { signal?: AbortSignal; onUnusedClosed?: () => void };
 const tails = new WeakMap<RuntimeAdmission, Promise<void>>();
 const unknown = () => new Error("witness-write-outcome-unknown");
 
@@ -62,17 +63,17 @@ function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: obj
       ready.resolve();
     } catch (error) { fail(error); }
   });
-  return { closed, fail };
+  return { closed, fail, wasSent: () => sent };
 }
 
-async function launch(admission: RuntimeAdmission, payload: object, entry: URL, signal?: AbortSignal) {
+async function launch(admission: RuntimeAdmission, payload: object, entry: URL, { signal, onUnusedClosed }: WriteOptions) {
   signal?.throwIfAborted();
   admission.assertProfileRuntime();
   const lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("witness-write-root-required");
   const args = [String(lifetime.port), ...(copySigninFixtureWorkspace() === undefined ? [] : ["fixture"])];
   const child = fork(entry, args, { execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"] });
-  const { closed, fail } = exchange(child, admission, payload, signal);
+  const { closed, fail, wasSent } = exchange(child, admission, payload, signal);
   let owned = false;
   try {
     const transfer = lifetime.share(child);
@@ -81,15 +82,20 @@ async function launch(admission: RuntimeAdmission, payload: object, entry: URL, 
     void transfer.catch(fail);
   } catch (error) { fail(error); }
   try { return await closed; }
-  finally { if (owned) lifetime.assertOwnedChildClosed(child); }
+  finally {
+    if (owned) {
+      lifetime.assertOwnedChildClosed(child);
+      if (!wasSent()) onUnusedClosed?.();
+    }
+  }
 }
 
-export function submitWitnessWrite(admission: RuntimeAdmission, payload: object, source?: URL, signal?: AbortSignal) {
+export function submitWitnessWrite(admission: RuntimeAdmission, payload: object, source?: URL, options: WriteOptions = {}) {
   if (source && (BACKEND_BUNDLE || source.href !== new URL("../../../../scripts/bench/read-lanes-keyless-workload.ts", import.meta.url).href)) {
     throw new Error("witness-write-entry-refused");
   }
   const entry = source ?? backendEntry(new URL("./witness-write-worker.js", import.meta.url));
-  const pending = (tails.get(admission) ?? Promise.resolve()).then(() => launch(admission, payload, entry, signal));
+  const pending = (tails.get(admission) ?? Promise.resolve()).then(() => launch(admission, payload, entry, options));
   tails.set(admission, pending.then(() => {}, () => {}));
   return pending;
 }
