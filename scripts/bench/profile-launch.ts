@@ -1,17 +1,31 @@
 import { benchEnvironment } from "./bench-workspace.js";
 import { execFile, execFileSync, fork, spawn, type ChildProcess } from "node:child_process";
-import { cpSync, mkdtempSync, realpathSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { DashboardComposeInput } from "../../src/backend/app/composition/dashboard/compose.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV } from "../../src/models/config/secrets.js";
 import type { SEEDED_STORE_PREFIX } from "./seeded-store-binding.js";
+import { systemClock } from "../../src/rules/time/clock.js";
 
 export type { ChildProcess };
+
+const g2Start = systemClock.monotonicMs();
+const g2Phases = ["build-start", "build-end", "optimize-start", "optimize-end", "report-start", "report-end",
+  "shape-start", "shape-end", "authority", "ready", "handoff", "reads", "rebuild", "close", "first-reads", "written"] as const;
+export const G2Marker = z.tuple([z.enum(g2Phases), z.enum(["A", "B", ""]), z.string().regex(/^\d+$/u)]);
+
+export function markG2(phase: typeof g2Phases[number], shape?: "A" | "B"): void {
+  const root = tmpdir();
+  const file = join(root, "g2-phases");
+  if (!/^seed-[a-zA-Z0-9]{6}$/u.test(basename(root)) || !existsSync(file)) return;
+  const marker = G2Marker.parse([phase, shape ?? "", String(Math.round(systemClock.monotonicMs() - g2Start))]);
+  appendFileSync(file, `${marker.join(",")}\n`);
+}
 
 export const CloneDashboardReadySchema = z.object({
   type: z.literal("hrauto-dashboard-ready"),

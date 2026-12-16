@@ -1,5 +1,5 @@
 import { inBenchWorkspace } from "./bench-workspace.js";
-import { buildBenchStore, spawnSeededBench } from "./profile-launch.js";
+import { buildBenchStore, markG2, spawnSeededBench } from "./profile-launch.js";
 import assert from "node:assert/strict";
 import type { z } from "zod";
 import { readdirSync } from "node:fs";
@@ -162,6 +162,7 @@ export async function bindSeededStore(values: SeededValues): Promise<string | un
 }
 
 async function spawnOnStore(entry: string, directory: string): Promise<void> {
+  markG2("report-start");
   const child = spawnSeededBench(entry, directory);
   const stop = () => { child.kill("SIGTERM"); };
   process.on("SIGINT", stop);
@@ -172,6 +173,7 @@ async function spawnOnStore(entry: string, directory: string): Promise<void> {
       child.once("close", (code, signal) => resolve({ code, signal }));
     });
     if (exit.code === null) throw new Error(`seeded-store-child-interrupted: ${String(exit.signal)}`);
+    markG2("report-end");
     process.exitCode = exit.code;
   } finally {
     process.off("SIGINT", stop);
@@ -193,7 +195,9 @@ export async function withSeededStore<T>(input: z.input<typeof SeededStoreSizeSc
   run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
   const size = SeededStoreSizeSchema.parse(input);
   return withBenchClone({ source: "seed", run: async (directory, retain) => {
+    markG2("build-start");
     buildBenchStore(seededStoreBuilderArgs(directory, size, build), build.checkout);
+    markG2("build-end");
     return run(directory, retain);
   } });
 }

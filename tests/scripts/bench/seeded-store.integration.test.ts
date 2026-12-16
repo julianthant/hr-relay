@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { G2Marker } from "../../../scripts/bench/profile-launch.js";
 import { nativeStatePath, seededHistory, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { nativeTemplates } from "../../../scripts/bench/seeded-store-native.js";
 import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-options.js";
@@ -187,6 +188,8 @@ it("writes the seeded G2 report outside the checkout and removes the store", asy
   const reports = () => readdirSync(process.cwd()).filter(name => name.startsWith("read-lanes-g2-")).sort();
   const before = { stores: seededStores(), reports: reports() };
   const directory = mkdtempSync(join(tmp(), "relay-bench-report-"));
+  const file = join(tmp(), "g2-phases");
+  writeFileSync(file, "", { flag: "wx", mode: 0o600 });
   try {
     const { stdout } = await bench("read-lanes.ts", ["--runs", "1", "--g2-output-dir", directory]);
     expect(stdout).toContain('"verdict"');
@@ -196,7 +199,15 @@ it("writes the seeded G2 report outside the checkout and removes the store", asy
     expect(others).toEqual([]);
     expect(seededStores()).toEqual(before.stores);
     expect(reports()).toEqual(before.reports);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+    if (existsSync(file)) {
+      for (const line of readFileSync(file, "utf8").trim().split("\n")) {
+        const marker = G2Marker.safeParse(line.split(","));
+        if (marker.success) process.stdout.write(`${marker.data.filter(Boolean).join(" ")}\n`);
+      }
+    }
+  }
 }, 180_000);
 
 it("removes the store when the bench fails", async () => {

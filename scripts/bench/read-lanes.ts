@@ -1,6 +1,6 @@
 import { inBenchWorkspace } from "./bench-workspace.js";
 import { runBench } from "./bench-result.js";
-import { benchGit, runBenchShape } from "./profile-launch.js";
+import { benchGit, markG2, runBenchShape } from "./profile-launch.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
@@ -172,8 +172,10 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
       const results: Record<Shape, Run[]> = { A: [], B: [] };
       for (let index = 0; index < runs; index++) {
         for (const shape of ShapeSchema.options) {
+          markG2("shape-start", shape);
           const output = runBenchShape(["--import", "tsx", fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace, ...fixtureArgs],
             workspace, profile, values.seeded === true);
+          markG2("shape-end", shape);
           results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
         }
       }
@@ -190,6 +192,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
         shapes, firstReads: firstRead.firstReads, limits: firstRead.limits, runs: results };
       const path = join(values["g2-output-dir"], `read-lanes-g2-${new Date(systemClock.nowMs()).toISOString().replaceAll(":", "-")}.json`);
       writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+      markG2("written");
       process.stdout.write(`${JSON.stringify({ verdict: report.verdict, seedMix: report.seedMix, limiters: report.limiters,
         firstReadFailures: report.firstReadFailures, firstReads: report.firstReads, shapes: report.shapes }, null, 2)}\nwrote ${path}\n`);
     } });

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase as StorageDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
+import { markG2 } from "./profile-launch.js";
 import { measureLaneFirstReads } from "./read-lanes-first-read.js";
 import { measureKeylessInvalidations, measureModelRebuild, startModelStallSeries } from "./read-lanes-model.js";
 import { runModelStartupHandoff } from "./read-lanes-startup.js";
@@ -23,6 +24,7 @@ export const RunSchema = z.strictObject({ shape: ShapeSchema, readyMs: z.number(
 export type Run = z.infer<typeof RunSchema>;
 
 async function measureReads(database: StorageDatabase, admission: RuntimeAdmission, shape: Shape, model: boolean): Promise<Run> {
+  markG2("authority", shape);
   const [{ createDashboardReadHost }, { createDashboardBackgroundReader }] = await Promise.all([
     import("../../src/backend/storage/sqlite/dashboard-read-host.js"),
     import("../../src/backend/storage/sqlite/dashboard-background-read-worker.js"),
@@ -39,8 +41,10 @@ async function measureReads(database: StorageDatabase, admission: RuntimeAdmissi
   try {
     await lanes.ready;
     await lanes.model?.whenAt(0, AbortSignal.timeout(120_000));
+    markG2("ready", shape);
     const startup = model ? await runModelStartupHandoff({ history, lanes, stateRoot: admission.stateRoot }) : undefined;
     const readyMs = systemClock.monotonicMs() - started;
+    markG2("handoff", shape);
     await delay(5);
     cold.stop();
     const rssReadyBytes = process.memoryUsage.rss();
@@ -56,9 +60,13 @@ async function measureReads(database: StorageDatabase, admission: RuntimeAdmissi
       || !isDeepStrictEqual(mixed.records, history.authority.timelineEvents.page(boundary))) {
       throw new Error("read-lanes-bench-timeline-records-mismatch");
     }
+    markG2("reads", shape);
     const rebuild = model ? await measureModelRebuild(lanes, join(admission.stateRoot, "state.db")) : undefined;
+    markG2("rebuild", shape);
     await lanes.close();
+    markG2("close", shape);
     const firstReads = await measureLaneFirstReads({ openHost, shape, history });
+    markG2("first-reads", shape);
     return RunSchema.parse({ shape, readyMs, firstReads, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
       addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes, ...rebuild === undefined ? [] : [rebuild.rssAfterRebuildBytes]) - rssBeforeBytes,
       historyArchive: true, cursorOffset, timelineHighWater,
