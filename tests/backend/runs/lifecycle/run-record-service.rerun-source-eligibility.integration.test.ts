@@ -38,7 +38,7 @@ function storedIneligibleSourcePlan(h: Harness, source: RunRecord) {
   })}`);
   const rerun = RerunPlanSchema.parse({ source: sourceCoordinate, warnings: [], warningDigest });
   const record = StartPlanRecordSchema.parse({ ...template, startPlanId: h.planIds.uuid(), rerun,
-    inputFingerprint: derivePlannedInputFingerprint(template.planned, template.ingressSchemaHash, template.canonicalInputSchemaHash, rerun, template.stepOmissions) });
+    inputFingerprint: derivePlannedInputFingerprint(template.planned, template.ingressSchemaHash, template.canonicalInputSchemaHash, { ...template, rerun }) });
   assert.equal(h.database.authority.startPlans.create(record).state, "inserted");
   return StartPlanWireSchema.parse({ ...ordinary, startPlanId: record.startPlanId, rerun,
     fingerprints: { ...ordinary.fingerprints, inputFingerprint: record.inputFingerprint } });
@@ -52,7 +52,6 @@ function snapshot(h: Harness, source: RunRecord) {
 }
 
 describe("Rerun source eligibility at planning and final consumption", () => {
-  // A cancelled source reruns (rerun-values.integration.test.ts); a discarded or superseded one never does.
   for (const kind of ["discarded", "superseded"] as const) {
     it(`refuses ${kind} source planning without persisting a plan or lifecycle effects`, async () => {
       const h = await harness(); const source = sourceOf(h, kind);

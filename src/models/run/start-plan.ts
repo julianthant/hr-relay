@@ -100,9 +100,7 @@ export const StartPlanRecordSchema = z.strictObject({
     plan.planned,
     plan.ingressSchemaHash,
     plan.canonicalInputSchemaHash,
-    plan.rerun,
-    plan.stepOmissions,
-    plan.testSubject,
+    plan,
   )) {
     context.addIssue({
       code: "custom",
@@ -147,15 +145,12 @@ export function deriveCanonicalInputDigest(value: unknown, bindings?: readonly P
 }
 
 export function derivePlannedInputFingerprint(
-  ...[planned, ingressSchemaHash, canonicalInputSchemaHash, rerun, stepOmissions, testSubject]: [
-    planned: readonly PlannedRun[],
-    ingressSchemaHash: string,
-    canonicalInputSchemaHash: string,
-    rerun?: RerunPlan,
-    stepOmissions?: StepOmissions,
-    testSubject?: string,
-  ]
+  planned: readonly PlannedRun[],
+  ingressSchemaHash: string,
+  canonicalInputSchemaHash: string,
+  options: Readonly<{ rerun?: RerunPlan; stepOmissions?: StepOmissions; testSubject?: string }> = {},
 ): string {
+  const { rerun, stepOmissions, testSubject } = options;
   return FingerprintSchema.parse(createHash("sha256")
     .update("hrauto:start-plan-input:v3\0")
     .update(canonicalJsonStringify({
