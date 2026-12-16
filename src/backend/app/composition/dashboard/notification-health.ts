@@ -165,8 +165,8 @@ function prepareHealthWrite({ database, signal }: HealthInput) {
   } };
 }
 
-async function publishHealth(input: HealthInput, worker: HealthWorker, reading: NotificationHealthReading, publishedBackups: Set<string>) {
-  const priorWal = input.database.authority.notificationHealth.get("wal-growth");
+async function publishHealth(input: HealthInput, worker: HealthWorker, reading: NotificationHealthReading,
+  { priorWal, publishedBackups }: { priorWal: Parameters<typeof walSamples>[0]; publishedBackups: Set<string> }) {
   const { database, inbox, clock } = input;
   const at = clock.now().toISOString();
   const samples = walSamples(priorWal, at, reading.walBytes);
@@ -190,9 +190,9 @@ async function publishHealth(input: HealthInput, worker: HealthWorker, reading: 
   return ownWrite(database, records, worker);
 }
 
-function sampleFresh({ database, clock }: HealthInput) {
-  const prior = database.authority.notificationHealth.get("wal-growth");
-  return prior !== undefined && clock.nowMs() - Date.parse(prior.observedAt) < 60_000;
+function readWalObservation({ database, clock }: HealthInput) {
+  const priorWal = database.authority.notificationHealth.get("wal-growth");
+  return { priorWal, fresh: priorWal !== undefined && clock.nowMs() - Date.parse(priorWal.observedAt) < 60_000 };
 }
 
 export function createNotificationHealthObserver(input: HealthInput) {
@@ -210,7 +210,7 @@ export function createNotificationHealthObserver(input: HealthInput) {
       prepared ??= prepareHealthWrite(input);
       return;
     }
-    if (sampleFresh(input)) return;
+    if (readWalObservation(input).fresh) return;
     const worker = prepared ?? prepareHealthWrite(input);
     prepared = undefined;
     let reading: NotificationHealthReading;
@@ -222,8 +222,10 @@ export function createNotificationHealthObserver(input: HealthInput) {
     }
     let advanced: HeartbeatSample | undefined;
     try {
-      if (stopped() || sampleFresh(input)) return worker.fail(worker.cancelled);
-      advanced = await publishHealth(input, worker, reading, publishedBackups);
+      if (stopped()) return worker.fail(worker.cancelled);
+      const { priorWal, fresh } = readWalObservation(input);
+      if (fresh) return worker.fail(worker.cancelled);
+      advanced = await publishHealth(input, worker, reading, { priorWal, publishedBackups });
     }
     catch (error) {
       await worker.fail(error);
