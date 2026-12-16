@@ -86,7 +86,7 @@ function fieldFreshness(policy: Parameters<typeof resolveFreshnessBound>[0], pat
   });
 }
 
-export function dataOriginViewsOf(descriptor: AnyWorkflowDescriptor): readonly RunDetailDataOriginView[] {
+export function dataOriginViewsOf({ descriptor }: { readonly descriptor: AnyWorkflowDescriptor }): readonly RunDetailDataOriginView[] {
   const nodes = descriptorRuntimeNodes(descriptor);
   const commitNodeIds = new Set(
     nodes.filter((node) => node.kind === "transaction").map((node) => String(node.id)),

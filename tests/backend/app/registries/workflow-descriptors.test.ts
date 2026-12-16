@@ -15,7 +15,7 @@ const storeSystems = new Map(TASK_STORES.flatMap(store => store.kind === "browse
 const modules = [...READABLE_WORKFLOW_MODULES, ...STEP_PROOF_MODULES];
 
 it("gives every data origin the system of the store that implements its task, including step proofs", () => {
-  const origins = modules.flatMap(({ descriptor }) => dataOriginViewsOf(descriptor));
+  const origins = modules.flatMap(module => dataOriginViewsOf(module));
   expect(STEP_PROOF_MODULES.length).toBeGreaterThan(0);
   expect(origins.length).toBeGreaterThan(0);
   expect(origins.map(({ taskId, system }) => [taskId, system])).toEqual(origins.map(({ taskId }) => [taskId, storeSystems.get(taskId)]));

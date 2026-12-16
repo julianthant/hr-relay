@@ -30,7 +30,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
         ...descriptor,
         gateNodes: gateNodeViewsOf(descriptor),
         writeContracts: writeContractViewsOf(descriptor),
-        dataOrigins: dataOriginViewsOf(descriptor),
+        dataOrigins: dataOriginViewsOf({ descriptor }),
       };
     },
   };
