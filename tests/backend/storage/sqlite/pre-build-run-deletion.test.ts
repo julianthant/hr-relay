@@ -216,12 +216,16 @@ it("deletes a predecessor run while the timeline still holds a debug row, then m
     assert.equal(inspectNativeAuthority(database, SHAPE_VERSION).schemaVersion, SHAPE_VERSION);
     database.exec("BEGIN EXCLUSIVE");
     requireSettledPreBuildRun(database, RUN_ID, NOW, owner(database));
+    assert.ok(SHAPE_VERSION < 39);
+    assert.equal(database.prepare("SELECT payload_json FROM timeline_events WHERE id=? AND kind='debug'").get(debug.eventId)?.payload_json,
+      canonicalJsonStringify(debug));
     applyAuthorityMigrationsAfter(database, SHAPE_VERSION, { now: NOW, captureFile: () => { throw new Error("artifact-unexpected"); } });
     database.prepare("UPDATE database_states SET schema_version=?").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
     database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
     database.exec("COMMIT");
     assert.equal(inspectNormalAuthority(database).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.equal(database.prepare("SELECT count(*) AS count FROM runs").get()?.count, 0);
+    assert.equal(database.prepare("SELECT cleanup_state FROM deleted_runs WHERE run_id=?").get(RUN_ID)?.cleanup_state, "pending");
     assert.deepEqual(database.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('timeline_events','debug_events')").all(), []);
     assert.equal(database.prepare("SELECT count(*) AS count FROM run_evidence WHERE id=?").get(debug.eventId)?.count, 0);
   } finally { database.close(); }
