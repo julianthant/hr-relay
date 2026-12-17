@@ -7,6 +7,7 @@ import { it } from "vitest";
 import {
   captureRestoreWriteFenceProof,
   readRestoreWriteFences,
+  advanceRestoreFenceDigest,
   readUnresolvedRestoreWrites,
 } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -258,4 +259,50 @@ it("preserves the exact digest and a late parked write across text and numeric k
   assert.equal(proof.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
   db.exec("DELETE FROM timeline_events WHERE cursor=1000");
   assert.throws(() => proof.assertPreservedBy(db), /restore-would-weaken-write-evidence/u);
+});
+
+it("keeps the full restore digest across protected changes and rollback without rescanning unchanged tables", () => {
+  using db = authority();
+  retainEvidence(db);
+  const statements: string[] = [];
+  const source = {
+    prepare(sql: string) {
+      statements.push(sql);
+      return db.prepare(sql);
+    },
+  };
+  let prior = advanceRestoreFenceDigest(source, new Set());
+  assert.equal(prior.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  for (const [sql, rollback] of [
+    ["INSERT INTO run_results VALUES ('new','{}')", false],
+    ["UPDATE run_results SET payload_json='[1]' WHERE id='new'", false],
+    ["DELETE FROM run_results", true],
+    ["DELETE FROM run_results WHERE id='run'", false],
+  ] as const) {
+    db.exec("BEGIN IMMEDIATE");
+    db.exec(sql);
+    statements.length = 0;
+    const next = advanceRestoreFenceDigest(source, new Set(["run_results"]), prior);
+    assert.ok(!statements.some(statement => statement.startsWith("SELECT * FROM commands ")));
+    assert.notEqual(next.digest, prior.digest);
+    assert.equal(next.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+    db.exec(rollback ? "ROLLBACK" : "COMMIT");
+    if (!rollback) prior = next;
+    using proof = capture(db);
+    assert.equal(prior.digest, proof.digest);
+  }
+  db.exec("DELETE FROM deleted_runs");
+  const empty = advanceRestoreFenceDigest(source, new Set(["deleted_runs"]), prior);
+  assert.equal(empty.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+});
+
+it("preserves the indexed digest when a protected table exceeds the in-memory budget", () => {
+  using db = authority();
+  retainEvidence(db);
+  db.prepare("INSERT INTO run_batches VALUES (?,?)").run("large", "x".repeat(4 * 1024 * 1024));
+  const before = advanceRestoreFenceDigest(db, new Set());
+  assert.equal(before.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  db.exec("DELETE FROM run_results");
+  const after = advanceRestoreFenceDigest(db, new Set(["run_results"]), before);
+  assert.equal(after.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
 });
