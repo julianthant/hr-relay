@@ -18,7 +18,7 @@ import { StartCommandRequestSchema } from "../../../../src/rules/commands/comman
 import { deriveTraceId } from "../../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
@@ -29,8 +29,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
   const clock = manualClock(new Date("2026-11-28T18:00:00.000Z"));
   const now = () => clock.now().toISOString(), enqueuedAt = now();
   const options = { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-run-watch-upgrade-fixture" };
-  const open = (admission: typeof profile.admission) => AuthorityDatabase.open(admission, options, clock,
-    undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: profile.stateRoot }));
+  const open = (admission: typeof profile.admission) => AuthorityDatabase.open(admission, options, { clock, credentials: createCredentialStore({ admission, stateRoot: profile.stateRoot }) });
   const run = runRecordOf({ seed: 1, workflow: "person-lookup", runNumber: 1, enqueuedAt });
   const runId = run.envelope.runId, conversationId = randomUUID(), actionId = randomUUID(), commandId = randomUUID();
   try {
@@ -73,7 +72,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
       assert.equal(search.rebuild({ restart: true, limit: 10 }, readMetaRow(raw).authority_generation, parkedAt).state, "published");
     }
     clock.advanceWall(1000);
-    assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, clock),
+    assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock }),
       { state: "upgraded", fromSchemaVersion: 52, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
 
     const admission = profile.machine.profiles.admitProfile(profileId);
@@ -113,7 +112,7 @@ it("recovers an undelivered watch after close and commits one chat line and mark
   const clock = manualClock(new Date("2026-11-28T18:00:00.000Z")), at = clock.now().toISOString();
   const conversationId = randomUUID(), messageId = randomUUID(), runId = randomUUID();
   const open = () => AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-run-watch-fixture" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    { clock, credentials: boundProfileCredentials(profile.admission) });
   const watcher = (database: AuthorityDatabase, failDelivery = false) => createAssistantRunWatcher({
     store: { ...database.authority.assistantRunWatches, delivered(event) {
       if (failDelivery) throw new Error("synthetic watch commit fault");
@@ -202,48 +201,7 @@ it.each(["parked", "park-before-watch", "park-after-watch", "removed", "deleted"
     watcher.change(conversationId, runId, { kind: "run", action: "add", number: 1 });
 
     const firstTerminalAt = now();
-    if (scenario === "park-before-watch") {
-      assert.equal(current().lifecycle.state, "queued");
-    } else if (scenario === "parked" || scenario === "park-after-watch") {
-      if (scenario === "park-after-watch") park();
-      resume();
-    } else if (scenario === "removed") {
-      const duplicateId = randomUUID();
-      assert.equal(runs.enqueue({ ...run, envelope: { ...run.envelope, runId: duplicateId,
-        workflow: "separations", traceId: deriveTraceId("sep", duplicateId, clock) } }).state, "inserted");
-      assert.equal(store.runIdByNumber(1), undefined);
-      assert.throws(() => database.withAuthorityTransaction(() => {
-        assert.equal(cancel().state, "applied");
-        assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version]), [["cancelled", current().version]]);
-        throw new Error("rollback terminal change");
-      }), /rollback terminal change/u);
-      assert.equal(current().lifecycle.state, "queued");
-      assert.deepEqual(store.pending(now()), []);
-      assert.equal(cancel().state, "applied");
-      assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version]), [["cancelled", current().version]]);
-      watcher.change(conversationId, runId, { kind: "run", action: "remove", selected: runId });
-      assert.deepEqual(store.pending(now()).map(event => event.outcome), ["cancelled"]);
-    } else if (scenario === "deleted") {
-      const terminal = cancel();
-      assert.ok(terminal.state === "applied" && "run" in terminal);
-      assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version]), [["cancelled", terminal.run.version]]);
-      clock.advanceWall(1000);
-      assert.equal(service.delete({ commandId: randomUUID(), runId, expectedVersion: terminal.run.version }).state, "deleted");
-    } else if (scenario === "crash-deleted") {
-      const claim = runClaim(current()); assert.ok(claim);
-      const terminal = service.recoverCrash({ commandId: randomUUID(), runId, expectedVersion: current().version,
-        claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: now() }, lifetime);
-      assert.ok(terminal.state === "applied" && "run" in terminal);
-      assert.equal(terminal.run.lifecycle.state, "terminal");
-      assert.equal(terminal.run.lifecycle.outcome, "failed");
-      assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version, event.at]), [["failed", terminal.run.version, firstTerminalAt]]);
-      clock.advanceWall(1000);
-      assert.equal(service.delete({ commandId: randomUUID(), runId, expectedVersion: terminal.run.version }).state, "deleted");
-    } else if (scenario === "cancelling") {
-      assert.equal(cancel().state, "applied");
-      assert.equal(current().cancelRequested, true);
-      assert.equal(current().lifecycle.state, "running");
-    } else {
+    function interruptAndRequeue() {
       const claimed = current(), claim = runClaim(claimed); assert.ok(claim);
       const interrupted = runs.transition({ runId, expectedVersion: claimed.version, now: now(),
         claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
@@ -274,20 +232,75 @@ it.each(["parked", "park-before-watch", "park-after-watch", "removed", "deleted"
         assert.equal(cancel().state, "applied");
       }
     }
+
+    function changeWatchedRun() {
+      if (scenario === "park-before-watch") {
+        assert.equal(current().lifecycle.state, "queued");
+      } else if (scenario === "parked" || scenario === "park-after-watch") {
+        if (scenario === "park-after-watch") park();
+        resume();
+      } else if (scenario === "removed") {
+        const duplicateId = randomUUID();
+        assert.equal(runs.enqueue({ ...run, envelope: { ...run.envelope, runId: duplicateId,
+          workflow: "separations", traceId: deriveTraceId("sep", duplicateId, clock) } }).state, "inserted");
+        assert.equal(store.runIdByNumber(1), undefined);
+        assert.throws(() => database.withAuthorityTransaction(() => {
+          assert.equal(cancel().state, "applied");
+          assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version]), [["cancelled", current().version]]);
+          throw new Error("rollback terminal change");
+        }), /rollback terminal change/u);
+        assert.equal(current().lifecycle.state, "queued");
+        assert.deepEqual(store.pending(now()), []);
+        assert.equal(cancel().state, "applied");
+        assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version]), [["cancelled", current().version]]);
+        watcher.change(conversationId, runId, { kind: "run", action: "remove", selected: runId });
+        assert.deepEqual(store.pending(now()).map(event => event.outcome), ["cancelled"]);
+      } else if (scenario === "deleted") {
+        const terminal = cancel();
+        assert.ok(terminal.state === "applied" && "run" in terminal);
+        assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version]), [["cancelled", terminal.run.version]]);
+        clock.advanceWall(1000);
+        assert.equal(service.delete({ commandId: randomUUID(), runId, expectedVersion: terminal.run.version }).state, "deleted");
+      } else if (scenario === "crash-deleted") {
+        const claim = runClaim(current()); assert.ok(claim);
+        const terminal = service.recoverCrash({ commandId: randomUUID(), runId, expectedVersion: current().version,
+          claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: now() }, lifetime);
+        assert.ok(terminal.state === "applied" && "run" in terminal);
+        assert.equal(terminal.run.lifecycle.state, "terminal");
+        assert.equal(terminal.run.lifecycle.outcome, "failed");
+        assert.deepEqual(store.pending(now()).map(event => [event.outcome, event.version, event.at]), [["failed", terminal.run.version, firstTerminalAt]]);
+        clock.advanceWall(1000);
+        assert.equal(service.delete({ commandId: randomUUID(), runId, expectedVersion: terminal.run.version }).state, "deleted");
+      } else if (scenario === "cancelling") {
+        assert.equal(cancel().state, "applied");
+        assert.equal(current().cancelRequested, true);
+        assert.equal(current().lifecycle.state, "running");
+      } else {
+        interruptAndRequeue();
+      }
+    }
+
+    changeWatchedRun();
     watcher.reconcile();
     watcher.reconcile();
     const events = watcher.view().events;
-    assert.deepEqual(events.map(event => event.title), scenario === "parked" || scenario === "park-after-watch" ? ["Person Lookup #1 needs you"]
-      : scenario === "deleted" || scenario === "removed" ? ["Person Lookup #1 ended (cancelled)"]
-        : scenario === "crash-deleted" ? ["Person Lookup #1 failed"]
-          : scenario === "cancelling" || scenario === "park-before-watch" ? []
-            : scenario === "requeued-late-park" ? ["Person Lookup #1 ended (interrupted)"] : ["Person Lookup #1 ended (interrupted)", "Person Lookup #1 ended (cancelled)"]);
-    if (scenario === "parked" || scenario === "park-after-watch") assert.equal(events[0]?.at, start);
-    if (scenario === "deleted" || scenario === "crash-deleted" || scenario === "recovered" || scenario === "rewatched") {
-      assert.equal(events[0]?.at, firstTerminalAt);
+    function checkEvents() {
+      if (scenario === "parked" || scenario === "park-after-watch") assert.equal(events[0]?.at, start);
+      if (scenario === "deleted" || scenario === "crash-deleted" || scenario === "recovered" || scenario === "rewatched") {
+        assert.equal(events[0]?.at, firstTerminalAt);
+      }
+      if (scenario === "crash-deleted") assert.equal(events[0]?.state, "failed");
+      assert.deepEqual(history.conversation(conversationId, now())?.messages.map(message => message.id), events.map(event => event.id));
     }
-    if (scenario === "crash-deleted") assert.equal(events[0]?.state, "failed");
-    assert.deepEqual(history.conversation(conversationId, now())?.messages.map(message => message.id), events.map(event => event.id));
+    function checkTitles() {
+      assert.deepEqual(events.map(event => event.title), scenario === "parked" || scenario === "park-after-watch" ? ["Person Lookup #1 needs you"]
+        : scenario === "deleted" || scenario === "removed" ? ["Person Lookup #1 ended (cancelled)"]
+          : scenario === "crash-deleted" ? ["Person Lookup #1 failed"]
+            : scenario === "cancelling" || scenario === "park-before-watch" ? []
+              : scenario === "requeued-late-park" ? ["Person Lookup #1 ended (interrupted)"] : ["Person Lookup #1 ended (interrupted)", "Person Lookup #1 ended (cancelled)"]);
+    }
+    checkTitles();
+    checkEvents();
   } finally {
     await world.cleanup();
   }

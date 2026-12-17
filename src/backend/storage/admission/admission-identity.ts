@@ -1,4 +1,4 @@
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import type { RuntimeAdmission } from "./admission.js";
 
 const issued = new WeakSet<RuntimeAdmission>();
@@ -13,7 +13,9 @@ export function requireRuntimeAdmission(value: RuntimeAdmission | undefined, pub
   return value;
 }
 
-export class ProfileBrowserRootRefusalError extends Error {
-  readonly code = "PROFILE_BROWSER_ROOT_REFUSED";
-  constructor() { super(ERROR_CATALOG.PROFILE_BROWSER_ROOT_REFUSED.text); this.name = "ProfileBrowserRootRefusalError"; }
+export class ProfileBrowserRootRefusalError extends CatalogedError<"PROFILE_BROWSER_ROOT_REFUSED"> {
+  constructor() {
+    super("PROFILE_BROWSER_ROOT_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" });
+    this.name = "ProfileBrowserRootRefusalError";
+  }
 }

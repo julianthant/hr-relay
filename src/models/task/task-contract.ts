@@ -1,101 +1,22 @@
 import { z } from "zod";
-import { ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
-import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import {
-  BrowserSystemIdSchema,
-  ObservationIdSchema,
-  ProviderCapabilityIdSchema,
-  ScenarioIdSchema,
-  ServiceSystemIdSchema,
-  TaskIdSchema,
-} from "../../rules/identity/ids.js";
+import { ProviderCapabilityIdSchema, ScenarioIdSchema } from "../../rules/identity/ids.js";
 import type { TaskId } from "../../rules/identity/ids.js";
 import { SecretNameSchema } from "../config/secret-names.js";
-import {
-  UNSCOPED_COMMIT_REASON_REGISTRY,
-  UnscopedCommitReasonIdSchema,
-} from "../write-safety/unscoped-commit.js";
-import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
-import {
-  assertContractBoundarySchema,
-  assertSchemaOwnsPath,
-  sealDeclarativeMetadata,
-} from "../validation/contract-boundary.js";
-import {
-  REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY,
-  ReadTaskReferenceSchema,
-  WriteSafetyRuntimeSchema,
-} from "./write-safety.js";
-import type { CanonicalJsonSchema, ReadTaskReference, WriteSafety } from "./write-safety.js";
-import {
-  SubjectBindingTimingSchema,
-  PersonSubjectIdentitySchema,
-  ArtifactSubjectIdentitySchema,
-  PersonSubjectMatchSchema,
-  ArtifactSubjectMatchSchema,
-  TaskEffectSchema,
-} from "./contract-vocabulary.js";
+import { sealDeclarativeMetadata } from "../validation/contract-boundary.js";
+import { WriteSafetyRuntimeSchema } from "./write-safety.js";
+import type { CanonicalJsonSchema, WriteSafety } from "./write-safety.js";
+import { TaskEffectSchema } from "./contract-vocabulary.js";
 import { ContractFieldPathSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
+
+import { assertCommon, assertRead, assertWriteSafety } from "./task-validation.js";
+import { TaskErrorCodeSchema, SubjectBindingSpecSchema, TaskContractResolutionCorpusSchema, RuntimeTaskContractDefinitionSchema } from "./task-definition.js";
+export { TaskErrorCodeSchema, SubjectBindingSpecSchema, TaskContractResolutionCorpusSchema, RuntimeTaskContractDefinitionSchema };
 export { ContractFieldPathSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
-export {
-  BrowserSystemIdSchema,
-  ProviderCapabilityIdSchema,
-  ServiceSystemIdSchema,
-  TaskIdSchema,
-} from "../../rules/identity/ids.js";
-export type {
-  BrowserSystemId,
-  ProviderCapabilityId,
-  ServiceSystemId,
-  TaskId,
-  TaskStoreId,
-} from "../../rules/identity/ids.js";
+export { BrowserSystemIdSchema, ProviderCapabilityIdSchema, ServiceSystemIdSchema, TaskIdSchema } from "../../rules/identity/ids.js";
+export type { BrowserSystemId, ProviderCapabilityId, ServiceSystemId, TaskId, TaskStoreId } from "../../rules/identity/ids.js";
 export { auditContractBoundarySchema } from "../validation/contract-boundary.js";
 
 export { TaskEffectSchema } from "./contract-vocabulary.js";
-export const TaskErrorCodeSchema = z.union([
-  z.string().regex(
-    /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
-    "task error code must be kebab-case",
-  ),
-  ErrorCatalogCodeSchema,
-]);
-
-export const SubjectBindingSpecSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("none"),
-    reason: z.string().min(1).optional(),
-    reviewedReasonId: UnscopedCommitReasonIdSchema.optional(),
-  }),
-  z.strictObject({
-    kind: z.literal("person"),
-    expected: z.strictObject({
-      fromInput: ContractFieldPathSchema,
-      identity: PersonSubjectIdentitySchema,
-    }),
-    observe: ObservationIdSchema,
-    match: PersonSubjectMatchSchema,
-    requiredAt: SubjectBindingTimingSchema,
-  }),
-  z.strictObject({
-    kind: z.literal("artifact"),
-    expected: z.strictObject({
-      fromInput: ContractFieldPathSchema,
-      identity: ArtifactSubjectIdentitySchema,
-    }),
-    observe: ObservationIdSchema,
-    match: ArtifactSubjectMatchSchema,
-    requiredAt: SubjectBindingTimingSchema,
-  }),
-]);
-export const TaskContractResolutionCorpusSchema = z.strictObject({
-  scenarioIds: z.array(ScenarioIdSchema),
-  tasks: z.array(z.strictObject({
-    id: TaskIdSchema,
-    effect: TaskEffectSchema,
-  })),
-});
-
 export type TaskEffect = z.infer<typeof TaskEffectSchema>;
 export type TaskErrorCode = z.infer<typeof TaskErrorCodeSchema>;
 export type ContractFieldPath = z.infer<typeof ContractFieldPathSchema>;
@@ -121,7 +42,6 @@ interface TaskContractBase<
   readonly subject: SubjectBindingSpec;
   readonly scenarios: readonly z.input<typeof ScenarioIdSchema>[];
   readonly example: z.input<Output>;
-  /** Bundle-safe reusable action structure, when this task participates in complete display format v1. */
 }
 
 export interface ReadTaskContract<
@@ -217,182 +137,6 @@ type ReadTaskDefinitionShape = Omit<
   ReadTaskContract<TaskId, z.ZodType, z.ZodType, ErrorCodes>,
   "output" | "example"
 > & Readonly<{ output: z.ZodType; example: unknown }>;
-
-const RuntimeZodSchema = z.custom<z.ZodType>(
-  (value) => value instanceof z.ZodType,
-  "expected a Zod schema",
-);
-const RuntimeDeferredExampleSchema = z.custom<unknown>(() => true);
-const RuntimeTaskContractCommonShape = {
-  id: TaskIdSchema,
-  title: z.string().min(1),
-  input: RuntimeZodSchema,
-  output: RuntimeZodSchema,
-  errorCodes: z.array(TaskErrorCodeSchema).min(1),
-  requires: z.array(SecretNameSchema).optional(),
-  providers: z.array(ProviderCapabilityIdSchema).optional(),
-  subject: SubjectBindingSpecSchema,
-  scenarios: z.array(ScenarioIdSchema),
-  example: RuntimeDeferredExampleSchema,
-};
-export const RuntimeTaskContractDefinitionSchema = z.discriminatedUnion("effect", [
-  z.strictObject({
-    ...RuntimeTaskContractCommonShape,
-    effect: z.literal("read"),
-    freshness: FreshnessPolicySchema,
-    provenance: ProvenancePolicySchema,
-    artifacts: z.literal("content-addressed").optional(),
-  }),
-  z.strictObject({
-    ...RuntimeTaskContractCommonShape,
-    effect: z.literal("prepare"),
-    checkpoint: z.literal("in-memory-only"),
-  }),
-  z.strictObject({
-    ...RuntimeTaskContractCommonShape,
-    effect: z.literal("commit"),
-    writeSafety: WriteSafetyRuntimeSchema,
-  }),
-]);
-
-const EFFECT_VERBS: Readonly<Record<TaskEffect, readonly string[]>> = {
-  read: ["read", "search", "list", "extract", "match", "verify"],
-  prepare: ["fill", "stage"],
-  commit: ["save", "submit", "upload", "create", "update", "delete"],
-};
-
-function namespaceOf(taskId: string): string {
-  return taskId.slice(0, taskId.lastIndexOf("/"));
-}
-
-function taskVerb(taskId: string): string {
-  return taskId.slice(taskId.lastIndexOf("/") + 1).split("-")[0] ?? "";
-}
-
-function assertReadTaskReference(referenceInput: unknown, owner: string, namespace: string): ReadTaskReference {
-  const reference = ReadTaskReferenceSchema.parse(referenceInput);
-  if (namespaceOf(reference.taskId) !== namespace) throw new Error(`${owner} crosses stores`);
-  if (!EFFECT_VERBS.read.includes(taskVerb(reference.taskId))) {
-    throw new Error(`${owner} must reference a read-effect task id`);
-  }
-  return reference;
-}
-
-function assertCommon(contract: RuntimeTaskContract): void {
-  const id = TaskIdSchema.parse(contract.id);
-  if (contract.title.trim().length === 0) throw new Error(`${id} requires a non-empty title`);
-  assertContractBoundarySchema(contract.input, `${id} input`);
-  assertContractBoundarySchema(contract.output, `${id} output`);
-  const parsedExample = contract.output.parse(contract.example);
-  canonicalJsonStringify(parsedExample);
-  const codes = contract.errorCodes.map((code) => TaskErrorCodeSchema.parse(code));
-  if (new Set(codes).size !== codes.length) throw new Error(`${id} errorCodes must be unique`);
-  for (const name of contract.requires ?? []) SecretNameSchema.parse(name);
-  for (const capability of contract.providers ?? []) ProviderCapabilityIdSchema.parse(capability);
-  for (const scenario of contract.scenarios) ScenarioIdSchema.parse(scenario);
-  const subject = SubjectBindingSpecSchema.parse(contract.subject);
-  const namespace = namespaceOf(id);
-  const browser = BrowserSystemIdSchema.safeParse(namespace);
-  const service = ServiceSystemIdSchema.safeParse(namespace);
-  if (!browser.success && !service.success && !namespace.startsWith("workflow:")) {
-    throw new Error(`${id} has an unknown task-store namespace`);
-  }
-  if (!service.success && contract.providers !== undefined) {
-    throw new Error(`${id} provider capabilities are legal only for service-store reads`);
-  }
-  if (contract.effect !== "read" && !browser.success) {
-    throw new Error(`${id} ${contract.effect} contracts require a browser-system namespace`);
-  }
-  if (!namespace.startsWith("workflow:") && contract.scenarios.length === 0) {
-    throw new Error(`${id} requires scenarios at its derived declaration tier`);
-  }
-  if (subject.kind !== "none") {
-    if (!browser.success) throw new Error(`${id} cannot bind a browser observation outside a browser store`);
-    if (!subject.observe.startsWith(`${browser.data}.`)) throw new Error(`${id} subject observation crosses systems`);
-    assertSchemaOwnsPath(contract.input, subject.expected.fromInput, `${id} subject`);
-    if (subject.kind === "person") {
-      const expectedMatch = {
-        eid: "normalized-exact-eid",
-        name: "normalized-exact-name",
-        "eid-and-name": "eid-and-name",
-      }[subject.expected.identity];
-      if (subject.match !== expectedMatch) throw new Error(`${id} subject identity and match are incompatible`);
-    }
-  } else if (contract.effect === "commit") {
-    if (subject.reason !== undefined || subject.reviewedReasonId === undefined) {
-      throw new Error(`${id} unscoped commit requires a reviewed UnscopedCommitReasonId, not free text`);
-    }
-    if (!UNSCOPED_COMMIT_REASON_REGISTRY.some(({ id: reasonId }) => reasonId === subject.reviewedReasonId)) {
-      throw new Error(`${id} references an unreviewed unscoped commit reason`);
-    }
-  } else if (subject.reason === undefined || subject.reviewedReasonId !== undefined) {
-    throw new Error(`${id} non-commit subject.none requires a reason and cannot claim commit review`);
-  }
-  if (contract.effect === "commit" && subject.kind !== "none"
-    && subject.requiredAt !== "after-prepare-before-fence") {
-    throw new Error(`${id} commit subject proof must be observed after prepare and before fence`);
-  }
-  const allowedVerbs = EFFECT_VERBS[contract.effect];
-  if (!allowedVerbs.includes(taskVerb(id))) {
-    throw new Error(`${id} verb does not agree with effect ${contract.effect}`);
-  }
-}
-
-function assertRead(contract: RuntimeReadTaskContract): void {
-  const freshness = FreshnessPolicySchema.parse(contract.freshness);
-  const provenance = ProvenancePolicySchema.parse(contract.provenance);
-  for (const rule of freshness.byField ?? []) {
-    assertSchemaOwnsPath(contract.output, rule.path, `${contract.id} freshness`);
-  }
-  for (const rule of provenance.byField ?? []) {
-    assertSchemaOwnsPath(contract.output, rule.path, `${contract.id} provenance`);
-  }
-}
-
-function assertWriteSafety(contract: RuntimeCommitTaskContract): void {
-  WriteSafetyRuntimeSchema.parse(contract.writeSafety);
-  const { completion, idempotency } = contract.writeSafety;
-  assertContractBoundarySchema(completion.proofSchema, `${contract.id} completion proof`);
-  const parsedOutput = contract.output.parse(contract.example);
-  const proof = completion.proofSchema.parse(
-    Reflect.apply(completion.proofFromOutput, undefined, [parsedOutput]),
-  );
-  const proofCanonical = canonicalJsonStringify(proof);
-  const reconstructedOutput = contract.output.parse(
-    Reflect.apply(completion.outputFromProof, undefined, [proof]),
-  );
-  if (canonicalJsonStringify(parsedOutput) !== canonicalJsonStringify(reconstructedOutput)) {
-    throw new Error(`${contract.id} completion proof does not reconstruct the canonical output`);
-  }
-  const verdict = probeVerdictSchema(completion.proofSchema).parse({ state: "present", proof });
-  if (verdict.state !== "present") throw new Error(`${contract.id} present proof verdict did not remain present`);
-  const probeProof = completion.proofSchema.parse(
-    Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]),
-  );
-  if (proofCanonical !== canonicalJsonStringify(probeProof)) {
-    throw new Error(`${contract.id} present-probe proof disagrees with output proof`);
-  }
-  const namespace = namespaceOf(contract.id);
-  assertReadTaskReference(idempotency.probe, `${contract.id} idempotency probe`, namespace);
-  NegativeSettlementPolicySchema.parse(idempotency.recoveryAbsence);
-  if (completion.kind !== "receipt") {
-    assertReadTaskReference(completion.verify, `${contract.id} completion verifier`, namespace);
-  }
-  if (completion.kind === "upload-verify" && completion.unverifiableByPage !== undefined) {
-    const reviewed = REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY.contracts.find(({ taskId }) => taskId === contract.id);
-    if (!reviewed || reviewed.reason !== completion.unverifiableByPage.reason) {
-      throw new Error(`${contract.id} unverifiableByPage is not in the reviewed always-park policy`);
-    }
-    const attestation = completion.proofSchema.parse(
-      completion.unverifiableByPage.operatorAttestationExample,
-    );
-    if (attestation === null || typeof attestation !== "object" || Array.isArray(attestation)
-      || !Object.hasOwn(attestation, "kind") || Reflect.get(attestation, "kind") !== "operator-attestation") {
-      throw new Error(`${contract.id} unverifiableByPage must exercise an operator-attestation proof arm`);
-    }
-    canonicalJsonStringify(attestation);
-  }
-}
 
 export function assertTaskContractReferences(
   contract: RuntimeTaskContract,

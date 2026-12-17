@@ -109,7 +109,7 @@ it("reopens both histories after the copy stops mid-run with a checkpoint for an
   copy.closeDatabase();
   const reopened = AuthorityDatabase.open(copy.admission, {
     path: copy.authorityPath, busyTimeoutMs: 250, migrationOwner: "isolated-history-restart",
-  }, clock, undefined, undefined, undefined, copy.credentials);
+  }, { clock, credentials: copy.credentials });
   cleanups.push(() => { reopened.close(); });
   expect(reopened.authority.runs.get(local.runId)?.lifecycle.state).toBe("claimed");
 
@@ -117,16 +117,16 @@ it("reopens both histories after the copy stops mid-run with a checkpoint for an
   for (const checkpoint of [archived, local]) {
     expect(history.runCheckpoints.listByRunAttempt(checkpoint.workflowId, checkpoint.itemId, checkpoint.runId, 1)).toEqual([checkpoint]);
     const { workflowId, itemId, nodeId, attempt, claimGeneration, runId } = checkpoint;
-    expect(history.runCheckpoints.get(workflowId, itemId, nodeId, attempt, claimGeneration, runId)).toEqual(checkpoint);
+    expect(history.runCheckpoints.get({ workflowId, itemId, nodeId, attempt, claimGeneration, runId })).toEqual(checkpoint);
     expect(history.runCheckpoints.latest(workflowId, itemId, nodeId, runId)).toEqual(checkpoint);
     expect(history.runCheckpoints.listByItem(workflowId, itemId, runId)).toEqual([checkpoint]);
     const event = recordedCheckpoint(history.timelineEvents, checkpoint);
     expect(history.timelineEvents.get(event.eventId, runId)).toEqual(event);
     expect(history.timelineEvents.get(event.eventId, randomUUID())).toBeUndefined();
   }
-  expect(() => history.runCheckpoints.get(local.workflowId, local.itemId, local.nodeId, 1, 1))
+  expect(() => history.runCheckpoints.get({ workflowId: local.workflowId, itemId: local.itemId, nodeId: local.nodeId, attempt: 1, claimGeneration: 1 }))
     .toThrow("isolated-history-checkpoint-owner-required");
-  expect(history.runCheckpoints.get(local.workflowId, local.itemId, local.nodeId, 1, 1, randomUUID())).toBeUndefined();
+  expect(history.runCheckpoints.get({ workflowId: local.workflowId, itemId: local.itemId, nodeId: local.nodeId, attempt: 1, claimGeneration: 1, runId: randomUUID() })).toBeUndefined();
 
   reconcileLogs(copy);
   const timeline = openTimelineLogReader(copy.stateRoot, copy.admission.profileBinding, 250);

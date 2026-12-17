@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
-import { Dialog, DialogContent, DialogTrigger, Select, ToastProvider, useToasts } from "../../../../src/dashboard/ds/ui.js";
+import { Dialog, DialogContent, DialogTrigger, Select, ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }

@@ -93,10 +93,10 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
         await browserClosure.probeClosed(...args);
         source.assertUnchanged();
       },
-    }, admission, operation, clock, processLockRoot);
+    }, admission, operation, { clock, processLockRoot });
     const { backupStoppedAuthority } = await import("./upgrade.js");
     source.assertUnchanged();
-    const report = await backupStoppedAuthority(closure, admission, admission.stateRoot, clock, processLockRoot, operation, "graceful-drain");
+    const report = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "graceful-drain" });
     const manifest = report.manifests.at(-1);
     if (manifest === undefined) throw new Error("shutdown-backup-result-missing");
     const backupPath = join(admission.stateRoot, "backups", "authority", manifest.backupFileName);
@@ -116,13 +116,15 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
   source.dispose();
 }
 
-export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure, startupBuild }: {
+type LaunchOptions = {
   readonly withStoppedMachineStorage: <Result>(workspace: string, lifetime: RuntimeLifetimeLock,
     work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>) => Promise<Result>;
   readonly isStartupProfileHeld: (lifetime: RuntimeLifetimeLock, profileId: string) => boolean;
   readonly profileBrowserClosure: ProfileBrowserClosure;
   readonly startupBuild: () => string;
-}) {
+};
+
+function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure, startupBuild }: LaunchOptions) {
   function shutdownBackupPeople(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock) {
     return machine.readProfileRegistry().profiles.filter(profile => profile.lifecycle === "ready" && profile.credentialState === "saved" && !isStartupProfileHeld(lifetime, profile.profileId));
   }
@@ -157,6 +159,11 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
     }
   }
 
+  return { backupRegisteredPeopleAtCleanShutdown, shutdownBackupPeople, withStoppedMachineStorage };
+}
+
+export function createShutdownBackupLaunch(options: LaunchOptions) {
+  const { backupRegisteredPeopleAtCleanShutdown, shutdownBackupPeople, withStoppedMachineStorage } = registeredBackup(options);
   function detachedShutdownBackup(launch: Readonly<{ command: string; prefixArgs: readonly string[]; environment: NodeJS.ProcessEnv; cwd: string }>,
     spawnProcess: typeof spawn = spawn): ShutdownBackup {
     return async (workspace, lifetime) => {

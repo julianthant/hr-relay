@@ -20,6 +20,7 @@ import { createProfileVerifiers } from "../../../storage/configuration/verifier-
 import { ensureChildDirectory } from "../../../storage/configuration/credential-safe-file.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
+import { runtimeBranch } from "../../config/launch-workspace.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
@@ -62,7 +63,7 @@ type Environment = ReturnType<typeof applicationEnvironment>;
 
 function validateCopy(input: DashboardComposeInput, machine: Environment["machine"], installedWorkspace: string) {
   if (input.copySignin !== undefined) {
-    const profile = input.copySignin.profile, ports = runtimeProfiles[profile];
+    const profile = input.copySignin.profile, ports = runtimeBranch?.binding ?? runtimeProfiles[profile];
     const workspace = applicationDataWorkspace(undefined, profile);
     const wrongPorts = () => input.isolation.backendPort !== ports.backendPort || input.isolation.frontendPort !== ports.frontendPort || input.lifetimeLock.port !== ports.lockPort;
     if (runtimeProfile === "production" || profile !== runtimeProfile || input.backendPortOverride !== undefined || input.frontendPortOverride !== undefined
@@ -78,8 +79,8 @@ export async function openProfileRuntime({ env, input, repoRoot, machine, clock 
   let onboardingDuo = input.onboardingDuo;
   if (onboardingDuo === undefined) {
     const browsers = join(machine.stateRoot, "browsers"), browserRoot = join(browsers, PROFILE_ONBOARDING_BROWSER_DIRECTORY);
-    ensureChildDirectory(machine.stateRoot, browsers, "onboarding browsers", 0o700, 0o700);
-    ensureChildDirectory(browsers, browserRoot, "onboarding browsers", 0o700, 0o700);
+    ensureChildDirectory(machine.stateRoot, browsers, "onboarding browsers", { creationMode: 0o700, requiredMode: 0o700 });
+    ensureChildDirectory(browsers, browserRoot, "onboarding browsers", { creationMode: 0o700, requiredMode: 0o700 });
     onboardingDuo = createProfileOnboardingDuoProvider({ browserRoots: createBrowserRoots(machine), browserRoot, extensionDirectory: join(realpathSync(repoRoot), "fast-duo"),
       clock, copySignin: input.copySignin, ...(input.copySignin === undefined ? {} : copySigninFixtureBrowser()), closeProofMs: ConfigSchema.shape.browser.parse(undefined).closeProofMs });
   }

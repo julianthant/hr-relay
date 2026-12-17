@@ -60,7 +60,8 @@ describe("same-attempt native recovery",()=>{
   });
 
   it("rolls release back, preserves immutable identity, reopens exact replay and fences the prior claim",async ()=>{
-    const f=await foundationFixture();try{
+    const f=await foundationFixture();
+    try{
       assert.ok(f.run.lifecycle.state==="running");
       const claim={workerId:f.run.lifecycle.workerId,claimGeneration:f.run.claimGeneration};
       const request={commandId:id_m2(190),runId:f.run.envelope.runId,expectedVersion:f.run.version,claim,cause:"recovery"};
@@ -73,7 +74,9 @@ describe("same-attempt native recovery",()=>{
       assert.deepEqual(released.envelope,f.run.envelope);assert.deepEqual(released.input,f.run.input);
       assert.equal(released.claimGeneration,f.run.claimGeneration);assert.equal(released.lifecycle.state,"queued");
       const settled=rawState(f.path);assert.equal(service.requeue(request).state,"applied-already");assert.equal(rawState(f.path),settled);
-      detachBoundFixtureWorkers(f.db);f.db.close();const reopened=AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"same-attempt-reopen"},f.clock);
+      detachBoundFixtureWorkers(f.db);
+      f.db.close();
+        const reopened=AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"same-attempt-reopen"},{ clock: f.clock });
       try{
         const replay=new RunRecordService({database:reopened,clock:f.clock,ids:sequentialIdFactory(),publishQueued:()=>{throw new Error("replayed queue publication");}});
         assert.equal(replay.requeue(request).state,"applied-already");assert.equal(rawState(f.path),settled);
@@ -95,7 +98,8 @@ describe("truthful immutable final evidence",()=>{
     }finally{await f.dispose();}
   });
   it("owns genuine cancellation evidence with its command/audit, rollback and exact reopen replay",async ()=>{
-    const f=await foundationFixture();try{const {service,request}=cancellation(f);const before=rawState(f.path);
+    const f=await foundationFixture();
+    try{const {service,request}=cancellation(f);const before=rawState(f.path);
       assert.throws(()=>f.db.withAuthorityTransaction(()=>{assert.equal(service.terminalize(request,personLookupDescriptor).state,"applied");throw new Error("cancel-result-fault");}),/cancel-result-fault/u);assert.equal(rawState(f.path),before);
       assert.equal(service.terminalize(request,personLookupDescriptor).state,"applied");
       const result=f.db.authority.runResults.get(f.run.envelope.runId);assert.ok(result);
@@ -103,7 +107,9 @@ describe("truthful immutable final evidence",()=>{
       if(evidence?.kind!=="lifecycle-evidence")throw new Error("wrong cancellation owner");assert.equal(evidence.commandId,request.commandId);assert.equal(evidence.auditId,request.commandId);
       const receipt=trust(f.db,f).ensureReceipt(result.runId);assert.deepEqual(receipt.output,[]);
       const settled=rawState(f.path);assert.equal(service.terminalize(request,personLookupDescriptor).state,"applied-already");assert.equal(rawState(f.path),settled);
-      detachBoundFixtureWorkers(f.db);f.db.close();const reopened=AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"terminal-reopen"},f.clock);
+      detachBoundFixtureWorkers(f.db);
+      f.db.close();
+        const reopened=AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"terminal-reopen"},{ clock: f.clock });
       try{const replay=new RunRecordService({database:reopened,clock:f.clock,ids:sequentialIdFactory(),publishQueued:()=>{throw new Error("unexpected publication");}});
         assert.equal(replay.terminalize(request,personLookupDescriptor).state,"applied-already");assert.deepEqual(trust(reopened,f).ensureReceipt(result.runId),receipt);assert.equal(rawState(f.path),settled);
       }finally{reopened.close();}
@@ -155,7 +161,8 @@ describe("truthful immutable final evidence",()=>{
     }finally{await f.dispose();}
   });
   it("refuses a partial audited failed settlement without repairing or repeating it",async ()=>{
-    const f=await foundationFixture();try{
+    const f=await foundationFixture();
+    try{
       if(f.run.lifecycle.state!=="running")throw new Error("missing admitted claim");
       const service=new RunRecordService({database:f.db,clock:f.clock,ids:sequentialIdFactory(),publishQueued:()=>{}});
       const request={kind:"failure",commandId:id_m2(240),terminal:{failure:failure_m2(),authorization:{kind:"failed",runId:f.run.envelope.runId,
@@ -170,7 +177,9 @@ describe("truthful immutable final evidence",()=>{
         db.prepare("DELETE FROM run_results WHERE run_id=?").run(f.run.envelope.runId);for(const row of triggers)db.exec(String(row.sql));
       }finally{db.close();}
       const partial=rawState(f.path);assert.throws(()=>service.terminalize(request,personLookupDescriptor),/composite authority/u);assert.equal(rawState(f.path),partial);
-      detachBoundFixtureWorkers(f.db);f.db.close();assert.throws(()=>AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"partial-terminal"},f.clock),/run-completion-consequences|final-runs-bind-result-owner/u);
+      detachBoundFixtureWorkers(f.db);
+      f.db.close();
+        assert.throws(()=>AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"partial-terminal"},{ clock: f.clock }),/run-completion-consequences|final-runs-bind-result-owner/u);
     }finally{await f.dispose();}
   });
   it("keeps interrupted recovery without immutable final evidence or receipt",async ()=>{
@@ -185,19 +194,23 @@ describe("truthful immutable final evidence",()=>{
     }finally{await f.dispose();}
   });
   it("refuses corrupt result payload without exposing the stored private bytes",async ()=>{
-    const f=await foundationFixture();try{terminalizeFixtureFailure(f,f.run,failure_m2());
+    const f=await foundationFixture();
+    try{terminalizeFixtureFailure(f,f.run,failure_m2());
       const db=new DatabaseSync(f.path);try{const triggers=db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='run_results'").all();
         for(const row of triggers)db.exec(`DROP TRIGGER "${String(row.name).replaceAll('"','""')}"`);
         db.prepare("UPDATE run_results SET payload_json=? WHERE run_id=?").run(canonicalJsonStringify({privateNote:"SYNTHETIC_PRIVATE_RESULT_INVALID_PAYLOAD"}),f.run.envelope.runId);
         for(const row of triggers)db.exec(String(row.sql));
       }finally{db.close();}
       assert.throws(()=>f.db.authority.runResults.get(f.run.envelope.runId),error=>error instanceof Error && error.message==="run-result-payload-invalid");
-      detachBoundFixtureWorkers(f.db);f.db.close();assert.throws(()=>AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"private-result-refusal"},f.clock),error=>
+      detachBoundFixtureWorkers(f.db);
+      f.db.close();
+        assert.throws(()=>AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"private-result-refusal"},{ clock: f.clock }),error=>
         error instanceof Error && error.message.includes("run-result-payload-invalid") && !error.message.includes("SYNTHETIC_PRIVATE_RESULT"));
     }finally{await f.dispose();}
   });
   it.each(["failure-digest","failure-identity","cancel-command"] as const)("refuses altered %s proof on read and reopen",async kind=>{
-    const f=await foundationFixture();try{
+    const f=await foundationFixture();
+    try{
       if(kind==="cancel-command"){const {service,request}=cancellation(f);service.terminalize(request,personLookupDescriptor);}else terminalizeFixtureFailure(f,f.run,failure_m2());
       const result=f.db.authority.runResults.get(f.run.envelope.runId);assert.ok(result);const evidence=terminalEvidenceResult(result);assert.ok(evidence);
       const altered=kind==="cancel-command"?{...evidence,commandId:id_m2(999)}:kind==="failure-digest"?{...evidence,failureDigest:"f".repeat(64)}:{...evidence,authorization:{...("authorization" in evidence?evidence.authorization:{}),failureId:id_m2(999)}};
@@ -208,7 +221,9 @@ describe("truthful immutable final evidence",()=>{
         for(const row of triggers)db.exec(String(row.sql));
       }finally{db.close();}
       assert.throws(()=>f.db.authority.runResults.get(result.runId),/terminal-(?:failure-result|evidence-command-audit)/u);
-      detachBoundFixtureWorkers(f.db);f.db.close();assert.throws(()=>AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"terminal-refusal"},f.clock),/terminal-(?:failure-result|evidence-command-audit)/u);
+      detachBoundFixtureWorkers(f.db);
+      f.db.close();
+        assert.throws(()=>AuthorityDatabase_m2.open({path:f.path,busyTimeoutMs:250,migrationOwner:"terminal-refusal"},{ clock: f.clock }),/terminal-(?:failure-result|evidence-command-audit)/u);
     }finally{await f.dispose();}
   });
 });

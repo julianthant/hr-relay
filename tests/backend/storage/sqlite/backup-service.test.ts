@@ -40,7 +40,7 @@ async function fixture() {
   const { workspace, path } = bound, root = bound.stateRoot;
   let admission = bound.admission;
   let credentials = boundProfileCredentials(admission);
-  const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-backup" }, undefined, undefined, undefined, undefined, credentials);
+  const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "native-backup" }, { credentials });
   cleanups.push(async () => { database.close(); admission.release(); await bound.close(); });
   const directory = join(root, "backups", "authority"), clock = capturedInstantClock(NOW);
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, admission);
@@ -78,7 +78,7 @@ describe("native authority backup", () => {
     await expect(restore.restore({ manifestPath }, operation)).resolves.toMatchObject({ state: "restored" });
     expect(() => AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "stale-restore-owner" })).toThrow();
     f.renewAfterRestore();
-    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-protected-restore" }, undefined, undefined, undefined, undefined, f.credentials);
+    const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-protected-restore" }, { credentials: f.credentials });
     try {
       expect(reopened.authority.commandAudits.findSettingsHistory(command.commandId)).toEqual(audit);
       expect(execute(reopened)).toEqual({ ...accepted, state: "already-applied" });
@@ -271,30 +271,38 @@ describe("native authority backup", () => {
       plantOldBuildArtifact(processLockRoot, role);
       const operation = f.admission.machine.acquireOfflineMaintenance(), before = readFileSync(f.path);
       try {
-        await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, f.clock, processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, f.clock, processLockRoot, operation, "schema-migration"))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
-        await expect(upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.root, processLockRoot, plan: false }, f.clock, operation)).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
+        await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, operation, { clock: f.clock, processLockRoot }).then(closure =>
+          backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock: f.clock, processLockRoot,
+          restore: operation, trigger: "schema-migration" }))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
+        await expect(upgradeStorage(profileBrowserClosure, f.admission, { stateRoot: f.root, processLockRoot,
+          plan: false }, { clock: f.clock, restore: operation })).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
         expect(readFileSync(f.path)).toEqual(before);
       } finally { operation.release(); }
     }
     const oldOperation = f.admission.machine.acquireOfflineMaintenance();
     try {
-      await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, oldOperation, f.clock, processLockRoot).then(closure => backupStoppedAuthority(closure, f.admission, f.root, f.clock, processLockRoot, oldOperation, "schema-migration"))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
+      await expect(prepareStoppedBackupClosure(profileBrowserClosure, f.admission, oldOperation, { clock: f.clock, processLockRoot }).then(closure =>
+        backupStoppedAuthority(closure, f.admission, { stateRoot: f.root, clock: f.clock, processLockRoot,
+        restore: oldOperation, trigger: "schema-migration" }))).rejects.toBeInstanceOf(OldBuildRuntimeArtifactsError);
     } finally { oldOperation.release(); }
     const clean = await fixture(); clean.database.close();
     const cleanRoot = join(clean.workspace, rebuildRuntimeIsolation.processLockRoot), upgrade = clean.admission.machine.acquireOfflineMaintenance();
     try {
-      await expect(upgradeStorage(profileBrowserClosure, clean.admission, { stateRoot: clean.root, processLockRoot: cleanRoot, plan: false }, clean.clock, upgrade)).resolves.toMatchObject({ state: "already-upgraded" });
+      await expect(upgradeStorage(profileBrowserClosure, clean.admission, { stateRoot: clean.root, processLockRoot: cleanRoot,
+        plan: false }, { clock: clean.clock, restore: upgrade })).resolves.toMatchObject({ state: "already-upgraded" });
     } finally { upgrade.release(); }
     const backup = clean.admission.machine.acquireOfflineMaintenance();
     try {
-      await expect(prepareStoppedBackupClosure(profileBrowserClosure, clean.admission, backup, clean.clock, cleanRoot).then(closure => backupStoppedAuthority(closure, clean.admission, clean.root, clean.clock, cleanRoot, backup, "schema-migration"))).resolves.toMatchObject({ state: "verified" });
+      await expect(prepareStoppedBackupClosure(profileBrowserClosure, clean.admission, backup, { clock: clean.clock, processLockRoot: cleanRoot }).then(closure =>
+        backupStoppedAuthority(closure, clean.admission, { stateRoot: clean.root, clock: clean.clock,
+        processLockRoot: cleanRoot, restore: backup, trigger: "schema-migration" }))).resolves.toMatchObject({ state: "verified" });
       expect(() => clean.admission.machine.beginOfflineMaintenance()).toThrow(/offline-maintenance-busy/u);
     } finally { backup.release(); }
   });
 
 });
 
-describe("native authority backup", () => {
+describe("preserved suspect backup custody", () => {
   const faults = ["missing","changed-bytes","companion-missing","companion-bytes"] as const;
   const prepared = new Map<typeof faults[number], Awaited<ReturnType<typeof fixture>>>();
   beforeEach(() => { prepared.clear(); });

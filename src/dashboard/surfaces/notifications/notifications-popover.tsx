@@ -1,6 +1,7 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip, dsFocus, dsIcon } from "../../ds/ui.js";
+import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
+import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { useServedView } from "../../state/served-clock.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
@@ -101,11 +102,12 @@ function rowAfterClear(move: FocusMove, scroll: HTMLDivElement | null): HTMLElem
   return next?.querySelector<HTMLElement>("button.notice-main");
 }
 
-export function NotificationsPopover({ state, open, onOpenChange, show, onShow, onReadAll, onClearAll, notice = "", onClear, ...handlers }: RowHandlers & {
-  state: NotificationsState; open: boolean; onOpenChange: (open: boolean) => void; show: NotificationsShow; onShow: (show: NotificationsShow) => void; onReadAll: () => void;
-  onClearAll: () => void;
-  notice?: string;
-}) {
+type NotificationsView = Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; show: NotificationsShow; onShow: (show: NotificationsShow) => void }>;
+type NotificationsActions = RowHandlers & Readonly<{ onReadAll: () => void; onClearAll: () => void }>;
+
+export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "" }: Readonly<{
+  state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string;
+}>) {
   const all = state.state === "ready" ? state.items : [];
   const unread = all.filter(item => !item.read).length;
   const items = show === "unread" ? all.filter(item => !item.read) : all;

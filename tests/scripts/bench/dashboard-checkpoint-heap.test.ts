@@ -165,19 +165,39 @@ it("records a new RSS peak between growth samples without moving the growth inte
 
 const WorkerMessageSchema = z.object({ sessionId: z.string(), message: z.string() });
 const WorkerRequestSchema = z.object({ id: z.int(), method: z.string() });
-function answeringInspector(reply: (call: number) => unknown) {
+function stackDepth(): number {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = Infinity;
+  const { stack } = new Error("depth");
+  Error.stackTraceLimit = limit;
+  if (stack === undefined) throw new Error("missing stack");
+  return stack.split("\n").length;
+}
+function answeringInspector(reply: (call: number) => unknown, detachAtMainRead?: number) {
   const calls = { main: 0, worker: 0 };
+  const mainDepths: number[] = [], mainOrder: string[] = [];
+  let inMainReply = false;
   let session: Session | undefined;
   const post = (method: string, params?: Record<string, unknown> | ((error: null, result: { profile: unknown }) => void)) => {
     if (method === "HeapProfiler.getSamplingProfile" && typeof params === "function") {
+      if (inMainReply) throw new Error("nested Inspector request");
+      inMainReply = true;
       calls.main += 1;
+      mainDepths.push(stackDepth());
+      mainOrder.push(`request ${String(calls.main)}`);
+      if (calls.main === detachAtMainRead) queueMicrotask(() => {
+        session?.emit("NodeWorker.detachedFromWorker", { method: "NodeWorker.detachedFromWorker", params: { sessionId: "live" } });
+      });
       params(null, { profile: reply(calls.main) });
+      inMainReply = false;
+      mainOrder.push(`callback ${String(calls.main)} returned`);
     }
     if (method !== "NodeWorker.sendMessageToWorker") return;
     const { sessionId, message } = WorkerMessageSchema.parse(params);
     const request = WorkerRequestSchema.parse(JSON.parse(message));
     if (request.method !== "HeapProfiler.getSamplingProfile") return;
     calls.worker += 1;
+    if (calls.main === detachAtMainRead) return;
     session?.emit("NodeWorker.receivedMessageFromWorker", { method: "NodeWorker.receivedMessageFromWorker",
       params: { sessionId, message: JSON.stringify({ id: request.id, result: { profile: reply(calls.worker) } }) } });
   };
@@ -192,8 +212,23 @@ function answeringInspector(reply: (call: number) => unknown) {
     session.emit("NodeWorker.attachedToWorker", { method: "NodeWorker.attachedToWorker",
       params: { sessionId: "live", workerInfo: { workerId: "7", type: "worker", title: "live", url: "" }, waitingForDebugger: true } });
   };
-  return { calls, attach };
+  return { calls, mainDepths, mainOrder, attach };
 }
+
+it.each([["ready", 1], ["peak", 2]] as const)("captures an attached worker that exits during the %s main heap read", async (moment, call) => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(() => sampledHeapProfile, call);
+  const probe = byteProbe({ directory, profiled: true, read: context => Promise.resolve(breakdown(context.rssBytes)) });
+  inspector.attach();
+  await probe.ready(MiB);
+  await probe.rss(65 * MiB);
+  probe.quit();
+  expect(probe.result().heapPeak).toEqual(breakdown(65 * MiB));
+  expect(inspector.calls).toEqual({ main: 3, worker: call });
+  const file = join(directory, `heap-${moment}-worker-7-live.heapprofile`);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(sampledHeapProfile);
+});
 
 it("asks V8 again when an allocation profile names a sample outside its node tree, so the peak heap figures are recorded", async () => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
@@ -210,6 +245,31 @@ it("asks V8 again when an allocation profile names a sample outside its node tre
   const files = readdirSync(directory).sort();
   expect(files).toEqual(["heap-peak-main.heapprofile", "heap-peak-worker-7-live.heapprofile", "heap-ready-main.heapprofile", "heap-ready-worker-7-live.heapprofile"]);
   for (const file of files) expect(heapSites(JSON.parse(readFileSync(join(directory, file), "utf8")), "/checkout").totalBytes).toBe(2 * MiB);
+});
+
+it("finishes the Inspector response before asking for a fresh quit profile", () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(call => call < 3 ? orphanSampleHeapProfile : sampledHeapProfile);
+  const probe = byteProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
+  inspector.attach();
+  probe.quit();
+  expect(inspector.calls).toEqual({ main: 3, worker: 0 });
+  expect(JSON.parse(readFileSync(join(directory, "heap-quit-main.heapprofile"), "utf8"))).toEqual(sampledHeapProfile);
+});
+
+it("sends all three main heap requests at one stack depth, each after the previous callback returns", () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "relay-checkpoint-heap-"));
+  created.push(directory);
+  const inspector = answeringInspector(() => orphanSampleHeapProfile);
+  const probe = byteProbe({ directory, profiled: true, read: () => Promise.resolve(breakdown(MiB)) });
+  inspector.attach();
+  probe.quit();
+  expect(inspector.mainOrder).toEqual([
+    "request 1", "callback 1 returned", "request 2", "callback 2 returned", "request 3", "callback 3 returned",
+  ]);
+  const [first] = inspector.mainDepths;
+  expect(inspector.mainDepths).toEqual([first, first, first]);
 });
 
 it("keeps the third inconsistent allocation profile, so the checkpoint report still refuses it", async () => {

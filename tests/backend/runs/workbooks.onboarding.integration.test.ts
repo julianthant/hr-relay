@@ -306,8 +306,8 @@ describe("Onboarding captured roster admission and row choice", () => {
         for (const changed of variants) {
           const hooks = f.calls.length, generation = f.database.getMeta().authorityGeneration;
           f.setRepositoryView(repositories => ({ ...repositories, runCheckpoints: { ...repositories.runCheckpoints,
-            get: (...[workflow, itemId, nodeId, attempt, claimGeneration]) => nodeId === "hire-subject" ? changed
-              : repositories.runCheckpoints.get(workflow, itemId, nodeId, attempt, claimGeneration) } }));
+            get: ({ workflowId: workflow, itemId, nodeId, attempt, claimGeneration }) => nodeId === "hire-subject" ? changed
+              : repositories.runCheckpoints.get({ workflowId: workflow, itemId, nodeId, attempt, claimGeneration }) } }));
           try { assert.throws(() => admit(context, plan), /run-continuation-checkpoint-unavailable/u); }
           finally { f.setRepositoryView(undefined); }
           assert.equal(f.calls.length, hooks); assert.equal(f.database.getMeta().authorityGeneration, generation);

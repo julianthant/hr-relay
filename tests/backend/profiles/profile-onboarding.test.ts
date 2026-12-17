@@ -271,10 +271,13 @@ for (const phase of ["prelaunch", "clean-setup", "old-unproved", "new-unproved",
     if (phase === "prelaunch" || phase === "clean-setup" || phase === "foreign") assert.ok(error instanceof Error && error.cause === opening);
     return true;
   });
-  assert.equal(operation.onboarding?.attempts[0]?.attemptId, attempt.attemptId);
-  assert.equal(operation.onboarding?.attempts[0]?.state, "unknown");
-  assert.deepEqual(operation.onboarding?.attempts[0]?.failure, { kind: "unknown", causeTag: "worker" });
-  assert.equal(operation.onboarding?.abort, undefined); assert.equal(operation.onboarding?.finish, undefined);
+  const assertUnknownAttempt = () => {
+    assert.equal(operation.onboarding?.attempts[0]?.attemptId, attempt.attemptId);
+    assert.equal(operation.onboarding?.attempts[0]?.state, "unknown");
+    assert.deepEqual(operation.onboarding?.attempts[0]?.failure, { kind: "unknown", causeTag: "worker" });
+    assert.equal(operation.onboarding?.abort, undefined); assert.equal(operation.onboarding?.finish, undefined);
+  };
+  assertUnknownAttempt();
   if (phase === "old-unproved" || phase === "new-unproved" || phase === "foreign") {
     await assert.rejects(owner.drain(operationId)); assert.throws(() => owner.assertAbortable(operationId)); assert.throws(() => owner.verifyProved(draftOf(operation)));
     assert.equal(operation.onboarding?.abort, undefined);

@@ -108,16 +108,15 @@ async function readSavedEffect(
     verifyStep = step;
     const invocation = beginBoundedTask(
       deps, completion.verify.taskId, input.signal,
-      (innerSignal, recordData) => {
+      { run: (innerSignal, recordData) => {
         const run = RunnableTaskSchema.parse(verifyTask.impl.run);
         return run({
           input: verifyInput,
           ctx: { ...taskCtx(completion.verify.taskId, innerSignal, recordData, step.log), driver: input.driver },
         });
       },
-      batch => step.observe(completion.verify.taskId, batch),
+      onRecord: batch => step.observe(completion.verify.taskId, batch) },
     );
-    // The verifier can keep using the driver after its deadline fires.
     const { raw } = await invocation.bounded.finally(() => invocation.settlement);
     await input.captureScreenshot();
     verdict = probeVerdictSchema(completion.proofSchema).parse(verifyTask.contract.output.parse(raw));

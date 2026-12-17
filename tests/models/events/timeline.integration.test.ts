@@ -11,7 +11,7 @@ import { TimelineAppendSchema } from "../../../src/models/events/timeline.js";
 import { AuthoritySchemaVersionError } from "../../../src/backend/storage/sqlite/authority-errors.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
-import { inventoryRowOrder } from "../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../support/fixtures/storage/historical-recent-schema.js";
 import { insertMeasuredSearchRun } from "../../support/helpers/backend/cross-date-search-harness.js";
 import { foundationFixture } from "../../support/helpers/database-foundation/fixtures.js";
 import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
@@ -52,7 +52,7 @@ describe("cross-date search authority read", () => {
       const validBytes=[readFileSync(path),readFileSync(`${path}-wal`)];
       const validGeneration=database.getMeta().authorityGeneration;
       assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(path).authorityGeneration,validGeneration);
-      const readOnly=AuthorityDatabase.open({path,busyTimeoutMs:1000,openMode:"storage-doctor-read-only-no-migrate",migrationOwner:"search-readonly"},clock);
+      const readOnly=AuthorityDatabase.open({path,busyTimeoutMs:1000,openMode:"storage-doctor-read-only-no-migrate",migrationOwner:"search-readonly"},{ clock });
       try { assert.deepEqual(readOnly.authority.runs.search({q:e.runId,scope:"run",facets:{},limit:1}),before); }
       finally { readOnly.close(); }
       assert.deepEqual([readFileSync(path),readFileSync(`${path}-wal`)],validBytes);
@@ -79,13 +79,13 @@ describe("cross-date search authority read", () => {
         const generation=database.getMeta().authorityGeneration;
         const sourceBefore=raw.prepare("SELECT * FROM run_state_facts ORDER BY cursor").all();
         assert.throws(()=>{
-          const unexpected=AuthorityDatabase.open({path,busyTimeoutMs:1000,migrationOwner:"search-post-prune-corrupt-reopen"},clock);
+          const unexpected=AuthorityDatabase.open({path,busyTimeoutMs:1000,migrationOwner:"search-post-prune-corrupt-reopen"},{ clock });
           unexpected.close();
         },/run-search-retained-actor-source-mismatch/u);
         const corruptBytes=[readFileSync(path),readFileSync(`${path}-wal`)];
         assert.throws(()=>AuthorityDatabase.stopped.inspectExistingReadOnly(path),/run-search-retained-actor-source-mismatch/u);
         assert.throws(()=>{
-          const unexpected=AuthorityDatabase.open({path,busyTimeoutMs:1000,openMode:"storage-doctor-read-only-no-migrate",migrationOwner:"search-corrupt-readonly"},clock);
+          const unexpected=AuthorityDatabase.open({path,busyTimeoutMs:1000,openMode:"storage-doctor-read-only-no-migrate",migrationOwner:"search-corrupt-readonly"},{ clock });
           unexpected.close();
         },/run-search-retained-actor-source-mismatch/u);
         assert.deepEqual([readFileSync(path),readFileSync(`${path}-wal`)],corruptBytes);
@@ -93,7 +93,7 @@ describe("cross-date search authority read", () => {
         assert.deepEqual(raw.prepare("SELECT * FROM run_state_facts ORDER BY cursor").all(),sourceBefore);
         raw.prepare("UPDATE run_search SET actor_source_json=?,actor_id=?,metadata_json=? WHERE run_id=?").run(saved.actor_source_json,saved.actor_id,saved.metadata_json,e.runId);
       }
-      const reopened=AuthorityDatabase.open({path,busyTimeoutMs:1000,migrationOwner:"search-post-prune-genuine-reopen"},clock);
+      const reopened=AuthorityDatabase.open({path,busyTimeoutMs:1000,migrationOwner:"search-post-prune-genuine-reopen"},{ clock });
       try { assert.deepEqual(reopened.authority.runs.search({q:e.runId,scope:"run",facets:{},limit:1}),before); }
       finally { reopened.close(); }
     } finally { raw.close(); releaseSeededWriteOwners(database, clock.now().toISOString()); await opened.close(); }
@@ -116,6 +116,15 @@ async function fresh() {
   const input = { stateRoot: profile.stateRoot, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false };
   return { admission: profile.admission, root: profile.stateRoot, path: profile.path, input, run: (plan = false) => upgradeStorage(profileBrowserClosure, { ...input, plan }, clock) };
 }
+function deleteSelectedSnapshot(raw: DatabaseSync, snapshotId: string) {
+  raw.exec("PRAGMA foreign_keys=OFF");
+  const triggers = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='settings_snapshots'").all();
+  assert.ok(triggers.length > 0);
+  for (const trigger of triggers) raw.exec(`DROP TRIGGER "${String(trigger.name)}"`);
+  try { assert.equal(raw.prepare("DELETE FROM settings_snapshots WHERE id=?").run(snapshotId).changes, 1); }
+  finally { for (const trigger of triggers) raw.exec(String(trigger.sql)); }
+}
+
 function rows(path: string) {
   const raw = new DatabaseSync(path, { readOnly: true });
   try {
@@ -152,7 +161,7 @@ afterEach(_afterEachFixture0);
       assert.deepEqual(readFileSync(f.path), bytes);
       assert.equal((await upgradeStorage(profileBrowserClosure, { ...input, plan: false }, clock)).state, "already-upgraded");
       assert.deepEqual(rows(f.path), before); assert.deepEqual(readFileSync(f.path), bytes);
-      const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "stale-current-readback" }, clock);
+      const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "stale-current-readback" }, { clock });
       try { assert.deepEqual(reopened.authority.runs.get(run.envelope.runId), run);
         assert.equal(reopened.getMeta().authorityGeneration, generation); }
       finally { reopened.close(); }
@@ -174,15 +183,10 @@ afterEach(_afterEachFixture0);
       const snapshotId = f.snapshot.configSnapshotId; detachBoundFixtureWorkers(f.db); f.db.close();
       const raw = new DatabaseSync(f.path);
       try {
-        raw.exec("PRAGMA foreign_keys=OFF");
-        const triggers = raw.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='settings_snapshots'").all();
-        assert.ok(triggers.length > 0);
-        for (const trigger of triggers) raw.exec(`DROP TRIGGER "${String(trigger.name)}"`);
-        try { assert.equal(raw.prepare("DELETE FROM settings_snapshots WHERE id=?").run(snapshotId).changes, 1); }
-        finally { for (const trigger of triggers) raw.exec(String(trigger.sql)); }
+        deleteSelectedSnapshot(raw, snapshotId);
       } finally { raw.close(); }
       const before = storageTree(f.root);
-      assert.throws(() => AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "missing-snapshot-boot" }, clock));
+      assert.throws(() => AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "missing-snapshot-boot" }, { clock }));
       for (const plan of [true, false]) await assert.rejects(upgradeStorage(profileBrowserClosure, {
         stateRoot: f.root, processLockRoot: join(f.profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan }, clock));
       assert.deepEqual(storageTree(f.root), before);
@@ -207,7 +211,7 @@ afterEach(_afterEachFixture0);
       detachBoundFixtureWorkers(f.db); f.db.close(); const before = rows(f.path);
       assert.equal((await upgradeStorage(profileBrowserClosure, { stateRoot: f.root, processLockRoot: join(f.profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false }, clock)).state, "already-upgraded");
       assert.deepEqual(rows(f.path), before);
-      const db = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "native-timeline-replay" }, clock);
+      const db = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "native-timeline-replay" }, { clock });
       try {
         assert.deepEqual(retained.map(event => db.authority.timelineEvents.get(event.eventId)), retained);
         const generation = db.getMeta().authorityGeneration;

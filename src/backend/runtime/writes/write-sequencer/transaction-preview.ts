@@ -313,7 +313,7 @@ function stagePreview(deps: PreviewDeps, services: PreviewServices, input: Previ
   const need = commitTask.impl.sessions[0];
   if (need === undefined) throw new Error(`${commitContract.id} declares no transaction session need`);
   const instance = services.resolveInstance(context, need.system);
-  return services.withPreviewDriver(need, instance, context.signal, async (driver, captureScreenshot) => {
+  return services.withPreviewDriver(need, instance, context.signal, { operation: async (driver, captureScreenshot) => {
     const prepareInput: unknown = prepareContract.input.parse(context.previewBinding?.prepare ?? node.prepare.bind(context.scope));
     if (!usesSamples && containsDryRunSample(prepareInput)) throw new TaskError(prepareContract.id, "DRY_RUN_SAMPLE_UNDECLARED", "Dry-run sample values require declared preview provenance.");
     const { prepareOutput, stagedPageState } = await stageWritePage(deps, services.steps, {
@@ -337,9 +337,9 @@ function stagePreview(deps: PreviewDeps, services: PreviewServices, input: Previ
       },
       observedAt,
     });
-  }, { taskId: prepareContract.id, nodeId: String(node.id), attempt: envelope.attempt, log: context.captureLog ?? deps.log,
+  }, screenshotOwner: { taskId: prepareContract.id, nodeId: String(node.id), attempt: envelope.attempt, log: context.captureLog ?? deps.log,
     ...(samples.length === 0 ? {} : { sampleLabels: samples.map(sample => `${sample.label}: ${sample.field} = ${JSON.stringify(sample.value)}`) }),
-  });
+  } });
 }
 
 export async function executeTransactionPreview(

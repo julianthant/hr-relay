@@ -1,7 +1,7 @@
 import { Session } from "node:inspector";
 import { z } from "zod";
 import { createLedger, requestCapture, requireCaptures, saveProfile, type Capture, type CaptureContext, type Ledger } from "./dashboard-checkpoint-captures.js";
-import { hasOnlyMissingNodeSamples } from "./dashboard-checkpoint-heap-report.js";
+import { hasOnlyMissingNodeSamples, readHeapAttempt, type HeapAttempt } from "./dashboard-checkpoint-heap-report.js";
 
 const readStepBytes = 16 * 1024 * 1024;
 const captureStepBytes = 64 * 1024 * 1024;
@@ -67,11 +67,25 @@ function trackWorkers(): Set<HeapWorker> {
 
 type ProfileRequest = (deliver: (profile: unknown) => void) => void;
 
-function collectProfile(directory: string, entry: Capture, request: ProfileRequest, attempt = 1): void {
-  request(profile => {
-    if (attempt < profileAttempts && hasOnlyMissingNodeSamples(profile)) collectProfile(directory, entry, request, attempt + 1);
-    else saveProfile(directory, entry, profile);
-  });
+function collectProfile(directory: string, entry: Capture, request: ProfileRequest): void {
+  const attempts: HeapAttempt[] = [];
+  let requesting = false, retry = false;
+  entry.data = { attempts };
+  const ask = () => {
+    do {
+      retry = false;
+      requesting = true;
+      request(receive);
+      requesting = false;
+    } while (retry);
+  };
+  const receive = (profile: unknown) => {
+    attempts.push(readHeapAttempt(profile));
+    if (attempts.length === profileAttempts || !hasOnlyMissingNodeSamples(profile)) saveProfile(directory, entry, profile);
+    else if (requesting) retry = true;
+    else ask();
+  };
+  ask();
 }
 
 function startHeapSampling(directory: string, captures: Ledger) {
@@ -105,14 +119,15 @@ function startHeapSampling(directory: string, captures: Ledger) {
     if (moment === "peak") growth += 1;
     const label = moment === "peak" && growth > 1 ? `peak-${String(growth)}` : moment;
     const entry = requestCapture(captures, `heap-${label}-main.heapprofile`, "file", context);
+    if (moment !== "quit") {
+      for (const [sessionId, thread] of workers) {
+        const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
+        collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
+      }
+    }
     collectProfile(directory, entry, deliver => {
       session.post("HeapProfiler.getSamplingProfile", (error, result) => { deliver(error === null ? result.profile : undefined); });
     });
-    if (moment === "quit") return;
-    for (const [sessionId, thread] of workers) {
-      const worker = requestCapture(captures, `heap-${label}-${thread}.heapprofile`, "worker profile", context);
-      collectProfile(directory, worker, deliver => { send(sessionId, "HeapProfiler.getSamplingProfile", {}, deliver); });
-    }
   };
 }
 

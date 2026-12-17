@@ -1,9 +1,9 @@
 import { createElement, type ReactNode, type RefObject } from "react";
 import { ListChecks } from "lucide-react";
-import { dsIcon } from "../../ds/ui.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import type { useRunChecks } from "./run-checks-model.js";
-import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-model.js";
-import * as launchDraft from "./run-launch-draft-model.js";
+import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-view.js";
+import * as launchOptions from "./run-launch-draft-options.js";
 import { RERUN_INPUT_GONE, type useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { runStartGates } from "./run-start-gates.js";
 import { runStartPlanRequest, type useRunStartInputPreview } from "./run-start-request-model.js";
@@ -51,7 +51,7 @@ type DerivedInputs = Readonly<{
 export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef }: DerivedInputs) {
   const stepOmissions = stepEntries(openRows);
   const { draft, spreadsheets } = lifecycle;
-  const priority = launchDraft.effectivePriority(draft.priority, preview.entries.length);
+  const priority = launchOptions.effectivePriority(draft.priority, preview.entries.length);
   const planRequest = runStartPlanRequest({ ...lifecycle, preview, openRows, stepOmissions, priority });
   const readiness = runStartSpreadsheetReadiness(spreadsheets, draft.referenceSelections, lifecycle.isRerun, lifecycle.snapshot);
   const gates = runStartGates({ ...lifecycle, readiness, preview, openRows, stepOmissions, handOffReason: handOffReasonOf(lifecycle), checks });

@@ -51,32 +51,76 @@ profile, takes no custody of the Development copy and needs no clone snapshot.
 ```sh
 node --import tsx scripts/bench/read-lanes.ts --seeded
 node --import tsx scripts/bench/run-detail-lane.ts --seeded --runs 5 --seed-runs 913
-node --import tsx scripts/bench/notification-scan.ts --seeded --seed-paused 40
+node --import tsx scripts/bench/notification-scan.ts --seeded
+node --import tsx scripts/bench/notification-scan.ts --seeded --seed-runs 18260 --seed-paused 400 --seed-notifications 2000
+node --import tsx scripts/bench/run-detail-lane.ts --seeded --seed-mix unfinished
 ```
 
 Size options: `--seed-runs` (default 913, the Development copy's count), `--seed-paused`
-(20), `--seed-timeline` (14, the least timeline entries each run holds) and `--seed-notifications`
-(100). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
-reads native runs, so the store also holds that many native runs: the paused ones plus runs parked
-at a gate. Native runs use templates that require no artifact files. The bench checks those counts
-before timing, so an empty scan cannot pass as fast. Native failures and receipts are not seeded.
+(2), `--seed-timeline` (14, the least timeline entries each run holds), `--seed-notifications`
+(100) and `--seed-mix` (`development`). Runs and timeline entries go to the history archive, as in a copy. `notification-scan`
+times the first candidate build in the model worker (`scanMs`) and records the committed sequence
+and indexed run count. The 1× build must take under 10 ms. The 20× build is report-only.
+After catch-up, `warmMs` measures delivery and decoding alongside a navigation click. The store also holds that many native runs, in the states `--seed-mix` names. Native runs are dry
+runs, use templates that require no artifact files and hold no log rows. The notification scan checks
+the paused, unfinished and finished counts before timing, so an empty scan cannot pass as fast.
+Native receipts are not seeded. After the native inserts commit, the builder refreshes SQLite's planner statistics,
+so the first launch plans its startup checks for the seeded row counts.
+
+| Mix | Native runs | Use |
+| --- | --- | --- |
+| `development` (default) | The paused runs, one run waiting at a gate, and the rest finished: 70% done, 17% cancelled and 13% failed. Each failed run's notifications are already published. | Timings that describe real use. The shares come from the Development copy. |
+| `unfinished` | The paused runs, and the rest waiting at a gate | Stress case for the startup notification backlog and for shutdown, which pauses every unfinished run |
+
+The unfinished count in the `development` mix stays the same at every `--seed-runs` size. The history
+archive does not change with the mix. Every seeded report names its mix, as `seedMix` or in the data mode.
+Figures from different mixes are not comparable. A figure without a mix comes from a store whose native
+runs were all unfinished.
+
+The builder indexes every native run for search with the workflow declarations the dashboard registers at
+startup, so a fresh store opens with nothing to backfill. A store whose `run_search` rows lack declarations
+makes the first launch write one change per run before any read. Figures from such a store do not compare
+with figures from a fresh one. Build a fresh store for each side of a comparison, with the same mix and
+sizes, from a checkout whose builder registers those declarations. `--base` and `--head` seed each side with
+its own code, so both SHAs need that builder.
+
+This describes the seeded store only. It clears no performance gate and does not show that a real store
+starts without a backfill, because a real store can hold runs whose declarations are missing or changed.
 
 `dashboard-checkpoint.ts` also takes `--seeded`; see [Dashboard checkpoint](#dashboard-checkpoint).
 
 A seeded G2 report records `freshCopy: false`, so the standalone G4 command refuses it as G2
 evidence. Both data modes use the same per-lane first-read gate.
 
+## Timing window
+
+On the main Mac, take `timing-window` custody before measuring. While you hold the window, Fleet
+pauses fresh automatic coder and reviewer starts on that Mac, across all its projects. Sessions
+already running continue, and Fleet can still prompt, wake or replace them, so they can add load.
+
+The pause lasts through the measurement. It ends when you release the window or when the grant
+reaches its time budget, whichever comes first. The budget is 60 minutes from the grant. Marking
+the measurement started does not end the pause.
+
+The end of the pause does not release custody. When the budget runs out, fresh starts resume but
+you still hold the window, and the next ticket in the queue waits until you release it.
+
+Before each timing command, run `uptime` and check the first load average (one minute).
+Wait until it is below 11 and record that load with the result. Just before the first command,
+mark the measurement started with `fleet custody started timing-window`. The operator speed
+profile marks its own start. When done, run `fleet custody release timing-window`.
+
 ## Operator speed profile
 
 Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
 profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
 
-On Mac2, obtain Fleet custody of `timing-window-mac2` before starting. The command runs
-`fleet custody started timing-window-mac2 --operator` before the build and again before measuring.
+On the main Mac, obtain Fleet custody of `timing-window` before starting. The command runs
+`fleet custody started timing-window --operator` before the build and again before measuring.
 Fleet verifies the operator session against the held window and records the start once. Missing
-or unverifiable custody stops it with `speed-profile-custody-required: timing-window-mac2`.
-The operator runs `fleet custody take timing-window-mac2 --operator --reason "Dashboard speed profile"`
-and waits for the grant before measuring. Run `fleet custody release timing-window-mac2 --operator`
+or unverifiable custody stops it with `speed-profile-custody-required: timing-window`.
+The operator runs `fleet custody take timing-window --operator --reason "Dashboard speed profile"`
+and waits for the grant before measuring. Run `fleet custody release timing-window --operator`
 afterward. Use an operator shell with `FLEET_OPERATOR_TOKEN` configured and no worker role
 or issue. For real data use the private snapshot
 described above. The command builds the dashboard itself.
@@ -158,8 +202,8 @@ The copy needs one of each.
 
 The command prints a table with p50, p95, range and sample count for each measure and the host's 1-minute and
 5-minute load at start and peak. It writes the table, a JSON report, the backend, read-lane and finisher CPU profiles, the
-backend heap profiles and one browser trace per screen to a private directory, `--output` or a new temporary one. Traces and
-heap profiles hold page data, so keep the directory private and post only the table and the function lists.
+backend heap profiles and one browser CPU profile per screen to a private directory, `--output` or a new temporary one. Profiles
+hold page data, so keep the directory private and post only the table and the function lists.
 
 | Measure | How it is taken | Target |
 | --- | --- | --- |
@@ -180,22 +224,27 @@ operator navigates. Run Detail ends when the Logs steps from the run-panel strea
 reports backend ready outside the table. The relaunch starts once the last timed quit's finisher has exited and released the lifetime lock, and reports
 backend ready outside the table. The profiled launch is left out of the table. Its CPU profile lists the top
 inclusive functions in the repository's own code for launch, each first read, the three longest stalls and quit, and
-its traces list the top inclusive functions on the window's main thread for each first read. The profiled launch
+its browser CPU profiles, one per first read from the page's Inspector `Profiler` domain, list the top inclusive functions on the window's main thread. The profiled launch
 also profiles each read lane from its start and lists its top inclusive functions before the window load, during the first
 day stream and until the Queue is visible. If the first request has no response by then, both stream windows remain
 unmeasured and the Queue read keeps its timing. A retry cannot supply the missing response.
 If any timed launch lacks that response, the stream aggregate is unmeasured and the command exits 1. Queue paint timings remain available.
-The report rejects sampled traces without a process and profile ID, a single start header or a complete stack
-ending at the V8 `(root)` frame. The header accepts only the start time and an optional source. CPU frames
+The report rejects a CPU profile whose sampled stack does not end at the V8 `(root)` frame. CPU frames
 must supply a function name, URL, line and column. Names and URLs may be empty strings.
 Backend, read-lane and browser CPU profiles require samples and exactly one end time. Sample intervals are nonnegative whole microseconds
 and their sum cannot exceed the recorded duration. A lane waits for the profiler before it starts, so read lane timings come from
 the timed launches. The profiled launch also samples live heap allocations on the main
 thread and on every worker thread from its start. It saves separate profiles at ready, after each 64 MiB
 of RSS growth and, for the main thread, at SIGTERM. Worker filenames include the Inspector worker ID.
+At ready and on growth, the probe requests worker profiles before the synchronous main heap read so workers can respond while it runs.
 Successive growth requests have distinct files. The command validates every allocation profile before publication.
 V8 can answer with a sample whose node is missing from the profile tree. When that is the profile's only defect, the probe requests it
-up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. Any other defect is kept at once.
+up to three times and keeps the last answer, so a profile that stays inconsistent still fails validation. A loop sends the main thread's requests at one stack depth, each after the previous callback returns.
+Any other defect is kept at once. A sample refusal reports the attempt count, total samples, samples with missing nodes and repeated ordinals.
+It then lists each attempt's sample and missing-node counts. If nodes are missing, it compares the missing sample with the lowest ordinal
+against the highest ordinal in the reply and its node ID against the highest node ID in the tree. It prints numbers only, or `malformed` for a reply that is not a heap profile.
+Validation does not require a node to have a size exactly when a sample names it: V8 builds the tree before the sample list while
+sampling and garbage collection continue, so the two can disagree. Attribution uses node sizes only.
 The report shows the last requested growth profiles with the RSS that triggered them, even when an earlier request finishes later.
 
 Each ledger entry identifies the run and owns a reading or a private file. The ready breakdown comes
@@ -206,8 +255,8 @@ Before writing either report it lists any failed or unfinished captures and stop
 sampling and a read lane that never starts are excluded. Detaching after a request leaves the capture due.
 Both comparison checkouts must support the same run ledger, including their first launches.
 Choose an empty output directory. Attribution reads only this run’s completed entries.
-If a browser trace fails to finish within 60 seconds of the end request or the session
-is cancelled while waiting, the command names the unfinished trace and stops before writing either report.
+If a browser CPU profile does not return within 60 seconds of the stop request or the session
+is cancelled while waiting, the command names the unfinished profile and stops before writing either report.
 The report lists each thread's heap at ready and at peak RSS, then each profile's top own-code functions by
 inclusive live bytes and top allocating functions. Chrome DevTools opens the files. The command exits 1 when a
 required measure has no sample.
@@ -224,16 +273,17 @@ The seeded checkpoint builds a disposable Development store at the current
 schema, serves it on its own ports, ignores any exported copy snapshot and reads no installed profile. After success or
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
-The operator holds the Mac2 timing window. Seeded runs need no Development-copy custody.
+When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
+The operator holds `timing-window` on the main Mac. Seeded runs need no Development-copy custody.
 
 ```sh
 node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3
 ```
 
-The seeded run prints the same table, with the same measures and targets, and writes the same report, profiles and
-traces. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
+The seeded run prints the same table, with the same measures and targets, and writes the same report and
+profiles. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
 keep no target. Both build modes take a private lock. Only the checkpoint gives its store a per-run
-sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused` or
+sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused, <mix> mix` or
 `<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
 checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
 missing. Only the seeded checkpoint adds a finished native OCR run and its page run to the requested background
@@ -266,7 +316,8 @@ timed launches interleave on one host, alternating which SHA goes first. The com
 p50, p95, range and sample count per measure and the host load at start and peak, and reports no measurable difference
 where the two ranges overlap. Before creating either worktree, the command checks that both SHAs contain the comparison's
 private build entry, `scripts/bench/dashboard-checkpoint-build.ts`. An older SHA without that entry fails with
-`checkpoint-compare-sha-unsupported`. `--seeded` with `staging`, and `--base` or `--head` without `--seeded`, throw
+`checkpoint-compare-sha-unsupported`. An SHA from before `--seed-mix` cannot build the same store and fails with
+`checkpoint-compare-seed-mix-unsupported`. `--seeded` with `staging`, and `--base` or `--head` without `--seeded`, throw
 named errors.
 
 ## Idle dashboard benchmark
@@ -349,6 +400,20 @@ run is ready within 5 s, adds at most 350 MiB and reads each of its modules firs
 because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
 
+With `--seeded`, each run also rebuilds the model by raising the store's schema version. The run then closes the store
+and opens it once more before the fresh hosts start, so each host gets a startup position that matches the store and its
+lanes can skip the full store check. The sooner a lane is ready, the less warm-up it finishes before the read, so more
+navigation and search warm-up can overlap it. Compare seeded `firstReadMs` ranges only with reports whose fresh hosts
+also start from a reopened store.
+
+G4 starts the installed clone with navigation and model workers for shape A. Shape B adds
+the search worker. G4 forces notification candidate projection in the model worker and
+records each refresh interval.
+A click without uncached work overlapping the shared workload interval remains inconclusive.
+The probe counts failed steps from the change-page read through model publication, including
+errors the replica recovers from before rendering. It waits for the worker to flush its events
+before reporting. Any failed step makes the run inconclusive.
+
 ### One-window log push (G4)
 
 Run the one-lane G4 command against the same development copy after building
@@ -414,3 +479,33 @@ node --import tsx scripts/bench/notification-scan.ts --bench-snapshot "$snapshot
 Footprint prints the three-trial report. Queue Day writes a private JSON report to the current
 directory. Search, Run Detail, Settings and the notification scan print their JSON report to
 standard output.
+
+With `--seeded`, the Run Detail lane opens a dashboard-day stream before timing the first trial.
+It waits for the database to hold a notification for every seeded run parked at a gate. The stream
+delivers publications in order. Seeing the final stored `sourceId` on either stream proves delivery.
+
+After the database count matches and the listener reports `health: live`, a second request asks for
+replay from `pc:1` in the listener's generation. The bench reads replay through its closing change.
+If history expired or crossed a snapshot, the server publishes a `backfill-gap` notice. Seeing that
+notice on the listener or in replay proves the publisher caught up if the database stored it after
+the final seeded notification. The report counts these notices in `notificationBacklog.gapNotices`.
+
+The listener reconnects fresh after a reset or retryable refusal. The bench pauses between requests
+and advances to the next historical cursor after a missed gap notice. The server deduplicates notices
+by requested cursor within each generation.
+
+Once the bench confirms seeded delivery, it lets any replay request finish and waits for the newest
+notice it caused to arrive on the stream. If the listener resets during that wait, the bench requests
+replay again on reconnect. A new gap notice then follows the earlier ones in publication order.
+The wait for these notices counts toward `streamWaitMs`.
+
+`notificationBacklog.waitedMs` measures the wait for the database count and `streamWaitMs` measures
+the extra wait for delivery. Both share one limit of 60 s plus 100 ms per expected notification.
+If the limit expires, `run-detail-bench-backlog-undrained` reports the count reached.
+
+The lane excludes opening Run Detail during a notification backlog (#3290). `streamResets` counts how often
+a trial reopened its stream after a reset or a retryable snapshot refusal. `panelMs` includes that time.
+The report keeps every trial. `panels` summarises all trials and the trials without retries separately,
+and `trialsWithRetries` counts the rest. The lane prints validated results before shutdown.
+A shutdown error still fails the command (#3310).
+If a trial and the shutdown both fail, the error reports both, trial first.

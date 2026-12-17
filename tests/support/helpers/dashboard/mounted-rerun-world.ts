@@ -4,7 +4,8 @@ import { act,createElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { runStartRefusalToast } from "../../../../src/dashboard/app/commands/command-result.js";
-import { ToastProvider, useToasts } from "../../../../src/dashboard/ds/ui.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { useRunLaunch } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { RunLaunchHost } from "../../../../src/dashboard/surfaces/run-start/run-launch.js";
@@ -63,7 +64,7 @@ function rerunControls() {
   return { text, button, press, pressOnce, reachChecks, checkbox, field, fill };
 }
 
-export function createMountedRerunWorld(profileFixture?: Parameters<typeof launchHarness>[3]) {
+export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<typeof launchHarness>[3]>["profileFixture"]) {
   class Measure { observe() {} unobserve() {} disconnect() {} }
   Reflect.set(globalThis, "ResizeObserver", Measure);
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -72,8 +73,8 @@ export function createMountedRerunWorld(profileFixture?: Parameters<typeof launc
   async function unmount() { await act(async () => root?.unmount()); root = undefined; }
   async function cleanup() { await unmount(); document.body.replaceChildren(); window.sessionStorage.clear();
     for (const dispose of disposers.splice(0)) await dispose(); }
-  async function setup(createPreflight?: Parameters<typeof launchHarness>[4]) {
-    const h = await launchHarness(undefined, undefined, undefined, profileFixture, createPreflight);
+  async function setup(createPreflight?: NonNullable<Parameters<typeof launchHarness>[3]>["createPreflight"]) {
+    const h = await launchHarness(undefined, undefined, undefined, { profileFixture, createPreflight });
     disposers.push(h.dispose);
     return h;
   }

@@ -23,7 +23,7 @@ import { admitStartupReceipt, hasStartupLogoutContinuation, noteStartupEvidenceP
   startupReceiptAccepted, writeStartupReceipt } from "./registered-person-startup-receipt.js";
 export { issueShutdownStartupReceipt, removeShutdownStartupReceipt, takeShutdownEvidencePlan } from "./registered-person-startup-receipt.js";
 import { evidencePlanInputs } from "./evidence-schema-inspection.js";
-import { inspectServingOpen, captureStartupReadiness, matchesStartupCheckpoint, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
+import { inspectServingOpen, captureStartupReadiness, matchesStartupCheckpoint, startupReadinessCaptured, startupReadinessOf, type StartupInspectionCheckpoint } from "./startup-checkpoints.js";
 
 type StartupCheckpoints = Pick<Map<string, StartupInspectionCheckpoint>, "get" | "set">;
 
@@ -131,11 +131,11 @@ export function repairMissingRunSearchProjection(admission: RuntimeAdmission, op
 
 function inspectStartupEvidence(database: DatabaseSync, version: number, digest: string | undefined, cached: StartupInspectionCheckpoint | undefined) {
   const inspect = () => cached?.inspection === undefined ? inspectNativeAuthority(database, version) : AuthorityCopyInspectionSchema.parse(cached.inspection);
-  const read = () => digest !== undefined && cached?.inspection === undefined
-    ? captureStartupReadiness(database, inspect) : { result: inspect(), rows: cached?.readinessRows };
+  const read = () => digest !== undefined && !startupReadinessCaptured(cached)
+    ? captureStartupReadiness(database, inspect) : { result: inspect(), ...startupReadinessOf(cached ?? {}) };
   if (version !== CURRENT_AUTHORITY_SCHEMA_VERSION) return { ...read(), confined: false };
   const checked = inspectServingOpen(database, read);
-  return checked.confined ? { result: checked.result, rows: undefined, confined: true } : { ...checked.result, confined: false };
+  return checked.confined ? { result: checked.result, readinessRows: undefined, confined: true } : { ...checked.result, confined: false };
 }
 
 function observeStartupImage(database: DatabaseSync, version: number, path: string) {
@@ -248,13 +248,13 @@ export function inspectRegisteredPersonAtStartup(machine: RuntimeAdmission, prof
   let accepted: ReturnType<typeof acceptedStartupReceipt>;
   const result = withRegisteredPersonSnapshot(machine, path, (database, version) => {
     const image = observeStartupImage(database, version, path);
-    const { receipt, result: inspection, rows, confined } = inspectStartupSnapshot(database, version, { owner, image, prior });
+    const { receipt, result: inspection, confined, ...readiness } = inspectStartupSnapshot(database, version, { owner, image, prior });
     machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
     if (inspection.installationId !== machine.locator.installationId || inspection.profileId !== id) throw new Error("profile-startup-foreign-binding");
     const requiresContinuation = receipt?.requiresContinuation ?? stoppedStartupNeedsContinuation(database, machine, id);
     if (confined && requiresContinuation) throw new Error("checkpoint-damage-continuation-pending");
     if (image !== undefined && !confined) {
-      checkpoint = { ...image, inspection: AuthorityCopyInspectionSchema.parse(inspection), readinessRows: rows };
+      checkpoint = { ...image, inspection: AuthorityCopyInspectionSchema.parse(inspection), ...startupReadinessOf(readiness) };
       guarded = readonlyAuthorityImage(database);
       publishReceipt = receipt?.requiresContinuation === false && receipt.inspection === undefined;
       accepted = acceptedStartupReceipt(receipt, image.digest);

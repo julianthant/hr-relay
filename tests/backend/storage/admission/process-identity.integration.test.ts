@@ -17,3 +17,9 @@ it("keeps one live process identity stable when the caller timezone changes", ()
     else process.env["TZ"] = priorTimezone;
   }
 });
+
+it("reuses the current process birth observation", () => {
+  const first = observeProcessIdentity(process.pid);
+  assert.equal(first.state, "alive");
+  assert.equal(observeProcessIdentity(process.pid), first);
+});

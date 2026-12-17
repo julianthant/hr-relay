@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import { findBranch, type BranchLaunch } from "../../src/backend/app/config/branch-registry.js";
+import { branchProfilesRoot, currentApplicationDataHostFacts } from "../../src/backend/app/config/launch-workspace.js";
+import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 
 export const BRANCH_READING_LAUNCHER = "scripts/dev/checkout-profile.ts";
 const CHECKOUT_BRANCH_KEY = "relay.profileBranch";
@@ -23,7 +25,7 @@ class CheckoutBranchMismatchError extends Error {
 
 class CheckoutProfileMissingError extends Error {
   constructor(checkout: string, branch: string) {
-    super(`Branch ${branch} in checkout ${checkout} has no profile. ${CREATE_PROFILE}`);
+    super(`Branch ${branch} in checkout ${checkout} has no profile. Run npm run profile -- ${branch}. ${CREATE_PROFILE}`);
     this.name = "CheckoutProfileMissingError";
   }
 }
@@ -60,11 +62,31 @@ function detachedBranch(checkout: string, git: CheckoutGit): string {
   return branch;
 }
 
-export function resolveCheckoutProfile(checkout: string): "staging" | "development" {
+export interface CheckoutProfile {
+  readonly profile: "staging" | "development";
+  readonly branch?: BranchLaunch;
+}
+
+export function branchEnvironment(branch: BranchLaunch | undefined) {
+  if (branch === undefined) return { [BRANCH_BINDING_ENV]: undefined };
+  const { id, binding } = branch;
+  return { [RUNTIME_PROFILE_ENV]: `branch:${binding.branch}`, [BRANCH_BINDING_ENV]: JSON.stringify({ id, binding }) };
+}
+
+export function checkoutBranch(checkout: string): string {
   const git = checkoutGit(checkout);
-  const branch = git(["branch", "--show-current"]) || detachedBranch(checkout, git);
-  if (branch !== "staging" && branch !== "development") throw new CheckoutProfileMissingError(checkout, branch);
-  return branch;
+  return git(["branch", "--show-current"]) || detachedBranch(checkout, git);
+}
+
+export function resolveCheckoutProfile(checkout: string, named?: CheckoutProfile["profile"]): CheckoutProfile {
+  const git = checkoutGit(checkout);
+  const current = git(["branch", "--show-current"]);
+  const branch = current || detachedBranch(checkout, git);
+  if (branch === "staging" || branch === "development") return { profile: branch };
+  const registered = findBranch(branchProfilesRoot(currentApplicationDataHostFacts()), branch);
+  if (registered !== undefined) return { profile: "development", branch: registered };
+  if (current && named !== undefined) return { profile: named };
+  throw new CheckoutProfileMissingError(checkout, branch);
 }
 
 export function recordCheckoutBranch(git: CheckoutGit, branch: "staging" | "development"): void {

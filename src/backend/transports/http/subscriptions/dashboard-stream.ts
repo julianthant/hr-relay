@@ -1,6 +1,6 @@
 import { onProjectionChange, publicationFor, subscribePublications, unstampedChange } from "./stream-changes.js";
 import { z } from "zod";
-import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
+import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationArrival, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import { ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
 import type { NotificationInbox, NotificationPublication } from "../../../runs/notifications/inbox.js";
@@ -19,7 +19,7 @@ import {
 } from "./stream-outbox.js";
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
 import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
-import { StreamSyncRows, type StreamSyncRowSources } from "./stream-sync-rows.js";
+import { StreamSyncRows, type InboxPosition, type StreamSyncRowSources } from "./stream-sync-rows.js";
 import { dayStreamReader } from "./stream-month-counts.js";
 export { framedEnvelopeText } from "./stream-snapshot-envelope.js";
 export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
@@ -42,7 +42,10 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly projection: DashboardStreamProjection;
   readonly notificationPublications?: {
     readonly subscribe: NotificationInbox["onPublication"];
-    readonly project: (publication: NotificationPublication) => { readonly publication: NotificationPublicationWire; readonly listed: NotificationWire };
+    readonly resolve: (publication: NotificationPublication, signal: AbortSignal) => Promise<NotificationArrival & { position?: InboxPosition }>;
+  } | {
+    readonly subscribe: NotificationInbox["onPublication"];
+    readonly project: (publication: NotificationPublication) => { readonly publication: NotificationPublicationWire; readonly listed: NotificationWire; readonly position?: InboxPosition };
     readonly target: (publication: NotificationPublication) => NotificationTarget;
   };
   readonly backfillGaps: Pick<BackfillGapNotifier, "detected">;
@@ -93,6 +96,7 @@ export class DashboardStreamHub {
     this.#syncRows = new StreamSyncRows(rows);
     this.#snapshots = new StreamSnapshots(this.#projection, {
       readRows: (owners, inboxOwners) => ({ panelReads: this.#runPanels.readsFor(owners), ...this.#syncRows.readFor(owners, inboxOwners) }),
+      handoffInbox: signal => this.#syncRows.handoffInbox(signal),
       unstamped: unstampedChange,
       change: () => rows.change(),
     });
@@ -195,8 +199,10 @@ export class DashboardStreamHub {
         if (entry.kind === "change" && (entry.day === day || entry.change.day?.operation === "advance-queue-revision")) handoff.push({ kind: "change", change: entry.change, rows: [], sync: [], reads: [] });
         if (entry.kind === "publication") handoff.push({ kind: "ready", envelope: publicationFor(entry.publication, day) });
       }
-      handoff.push({ kind: "change", change: unstampedChange({ cursor: this.#projection.takeCursor(), position: this.#projection.position() }),
-        ...this.#syncRows.readFor([subscriber]), reads: this.#runPanels.readOne(subscriber) });
+      const change = () => unstampedChange({ cursor: this.#projection.takeCursor(), position: this.#projection.position() });
+      const { rows, sync } = this.#syncRows.readFor([subscriber]);
+      handoff.push({ kind: "change", change: change(), rows, sync: [], reads: this.#runPanels.readOne(subscriber) });
+      if (sync.length > 0) handoff.push({ kind: "change", change: change(), rows: [], sync, reads: [] });
       subscriber.replay(resume.presentedCursor, handoff);
     }
     const initial: DashboardStreamEnvelope[] = [hello];

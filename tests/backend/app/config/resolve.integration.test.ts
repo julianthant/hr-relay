@@ -224,7 +224,7 @@ async function repoRootWithState() {
 function reopen(admission: RuntimeAdmission, credentials: CredentialStore, clock: TestClock): AuthorityDatabase {
   const database = NativeAuthorityDatabase.open(admission,
     { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    clock, undefined, undefined, undefined, credentials,
+    { clock, credentials },
   );
   openDatabases.push(database);
   return database;
@@ -306,7 +306,7 @@ const acquired: { profile?: ReturnType<typeof composeProfileRuntime>; admission?
   const editor = EditableSettingsWireSchema.parse(await response.json());
   assert.equal(editor.runtimeStatus.state, "current");
   assert.equal(editor.revision, record.revision);
-  // The editor must follow the changed active snapshot.
+  assert.equal(editor.activeConfigFingerprint, resolved.fingerprint);
   const config = structuredClone(resolved.config);
   config.urls.crm.prod.entry = "https://synthetic.example.invalid/";
   const nextId = "83000000-0000-4000-8000-000000000098";
@@ -348,8 +348,8 @@ onTestFinished(cleanupOriginalFixture);
     controlPoll: () => "pause",
   });
   try {
-    // Worker admission settles asynchronously before its first scheduled wait.
     await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(scheduler.pending().length, 1);
     const first = scheduler.pending()[0]; assert.ok(first);
     assert.equal(first.deadlineMonotonicMs, f.clock.monotonicMs() + initial);
     assert.equal(f.save({ "daemon.idleRepollMs": { set: initial + 1_000 } }).state, "applied");

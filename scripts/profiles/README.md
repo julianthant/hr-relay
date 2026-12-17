@@ -49,7 +49,14 @@ npm run profile -- task/dashboard-speed/startup-phases --remove
 
 The first command copies the stopped development data and prints the branch, folder and four
 ports. Repeat it to see the same values without refreshing the copy. The command leaves Git
-worktrees alone. Stop the branch dashboard before removal. Removal permanently deletes the
+worktrees alone. In the matching checkout, run `npm run dashboard` or start `npm run backend`
+and then `npm run web`. Each dashboard uses its registered folder and ports, so other branches
+and the development copy can stay open. To resume the copied session, run
+`npx tsx scripts/profiles/copy-signin.ts` instead. Use the printed attach command, whose
+session name is `relay-` followed by the registered branch folder. Approve any Duo prompt
+on your phone. The clone cannot sign it.
+
+Stop the branch dashboard before removal. Removal permanently deletes the
 branch's local changes and frees its ports. Retry `--remove` if cleanup fails.
 A pending removal keeps its ports. The installed profiles cannot be removed this way.
 
@@ -68,9 +75,12 @@ refuses keychain changes and Duo signing.
 
 ## Sign in
 
-From the copy checkout, run `npx tsx scripts/profiles/copy-signin.ts`. The checkout branch
-selects the profile. A positional that names the other profile is refused. Stop any running copy
-dashboard before using this launcher.
+Stop any running copy dashboard before signing in. From a staging, development or registered
+branch checkout, run `npx tsx scripts/profiles/copy-signin.ts`. The checkout selects its own
+copy and refuses a different name. From an unregistered branch, name the installed copy
+with `npx tsx scripts/profiles/copy-signin.ts development` or substitute `staging`.
+Omitting the name on an unregistered branch returns `copy-signin-checkout-refused`.
+
 The command opens a dashboard window and keeps the copy running until you close the window
 or press Ctrl+C. Use the same command to resume that window's session when you haven't
 signed out.
@@ -93,12 +103,13 @@ The launcher pauses copied queued jobs and keeps shutdown-paused runs parked bef
 to queue the approved run. If sign-in requires Duo, disable Fast Duo in the clone's settings and
 have the operator approve the prompt.
 
-## Dashboard preview for documentation
+## Seeded dashboards for documentation
 
-Run `npm run preview -- --scenario everyday` and open the printed URL. The everyday scenario
+From any non-production branch, run `npm run dashboard -- --seeded` and open the printed URL. The everyday scenario
 seeds fictitious runs, logs, notifications, workbooks and a saved Assistant chat in a fresh
-temporary store. Each preview uses its own ports. Press Ctrl-C to stop it and remove its store.
+temporary store. Each seeded dashboard uses its own ports. Press Ctrl-C to stop it and remove its store.
 
-Use `npm run preview -- --ref <ref> --scenario everyday` to build a ref that supports previews.
+Choose a different scenario with `--scenario empty`, `--scenario needs-you` or `--scenario signed-out`.
+Use `npm run dashboard -- --seeded --ref <ref>` to build a ref that supports seeded dashboards.
 That launch installs the ref's dependencies in a temporary Git worktree and removes the
 worktree on exit.

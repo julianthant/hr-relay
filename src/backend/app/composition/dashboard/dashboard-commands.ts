@@ -40,7 +40,7 @@ function applicationServices(ctx: Ready) {
   const assistantFacts = () => pinnedFacts ??= loadAssistantWorkflowFacts(repoRoot, assistantDescriptors);
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
-  const applicationLifecycle = createApplicationLifecycle({ database,
+  const applicationLifecycle = createApplicationLifecycle({ database, model: ctx.readLanes.model,
     workflowRegistered: workflowId => readableDescriptors.resolve(workflowId) !== undefined,
     requestQuit: input.requestApplicationQuit ?? resolveQuit,
     ...(input.updateHost === undefined ? {} : { updateHost: input.updateHost }),

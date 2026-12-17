@@ -131,7 +131,7 @@ export async function prepareControlUpgradeBrowserInventory(ports: BrowserPlanPo
     if (!plan) {
       const { planStoppedBrowserRoots, probeStoppedControlBrowserRoots } = await import("../../browser-roots.js");
       if (pending === undefined) planBrowserInventory(ports, { prior, priorDocument, sourceEvidence }, claims,
-        (claim, index, browsers) => planStoppedBrowserRoots(requireAdmission(admissions, index), claim, browsers.nextGeneration, browsers.nextHandle, systemClock));
+        (claim, index, { nextGeneration, nextHandle }) => planStoppedBrowserRoots(requireAdmission(admissions, index), claim, { nextGeneration, nextHandle, clock: systemClock }));
       for (const [index, claim] of claims.entries()) {
         const admission = requireAdmission(admissions, index);
         const config = ConfigSchema.shape.browser.parse(undefined), timeouts = ConfigSchema.shape.timeouts.parse(undefined);

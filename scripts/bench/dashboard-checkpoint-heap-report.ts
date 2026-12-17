@@ -14,40 +14,78 @@ const HeapNodeSchema: z.ZodType<HeapNode> = z.lazy(() => z.strictObject({
 }));
 const HeapProfileShape = z.strictObject({
   head: HeapNodeSchema,
-  samples: z.array(z.strictObject({ nodeId: z.int(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),
+  samples: z.array(z.strictObject({ nodeId: z.int().nonnegative(), size: z.number().positive(), ordinal: z.int().nonnegative() })).min(1),
 });
-export const HeapProfileSchema = HeapProfileShape.superRefine(({ head, samples }, context) => {
-  const nodes = new Map<number, number>();
+const HeapAttemptSchema = z.strictObject({
+  samples: z.int().positive(), missingNodes: z.int().nonnegative(), maxOrdinal: z.int().nonnegative(), maxTreeNodeId: z.int().nonnegative(),
+  earliestMissing: z.strictObject({ ordinal: z.int().nonnegative(), nodeId: z.int().nonnegative() }).optional(),
+}).nullable();
+export const HeapAttemptsSchema = z.array(HeapAttemptSchema).min(1);
+export type HeapAttempt = z.infer<typeof HeapAttemptSchema>;
+
+function inspectSamples({ head, samples }: z.infer<typeof HeapProfileShape>) {
+  const nodes = new Set<number>(), ordinals = new Set<number>();
+  const duplicateNodes = new Set<number>();
+  let maxTreeNodeId = 0, maxOrdinal = 0;
   const visit = (node: HeapNode) => {
-    if (nodes.has(node.id)) context.addIssue({ code: "custom", message: `duplicate heap node ${String(node.id)}` });
-    nodes.set(node.id, node.selfSize);
+    if (nodes.has(node.id)) duplicateNodes.add(node.id);
+    nodes.add(node.id);
+    maxTreeNodeId = Math.max(maxTreeNodeId, node.id);
     node.children.forEach(visit);
   };
   visit(head);
-  const ordinals = new Set<number>();
+  let missing = 0, duplicates = 0, first: number | undefined, earliestMissing: { ordinal: number; nodeId: number } | undefined;
   for (const { nodeId, ordinal } of samples) {
-    if (!nodes.has(nodeId) || ordinals.has(ordinal)) context.addIssue({ code: "custom", message: `invalid heap sample ${String(ordinal)}` });
+    maxOrdinal = Math.max(maxOrdinal, ordinal);
+    if (!nodes.has(nodeId)) {
+      missing += 1;
+      if (earliestMissing === undefined || ordinal < earliestMissing.ordinal) earliestMissing = { ordinal, nodeId };
+      first ??= ordinal;
+    }
+    if (ordinals.has(ordinal)) {
+      duplicates += 1;
+      first ??= ordinal;
+    }
     ordinals.add(ordinal);
   }
-  const sampled = new Set(samples.map(sample => sample.nodeId));
-  for (const [id, size] of nodes) {
-    if ((size > 0) !== sampled.has(id)) context.addIssue({ code: "custom", message: `heap sample mismatch at node ${String(id)}` });
+  return { duplicateNodes, missing, duplicates, first, maxOrdinal, maxTreeNodeId, earliestMissing };
+}
+
+export const HeapProfileSchema = HeapProfileShape.superRefine((profile, context) => {
+  const { duplicateNodes, missing, duplicates, first } = inspectSamples(profile);
+  for (const id of duplicateNodes) context.addIssue({ code: "custom", message: `duplicate heap node ${String(id)}` });
+  if (first !== undefined) {
+    const counts = `samples=${String(profile.samples.length)} missing-node=${String(missing)} duplicate-ordinal=${String(duplicates)}`;
+    context.addIssue({ code: "custom", message: `invalid heap sample ${String(first)} ${counts}` });
   }
 });
 
 export function hasOnlyMissingNodeSamples(value: unknown): boolean {
   const shape = HeapProfileShape.safeParse(value);
   if (!shape.success) return false;
-  const nodes = new Set<number>();
-  const visit = (node: HeapNode) => {
-    nodes.add(node.id);
-    node.children.forEach(visit);
-  };
-  visit(shape.data.head);
-  if (new Set(shape.data.samples.map(sample => sample.ordinal)).size < shape.data.samples.length) return false;
-  const samples = shape.data.samples.filter(sample => nodes.has(sample.nodeId));
-  return samples.length < shape.data.samples.length && HeapProfileSchema.safeParse({ ...shape.data, samples }).success;
+  const { duplicateNodes, missing, duplicates } = inspectSamples(shape.data);
+  return duplicateNodes.size === 0 && duplicates === 0 && missing > 0 && missing < shape.data.samples.length;
 }
+
+export function readHeapAttempt(value: unknown): HeapAttempt {
+  const shape = HeapProfileShape.safeParse(value);
+  if (!shape.success) return null;
+  const { missing, maxOrdinal, maxTreeNodeId, earliestMissing } = inspectSamples(shape.data);
+  return { samples: shape.data.samples.length, missingNodes: missing, maxOrdinal, maxTreeNodeId, earliestMissing };
+}
+
+function attemptFigures(attempt: HeapAttempt): string {
+  if (attempt === null) return "malformed";
+  const { samples, missingNodes, maxOrdinal, maxTreeNodeId, earliestMissing } = attempt;
+  const counts = `samples=${String(samples)} missing-node=${String(missingNodes)}`;
+  if (earliestMissing === undefined) return counts;
+  return `${counts} missing-ordinal=${String(earliestMissing.ordinal)} max-ordinal=${String(maxOrdinal)} missing-node-id=${String(earliestMissing.nodeId)} max-tree-node-id=${String(maxTreeNodeId)}`;
+}
+
+export function heapAttemptList(attempts: readonly HeapAttempt[]): string {
+  return attempts.map((attempt, index) => `attempt ${String(index + 1)}: ${attemptFigures(attempt)}`).join("; ");
+}
+
 const MiB = 1024 * 1024;
 const mib = (value: number) => `${(value / MiB).toFixed(1)} MiB`;
 

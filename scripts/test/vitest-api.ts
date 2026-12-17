@@ -4,6 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Reporter, SerializedError, TestCase, TestModule, TestSuite, Vitest } from "vitest/node";
 import { z } from "zod";
+import { readSkipList, type SkipList } from "./platform-skips.js";
 
 export type { TestCase, TestRunResult, TestSpecification } from "vitest/node";
 
@@ -16,10 +17,6 @@ const reportSchema = z.strictObject({
   caseErrors: z.array(z.strictObject({ name: z.string().min(1), error: z.string().min(1) })),
   runErrors: z.array(z.string().min(1)),
 });
-const skipListSchema = z.array(z.strictObject({
-  file: z.string().startsWith("tests/"), title: z.string().min(1), platform: z.enum(["darwin", "linux", "win32"]),
-}));
-type SkipList = ReadonlyMap<string, ReadonlyMap<string, string>>;
 const crashedFiles = /^Worker exited unexpectedly .* while running test files? (.+)$/u;
 export type ReportRow = z.infer<typeof reportSchema>["testResults"][number];
 
@@ -160,18 +157,6 @@ export function readReport(report: string, files: readonly string[], root: strin
     if (!row) throw new Error(`Vitest reported no result for ${path}`);
     return row;
   });
-}
-
-function readSkipList(root: string): SkipList {
-  const list = new Map<string, Map<string, string>>();
-  const entries = skipListSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/platform-skips.json"), "utf8")));
-  for (const { file, title, platform } of entries) {
-    let titles = list.get(file);
-    if (!titles) list.set(file, titles = new Map<typeof title, typeof platform>());
-    if (titles.has(title)) throw new Error(`Duplicate platform skip: ${file}: ${title}`);
-    titles.set(title, platform);
-  }
-  return list;
 }
 
 function firstError(errors: readonly SerializedError[]): string | undefined {

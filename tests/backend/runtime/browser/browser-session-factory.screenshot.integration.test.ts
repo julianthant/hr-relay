@@ -122,8 +122,10 @@ describe("worker browser session factory", () => {
       const frames = [...launcher.page.frames(), child];
       launcher.page.frames = () => frames;
       const navigationConfig = { ...config, paths: { ...config.paths, browserProfileRoot: join(root, "navigation-profiles") } };
-      const resource = await factoryFor(navigationConfig, launcher, recordingBindings(), NEVER_SCHEDULER,
-        protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-value" }), NavigationFactory).open(OPEN_INPUT);
+      const resource = await factoryFor(navigationConfig, launcher, recordingBindings(), {
+        scheduler: NEVER_SCHEDULER, factory: NavigationFactory,
+        protectedSecrets: protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-value" }),
+      }).open(OPEN_INPUT);
       try {
         await resource.authentication.authenticate("ucpath", {});
         launcher.page.emitFrameEvent("frameattached", child);

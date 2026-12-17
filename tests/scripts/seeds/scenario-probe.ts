@@ -6,10 +6,12 @@ import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { demoDuo } from "../../../scripts/seeds/seed-profile.js";
 import { isDirectExecution } from "../../../scripts/test/scope-files.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
-import { PREVIEW_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
+import { SEEDED_FOLDER_MARKERS } from "../../../src/backend/app/config/launch-workspace.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
+import { withOperationProof } from "../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createProfileVerifiers } from "../../../src/backend/storage/configuration/verifier-store.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
@@ -45,7 +47,7 @@ async function readProfile(origin: string, proof: string) {
   return { rows, workbooks, messages, notices, environment, search, referenceGate };
 }
 
-const emptyReadback = { rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
+const emptyReadback = { loginCleared: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
   environment: { kind: "installed" as const, profile: "development" as const } };
 
 async function readDashboard(directory: string) {
@@ -58,6 +60,14 @@ async function readDashboard(directory: string) {
       const { activeProfileId: profileId, installationId, sessionGeneration: epoch, profiles } = machine.readProfileRegistry();
       if (profiles.length === 0 && profileId === null) return emptyReadback;
       if (profiles.length !== 1 || profileId === null) throw new Error("scenario did not complete sign-up");
+      const profile = machine.profiles.admitProfile(profileId);
+      let loginCleared: boolean;
+      try {
+        loginCleared = withOperationProof(() => {
+          const { entries } = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }).read();
+          return entries.ucpathUserId === undefined && entries.ucpathPassword === undefined;
+        });
+      } finally { profile.release(); }
       const app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, loopDelay: false,
         preflightRunnerFactory: healthyRuntimePreflightRunners, onboardingDuo: demoDuo,
@@ -66,7 +76,7 @@ async function readDashboard(directory: string) {
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
         const proof = createProfileVerifiers(machine.stateRoot).issueResumeProof({ installationId, profileId, epoch, origin });
-        return await readProfile(origin, proof);
+        return { ...await readProfile(origin, proof), loginCleared };
       } finally { await app.stop(); }
     } finally { machine.release(); }
   } finally { await lifetime.close(); }
@@ -77,12 +87,12 @@ if (isDirectExecution(import.meta.url)) {
   const seed = Object.entries(seedScenarios).find(([key]) => key === name)?.[1];
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
-  const marker = readFileSync(join(directory, PREVIEW_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment, search, referenceGate } = await readDashboard(directory);
+  const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
+  const { rows, workbooks, messages, notices, environment, search, referenceGate, loginCleared } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment, search, referenceGate,
+    notices, marker, environment, search, referenceGate, loginCleared,
   })}\n`);
 }

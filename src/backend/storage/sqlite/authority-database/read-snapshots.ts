@@ -5,11 +5,12 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
-import { admitChanges, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
+import { admitChangesInterruptibly, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
   readSingletonImage, validateAuthorityStore, type ChangeLogReader } from "../authority-change-admission.js";
 import { readIntPragma } from "../authority-connection.js";
 import { admittedDamage } from "../native-record-row.js";
 import { reproveDamage } from "../authority-run-damage.js";
+import { isAdmissionInterruption } from "../authority-change-interruption.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { validateHistoryRead } from "../isolated-history-store.js";
@@ -55,8 +56,10 @@ export type ReadSnapshotConnection = Readonly<{
 const HISTORY_SNAPSHOT_ATTEMPTS = 5;
 type ErrorMode = "search-rebuild" | "original";
 
+type PeerValidation = Readonly<{ errorMode: ErrorMode; searchValidation: SearchValidation; interrupt: () => void }>;
+
 function validatePeerStore(
-  connection: Pick<ReadSnapshotConnection, "database" | "state" | "changeReader">, errorMode: ErrorMode, searchValidation: SearchValidation,
+  connection: Pick<ReadSnapshotConnection, "database" | "state" | "changeReader">, { errorMode, searchValidation, interrupt }: PeerValidation,
 ): void {
   const { state } = connection;
   const database = connection.database();
@@ -67,9 +70,9 @@ function validatePeerStore(
   try {
     if (admittedDamage(database)) reproveDamage(database);
     else if (reader === undefined) validateAuthorityStore(database, searchValidation);
-    else admitChanges(database, reader, searchValidation, observed);
+    else admitChangesInterruptibly(database, reader, { search: searchValidation, observed, interrupt });
   } catch (error) {
-    if (errorMode === "original") throw error;
+    if (errorMode === "original" || isAdmissionInterruption(error)) throw error;
     throw new Error("run-search-index-rebuild-required", { cause: error });
   }
   const stable = observed === state.snapshotExternalDataVersion && readIntPragma(database, "data_version") === observed;
@@ -78,16 +81,17 @@ function validatePeerStore(
 
 export function validateExternalQuerySources(
   connection: ReadSnapshotConnection, errorMode: ErrorMode = "search-rebuild", searchValidation: SearchValidation = "all",
+  interrupt: () => void = () => undefined,
 ): void {
   const { transactions } = connection;
   if (transactions.mode === "authority" || transactions.mode === "projection") return;
   const owner = connection.historyOwner();
   if (owner === undefined) {
-    validatePeerStore(connection, errorMode, searchValidation);
+    validatePeerStore(connection, { errorMode, searchValidation, interrupt });
     return;
   }
   owner.withAuthorityReadSnapshot(() => {
-    validateExternalQuerySources(owner, errorMode, searchValidation);
+    validateExternalQuerySources(owner, errorMode, searchValidation, interrupt);
     if (owner.authorityGeneration() !== connection.authorityGeneration()) throw new AuthoritySnapshotChangedError();
   });
 }
@@ -133,7 +137,7 @@ function readAndCommit<Result>(
 ): Result {
   connection.assertOpen();
   if (connection.historyOwner() !== undefined) validateHistoryRead(database, readIntPragma(database, "data_version"));
-  else if (admittedDamage(database)) validatePeerStore(connection, "original", "all");
+  else if (admittedDamage(database)) validateExternalQuerySources(connection, "original", "all");
   const result = withNativeRecordReadScope(read);
   revalidateOperationProof(witnesses);
   connection.assertOpen();

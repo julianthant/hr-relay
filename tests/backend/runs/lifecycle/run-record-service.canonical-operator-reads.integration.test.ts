@@ -28,7 +28,7 @@ async function fixture() {
   const root = profile.stateRoot;
   cleanups.push(() => profile.close());
   const clock = manualClock(AT);
-  const database = AuthorityDatabase.open({ path: profile.path, migrationOwner: "unit-test", busyTimeoutMs: 250 }, clock);
+  const database = AuthorityDatabase.open({ path: profile.path, migrationOwner: "unit-test", busyTimeoutMs: 250 }, { clock });
   seedSyntheticRuntimeConfig(database);
   database.authority.configSnapshots.insert(CONFIG_SNAPSHOT);
   testWorkerPorts(database, clock, {path:profile.path,descriptor:personLookupDescriptor,poolIndex:1});

@@ -54,6 +54,14 @@ function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
   for (const [index, { rowid, values }] of rows.entries()) {
     const update = (label: string, column: string, value: unknown): Mutation => ({ label: `${table}[${String(index)}].${column} := ${label}`,
       apply: db => applied(db, `UPDATE ${table} SET ${column}=? WHERE rowid=?`, [input(value), rowid]) !== undefined });
+    function addJsonMutations(name: string, current: unknown) {
+      for (const [field, leaf] of Object.entries(jsonObject(current))) {
+        const changed = typeof leaf === "string" ? `${leaf}x` : typeof leaf === "number" ? leaf + 1 : typeof leaf === "boolean" ? !leaf : undefined;
+        if (changed !== undefined) result.push(update(`a changed ${field}`, name, JSON.stringify({ ...jsonObject(current), [field]: changed })));
+        const borrowed = rows.map(entry => jsonObject(entry.values[name])[field]).find(value => value !== undefined && JSON.stringify(value) !== JSON.stringify(leaf));
+        if (borrowed !== undefined) result.push(update(`another row's ${field}`, name, JSON.stringify({ ...jsonObject(current), [field]: borrowed })));
+      }
+    }
     for (const { name } of columns) {
       const current = values[name];
       const other = rows.map(entry => entry.values[name]).find(value => value !== current && value !== null);
@@ -61,12 +69,7 @@ function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
       if (typeof current === "string") result.push(update("a changed value", name, `${current}x`));
       if (typeof current === "number") result.push(update("a changed value", name, current + 1));
       if (current !== null) result.push(update("NULL", name, null));
-      for (const [field, leaf] of Object.entries(jsonObject(current))) {
-        const changed = typeof leaf === "string" ? `${leaf}x` : typeof leaf === "number" ? leaf + 1 : typeof leaf === "boolean" ? !leaf : undefined;
-        if (changed !== undefined) result.push(update(`a changed ${field}`, name, JSON.stringify({ ...jsonObject(current), [field]: changed })));
-        const borrowed = rows.map(entry => jsonObject(entry.values[name])[field]).find(value => value !== undefined && JSON.stringify(value) !== JSON.stringify(leaf));
-        if (borrowed !== undefined) result.push(update(`another row's ${field}`, name, JSON.stringify({ ...jsonObject(current), [field]: borrowed })));
-      }
+      addJsonMutations(name, current);
     }
     result.push({ label: `${table}[${String(index)}] deleted`, apply: db => applied(db, `DELETE FROM ${table} WHERE rowid=?`, [rowid]) !== undefined });
     result.push({ label: `${table}[${String(index)}] copied under a new key`, apply: db => {

@@ -3,7 +3,7 @@ import { PersonPreferencesContext } from "../../../../../../src/dashboard/lib/pe
 import { createPersonPreferences } from "../../../../../../src/dashboard/state/person-preferences-model.js";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../../../../src/models/config/person-preferences.js";
 import { useAssistantController } from "../../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
-import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { publishAssistantModelChoice } from "../../../../../../src/dashboard/surfaces/shell/assistant-approval-model.js";
 import { assistantOpen } from "../../../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
@@ -55,8 +55,8 @@ function Panel({ props }: { props: AssistantHostProps }) {
   }, [props.modelChoices, preference]);
   const shown = props.queue === undefined ? served : { ...served, queue, state: { ...served.state, turnQueue,
     messages: [{ id: ACTIVE, role: "operator" as const, text: "What changed in the queue today?" }] } };
-  return <AssistantPanel served={shown} conversationPort={CONVERSATION} loading={props.loading ?? false} {...(props.historyNotice === undefined ? {} : { historyNotice: props.historyNotice })}
-    {...(props.modelPreference === undefined ? {} : { modelPreference: props.modelPreference })} title="New chat" onOpenSettings={noop} onClose={noop} onAttachFile={attached} />;
+  return <AssistantPanel served={shown} conversationPort={CONVERSATION} onAttachFile={attached}
+    history={{ loading: props.loading ?? false, notice: props.historyNotice, modelPreference: props.modelPreference }} controls={{ title: "New chat", onOpenSettings: noop, onClose: noop }} />;
 }
 
 function Dock({ children, wide }: { children: ReactNode; wide: boolean }) {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 
@@ -16,7 +17,7 @@ afterEach(() => {
 describe("affected integration job summary", () => {
   it.each([
     {
-      draft: false, pastCap: ["tests/cap-a.integration.test.ts", "tests/cap-b.integration.test.ts"],
+      pastCap: ["tests/cap-a.integration.test.ts", "tests/cap-b.integration.test.ts"],
       excluded: ["tests/native.integration.test.ts"],
       summary: [
         "## Affected tests not run", "", "### Past the cap", "",
@@ -24,10 +25,9 @@ describe("affected integration job summary", () => {
         "### Excluded (native or serial)", "", "    tests/native.integration.test.ts", "",
       ].join("\n"),
     },
-    { draft: false, ...nothingOmitted, summary: "## Every affected test ran\n" },
-    { draft: true, ...nothingOmitted, summary: null },
-  ])("writes the summary for draft=$draft and omitted cap files $pastCap", ({ draft, pastCap, excluded, summary }) => {
-    const workflow = readFileSync(new URL("../../../.github/workflows/checks.yml", import.meta.url), "utf8");
+    { ...nothingOmitted, summary: "## Every affected test ran\n" },
+  ])("writes the summary for omitted cap files $pastCap", ({ pastCap, excluded, summary }) => {
+    const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
     const script = workflow.match(/id: affected\n[\s\S]*?\| node -e '([^']+)'/u)?.[1];
     if (!script) throw new Error("Missing affected integration plan adapter");
     const root = mkdtempSync(join(tmpdir(), "affected-summary-"));
@@ -37,9 +37,8 @@ describe("affected integration job summary", () => {
     const scheduled = { core: false, shardCount: 1, shards: [["tests/scheduled.integration.test.ts"]] };
     execFileSync(process.execPath, ["-e", script], {
       input: JSON.stringify({ ...scheduled, pastCap, excluded }),
-      env: { ...process.env, DRAFT: String(draft), GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
     });
-
     expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
@@ -88,16 +87,13 @@ describe("affected integration tests", () => {
     write("src/source.ts", "export const value = 2; export type Shape = string;");
     const head = commit();
     write("tests/z-direct.integration.test.ts", "");
-
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: false,
-      shardCount: 1,
-      shards: [["tests/z-direct.integration.test.ts", "tests/a-transitive.integration.test.ts"]],
+      core: false, shardCount: 1, shards: [["tests/z-direct.integration.test.ts", "tests/a-transitive.integration.test.ts"]],
       ...nothingOmitted,
     });
   });
 
-  it("packs in dependency order using the median and caps the returned shards at eight", () => {
+  it("packs in dependency order using the median and reports omissions at both push caps", () => {
     const { root, write, commit } = fixture({
       "tests/a.integration.test.ts": 100,
       "tests/b.integration.test.ts": 200,
@@ -110,20 +106,18 @@ describe("affected integration tests", () => {
     const base = commit();
     write("src/source.ts", "export const value = 2;");
     const head = commit();
-
-    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: true,
-      shardCount: 10,
-      shards: ["ab", "c", "de", "fg", "hi", "jk", "lm", "no"].map(group => [...group].map(name)),
-      pastCap: ["p", "q", "r"].map(name),
-      excluded: [],
+    const groups = ["ab", "c", "de", "fg", "hi", "jk", "lm", "no", "pq", "r"].map(group => [...group].map(name));
+    const entry = fileURLToPath(new URL("../../../scripts/test/affected-tests.ts", import.meta.url));
+    for (const cap of [1, 6]) {
+      const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, base, head, String(cap)],
+        { cwd: root, encoding: "utf8" });
+      expect(JSON.parse(output)).toEqual({ core: true, landing: cap === 6, shardCount: 10, excluded: [],
+        shards: groups.slice(0, cap), pastCap: groups.slice(cap).flat() });
+    }
+    expect(createAffectedTestsPlanner(root)(base, head, 8)).toEqual({
+      core: true, shardCount: 10, shards: groups.slice(0, 8), pastCap: ["p", "q", "r"].map(name), excluded: [],
     });
-    expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({
-      core: false,
-      shardCount: 10,
-      shards: ["ab", "c", "de", "fg", "hi", "jk", "lm", "no", "pq", "r"].map(group => [...group].map(name)),
-      ...nothingOmitted,
-    });
+    expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({ core: false, shardCount: 10, shards: groups, ...nothingOmitted });
   });
 
   it("selects the test that starts a changed fixture by file path", () => {
@@ -136,10 +130,7 @@ describe("affected integration tests", () => {
     const base = commit();
     write(`${processes}/ctrl-c-child.ts`, "export const value = 2;");
     const head = commit();
-
-    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: false, shardCount: 1, shards: [[test]], ...nothingOmitted,
-    });
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({ core: false, shardCount: 1, shards: [[test]], ...nothingOmitted });
   });
 
   it("selects compose.ctrl-c-mid-run when only the real dashboard signal child changes", () => {
@@ -153,10 +144,7 @@ describe("affected integration tests", () => {
     const base = commit();
     write(fixturePath, "export const value = 2;");
     const head = commit();
-
-    expect(createAffectedTestsPlanner(root, new Set())(base, head)).toEqual({
-      core: false, shardCount: 1, shards: [[test]], ...nothingOmitted,
-    });
+    expect(createAffectedTestsPlanner(root, new Set())(base, head)).toEqual({ core: false, shardCount: 1, shards: [[test]], ...nothingOmitted });
   });
 
   it("fails the planner with the path of a fixture reference it cannot resolve", () => {
@@ -166,9 +154,54 @@ describe("affected integration tests", () => {
     const base = commit();
     write("src/source.ts", "export const value = 2;");
     const head = commit();
-
     expect(() => createAffectedTestsPlanner(root)(base, head))
-      .toThrow('Unresolved fixture path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
+      .toThrow('Unresolved child-process path "tests/support/processes/missing-child.ts" in tests/broken.integration.test.ts');
+  });
+
+  it("selects the tests that start a script whose import graph or started worker entries reach the changed module", () => {
+    const { root, write, commit } = fixture();
+    write("src/model.ts", "export const value = 1;");
+    write("src/lane.ts", 'import { value } from "./model.js"; console.log(value);');
+    write("src/host.ts", 'export const lane = new URL("./lane.js", import.meta.url);');
+    write("scripts/bench/run.ts", 'import { lane } from "../../src/host.js"; console.log(lane);');
+    write("scripts/bench/other.ts", 'import "./run.js";');
+    write("tests/scripts/bench/run.integration.test.ts", 'const entry = new URL("../../../scripts/bench/run.ts", import.meta.url);');
+    write("tests/scripts/bench/other.integration.test.ts", 'const entry = join(process.cwd(), "scripts", "bench", "other.ts");');
+    write("tests/unrelated.integration.test.ts", 'const text = "scripts/bench/run.ts";');
+    const base = commit();
+    write("src/model.ts", "export const value = 2;");
+    const head = commit();
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+      core: false, shardCount: 1,
+      shards: [["tests/scripts/bench/run.integration.test.ts", "tests/scripts/bench/other.integration.test.ts"]],
+      ...nothingOmitted,
+    });
+  });
+
+  it.each(["spawn", "spawnSync", "execFile", "execFileSync"])("selects %s through a literal script's transitive import", launch => {
+    const { root, write, commit } = fixture();
+    write("src/model.ts", "export const value = 1;");
+    write("src/service.ts", 'import "./model.js";');
+    write("scripts/run.ts", 'import "../src/service.js";');
+    write("tests/run.integration.test.ts", `${launch}(process.execPath, ["--import", "tsx", "scripts/run.ts", "scripts/data.ts"]);`);
+    write("tests/data.integration.test.ts", 'record(["scripts/run.ts", "scripts/missing.ts"]);');
+    const base = commit();
+    write("src/model.ts", "export const value = 2;");
+    expect(createAffectedTestsPlanner(root)(base, commit()).shards).toEqual([["tests/run.integration.test.ts"]]);
+  });
+
+  it.each([
+    ['new URL("../../scripts/bench/missing.ts", import.meta.url)', "../../scripts/bench/missing.ts"],
+    ['spawnSync(process.execPath, ["--import", "tsx", "scripts/missing.ts"])', "scripts/missing.ts"],
+  ])("fails the planner with the missing script path in %s", (entry, path) => {
+    const { root, write, commit } = fixture();
+    write("src/source.ts", "export const value = 1;");
+    write("tests/scripts/broken.integration.test.ts", entry);
+    const base = commit();
+    write("src/source.ts", "export const value = 2;");
+    const head = commit();
+    expect(() => createAffectedTestsPlanner(root)(base, head))
+      .toThrow(`Unresolved child-process path "${path}" in tests/scripts/broken.integration.test.ts`);
   });
 
   it("reports reached native and serial integration tests even when no shard is scheduled", () => {
@@ -181,10 +214,7 @@ describe("affected integration tests", () => {
     const base = commit();
     write("src/source.ts", "export const value = 2;");
     const head = commit();
-
-    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: false, shardCount: 0, shards: [], pastCap: [], excluded: [native, serial],
-    });
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({ core: false, shardCount: 0, shards: [], pastCap: [], excluded: [native, serial] });
   });
 
   it("ranks the workflow Explorer tests first when a workflow source changes, so the shard limit keeps them", () => {
@@ -200,7 +230,6 @@ describe("affected integration tests", () => {
     const workflow = commit();
     write("src/other.ts", "export const value = 2;");
     const other = commit();
-
     expect(createAffectedTestsPlanner(root)(base, workflow, 1)).toEqual({
       core: true, shardCount: 2, shards: [[explorer]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
     });
@@ -222,13 +251,10 @@ describe("affected integration tests", () => {
     const workflow = commit();
     write("src/backend/assistant/plugins/workflows/facts.json", "2");
     const regenerated = commit();
-
     expect(createAffectedTestsPlanner(root)(base, workflow, 1)).toEqual({
       core: true, shardCount: 2, shards: [[facts]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
     });
-    expect(createAffectedTestsPlanner(root)(workflow, regenerated, 1)).toEqual({
-      core: false, shardCount: 1, shards: [[facts]], ...nothingOmitted,
-    });
+    expect(createAffectedTestsPlanner(root)(workflow, regenerated, 1)).toEqual({ core: false, shardCount: 1, shards: [[facts]], ...nothingOmitted });
   });
 
   it("ranks the predecessor-schema tests first when the actor-source or run-search schema changes", () => {
@@ -243,7 +269,6 @@ describe("affected integration tests", () => {
     const schema = commit();
     write("src/other.ts", "export const value = 2;");
     const other = commit();
-
     expect(createAffectedTestsPlanner(root)(base, schema, 1)).toEqual({
       core: true, shardCount: 2, shards: [[predecessor]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
     });
@@ -252,24 +277,46 @@ describe("affected integration tests", () => {
     });
   });
 
-  it("gives a test over the 300s target its own shard in task and full selection", () => {
-    const { root, write, commit } = fixture({
-      "tests/a.integration.test.ts": 100,
-      "tests/b.integration.test.ts": 326.4,
-      "tests/c.integration.test.ts": 100,
+  it("keeps mandatory groups together above target, omits ordinary files and preserves landing packing", () => {
+    const projection = "tests/backend/runs/queries/queue-summaries.integration.test.ts";
+    const schema = "tests/models/config/authority.integration.test.ts";
+    const ordinary = "tests/a.integration.test.ts";
+    const { root, write, commit } = fixture({ [projection]: 320, [schema]: 200, [ordinary]: 10 });
+    const source = "src/backend/storage/sqlite/run-state-facts.ts";
+    write(source, "export const value = 1;");
+    write(projection, "");
+    write(schema, "");
+    write(ordinary, 'import "../src/backend/storage/sqlite/run-state-facts.js";');
+    const base = commit();
+    write(source, "export const value = 2;");
+    const head = commit();
+    const plan = createAffectedTestsPlanner(root);
+    expect(plan(base, head, 1)).toEqual({
+      core: true, shardCount: 2, shards: [[projection, schema]], pastCap: [ordinary], excluded: [],
     });
-    write("src/source.ts", "export const value = 1;");
+    expect(plan(base, head, 6)).toEqual({
+      core: false, shardCount: 2, shards: [[projection], [schema, ordinary]], ...nothingOmitted,
+    });
+  });
+
+  it("fills coder capacity around an oversized importer and preserves its own landing and full shard", () => {
     const name = (letter: string) => `tests/${letter}.integration.test.ts`;
-    for (const letter of "abc") write(name(letter), 'import "../src/source.js";');
+    const { root, write, commit } = fixture({ [name("a")]: 100, [name("b")]: 326.4, [name("c")]: 100 });
+    write("src/source.ts", "export const value = 1;");
+    write("src/large.ts", "export const value = 1;");
+    for (const letter of "ac") write(name(letter), 'import "../src/source.js";');
+    write(name("b"), 'import "../src/source.js"; import "../src/large.js";');
     const base = commit();
     write("src/source.ts", "export const value = 2;");
     const head = commit();
-
+    write("src/large.ts", "export const value = 2;");
+    expect(createAffectedTestsPlanner(root)(head, commit())).toEqual({ core: true, shardCount: 1, shards: [], pastCap: [name("b")], excluded: [] });
     const expected = [["a"], ["b"], ["c"]].map(group => group.map(name));
-    expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual(expected);
-    expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({
-      core: false, shardCount: 3, shards: expected, ...nothingOmitted,
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+      core: true, shardCount: 2, shards: [[name("a"), name("c")]], pastCap: [name("b")], excluded: [],
     });
+    expect(createAffectedTestsPlanner(root)(base, head, 6).shards).toEqual(expected);
+    expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({ core: false, shardCount: 3, shards: expected, ...nothingOmitted });
   });
 
   it.each(["package.json", "package-lock.json", "vitest.config.ts", "tsconfig.json",
@@ -285,11 +332,8 @@ describe("affected integration tests", () => {
     const base = commit();
     write(path, path.endsWith(".json") ? "{}" : 'import "./setup-helper.js"; export const setup = 2;');
     const head = commit();
-
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: true,
-      shardCount: 1,
-      shards: [["tests/portable.integration.test.ts"]],
+      core: true, shardCount: 1, shards: [["tests/portable.integration.test.ts"]],
       pastCap: [],
       excluded: [
         "tests/backend/app/composition/storage-compose.integration.test.ts",
@@ -307,11 +351,8 @@ describe("affected integration tests", () => {
     const base = commit();
     git("rm", "src/removed.ts", "tests/removed.integration.test.ts");
     const head = commit();
-
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
-      core: false,
-      shardCount: 1,
-      shards: [["tests/surviving.integration.test.ts"]],
+      core: false, shardCount: 1, shards: [["tests/surviving.integration.test.ts"]],
       ...nothingOmitted,
     });
   });
@@ -331,7 +372,6 @@ describe("affected integration tests", () => {
     const facts = commit();
     write("src/other.ts", "export const value = 2;");
     const other = commit();
-
     expect(createAffectedTestsPlanner(root)(base, facts, 1)).toEqual({
       core: true, shardCount: 2, shards: [[projection]], pastCap: ["tests/a.integration.test.ts"], excluded: [],
     });
@@ -346,7 +386,6 @@ describe("affected integration tests", () => {
     const base = commit();
     write("tests/changed.integration.test.ts", "export const fixture = 1;");
     const head = commit();
-
     expect(createAffectedTestsPlanner(root)(base, base)).toEqual({ core: false, shardCount: 0, shards: [], ...nothingOmitted });
     expect(createAffectedTestsPlanner(root)(base, head).shards).toEqual([["tests/changed.integration.test.ts"]]);
   });

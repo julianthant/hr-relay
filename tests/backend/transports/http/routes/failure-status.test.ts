@@ -1,20 +1,24 @@
 import { StartupCrashRecoveryRefusedError } from "../../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
-import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
+import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../../src/models/failures/error-catalog.js";
 
 import assert from "node:assert/strict";
 import { AuthoritySnapshotChangedError, RunUnreadableError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
-import { CredentialMaintenanceHold } from "../../../../../src/backend/storage/configuration/canonical-credential-store.js";
+import { CanonicalCredentialError, CredentialMaintenanceHold } from "../../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { describe,it } from "vitest";
 import { z } from "zod";
 import {
 LogIdentityRefusedError,
+LogDisplayRefusedError,
+SampleRunRefusedError,
 DashboardReadFailedError,
+DashboardSnapshotOvertakenError,
 DiagnosticBundleBytesMissingError,
 DiagnosticBundleCorruptError,
 ProjectionDegradedError,
 SectionUnavailableError,
 TargetNotFoundError,
 } from "../../../../../src/backend/runs/commands/refusals.js";
+import { ProtectedSubjectDisplayRefusedError } from "../../../../../src/backend/runs/start/protected-input.js";
 import { StartStepOmissionRefusedError } from "../../../../../src/backend/runs/start/step-selection.js";
 import { CommandIdReusedError } from "../../../../../src/rules/commands/commands.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
@@ -27,6 +31,15 @@ import { CommandBrowserError, CommandBrowserClosureError } from "../../../../../
 import { SharePointDownloadError } from "../../../../../src/backend/systems/sharepoint/driver/interpreter.js";
 import { BrowserLoginError } from "../../../../../src/backend/systems/browser-shared/login-contract.js";
 import { WorkbookLibraryError } from "../../../../../src/backend/workbooks/workbook-library-error.js";
+import { CatalogedAggregateError, CatalogedError } from "../../../../../src/models/failures/cataloged-error.js";
+import { AssistantAuthorizationError } from "../../../../../src/backend/assistant/authorization.js";
+import { OcrReviewRefusedError } from "../../../../../src/backend/processing/ocr/review-authority.js";
+import { OcrSourceRefusedError } from "../../../../../src/backend/runs/commands/ocr-source-service.js";
+import { ProfileRuntimeStartFailedError, ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";
+import { ProfileBrowserRootRefusalError } from "../../../../../src/backend/storage/admission/admission-identity.js";
+import { ReadLaneRestartedError, ReadSupersededError } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { ActivityPopulationError } from "../../../../../src/backend/runs/queries/activity-population.js";
+import { ActivitySnapshotError } from "../../../../../src/backend/runs/queries/activity-selection.js";
 
 
 const RETIRED_MARKERS = [
@@ -276,4 +289,118 @@ it("refuses an unreadable run by its typed error and not by matching its message
   const body = { state: "error", code: "RUN_UNREADABLE", message: ERROR_CATALOG.RUN_UNREADABLE.text, retryable: false };
   assert.deepEqual(failureStatus(new RunUnreadableError()), { status: 409, body });
   assert.notEqual(failureStatus(new Error(ERROR_CATALOG.RUN_UNREADABLE.text)).status, 409);
+});
+
+type CatalogedCase = {
+  name: string;
+  code: ErrorCatalogCode;
+  error: CatalogedError | CatalogedAggregateError | CanonicalCredentialError | CredentialMaintenanceHold;
+  status: number;
+  retryable: boolean;
+};
+
+const catalogedCases: readonly CatalogedCase[] = [
+  { name: "credential hold", error: new CredentialMaintenanceHold("CREDENTIAL_OPERATION_PENDING"), code: "CREDENTIAL_OPERATION_PENDING", status: 409, retryable: false },
+  { name: "busy credential store", error: new CanonicalCredentialError("CREDENTIAL_BUSY"),
+    code: "CREDENTIAL_BUSY", status: 500, retryable: false },
+  { name: "credential conflict", error: new CanonicalCredentialError("CREDENTIAL_CONFLICT"),
+    code: "CREDENTIAL_CONFLICT", status: 500, retryable: false },
+  { name: "uncertain credential state", error: new CanonicalCredentialError("CREDENTIAL_UNCERTAIN"),
+    code: "CREDENTIAL_UNCERTAIN", status: 500, retryable: false },
+  { name: "unavailable credential store", error: new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE"),
+    code: "CREDENTIAL_UNAVAILABLE", status: 500, retryable: false },
+  { name: "OCR source refusal", error: new OcrSourceRefusedError(), code: "OCR_SOURCE_REFUSED", status: 409, retryable: false },
+  { name: "OCR review refusal", error: new OcrReviewRefusedError(), code: "OCR_REVIEW_REFUSED", status: 409, retryable: false },
+  { name: "startup crash recovery refusal", error: new StartupCrashRecoveryRefusedError(new Error("private")), code: "STARTUP_CRASH_RECOVERY_REFUSED", status: 409, retryable: false },
+  { name: "assistant authorization refusal", error: new AssistantAuthorizationError("private", "ASSISTANT_SUBJECT_MISMATCH"),
+    code: "ASSISTANT_SUBJECT_MISMATCH", status: 409, retryable: false },
+  { name: "default assistant authorization refusal", error: new AssistantAuthorizationError("private"), code: "ASSISTANT_BINDING_STALE", status: 409, retryable: false },
+  { name: "reused command id", error: new CommandIdReusedError("cccccccc-0005-4000-8000-000500000000"), code: "COMMAND_ID_REUSED", status: 400, retryable: false },
+  { name: "sample run refusal", error: new SampleRunRefusedError(), code: "SAMPLE_RUN_REFUSED", status: 409, retryable: false },
+  { name: "Logs identity refusal", error: new LogIdentityRefusedError("private"), code: "LOGS_IDENTITY_REFUSED", status: 409, retryable: false },
+  { name: "Logs display refusal", error: new LogDisplayRefusedError(), code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED", status: 409, retryable: false },
+  { name: "busy command browser", error: new CommandBrowserError("COMMAND_BROWSER_BUSY"), code: "COMMAND_BROWSER_BUSY", status: 409, retryable: false },
+  { name: "cancelled command browser", error: new CommandBrowserError("COMMAND_BROWSER_CANCELLED"), code: "COMMAND_BROWSER_CANCELLED", status: 409, retryable: false },
+  { name: "unproved command browser closure", error: new CommandBrowserClosureError([new Error("private")]), code: "COMMAND_BROWSER_CLOSURE_UNPROVED", status: 500, retryable: false },
+  { name: "stale profile session", error: new ProfileSessionRefusedError("PROFILE_SESSION_STALE"), code: "PROFILE_SESSION_STALE", status: 409, retryable: false },
+  { name: "profile session browser closure", error: new ProfileSessionRefusedError("BROWSER_CLOSURE_UNPROVED"), code: "BROWSER_CLOSURE_UNPROVED", status: 409, retryable: false },
+  { name: "profile upgrade hold", error: new ProfileSessionRefusedError("STORAGE_PROFILE_UPGRADE_REFUSED"), code: "STORAGE_PROFILE_UPGRADE_REFUSED", status: 409, retryable: false },
+  { name: "profile browser root refusal", error: new ProfileBrowserRootRefusalError(), code: "PROFILE_BROWSER_ROOT_REFUSED", status: 409, retryable: false },
+  { name: "profile runtime start failure", error: new ProfileRuntimeStartFailedError({ cause: new Error("private") }),
+    code: "PROFILE_RUNTIME_START_FAILED", status: 500, retryable: false },
+  { name: "superseded read", error: new ReadSupersededError(), code: "READ_SUPERSEDED", status: 409, retryable: false },
+  { name: "restarted read lane", error: new ReadLaneRestartedError(), code: "READ_LANE_RESTARTED", status: 409, retryable: true },
+  { name: "changed storage snapshot", error: new AuthoritySnapshotChangedError(), code: "STORAGE_SNAPSHOT_CHANGED", status: 503, retryable: true },
+  { name: "overtaken dashboard snapshot", error: new DashboardSnapshotOvertakenError(), code: "DASHBOARD_SNAPSHOT_OVERTAKEN", status: 503, retryable: true },
+  { name: "failed dashboard read", error: new DashboardReadFailedError(new Error("private")), code: "DASHBOARD_READ_FAILED", status: 500, retryable: false },
+  { name: "expired activity snapshot", error: new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"),
+    code: "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED", status: 409, retryable: false },
+  { name: "invalid activity range", error: new ActivityPopulationError("ACTIVITY_POPULATION_RANGE_INVALID"), code: "ACTIVITY_POPULATION_RANGE_INVALID", status: 400, retryable: false },
+  { name: "invalid activity browse", error: new ActivityPopulationError("ACTIVITY_POPULATION_BROWSE_INVALID"),
+    code: "ACTIVITY_POPULATION_BROWSE_INVALID", status: 400, retryable: false },
+  { name: "mismatched activity source", error: new ActivityPopulationError("ACTIVITY_POPULATION_SOURCE_MISMATCH"),
+    code: "ACTIVITY_POPULATION_SOURCE_MISMATCH", status: 500, retryable: false },
+  { name: "unavailable activity page", error: new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE"),
+    code: "ACTIVITY_POPULATION_PAGE_UNAVAILABLE", status: 409, retryable: false },
+  { name: "missing workbook", error: new WorkbookLibraryError("WORKBOOK_NOT_FOUND"), code: "WORKBOOK_NOT_FOUND", status: 404, retryable: false },
+  { name: "unavailable workbook revision", error: new WorkbookLibraryError("WORKBOOK_REVISION_UNAVAILABLE"), code: "WORKBOOK_REVISION_UNAVAILABLE", status: 404, retryable: false },
+  { name: "invalid workbook", error: new WorkbookLibraryError("WORKBOOK_INVALID"), code: "WORKBOOK_INVALID", status: 400, retryable: false },
+  { name: "workbook name conflict", error: new WorkbookLibraryError("WORKBOOK_NAME_EXISTS"), code: "WORKBOOK_NAME_EXISTS", status: 409, retryable: false },
+  { name: "corrupt workbook storage", error: new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT"), code: "WORKBOOK_STORAGE_CORRUPT", status: 500, retryable: false },
+  { name: "unsupported SharePoint link", error: new SharePointDownloadError("SHAREPOINT_LINK_UNSUPPORTED"), code: "SHAREPOINT_LINK_UNSUPPORTED", status: 400, retryable: false },
+  { name: "failed SharePoint download", error: new SharePointDownloadError("SHAREPOINT_DOWNLOAD_FAILED"), code: "SHAREPOINT_DOWNLOAD_FAILED", status: 409, retryable: false },
+  { name: "SharePoint sign-in failure", error: new BrowserLoginError("sharepoint", "verify-landing", "private", { observedUrl: "https://relay-audit-fixture-two-1.sharepoint.com/" }),
+    code: "SHAREPOINT_SIGN_IN_FAILED", status: 409, retryable: false },
+];
+
+describe("failureStatus maps catalogued errors through the catalog HTTP table", () => {
+  it.each(catalogedCases)("keeps the status, code, text and retry flag of a $name", ({ error, code, status, retryable }) => {
+    assert.deepEqual(failureStatus(error), {
+      status, body: { state: "error", code, message: ERROR_CATALOG[code].text, retryable },
+    });
+  });
+
+  it("answers an unbranched catalogued code with its table status and retry flag", () => {
+    assert.deepEqual(failureStatus(new CatalogedError("DASHBOARD_READ_MODEL_UNAVAILABLE", {
+      disposition: "unavailable", retryable: true, wireText: "catalog",
+    }, "private read-model detail")), {
+      status: 503,
+      body: { state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE", message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: true },
+    });
+  });
+
+  it.each([
+    { error: new ProtectedSubjectDisplayRefusedError(), code: "PROTECTED_SUBJECT_DISPLAY_REFUSED" },
+    { error: new SampleRunRefusedError(), code: "SAMPLE_RUN_REFUSED" },
+    { error: new ActivitySnapshotError("ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"), code: "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED" },
+    { error: new ActivityPopulationError("ACTIVITY_POPULATION_PAGE_UNAVAILABLE"), code: "ACTIVITY_POPULATION_PAGE_UNAVAILABLE" },
+    { error: new WorkbookLibraryError("WORKBOOK_NAME_EXISTS"), code: "WORKBOOK_NAME_EXISTS" },
+  ])("preserves the public message for $code", ({ error, code }) => {
+    error.message = "Public refusal detail";
+    assert.equal(error.wireText, "message");
+    assert.deepEqual(failureStatus(error), {
+      status: 409, body: { state: "error", code, message: "Public refusal detail", retryable: false },
+    });
+  });
+
+  it("uses the disposition of the error even when a different class uses the same code", () => {
+    const error = new ProfileSessionRefusedError("DASHBOARD_READ_MODEL_UNAVAILABLE");
+    assert.deepEqual(failureStatus(error), {
+      status: 409,
+      body: { state: "error", code: "DASHBOARD_READ_MODEL_UNAVAILABLE", message: ERROR_CATALOG.DASHBOARD_READ_MODEL_UNAVAILABLE.text, retryable: false },
+    });
+  });
+
+  it("keeps a degraded projection a retryable failure outside the catalog table", () => {
+    assert.deepEqual(failureStatus(new ProjectionDegradedError("the fold refuses to serve")), {
+      status: 500, body: { state: "error", code: "PROJECTION_DEGRADED", message: "the fold refuses to serve", retryable: true },
+    });
+  });
+
+  it("keeps a SharePoint sign-in failure wrapped in another error a conflict", () => {
+    const login = new BrowserLoginError("sharepoint", "verify-landing", "private", { observedUrl: "https://relay-audit-fixture-two-1.sharepoint.com/" });
+    assert.deepEqual(failureStatus(new Error("outer", { cause: login })), {
+      status: 409, body: { state: "error", code: "SHAREPOINT_SIGN_IN_FAILED", message: ERROR_CATALOG.SHAREPOINT_SIGN_IN_FAILED.text, retryable: false },
+    });
+  });
 });

@@ -27,7 +27,8 @@ import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../../src/workflow-kit/workflow.js";
 import { PersonLookupCanonicalInput, PersonLookupInput } from "../../../../src/workflows/person-lookup/workflow.js";
 
-import { WRITE_FIXTURE_NODE_ID, writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -59,7 +60,7 @@ async function openDatabase(): Promise<AuthorityDatabase> {
   const profile = await profileFixtures.create();
   const database = AuthorityDatabase.open(
     { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-    CLOCK,
+    { clock: CLOCK },
   );
   profiles.push(profile);
   databases.push(database);

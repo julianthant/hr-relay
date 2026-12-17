@@ -58,7 +58,7 @@ describe("bounded browser-session acquisition", () => {
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
 
-    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => "must not run");
+    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => "must not run" });
     const rejection = assert.rejects(lease, /timeouts\.sessionAcquireMs bound/);
     await new Promise((resolve) => setImmediate(resolve));
     scheduler.pending()[0].fire();
@@ -107,7 +107,7 @@ describe("bounded browser-session acquisition", () => {
       }) },
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    await sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => undefined);
+    await sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined });
     assert.equal(claims.length, 2);
     assert.equal(claims[0], claims[1]);
     assert.deepEqual(budgets, [FIXTURE_SESSION_ACQUIRE_MS, FIXTURE_SESSION_ACQUIRE_MS - 100]);
@@ -126,7 +126,7 @@ describe("bounded browser-session acquisition", () => {
       duoCeremony: await fixtureDuoCeremonyGates(clock, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => assert.fail("login failed")), error => error === failure);
+    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => assert.fail("login failed") }), error => error === failure);
     assert.equal(base.closes(), 1);
     await sessions.closeAll("worker-stop");
     await sessions.closeAll("worker-stop");
@@ -148,7 +148,7 @@ describe("bounded browser-session acquisition", () => {
       duoCeremony: await fixtureDuoCeremonyGates(clock, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    const acquisition = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => assert.fail("login failed"));
+    const acquisition = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => assert.fail("login failed") });
     const rejected = assert.rejects(acquisition, error => error === failure);
     await started;
     const closing = sessions.closeAll("worker-stop");
@@ -176,7 +176,7 @@ describe("bounded browser-session acquisition", () => {
       duoCeremony: await fixtureDuoCeremonyGates(clock, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    const acquisition = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => assert.fail("a stopped login must not run its work"));
+    const acquisition = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => assert.fail("a stopped login must not run its work") });
     const rejected = assert.rejects(acquisition);
     await started;
     let closure: unknown = "pending";
@@ -191,6 +191,7 @@ describe("bounded browser-session acquisition", () => {
 
   it("awaits failed acquisition cleanup before closeAll returns", async () => {
     const base = sessionFactory({ loginHangs: true });
+    assert.equal(base.logins(), 0);
     let releaseCleanup: (() => void) | undefined;
     const cleanup = new Promise<void>(resolve => { releaseCleanup = resolve; });
     let closureProved = false;
@@ -213,9 +214,11 @@ describe("bounded browser-session acquisition", () => {
       duoCeremony: await fixtureDuoCeremonyGates(clock, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => undefined);
+    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined });
     const rejection = assert.rejects(lease, /timeouts\.sessionAcquireMs bound/);
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(base.logins(), 1);
+    assert.equal(base.closes(), 0);
     scheduler.pending()[0].fire();
     await rejection;
     let shutdownCompleted = false;
@@ -246,7 +249,7 @@ describe("bounded browser-session acquisition", () => {
       duoCeremony: await fixtureDuoCeremonyGates(clock, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => assert.fail("expired acquisition must not run"));
+    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => assert.fail("expired acquisition must not run") });
     const rejection = assert.rejects(lease, /timeouts\.sessionAcquireMs bound/);
     await new Promise(resolve => setImmediate(resolve));
     scheduler.pending()[0].fire();
@@ -261,7 +264,7 @@ describe("bounded browser-session acquisition", () => {
     assert.equal(pending[0].deadlineMonotonicMs, clock.monotonicMs() + FIXTURE_SESSION_ACQUIRE_MS);
     pending[0].fire();
     await shutdownFailure;
-    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => undefined), /closure is unproved/);
+    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined }), /closure is unproved/);
 
     releaseOpen?.();
     for (let tick = 0; tick < 5; tick += 1) await new Promise(resolve => setImmediate(resolve));
@@ -286,7 +289,7 @@ describe("bounded browser-session acquisition", () => {
       duoCeremony: await fixtureDuoCeremonyGates(clock, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => assert.fail("expired acquisition must not run"));
+    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => assert.fail("expired acquisition must not run") });
     const rejection = assert.rejects(lease, /timeouts\.sessionAcquireMs bound/);
     await new Promise(resolve => setImmediate(resolve));
     scheduler.pending()[0].fire();
@@ -302,7 +305,7 @@ describe("bounded browser-session acquisition", () => {
     await closing;
     assert.ok(shutdown instanceof AggregateError
       && shutdown.errors.some(value => value instanceof Error && /closure is unproved/.test(value.message)));
-    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => undefined), /closure is unproved/);
+    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined }), /closure is unproved/);
 
     rejectLogin(new Error("stuck login released"));
     for (let tick = 0; tick < 5; tick += 1) await new Promise(resolve => setImmediate(resolve));
@@ -328,7 +331,7 @@ describe("bounded browser-session acquisition", () => {
       },
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    await sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => undefined);
+    await sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined });
     sessions.releaseRunConfigFingerprint();
 
     await assert.rejects(sessions.controlBrowser("reopen-browser", started[0], SIGNAL), /injected start report failure/);
@@ -351,9 +354,9 @@ describe("bounded browser-session acquisition", () => {
       onObservation: observation => { health.push(observation.health); },
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => { throw new Error("injected task failure"); }),
+    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => { throw new Error("injected task failure"); } }),
       /operation and poison-close both failed/);
-    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => assert.fail("an unproved close is never reused")),
+    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => assert.fail("an unproved close is never reused") }),
       /unresolved failed-close proof/);
     sessions.releaseRunConfigFingerprint();
     assert.throws(() => sessions.assertControlTarget("00000000-0000-4000-8000-000000000001"), /worker-browser-unproven-close/);
@@ -373,13 +376,13 @@ describe("bounded browser-session acquisition", () => {
       acquireDeadlineMs: FIXTURE_SESSION_ACQUIRE_MS, duoCeremony: await fixtureDuoCeremonyGates(clock, undefined, profileFixtures.create),
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
-    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => undefined), error => error === failure);
+    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined }), error => error === failure);
     await new Promise(resolve => setImmediate(resolve));
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await assert.rejects(sessions.closeAll("worker-stop"), error => error instanceof WorkerSessionClosureUnprovedError
         && error.name === "WorkerSessionClosureUnprovedError" && error.errors.includes(failure));
     }
-    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => undefined), error => error === failure);
+    await assert.rejects(sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => undefined }), error => error === failure);
   });
 
   it("lets an abandoned acquisition run its OWN proven cleanup when it is cooperative", async () => {
@@ -413,7 +416,7 @@ describe("bounded browser-session acquisition", () => {
     });
     sessions.bindRunConfigFingerprint(RUN_FINGERPRINT);
 
-    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, async () => "must not run");
+    const lease = sessions.withDriver(UCPATH_NEED, "prod", SIGNAL, { operation: async () => "must not run" });
     const rejection = assert.rejects(lease, /timeouts\.sessionAcquireMs bound/);
     await new Promise((resolve) => setImmediate(resolve));
     scheduler.pending()[0].fire();

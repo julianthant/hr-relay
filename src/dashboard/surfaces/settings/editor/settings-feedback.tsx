@@ -1,4 +1,4 @@
-import { dsText } from "../../../ds/ui.js";
+import { dsText } from "../../../ds/theme/tokens.js";
 import type { SettingsSaveState } from "./settings-attempt-model.js";
 /** A save that did not land is toasted once by its model; only a landed save shows here. */
 export function SettingsSaveFeedback({ save, restartRequired = false }: { save: SettingsSaveState; restartRequired?: boolean }) {

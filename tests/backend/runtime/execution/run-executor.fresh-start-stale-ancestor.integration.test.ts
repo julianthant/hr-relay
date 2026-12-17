@@ -11,8 +11,8 @@ import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/modu
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { Plan1CanonicalInput, Plan1Input, plan1ExpiringContract, plan1ExpiringFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
-import { WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare, absentProbeEvidence, buildWriteFixtureRegistry,
-  createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_EID, WriteFixtureCommit, WriteFixturePrepare, absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 
 const profiles = createProfileFixtureSet(), world = createRunExecutorTestWorld(profiles.create);
 afterAll(() => profiles.close());

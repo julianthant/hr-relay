@@ -26,7 +26,7 @@ const queueLogs = "src/backend/runs/projections/run-queue-projection/projection-
 const strictOwners = new Map<string, readonly string[]>([
   ["workflowSource", [
     "src/dashboard/app/workflow-sources.ts",
-    "src/dashboard/app/loaded-app.tsx",
+    "src/dashboard/app/workspace-rows-model.ts",
     "src/dashboard/surfaces/workflows/workflow-catalog-model.ts",
   ]],
   ["requireWorkflowDescriptor", [commandContext]],
@@ -47,7 +47,7 @@ const strictOwners = new Map<string, readonly string[]>([
     "src/backend/runs/queries/run-detail-types.ts",
     "src/backend/runs/queries/run-detail/receipts-failures.ts",
     "src/backend/app/composition/dashboard/dashboard-commands.ts",
-    "src/backend/app/composition/dashboard/preview-reads.ts",
+    "src/backend/app/composition/dashboard/seeded-reads.ts",
     "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/trust.ts",
     "src/backend/app/composition/dashboard/write-safety.ts",

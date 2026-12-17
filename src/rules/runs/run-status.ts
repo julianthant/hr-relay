@@ -1,6 +1,6 @@
 import type { QueueStatusSchema, QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import type { RunRecord } from "../../models/run/record.js";
-import type { RunQueuedWire } from "../../models/events/types.js";
+import type { RunQueuedWire } from "../../models/events/span-wire.js";
 import type { DelegationWaitState } from "../../models/run/summary.js";
 import type { z } from "zod";
 

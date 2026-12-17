@@ -1,6 +1,7 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { cn } from "../../../lib/class-names.js";
-import { DS_STATUS, StatusPill } from "../../../ds/ui.js";
+import { StatusPill } from "../../../ds/ui.js";
+import { DS_STATUS } from "../../../ds/primitives/status-model.js";
 import type { QueueSurfaceWire, StepInterruptWire } from "../../../../models/dashboard/projection.js";
 import {
   stepInterruptLabel,

@@ -1,9 +1,7 @@
-/** What every Settings story mounts: the real page on the in-page server, the command binding the app gives it, and the toasts
- * the app raises from its save callbacks. */
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { useDashboardClient, useDashboardCommandExecutor } from "../../../../../../src/dashboard/state/client-context-model.js";
-import { useToasts } from "../../../../../../src/dashboard/ds/ui.js";
+import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AppearanceSettings } from "../../../../../../src/dashboard/surfaces/settings/general/appearance-settings.js";
 import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/settings/general/ui-settings-records-general-paths.js";
@@ -20,7 +18,7 @@ import { PersonPreferencesContext } from "../../../../../../src/dashboard/lib/pe
 import { createPersonPreferences } from "../../../../../../src/dashboard/state/person-preferences-model.js";
 import bootstrapJson from "../../../../fixtures/dashboard/settings-story-bootstrap.json" with { type: "json" };
 import { useEditableSettings } from "../../../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
-import { SettingsPage } from "../../../../../../src/dashboard/surfaces/settings/settings.js";
+import { SettingsPage, type SettingsPageProps } from "../../../../../../src/dashboard/surfaces/settings/settings.js";
 import type { SettingsStoryServer } from "../../../../fixtures/dashboard/settings-story-fixtures.js";
 import { StoryFrame } from "./story-frame.js";
 import type { RowStoreWriter } from "../../../../../../src/dashboard/client/index.js";
@@ -28,8 +26,6 @@ import type { RowStoreWriter } from "../../../../../../src/dashboard/client/inde
 const noop = () => undefined;
 const ACTOR = "local-operator";
 const BOOTSTRAP = FrontendBootstrapWireSchema.parse(bootstrapJson);
-
-/** The command binding `DashboardApp` gives the tree, on the same client; the day it holds never loads. */
 function StoryCommandBinding({ children, rows }: { children: ReactNode; rows: RowStoreWriter }) {
   const client = useDashboardClient();
   const executor = useDashboardCommandExecutor();
@@ -45,14 +41,10 @@ function StoryCommandBinding({ children, rows }: { children: ReactNode; rows: Ro
   useEffect(() => preferences.connect(client, binding, () => binding), [client, binding, preferences]);
   return <DashboardCommandBindingProvider binding={binding}><PersonPreferencesContext.Provider value={preferences}>{children}</PersonPreferencesContext.Provider></DashboardCommandBindingProvider>;
 }
-
-/** Raises the toasts `DashboardApp` raises from Settings' save callbacks. */
-export function ToastProviderBridge({ children }: { children: (callbacks: { onSaved: NonNullable<Parameters<typeof SettingsPage>[0]["onSaved"]>; onSaveProblem: NonNullable<Parameters<typeof SettingsPage>[0]["onSaveProblem"]> }) => ReactNode }) {
+export function ToastProviderBridge({ children }: { children: (save: Required<NonNullable<SettingsPageProps["save"]>>) => ReactNode }) {
   const { toast } = useToasts();
   return <>{children({ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) })}</>;
 }
-
-/** A ChatGPT account port frozen on one snapshot; its actions answer at once and change nothing. */
 export function chatGptPort(snapshot: ChatGptAccountSnapshot): ChatGptAccountPort {
   return { mode: "preview", getSnapshot: () => snapshot, subscribe: () => noop, signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
 }
@@ -62,13 +54,10 @@ export const DUO_WORK_KEY = { id: "a".repeat(64), shortId: "aB12cd34", name: "Wo
   lastUsedAt: "2026-09-13T12:00:00.000Z" } satisfies DuoKeysSnapshot["keys"][number];
 
 export interface AccountStub {
-  /** What a name, initials or timekeeper edit comes back as. */
   readonly details?: ProfileDetailsChangeResult;
   readonly login?: ProfileLoginChangeResult;
-  /** The Duo setup window could not be opened: the sentence Settings shows. */
   readonly duo?: string;
   readonly duoKeys?: DuoKeysSnapshot["keys"] | "loading" | "unavailable";
-  /** What a security key rename or removal comes back as; unset, it applies. */
   readonly duoChange?: DuoKeyChangeResult;
 }
 
@@ -96,14 +85,12 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
 
 export interface SettingsHostProps {
   readonly server: SettingsStoryServer;
-  /** The `?settings=` token. */
   readonly section: string;
   readonly searchTarget?: string;
   readonly backToRun?: boolean;
   readonly account?: AccountStub;
   readonly chatGpt?: ChatGptAccountSnapshot;
   readonly deleteAccount?: DeleteAccountPresentation;
-  /** Reads the document again through the page's own read after the first has landed, so the page shows its kept copy over a slow re-read. */
   readonly rereadOnceLoaded?: boolean;
 }
 
@@ -111,7 +98,6 @@ function RereadOnceLoaded() {
   const settings = useEditableSettings({ actorId: ACTOR, descriptorFingerprint: "d".repeat(64) });
   const reload = useRef(settings.reload);
   reload.current = settings.reload;
-  // The first read has answered by then.
   useEffect(() => { const timer = setTimeout(() => { reload.current(); }, 600); return () => { clearTimeout(timer); }; }, []);
   return null;
 }
@@ -119,9 +105,10 @@ function RereadOnceLoaded() {
 export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, deleteAccount, rereadOnceLoaded }: SettingsHostProps) {
   const port = useMemo(() => chatGpt === undefined ? undefined : chatGptPort(chatGpt), [chatGpt]);
   const page = useMemo(() => accountPageStub(account), [account]);
-  const settings = <ToastProviderBridge>{callbacks => <SettingsPage section={section} {...(searchTarget === undefined ? {} : { searchTarget })} {...(backToRun === undefined ? {} : { backToRun })}
-    appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} accountPage={page} deleteAccount={<DeleteAccountControl presentation={deleteAccount ?? { state: "unavailable" }} />}
-    actorId={ACTOR} profileName="Jordan Lee" descriptorFingerprint={"d".repeat(64)} onSection={noop} onClose={noop} {...callbacks} />}</ToastProviderBridge>;
+  const settings = <ToastProviderBridge>{save => <SettingsPage
+    navigation={{ section, ...(searchTarget === undefined ? {} : { searchTarget }), ...(backToRun === undefined ? {} : { backToRun }), onSection: noop, onClose: noop }}
+    profile={{ actorId: ACTOR, profileName: "Jordan Lee", descriptorFingerprint: "d".repeat(64), accountPage: page, deleteAccount: <DeleteAccountControl presentation={deleteAccount ?? { state: "unavailable" }} /> }}
+    save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge>;
   return <StoryFrame><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
     {port === undefined ? settings : <ChatGptAccountContext.Provider value={port}>{settings}</ChatGptAccountContext.Provider>}
     {rereadOnceLoaded === true && <RereadOnceLoaded />}

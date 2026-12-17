@@ -16,21 +16,12 @@ import { TaskError } from "../../src/workflow-kit/errors.js";
 import { CONFIG_SNAPSHOT } from "../support/fixtures/phase1c-contract-fixtures.js";
 import { RUN_ID, sequentialIdFactory, WORKFLOW_ID } from "../support/fixtures/phase1f-run-fixtures.js";
 import { testRunLifecycle, testWorkerPorts } from "../support/fixtures/run-lifecycle-fixtures.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions } from "../support/fixtures/write-sequencer-fixtures.js";
 import {
-  buildWriteFixtureRegistry,
-  createWriteFixtureWorld,
-  WRITE_FIXTURE_EID,
-  WRITE_FIXTURE_KEY,
-  WRITE_FIXTURE_NODE_ID,
-  WRITE_FIXTURE_NOW,
-  WRITE_FIXTURE_WORKER_ID,
+  WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKER_ID,
   WRITE_FIXTURE_WORKFLOW_ID,
-  writeFixtureDescriptor,
-  writeFixtureQueuedRun,
-  writeFixtureSessionManager,
-  writeFixtureSessions,
-  writeFixtureTransactionNode,
-} from "../support/fixtures/write-sequencer-fixtures.js";
+} from "../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../support/fixtures/write-sequencer-descriptors.js";
 import {
   healthyUcpathDriver,
   ManualScheduler,

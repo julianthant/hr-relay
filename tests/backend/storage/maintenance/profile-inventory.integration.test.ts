@@ -77,7 +77,7 @@ it("includes both workflow host profiles in backup, restore and profile closure 
   const observed: (readonly RetainedBrowserProfile[])[] = [];
   const browserClosure = {
     workerDirectory: workerProfileDirectory,
-    async probeClosed(profiles: readonly RetainedBrowserProfile[]) { observed.push(profiles); },
+    async probeClosed({ profiles }: { profiles: readonly RetainedBrowserProfile[] }) { observed.push(profiles); },
   };
 
   try {
@@ -101,12 +101,12 @@ it("includes both workflow host profiles in backup, restore and profile closure 
       const stopped = fixture.admission.stopped.forStoppedMaintenance(operation);
       try {
         await probeStoppedProfileBrowsersClosed(stopped, clock, browserClosure, processLockRoot);
-        const proof = await prepareStoppedBackupClosure(browserClosure, fixture.admission, operation, clock, processLockRoot);
+        const proof = await prepareStoppedBackupClosure(browserClosure, fixture.admission, operation, { clock, processLockRoot });
         assertStoppedBackupClosure(proof, fixture.admission, operation);
       } finally { stopped.release(); }
     });
     await withOfflineMaintenance(fixture.admission,
-      operation => probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, operation, clock, browserClosure));
+      operation => probeRestoreProfileBrowsersClosed(fixture.admission, processLockRoot, operation, { clock, browserClosure }));
     assert.deepEqual(observed, Array.from({ length: 3 }, () => directories.map(profileDirectory => ({ profileRoot, profileDirectory, cleanupCompleted: true }))));
     const overflow = { ...input, profileDirectory: join(profileRoot, "workflow-host-ucpath") };
     await roots.withUnused(overflow.profileDirectory, { signal: new AbortController().signal, async probe(root, path) {

@@ -29,9 +29,9 @@ export class ProfileRegistryAuthorityError extends Error {
 
 function ensureProfileRoot(root: string, profileId: string): string {
   const profilesDirectory = join(root, "profiles");
-  ensureChildDirectory(root, profilesDirectory, "profiles", CREDENTIAL_DIRECTORY_MODE, CREDENTIAL_DIRECTORY_MODE);
+  ensureChildDirectory(root, profilesDirectory, "profiles", { creationMode: CREDENTIAL_DIRECTORY_MODE, requiredMode: CREDENTIAL_DIRECTORY_MODE });
   const profileRoot = join(profilesDirectory, profileId);
-  ensureChildDirectory(profilesDirectory, profileRoot, "profile root", CREDENTIAL_DIRECTORY_MODE, CREDENTIAL_DIRECTORY_MODE);
+  ensureChildDirectory(profilesDirectory, profileRoot, "profile root", { creationMode: CREDENTIAL_DIRECTORY_MODE, requiredMode: CREDENTIAL_DIRECTORY_MODE });
   statDirectory(profileRoot, "profile root", CREDENTIAL_DIRECTORY_MODE);
   return profileRoot;
 }
@@ -39,7 +39,7 @@ function ensureProfileRoot(root: string, profileId: string): string {
 export function withProfileLock<T>(machineRoot: string, body: () => T, name: ".profile-ops.lock" | ".profile-registry.lock" = ".profile-ops.lock"): T {
   const directory = join(machineRoot, "machine");
   noSymlinkAncestry(machineRoot, new Map());
-  ensureChildDirectory(machineRoot, directory, "profile registry", CREDENTIAL_DIRECTORY_MODE, CREDENTIAL_DIRECTORY_MODE);
+  ensureChildDirectory(machineRoot, directory, "profile registry", { creationMode: CREDENTIAL_DIRECTORY_MODE, requiredMode: CREDENTIAL_DIRECTORY_MODE });
   return withPrivateFileLock(directory, name, body);
 }
 

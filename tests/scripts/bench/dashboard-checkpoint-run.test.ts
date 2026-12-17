@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector";
 import { tmpdir } from "node:os";
@@ -11,7 +10,7 @@ import { runCheckpointCommand } from "../../../scripts/bench/dashboard-checkpoin
 import { CHECKPOINT_SCREENS } from "../../../scripts/bench/dashboard-checkpoint-screens.js";
 import { CHECKPOINT_FINISHER_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, launchLedger, startBackendProfile } from "../../../scripts/bench/dashboard-checkpoint-serve.js";
 import type { withCheckpointStore } from "../../../scripts/bench/dashboard-checkpoint-store.js";
-import { orphanSampleHeapProfile } from "../../support/fixtures/bench/sampled-heap-profile.js";
+import { duplicateOrdinalHeapProfile, orphanAndDuplicateHeapProfile, orphanSampleHeapProfile } from "../../support/fixtures/bench/sampled-heap-profile.js";
 
 const browser = vi.hoisted(() => vi.fn());
 vi.mock("../../../scripts/bench/clone-browser.js", () => ({ withBenchBrowser: browser }));
@@ -31,11 +30,6 @@ const frame = { functionName: "(root)", url: "", lineNumber: 0, columnNumber: 0 
 const cpu = { startTime: 1, endTime: 2, samples: [1], timeDeltas: [1], nodes: [{ id: 1, callFrame: frame }] };
 const allocated = (size: number) => ({ head: { id: 1, callFrame: frame, selfSize: size, children: [] }, samples: [{ nodeId: 1, ordinal: 1, size }] });
 const heap = allocated(1);
-const traceEvents = [
-  { pid: 1, id: 1, name: "Profile", args: { data: { startTime: 1 } } },
-  { pid: 1, id: 1, name: "ProfileChunk", args: { data: { cpuProfile: { nodes: cpu.nodes, samples: [1] }, timeDeltas: [1] } } },
-  { pid: 1, id: 1, name: "ProfileChunk", args: { data: { endTime: 2 } } },
-];
 const outputs: string[] = [];
 afterEach(() => {
   vi.useRealTimers();
@@ -50,6 +44,24 @@ function attach(session: Session, sessionId: string, workerId = sessionId) {
 
 const growthReplies = new Map<string, object>([["empty growth", {}], ["orphan peak", orphanSampleHeapProfile]]);
 
+const quitReplies = new Map<string, object>([
+  ["missing at quit", orphanSampleHeapProfile], ["duplicate at quit", duplicateOrdinalHeapProfile], ["mixed at quit", orphanAndDuplicateHeapProfile],
+]);
+
+const orphanReply = (...samples: { nodeId: number; ordinal: number }[]) => (
+  { ...orphanSampleHeapProfile, samples: samples.map(sample => ({ ...sample, size: MiB })) });
+const changingReplies = new Map([
+  [2, orphanSampleHeapProfile],
+  [3, orphanReply({ nodeId: 2, ordinal: 650 }, { nodeId: 9, ordinal: 700 }, { nodeId: 0, ordinal: 5 })],
+  [4, orphanReply({ nodeId: 12, ordinal: 900 }, { nodeId: 2, ordinal: 950 })],
+]);
+
+function allocationReply(scenario: string, call: number) {
+  if (scenario === "changing at quit") return changingReplies.get(call);
+  if (call === 2 && growthReplies.has(scenario)) return growthReplies.get(scenario);
+  return call > 1 ? quitReplies.get(scenario) : undefined;
+}
+
 function inspector(scenario: string) {
   const sessions: Session[] = [];
   let main = 0;
@@ -61,8 +73,8 @@ function inspector(scenario: string) {
         if (method === "Profiler.stop") return params(null, { profile: cpu });
         main += 1;
         if (scenario === "snapshot") vi.spyOn(process, "memoryUsage").mockReturnValue(memory(300, 90));
-        const growthReply = main === 2 ? growthReplies.get(scenario) : undefined;
-        if (growthReply !== undefined) return params(null, { profile: growthReply });
+        const profileReply = allocationReply(scenario, main);
+        if (profileReply !== undefined) return params(null, { profile: profileReply });
         if (scenario === "reverse" && (main === 2 || main === 3)) {
           const profile = allocated(main * MiB);
           return reverse("main", () => { params(null, { profile }); });
@@ -195,17 +207,14 @@ async function launch(directory: string, scenario: string) {
   return { reads, longTasks: [], dayStream: { requestEpochMs: 102, responseEpochMs: 103 } };
 }
 
-function traceBrowser(scenario: string) {
+function profileBrowser(scenario: string) {
   const ended = Promise.withResolvers<void>();
   const closed = vi.fn();
-  const cdp = Object.assign(new EventEmitter(), { send(method: string) {
-    if (method === "Tracing.end") {
-      cdp.emit("Tracing.dataCollected", { value: traceEvents });
-      if (!scenario.startsWith("unfinished")) cdp.emit("Tracing.tracingComplete", { dataLossOccurred: false });
-      ended.resolve();
-    }
-    return Promise.resolve();
-  } });
+  const cdp = { send: vi.fn((method: string) => {
+    if (method !== "Profiler.stop") return Promise.resolve({});
+    ended.resolve();
+    return scenario.startsWith("unfinished") ? new Promise(() => undefined) : Promise.resolve({ profile: cpu });
+  }) };
   const locator = { first: () => ({ waitFor: vi.fn() }), waitFor: vi.fn() };
   const page = {
     setDefaultTimeout: vi.fn(), on: vi.fn(), goto: vi.fn(), locator: () => locator, getByRole: () => ({ click: vi.fn() }),
@@ -225,12 +234,12 @@ function run(scenario: string) {
   const output = mkdtempSync(join(tmpdir(), "checkpoint-run-"));
   outputs.push(output);
   if (scenario === "stale output") writeFileSync(join(output, "lane-search-99.cpuprofile"), JSON.stringify(cpu));
-  const trace = traceBrowser(scenario);
+  const profiler = profileBrowser(scenario);
   const stop = new AbortController();
   const result = runCheckpointCommand({ kind: "copy", profile: "development" }, {
     shape: "tsx", output, runs: 1, warmReads: 1, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]),
   });
-  return { output, result, stop, ...trace };
+  return { output, result, stop, ...profiler };
 }
 
 it("keeps the main counters sampled with ready and peak RSS before Inspector replies", async () => {
@@ -273,6 +282,32 @@ it.each([["empty growth", "heap-peak-main.heapprofile"], ["empty finisher", "che
     expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
   });
 
+it.each([
+  ["missing at quit", "attempts=3", "invalid heap sample 621", "samples=2 missing-node=1 duplicate-ordinal=0"],
+  ["duplicate at quit", "attempts=1", "invalid heap sample 1", "samples=2 missing-node=0 duplicate-ordinal=1"],
+  ["mixed at quit", "attempts=1", "invalid heap sample 1", "samples=3 missing-node=1 duplicate-ordinal=1"],
+])("identifies %s in the rejected allocation profile", async (scenario, attempts, sample, counts) => {
+  const { output, result } = run(scenario);
+  await expect(result).rejects.toThrow(`heap-quit-main.heapprofile ${attempts}: profile: ${sample} ${counts}`);
+  expect(existsSync(join(output, "report.json"))).toBe(false);
+  expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
+});
+
+it("numbers every attempt of a refused quit profile without naming a path or function", async () => {
+  const { output, result } = run("changing at quit");
+  const refusal = await result.then(() => "published", (error: unknown) => String(error));
+  expect(refusal).toContain("heap-quit-main.heapprofile attempts=3: profile: invalid heap sample 900 samples=2 missing-node=1 duplicate-ordinal=0");
+  expect(refusal).toContain([
+    "attempt 1: samples=2 missing-node=1 missing-ordinal=621 max-ordinal=621 missing-node-id=3 max-tree-node-id=2",
+    "attempt 2: samples=3 missing-node=2 missing-ordinal=5 max-ordinal=700 missing-node-id=0 max-tree-node-id=2",
+    "attempt 3: samples=2 missing-node=1 missing-ordinal=900 max-ordinal=950 missing-node-id=12 max-tree-node-id=2",
+  ].join("; "));
+  expect(refusal).not.toContain(output);
+  expect(refusal).not.toContain("keep");
+  expect(existsSync(join(output, "report.json"))).toBe(false);
+  expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
+});
+
 it("reports both allocation profiles for workers with identical titles", async () => {
   const { output, result } = run("same title");
   await result;
@@ -305,17 +340,16 @@ it.each(["no lane", "exited"])("ignores valid leftover profiles for %s", async s
   if (scenario === "exited") expect(report).toContain("Read lane search-1");
 });
 
-it.each(["abort", "timeout"])("cleans up a trace without completion on %s before writing reports", async reason => {
+it.each(["abort", "timeout"])("cleans up a screen profile without a stop reply on %s before writing reports", async reason => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { output, result, stop, cdp, ended, closed } = run(`unfinished ${reason}`);
   await Promise.race([ended, result]);
-  const failure = expect(result).rejects.toThrow("checkpoint-trace-incomplete: trace-queue.json");
+  const failure = expect(result).rejects.toThrow("checkpoint-screen-profile-incomplete: queue.cpuprofile");
   if (reason === "abort") stop.abort();
   else await vi.advanceTimersByTimeAsync(60_000);
   await failure;
   expect(closed).toHaveBeenCalledOnce();
-  expect(cdp.listenerCount("Tracing.tracingComplete")).toBe(0);
-  expect(cdp.listenerCount("Tracing.dataCollected")).toBe(0);
+  expect(cdp.send.mock.calls.map(([method]) => method)).toEqual(["Profiler.enable", "Profiler.start", "Profiler.stop"]);
   expect(existsSync(join(output, "report.json"))).toBe(false);
   expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
 });

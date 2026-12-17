@@ -443,7 +443,7 @@ describe("recorded operation display data", () => {
 
     const reopened = SyntheticAuthorityDatabase.open(
       { path, busyTimeoutMs: 250, migrationOwner: "operation-display-snapshot-reopen-test" },
-      clock,
+      { clock },
     );
     try {
       const stored = reopened.authority.runs.get(UUID_5);

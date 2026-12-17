@@ -36,7 +36,7 @@ function fileIdentity(path: string) {
 
 async function backupParkedWrite(f: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "predecessor-restore" },
-    systemClock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    { clock: systemClock, credentials: boundProfileCredentials(f.admission) });
   let manifest: Awaited<ReturnType<AuthorityBackupService["request"]>>["manifests"][number];
   try {
     const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, systemClock,
@@ -70,7 +70,7 @@ async function stageRestore(replaced: boolean) {
   const manifest = await backupParkedWrite(f);
   const operation = f.admission.machine.acquireOfflineMaintenance(), stopped = f.admission.stopped.forStoppedMaintenance(operation);
   operation.consume();
-  await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, systemClock, profileBrowserClosure);
+  await probeRestoreProfileBrowsersClosed(stopped, processLockRoot, operation, { clock: systemClock, browserClosure: profileBrowserClosure });
   const profile = stopped.restore.captureProfileRestore(operation), current = BrowserRootsSchema.parse(JSON.parse(readFileSync(browserPath, "utf8")));
   const prior = StoppedBrowserRootsV1Schema.parse({ schemaVersion: 1, installationId: current.installationId,
     revision: current.revision, nextGeneration: current.nextGeneration, roots: current.roots.map(({ handle: _handle, ...row }) => row) });

@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
+import { readIntPragma } from "./authority-connection.js";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -91,16 +93,102 @@ function notificationOwners(database: DatabaseSync) {
   return database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications ORDER BY created_at,id");
 }
 
-export function createNotificationMetadataRepositories(deps: {
+type MetadataDependencies = {
   database: DatabaseSync;
+  state: { readonly mode: string | undefined; readonly commitCallbacks: (() => void)[]; readonly savepointRollbacks: number };
+  changeLogHighWater: typeof changeLogHighWater;
+  readAuthorityChanges: typeof readAuthorityChanges;
   mutate<T>(table: "notifications" | "notification_states", work: () => { result: T; changes: number }): T;
-}) {
+};
+
+type CurrentPublication = z.infer<typeof NotificationPublicationSchema>;
+type PublicationIndex = {
+  sources: Map<string, CurrentPublication>;
+  owners: Map<string, CurrentPublication[]>;
+  cursor: number;
+  version: number;
+  rollbacks: number;
+  pending?: () => void;
+};
+
+function readOwner(database: DatabaseSync, id: string) {
+  const raw = database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications WHERE id=?").get(id);
+  return raw === undefined ? undefined : ownerPublications(raw, PublicationsSchema);
+}
+
+function addOwner(index: PublicationIndex, owner: ReturnType<typeof readOwner>) {
+  if (owner === undefined) return;
+  index.owners.set(owner.row.id, owner.records);
+  for (const record of owner.records) {
+    if (index.sources.has(record.sourceId)) throw new Error("notification-publication-source-conflict");
+    index.sources.set(record.sourceId, record);
+  }
+}
+
+function changedOwners(deps: MetadataDependencies, index: PublicationIndex, cursor: number) {
+  const count = cursor - index.cursor;
+  if (count < 0 || count > 256) return undefined;
+  const changes = count === 0 ? [] : deps.readAuthorityChanges(deps.database, index.cursor, count);
+  if (changes.length !== count || changes.some((entry, offset) => entry.seq !== index.cursor + offset + 1)) return undefined;
+  const ids = new Set<string>();
+  for (const entry of changes) {
+    if (entry.table === "notifications") ids.add(NotificationIdSchema.parse(entry.rowKey[0]));
+  }
+  return ids;
+}
+
+function replaceOwners(database: DatabaseSync, index: PublicationIndex, ids: Set<string>) {
+  for (const id of ids) {
+    for (const record of index.owners.get(id) ?? []) index.sources.delete(record.sourceId);
+    index.owners.delete(id);
+  }
+  for (const id of ids) addOwner(index, readOwner(database, id));
+}
+
+function refreshIndex(deps: MetadataDependencies, prior: PublicationIndex | undefined): PublicationIndex {
+  const { database, state } = deps;
+  const cursor = deps.changeLogHighWater(database);
+  const version = readIntPragma(database, "data_version");
+  const rollbacks = state.savepointRollbacks;
+  if (prior !== undefined && prior.version === version && prior.rollbacks === rollbacks
+    && (prior.pending === undefined || state.commitCallbacks.includes(prior.pending))) {
+    const ids = changedOwners(deps, prior, cursor);
+    if (ids !== undefined) {
+      replaceOwners(database, prior, ids);
+      prior.cursor = cursor;
+      return prior;
+    }
+  }
+  const index: PublicationIndex = { sources: new Map(), owners: new Map(), cursor, version, rollbacks };
+  for (const row of notificationOwners(database).iterate()) addOwner(index, ownerPublications(row, PublicationsSchema));
+  return index;
+}
+
+function publicationLookup(deps: MetadataDependencies) {
+  let index: PublicationIndex | undefined;
+  return (sourceId: string) => {
+    const { state } = deps;
+    if (state.mode !== "authority") return refreshIndex(deps, undefined).sources.get(sourceId);
+    const prior = index;
+    index = undefined;
+    const current = refreshIndex(deps, prior);
+    if (current.pending === undefined) {
+      current.pending = () => { delete current.pending; };
+      state.commitCallbacks.push(current.pending);
+    }
+    index = current;
+    return structuredClone(current.sources.get(sourceId));
+  };
+}
+
+export function createNotificationMetadataRepositories(deps: MetadataDependencies) {
+  const lookup = publicationLookup(deps);
   const { database } = deps;
   const list = () => notificationOwners(database).all()
     .flatMap(raw => ownerPublications(raw, PublicationsSchema).records);
   return {
     notificationPublications: Object.freeze({
-      get(id: string) { const sourceId = FingerprintSchema.parse(id); return list().find(record => record.sourceId === sourceId); },
+      get(id: string) { return lookup(FingerprintSchema.parse(id)); },
       list,
       latest(id: string) {
         const row = database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications WHERE id=?").get(NotificationIdSchema.parse(id));
@@ -108,14 +196,14 @@ export function createNotificationMetadataRepositories(deps: {
       },
       create(input: unknown) { return deps.mutate("notifications", () => {
         const record = NotificationPublicationSchema.parse(input);
-        const existing = list().find(saved => saved.sourceId === record.sourceId);
+        const existing = lookup(record.sourceId);
         if (existing !== undefined) {
           if (canonicalJsonStringify(existing) !== canonicalJsonStringify(record)) throw new Error("notification-publication-source-conflict");
           return { result: existing, changes: 0 };
         }
-        const raw = database.prepare("SELECT id,actor_id,payload_json,publications_json FROM notifications WHERE id=?").get(record.notificationId);
+        const raw = readOwner(database, record.notificationId);
         if (raw === undefined) throw new Error("notification-publication-owner-missing");
-        const { row, records } = ownerPublications(raw, PublicationsSchema);
+        const { row, records } = raw;
         const next = canonicalJsonStringify([...records, record]);
         ownerPublications({ ...row, publications_json: next }, PublicationsSchema);
         const changes = Number(database.prepare("UPDATE notifications SET publications_json=? WHERE id=? AND publications_json=?").run(next, row.id, row.publications_json).changes);

@@ -61,10 +61,7 @@ function scriptedStatus() {
   return { status, dependencies };
 }
 
-export async function laneHarness(options: Readonly<{ maxPending?: number; status?: true }> = {}) {
-  const { status, dependencies } = scriptedStatus();
-  const w = await makeWorld();
-  worlds.push(w);
+function scriptedDay(w: DashboardWorld) {
   const replica = createRunQueueProjection({ ...projectionDeps(w), replica: true });
   const reads: LaneRead[] = [];
   const state = { revision: 1 };
@@ -84,19 +81,42 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
   };
   const main = createRunQueueProjection({ ...projectionDeps(w), dayLane: lane });
   main.ingestFromTimeline(); main.ingestAuthority();
+  return { main, reads, state };
+}
+
+export async function laneHarness(options: Readonly<{ maxPending?: number; status?: true; positioned?: true; retention?: number }> = {}) {
+  const { status, dependencies } = scriptedStatus();
+  const w = await makeWorld();
+  worlds.push(w);
+  const { main, reads, state } = scriptedDay(w);
   const changes: RunQueueProjectionChange[] = [];
   main.onChange(change => changes.push(change));
   const inbox = createNotificationInbox({ authority: w.database, clock: w.clock, ids: sequentialIdFactory("f"), runReader: w.runReader, actorId: "local-operator" });
-  const hub = createDashboardStreamHub({ projection: main, maxPending: options.maxPending ?? 64,
+  let listChanged: () => void = () => assert.fail("missing list listener");
+  const list = () => w.database.authority.notifications.listByActor("local-operator").map(record => notificationWireOf(record, w.clock.nowMs()));
+  const proof = Promise.withResolvers<{ rows: ReturnType<typeof list>; position: { generation: number; seq: number } }>();
+  const proofSignals: AbortSignal[] = [];
+  let seq = 0;
+  const sources: string[] = [];
+  const hub = createDashboardStreamHub({ projection: main, retention: options.retention, maxPending: options.maxPending ?? 64,
     backfillGaps: { detected: input => Promise.resolve({ published: false as const, gap: BackfillGapObservationSchema.parse(input) }) },
     notificationPublications: { subscribe: callback => inbox.onPublication(callback), project: publication => {
       const wire = NotificationPublicationWireSchema.parse({ sourceId: publication.sourceId, actorId: publication.notification.actorId, durable: publication.durable,
         notification: notificationWireOf(publication.notification, w.clock.nowMs(), { context: { state: "not-applicable" }, sourceEvent: notificationSourceEventOf(publication.notification,
           { actorId: publication.notification.actorId, notificationId: publication.notification.notificationId, event: publication.event, adopted: false }) }) });
-      return { publication: wire, listed: wire.notification };
+      sources.push(wire.sourceId);
+      return { publication: wire, listed: wire.notification, position: options.positioned && { generation: 1, seq: ++seq } };
     }, target: () => STORAGE_TARGET },
-    notificationList: { read: () => w.database.authority.notifications.listByActor("local-operator").map(record => notificationWireOf(record, w.clock.nowMs())),
-      onChange: () => () => undefined },
+    notificationList: { read: list,
+      readPositioned: options.positioned && (signal => {
+        assert(signal);
+        proofSignals.push(signal);
+        return proof.promise;
+      }),
+      onChange: listener => {
+        listChanged = listener;
+        return () => { listChanged = () => assert.fail("closed list listener"); };
+      } },
     ...options.status === undefined ? {} : dependencies,
   });
   hubs.push(hub);
@@ -105,7 +125,7 @@ export async function laneHarness(options: Readonly<{ maxPending?: number; statu
     await inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
     main.ingestAuthority();
   };
-  return { w, main, hub, reads, state, changes, fold, publish, status };
+  return { w, main, hub, reads, state, changes, fold, publish, status, listChanged, proof, proofSignals, list, sources };
 }
 
 export function lastRead(reads: readonly LaneRead[]): LaneRead {

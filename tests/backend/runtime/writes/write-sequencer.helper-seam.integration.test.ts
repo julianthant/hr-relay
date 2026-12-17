@@ -16,11 +16,15 @@ import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/f
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testRunContinuation, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, ambiguousProbeVerdict, createWriteFixtureWorld, unknownProbeVerdict, writeFixtureDescriptor,
-  writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode,
-  WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
-  WriteFixtureCommit, writeFixtureDescriptorAfterUnrelatedEdit, WriteFixtureProofSchema, writeFixtureQueuedRun,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID,
+  WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
+  WriteFixtureProofSchema,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { createWriteFixtureWorld, writeFixtureSessionManager, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  writeFixtureDescriptor, writeFixtureTransactionNode, writeFixtureDescriptorAfterUnrelatedEdit,
+  writeFixtureQueuedRun,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import {
   buildProtectedDocumentWriteFixtureRegistry, ProtectedDocumentFixtureCommit, protectedDocumentFixtureKey,
 } from "../../../support/fixtures/write-sequencer-protected-document-fixtures.js";
@@ -107,6 +111,7 @@ describe("bounded task through the sequencer", () => {
     assert.ok(batch?.t === "data.observed");
     assert.deepEqual(batch.points.map(point => point.field), ["state", "eid", "secretCanary"]);
     assert.equal(batch.observedAt, windowReads[0]);
+    assert.deepEqual(h.world.events, ["probe"]);
     assert.equal(batch.ts, windowReads[0]);
     assert.equal(intentByKey(h.database), undefined);
   });
@@ -260,8 +265,7 @@ async function typedRecheck(
       world.scanTerminationTransactions({ ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID }) }
     : world;
   const sessions: TransactionSessionHost = {
-    async withDriver(...args) {
-      const [need, , , operation, owner] = args;
+    async withDriver(need, _instance, _signal, { operation, screenshotOwner: owner }) {
       leases.push({ access: need.access, owner: owner === undefined ? undefined
         : { taskId: owner.taskId, nodeId: owner.nodeId, attempt: owner.attempt } });
       return await operation(driver, async () => {
@@ -363,7 +367,7 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
   } else {
     const registry = buildProtectedDocumentWriteFixtureRegistry(world);
     const manager = await writeFixtureSessionManager(writeFixtureSessions(world), registry, h.clock,
-      duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)));
+      { duoCeremony: duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)) });
     const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: registry, authority: h.database,
       sessions: manager, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("a"),
       scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });
@@ -373,7 +377,7 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
     try {
       await withBoundRunConfigFingerprint(manager, run.envelope.configFingerprint, () => sequencer.executeTransaction({
         ...contextFor(run, claim), node, scope: { input: { eid: WRITE_FIXTURE_EID, documentNumber }, outputs: {} } }),
-      "headless", { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
+      { browserMode: "headless", screenshotContext: { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint } });
     } finally { await manager.closeAll("worker-stop"); }
   }
   const intent = h.database.authority.writeIntents.findByPermanentKey("ucpath", key);
@@ -406,7 +410,7 @@ function captureSettlementReplays() {
             checkpoint === undefined ? checkpoint : { ...checkpoint, implFingerprint: "f".repeat(64) };
           work(overlay(repositories, {
             runCheckpoints: overlay(repositories.runCheckpoints, {
-              get: (...args: Parameters<typeof repositories.runCheckpoints.get>) => drifted(repositories.runCheckpoints.get(...args)) }),
+              get: (key: Parameters<typeof repositories.runCheckpoints.get>[0]) => drifted(repositories.runCheckpoints.get(key)) }),
             writeIntents: overlay(repositories.writeIntents, {
               getPublication: (...args: Parameters<typeof repositories.writeIntents.getPublication>) => {
                 const publication = repositories.writeIntents.getPublication(...args);

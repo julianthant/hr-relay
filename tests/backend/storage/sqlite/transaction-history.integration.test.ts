@@ -104,7 +104,7 @@ afterEach(_afterEachFixture0);
 
   it("two independent database readers and a restarted reader see the same committed identities", async () => {
     const w = await historyWorld(); cleanup.push(async () => await w.dispose()); w.commit(401);
-    const reader = AuthorityDatabase.open({ path: w.path, busyTimeoutMs: 250, migrationOwner: "second-history-reader" }, historyClock);
+    const reader = AuthorityDatabase.open({ path: w.path, busyTimeoutMs: 250, migrationOwner: "second-history-reader" }, { clock: historyClock });
     try {
       assert.deepEqual(createTransactionHistory(reader.authority).query(range), w.history.query(range));
       w.commit(402); assert.equal(createTransactionHistory(reader.authority).query(range).rows.length, 2);
@@ -231,7 +231,7 @@ function repository(database: DatabaseSync) {
     } });
 }
 function initialize(path: string): DatabaseSync {
-  AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-baseline" }, manualClock(new Date(ts))).close();
+  AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-baseline" }, { clock: manualClock(new Date(ts)) }).close();
   const database = new DatabaseSync(path, { enableForeignKeyConstraints: false });
   return database;
 }
@@ -241,7 +241,7 @@ afterEach(_afterEachFixture0);
 
   it("reads durable events from a separate producer process after lost notification and restart", async () => {
     const profile = await profileFixture(), path = profile.path;
-    const first = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-process-test" }, manualClock(new Date(ts)));
+    const first = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-process-test" }, { clock: manualClock(new Date(ts)) });
     first.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const owner = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
       configFingerprint: CONFIG_SNAPSHOT.fingerprint } });
@@ -259,7 +259,7 @@ afterEach(_afterEachFixture0);
       const path = process.argv[2];
       const machine = acquireSharedRuntimeAdmission(resolve(dirname(path), '../../../..'), lifetime);
       const admission = machine.profiles.admitProfile(basename(dirname(path)));
-      const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 500, migrationOwner: 'timeline-child' }, clock);
+      const db = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 500, migrationOwner: 'timeline-child' }, { clock });
       try {
         const writer = createTimelineEmitter({ repository: db.authority.timelineEvents, clock });
         const owner = JSON.parse(process.argv[4]);
@@ -278,7 +278,7 @@ afterEach(_afterEachFixture0);
       expect(rows.map((row) => row.cursor)).toEqual([1, 2]);
       expect(rows.map((row) => row.retentionDate)).toEqual(["2026-09-07", "2026-09-07"]);
       first.close();
-      const restarted = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-restarted" }, manualClock(new Date(ts)));
+      const restarted = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "timeline-restarted" }, { clock: manualClock(new Date(ts)) });
       try {
         expect(restarted.authority.timelineEvents.page({})).toEqual(rows);
         restarted.authority.timelineEvents.pruneLogs({ timelineBefore: "2026-09-08" });
@@ -318,7 +318,7 @@ afterEach(_afterEachFixture0);
   it("replays retained checkpoint and confirmation identities after the owner advances attempts", async () => {
     const path = (await profileFixture()).path;
     const database = AuthorityDatabase.open({ path, busyTimeoutMs: 500,
-      migrationOwner: "timeline-replay-test" }, manualClock(new Date(ts)));
+      migrationOwner: "timeline-replay-test" }, { clock: manualClock(new Date(ts)) });
     try {
       seedAtomicWriteOwner(database, ATOMIC_WRITE_COMMIT, path);
       fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
@@ -481,8 +481,8 @@ afterEach(_afterEachFixture0);
       deleteRun(database, run.envelope.runId, UUID_5);
       expect(database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId)?.status).toBe("committed");
       const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
-      expect(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId,
-        checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();
+      expect(database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId,
+        attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration })).toBeUndefined();
       expect(database.authority.timelineEvents.page({})).toEqual([]);
       const history = createTransactionHistory(database.authority).query({ from: "2000-01-01", to: "2100-01-01" });
       expect(history.rows).toHaveLength(1);
@@ -495,8 +495,8 @@ afterEach(_afterEachFixture0);
       expect({ intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId),
         attempt: database.authority.writeAttempts.get(WRITE_ATTEMPT.writeAttemptId),
         publication: database.authority.writeIntents.getPublication(WRITE_INTENT_ATTEMPTING.writeIntentId) }).toEqual(permanent);
-      expect(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId, checkpoint.nodeId,
-        checkpoint.attempt, checkpoint.claimGeneration)).toBeUndefined();
+      expect(database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, nodeId: checkpoint.nodeId,
+        attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration })).toBeUndefined();
       expect(database.authority.deletedRuns.get(run.envelope.runId)).toBeDefined();
       expect(database.authority.deletedRuns.get(retry.envelope.runId)?.removed.find((entry) => entry.table === "run_checkpoints")).toBeUndefined();
     } finally { database.close(); }

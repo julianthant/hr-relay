@@ -2,7 +2,8 @@ import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, Folder, Gauge, Keyboard
 import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel, dsFocus, dsIcon, dsText } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
 import { SheetsV2 } from "../spreadsheets/design/sheets-v2.js";
@@ -132,7 +133,7 @@ export function SettingsNavHeader({ refreshMark, onClose }: { refreshMark: React
 }
 
 function AccountSection({ page, editor }: { page: SettingsPageProps; editor: Editor }) {
-  const { accountPage, profileName, deleteAccount } = page;
+  const { accountPage, profileName, deleteAccount } = page.profile;
   if (accountPage === undefined) return <SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} />;
   return <AccountSettings page={accountPage} username={accountPage.values.username} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
     credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} /> : undefined}
@@ -152,7 +153,7 @@ function OpenSectionBody({ page, editor, entry }: { page: SettingsPageProps; edi
   const editable = editor.editor.state !== "failed" && EditableSettingsSectionIdSchema.safeParse(entry.id).success;
   return <>
     {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} />}
-    {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.onSaved} />}
+    {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.save?.onSaved} />}
     {editable && <EditableSettingsSection editor={editor} sectionId={entry.id} appearance={page.appearance} />}
     {entry.id === "account" && <AccountSection page={page} editor={editor} />}
     {entry.source === "served" && !RENDERED_SERVED_SECTION_IDS.has(entry.id) && <UnrenderedSection entry={entry} />}

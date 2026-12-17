@@ -16,7 +16,11 @@ it("converts every supported source layout to explicit unbound evidence without 
   for (let version = 1; version < CURRENT_AUTHORITY_SCHEMA_VERSION; version++) {
     const database = new DatabaseSync(":memory:");
     try {
-      for (const migration of SQLITE_MIGRATIONS.filter(value => value.version <= version)) for (const statement of migration.statements) database.exec(statement);
+      for (const statement of SQLITE_MIGRATIONS
+        .filter(value => value.version <= version)
+        .flatMap(migration => migration.statements)) {
+        database.exec(statement);
+      }
       const extractions = historicalOcrExtractions();
       const stored = extractions.map(extraction => insertUnboundOcrExtraction(database, extraction, version < 12));
       const extraction = extractions[0];
@@ -35,7 +39,7 @@ it("converts every supported source layout to explicit unbound evidence without 
       for (const statement of remaining) database.exec(statement);
       database.exec("ROLLBACK");
       assert.deepEqual(database.prepare("SELECT * FROM artifacts ORDER BY id").all(), before);
-      if (version < 12) for (const row of before) assert.throws(() => extractedArtifactFromRow(row));
+      if (version < 12) before.forEach(row => assert.throws(() => extractedArtifactFromRow(row)));
       else assert.deepEqual(before.map(extractedArtifactFromRow), [...stored].sort((a, b) => a.extractionId.localeCompare(b.extractionId)));
       database.exec("BEGIN EXCLUSIVE");
       for (const statement of remaining) database.exec(statement);

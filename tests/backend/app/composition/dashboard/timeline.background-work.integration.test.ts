@@ -8,7 +8,7 @@ import { NotificationTriggerEventSchema } from "../../../../../src/rules/notific
 import { RunClaimTokenSchema } from "../../../../../src/models/run/worker.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { startNotificationPolling } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
-import { readNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
+import { readNotificationSources } from "../../../../support/helpers/backend/notification-source-oracle.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
@@ -412,7 +412,7 @@ it("recovers after a background worker exits and stops cleanly after the replace
 it("publishes a peer commit on the next tick while an earlier publication is still in flight", async () => {
   const { fixture, seedRun } = createNotificationCompositionTestWorld();
   const f = await fixture();
-  const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-peer" }, f.clock);
+  const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "notification-peer" }, { clock: f.clock });
   const gate = (seed: number) => runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm",
     parkedAt: f.clock.now().toISOString(), resumeAt: "collect" } });
   const first = seedRun(f, gate(1));

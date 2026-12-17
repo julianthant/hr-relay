@@ -29,7 +29,8 @@ CommandResultSchema,
 RunLifecycleCommandAuditRecordSchema,
 type CommandResult,
 } from "../../../src/rules/commands/commands.js";
-import { COMMAND_FIXTURES,CONFIG_SNAPSHOT,HASH_A,NOW,UUID_1,UUID_2,UUID_4 } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-command-fixtures.js";
+import { CONFIG_SNAPSHOT, HASH_A, NOW, UUID_1, UUID_2, UUID_4 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 
 const START = COMMAND_FIXTURES[0];
 const applied = (state: "applied" | "already-applied") => CommandResultSchema.parse({ state, commandId: UUID_1, affectedTargets: [{ family: "run", runId: UUID_2 }] });

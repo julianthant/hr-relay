@@ -9,13 +9,7 @@ import { retainAuthoritySourceClosure } from "../source-closure.js";
 
 type FileVersion = Stats | BigIntStats;
 
-export function prepareVerifiedReadOnlyCopy(
-  checked: string,
-  expectedSha256: string | undefined,
-  assertReadable: () => void,
-  assertSnapshotUnchanged: (() => void) | undefined,
-  within: (parent: string, child: string) => boolean,
-) {
+function copyPath(checked: string, within: (parent: string, child: string) => boolean) {
   const canonical = realpathSync(checked);
   const temp = resolve(tmpdir());
   if (canonical !== checked && !(within(temp, checked)
@@ -29,23 +23,21 @@ export function prepareVerifiedReadOnlyCopy(
     const info = fileStatus(component);
     if (info.isSymbolicLink()) throw new Error("runtime-admission: inspected copy contains symlink");
   }
-  let digest = expectedSha256;
+  return canonical;
+}
+
+function fileChecks(canonical: string) {
   const unsafeShape = (status: FileVersion) => !status.isFile() || status.isSymbolicLink()
     || (status.nlink !== 1 && status.nlink !== 1n) || privatePathRejects(canonical, status, "group-write");
   const sameMetadata = (a: FileVersion, b: FileVersion) => a.dev === b.dev && a.ino === b.ino && a.size === b.size
     && a.mode === b.mode && a.uid === b.uid && a.nlink === b.nlink;
   const sameVersion = (a: FileVersion, b: FileVersion) =>
     sameMetadata(a, b) && fileModified(a) === fileModified(b) && fileChanged(a) === fileChanged(b);
-  const checkDigest = (descriptor: number, opened: FileVersion, content: { bytes: number; digest: string } | undefined) => {
-    const final = descriptorStatus(descriptor), live = fileStatus(canonical);
-    if (!sameVersion(final, opened) || !sameVersion(live, final) || unsafeShape(live)
-      || content !== undefined && (BigInt(content.bytes) !== BigInt(opened.size) || digest !== undefined && content.digest !== digest)) {
-      throw new Error("runtime-admission: inspected copy digest changed");
-    }
-    digest ??= content?.digest;
-    return final;
-  };
+  return { unsafeShape, sameMetadata, sameVersion };
+}
 
+function descriptorReader(canonical: string, { unsafeShape, sameMetadata }: ReturnType<typeof fileChecks>,
+  assertReadable: () => void, assertSnapshotUnchanged: (() => void) | undefined) {
   function withCheckedDescriptor<T>(inspect: (descriptor: number, opened: FileVersion) => Promise<T>): Promise<T>;
   function withCheckedDescriptor<T>(inspect: (descriptor: number, opened: FileVersion) => T): T;
   function withCheckedDescriptor<T>(inspect: (descriptor: number, opened: FileVersion) => T | Promise<T>): T | Promise<T> {
@@ -78,6 +70,30 @@ export function prepareVerifiedReadOnlyCopy(
     return finish({ value: result });
   }
 
+  return withCheckedDescriptor;
+}
+
+export function prepareVerifiedReadOnlyCopy(
+  checked: string,
+  expectedSha256: string | undefined,
+  { assertReadable, assertSnapshotUnchanged }: { assertReadable: () => void; assertSnapshotUnchanged: (() => void) | undefined },
+  within: (parent: string, child: string) => boolean,
+) {
+  const canonical = copyPath(checked, within);
+  let digest = expectedSha256;
+  const checks = fileChecks(canonical);
+  const { unsafeShape, sameVersion } = checks;
+  const checkDigest = (descriptor: number, opened: FileVersion, content: { bytes: number; digest: string } | undefined) => {
+    const final = descriptorStatus(descriptor), live = fileStatus(canonical);
+    if (!sameVersion(final, opened) || !sameVersion(live, final) || unsafeShape(live)
+      || content !== undefined && (BigInt(content.bytes) !== BigInt(opened.size) || digest !== undefined && content.digest !== digest)) {
+      throw new Error("runtime-admission: inspected copy digest changed");
+    }
+    digest ??= content?.digest;
+    return final;
+  };
+
+  const withCheckedDescriptor = descriptorReader(canonical, checks, assertReadable, assertSnapshotUnchanged);
   const verifyBytes = (witness?: FileVersion) => withCheckedDescriptor((descriptor, opened) => {
     if (witness !== undefined) {
       if (!sameVersion(opened, witness)) throw new Error("runtime-admission: inspected copy digest changed");

@@ -21,7 +21,8 @@ import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
 import { NO_INTAKE_PROJECTIONS,UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
-import { COMMAND_FIXTURES,HASH_B,NOW,UUID_2,UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
+import { HASH_B, NOW, UUID_2, UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN,sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { boundProfileCredentials,createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
@@ -110,8 +111,7 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
   profileFixtures.push(fixture);
   const clock = manualClock(new Date(NOW));
   const database = AuthorityDatabase.open(fixture.admission,
-    { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "command-guard" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(fixture.admission));
+    { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "command-guard" }, { clock, credentials: boundProfileCredentials(fixture.admission) });
 
   seedSyntheticRuntimeConfig(database);
   openDatabases.push(database);

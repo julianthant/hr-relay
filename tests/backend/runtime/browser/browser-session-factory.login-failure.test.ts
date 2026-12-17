@@ -28,7 +28,7 @@ it("keeps the original login error when the session stops being current during s
       stale = true;
       return Promise.reject(new Error("fixture sign-in failure"));
     } } };
-    const resource = await factoryFor({ ...config, paths: { ...config.paths, browserProfileRoot: join(root, "profiles") } }, fakeLauncher(), bindings, undefined, undefined, StaleDuringLogin)
+    const resource = await factoryFor({ ...config, paths: { ...config.paths, browserProfileRoot: join(root, "profiles") } }, fakeLauncher(), bindings, { factory: StaleDuringLogin })
       .open({ workerId, workflowId: WorkflowIdSchema.parse("person-lookup"), system: "ucpath", instance: "prod",
         configFingerprint: FingerprintSchema.parse("a".repeat(64)), acceptDownloads: false, exclusive: false, signal: new AbortController().signal, duoCeremony: gate });
     try {

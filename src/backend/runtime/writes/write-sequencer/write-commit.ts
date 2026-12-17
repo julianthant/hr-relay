@@ -63,8 +63,8 @@ function replayReport(repositories: WriteSequencerRepositories, parsed: ParsedCo
       return { transaction: restored.ledger, committedSpan: restored.span };
     })(),
   });
-  const checkpoint = repositories.runCheckpoints.get(parsed.checkpoint.workflowId, parsed.checkpoint.itemId,
-    parsed.checkpoint.nodeId, parsed.checkpoint.attempt, parsed.checkpoint.claimGeneration);
+  const checkpoint = repositories.runCheckpoints.get({ workflowId: parsed.checkpoint.workflowId, itemId: parsed.checkpoint.itemId,
+    nodeId: parsed.checkpoint.nodeId, attempt: parsed.checkpoint.attempt, claimGeneration: parsed.checkpoint.claimGeneration });
   if (canonicalJsonStringify(checkpoint) !== canonicalJsonStringify(parsed.checkpoint)
     || canonicalJsonStringify(report.transaction) !== canonicalJsonStringify(parsed.commit.transaction)
     || canonicalJsonStringify(report.committedSpan) !== canonicalJsonStringify(parsed.commit.committedSpan)

@@ -295,7 +295,7 @@ export function validatedRowByRow(table: MigrationTableName): table is RowValida
 }
 
 export function validateAuthorityRecordSchemas(database: DatabaseSync, validateSearch = true, expectedSchemaVersion: number = CURRENT_AUTHORITY_SCHEMA_VERSION,
-  workbookPayloads = true, fingerprint?: Readonly<{ table(name: string): void; row(row: Record<string, unknown>): void }>): number {
+  { workbookPayloads = true, fingerprint }: { workbookPayloads?: boolean; fingerprint?: Readonly<{ table(name: string): void; row(row: Record<string, unknown>): void }> } = {}): number {
   return inspectNativeReadinessRows(() => {
     const readers = storedRowContext(database, expectedSchemaVersion);
     const commandOutcomeInSnapshot = database.isTransaction && expectedSchemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION

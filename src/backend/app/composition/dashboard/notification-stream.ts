@@ -1,13 +1,11 @@
-import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { compareNotificationRows } from "../../../runs/projections/notification-list.js";
-import { NotificationWireSchema, upsertListedRow, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
+import { upsertListedRow, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { composeShell } from "./shell.js";
 
 type StreamInput = {
-  lane: boolean;
-  readLaneList: () => Promise<NotificationWire[]>;
+  readLaneList: NotificationListSource["readPositioned"];
   snapshot: (actor: string) => NotificationWire[];
   current: (rows: readonly NotificationWire[]) => boolean;
   reportListReadFailure: (() => void) | undefined;
@@ -36,10 +34,10 @@ function streamState(input: StreamInput) {
   };
   const pollList = () => {
     if (streamed === undefined || listListeners.size === 0) return;
-    if (input.lane) {
+    if (input.readLaneList !== undefined) {
       if (pollPending !== undefined) return pollPending;
       const before = streamed;
-      pollPending = input.readLaneList().then(rows => {
+      pollPending = input.readLaneList().then(({ rows }) => {
         if (streamed === before) settlePoll(rows);
       }, (error: unknown) => {
         if (streamed === before) reportPollFailure(error);
@@ -63,21 +61,16 @@ function streamState(input: StreamInput) {
 }
 
 export function notificationStream(input: StreamInput): { streamList: NotificationListSource; pollList: () => Promise<void> | void } {
+  const { readLaneList } = input;
   const { pollList, listListeners, seed, publish } = streamState(input);
   return { pollList, streamList: {
-    read: input.lane ? async () => seed(await input.readLaneList()) : () => seed(input.snapshot(LOCAL_OPERATOR_ACTOR_ID)),
+    read: readLaneList === undefined ? () => seed(input.snapshot(LOCAL_OPERATOR_ACTOR_ID)) : async () => seed((await readLaneList()).rows),
+    readPositioned: readLaneList && (async signal => {
+      const result = await readLaneList(signal);
+      seed(result.rows);
+      return result;
+    }),
     notePublication: publish,
     onChange: listener => { listListeners.add(listener); return () => { listListeners.delete(listener); }; },
   } };
-}
-
-export function laneList(laneRead: () => Promise<string>) {
-  let decoded: { body: string; rows: NotificationWire[] } | undefined;
-  return async () => {
-    const body = await laneRead();
-    if (decoded?.body === body) return decoded.rows;
-    const rows = z.array(NotificationWireSchema).parse(JSON.parse(body));
-    decoded = { body, rows };
-    return rows;
-  };
 }

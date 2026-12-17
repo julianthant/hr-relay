@@ -248,7 +248,7 @@ export async function runPreloginRehearsal(options: { readonly workspace?: strin
     try {
       lock = await acquireRuntimeLifetimeLock(0);
       const facts = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
-      await prepareApplicationDataWorkspace(repositoryRoot, workspace, lock, facts);
+      await prepareApplicationDataWorkspace(repositoryRoot, workspace, lock, { hostFacts: facts });
       await initializeRegisteredPersonStores(workspace, lock, facts);
     } finally {
       write(`TIMING startup-stores ms=${String(Math.round(systemClock.monotonicMs() - started))}`);

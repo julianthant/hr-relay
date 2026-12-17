@@ -3,13 +3,11 @@ import { NodeIdSchema } from "../../rules/identity/ids.js";
 import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { canonicalJsonStringify, type JsonValue } from "../../rules/validation/canonical-json.js";
 
-/** A dot path into a produced value; a numeric segment addresses an array element. */
 export const ValueFieldPathSchema = z.string().regex(
   /^[a-z][A-Za-z0-9]*(?:\.(?:[a-z][A-Za-z0-9]*|0|[1-9][0-9]*))*$/u,
   "value field path must be a dot-delimited object path, with numeric segments for array elements",
 );
 
-/** Optional source attribution for a new assertion; never a checkpoint patch. */
 export const RerunValueMappingSchema = z.strictObject({
   nodeId: NodeIdSchema,
   fieldPath: ValueFieldPathSchema,
@@ -26,7 +24,6 @@ export const RerunValueMappingsSchema = z.array(RerunValueMappingSchema).superRe
   if (new Set(keys).size !== keys.length) ctx.addIssue({ code: "custom", message: "duplicate Rerun value mapping" });
 });
 
-/** The schemas a value path can land on, wrappers of the leaf itself kept; numeric segments enter arrays. */
 export function valueLeafSchemas(schema: z.core.$ZodType, path: readonly string[]): readonly z.core.$ZodType[] {
   if (path.length === 0) return [schema];
   if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable || schema instanceof z.ZodReadonly
@@ -43,19 +40,28 @@ export function valueLeafSchemas(schema: z.core.$ZodType, path: readonly string[
   return valueLeafSchemas(child, rest);
 }
 
-/**
- * The one schema a value path lands on when nothing above it can refuse or rewrite that value: objects, arrays
- * and check-free optional, nullable, readonly, nonoptional and default wrappers, and a check-free discriminated
- * union whose every option lands on the same leaf schema. Any other union, a check, catch or transform on the way
- * gives undefined.
- */
 export function valueLeafSchemaExact(schema: z.core.$ZodType, path: readonly string[]): z.core.$ZodType | undefined {
   return resolveValueLeaf(schema, path, false);
 }
 
-/** A manual field can be absent with its parent or union arm; present values still have to fit the leaf unchanged. */
 export function valueLeafSchemaForManual(schema: z.core.$ZodType, path: readonly string[]): z.core.$ZodType | undefined {
   return resolveValueLeaf(schema, path, true);
+}
+
+function unionLeaf(leaves: readonly (z.core.$ZodType | undefined)[], manual: boolean) {
+  const [first] = leaves;
+  if (first !== undefined && leaves.every((leaf) => leaf === first)) return first;
+  if (!manual || leaves.some(leaf => leaf === undefined)) return undefined;
+  const present = leaves.filter((leaf): leaf is z.core.$ZodType => leaf !== undefined && !(leaf instanceof z.core.$ZodUndefined));
+  const [head, ...rest] = present;
+  if (head === undefined) return z.undefined();
+  const leaf = rest.every(other => other === head) ? head
+    : present.every(other => other instanceof z.core.$ZodLiteral) ? z.union([head, ...rest]) : undefined;
+  return leaf !== undefined && present.length < leaves.length ? z.optional(leaf) : leaf;
+}
+
+function wrappedLeaf(schema: z.core.$ZodType, leaf: z.core.$ZodType | undefined, manual: boolean) {
+  return manual && leaf !== undefined && (schema instanceof z.core.$ZodOptional || schema instanceof z.core.$ZodNullable) ? z.optional(leaf) : leaf;
 }
 
 function resolveValueLeaf(schema: z.core.$ZodType, path: readonly string[], manual: boolean): z.core.$ZodType | undefined {
@@ -64,21 +70,16 @@ function resolveValueLeaf(schema: z.core.$ZodType, path: readonly string[], manu
   if (schema instanceof z.core.$ZodOptional || schema instanceof z.core.$ZodNullable || schema instanceof z.core.$ZodReadonly
     || schema instanceof z.core.$ZodNonOptional || schema instanceof z.core.$ZodDefault) {
     const leaf = resolveValueLeaf(schema._zod.def.innerType, path, manual);
-    return manual && leaf !== undefined && (schema instanceof z.core.$ZodOptional || schema instanceof z.core.$ZodNullable) ? z.optional(leaf) : leaf;
+    return wrappedLeaf(schema, leaf, manual);
   }
-  // Exact paths need a shared leaf; manual fields also admit literal alternatives and absent arms.
   if (schema instanceof z.core.$ZodDiscriminatedUnion) {
     const leaves = schema._zod.def.options.map((option) => resolveValueLeaf(option, path, manual));
-    const [first] = leaves;
-    if (first !== undefined && leaves.every((leaf) => leaf === first)) return first;
-    if (!manual || leaves.some(leaf => leaf === undefined)) return undefined;
-    const present = leaves.filter((leaf): leaf is z.core.$ZodType => leaf !== undefined && !(leaf instanceof z.core.$ZodUndefined));
-    const [head, ...rest] = present;
-    if (head === undefined) return z.undefined();
-    const leaf = rest.every(other => other === head) ? head
-      : present.every(other => other instanceof z.core.$ZodLiteral) ? z.union([head, ...rest]) : undefined;
-    return leaf !== undefined && present.length < leaves.length ? z.optional(leaf) : leaf;
+    return unionLeaf(leaves, manual);
   }
+  return resolveMemberLeaf(schema, path, manual);
+}
+
+function resolveMemberLeaf(schema: z.core.$ZodType, path: readonly string[], manual: boolean): z.core.$ZodType | undefined {
   const [key, ...rest] = path;
   if (key === undefined) return undefined;
   if (schema instanceof z.core.$ZodArray) {
@@ -90,7 +91,6 @@ function resolveValueLeaf(schema: z.core.$ZodType, path: readonly string[], manu
   return Object.hasOwn(shape, key) ? resolveValueLeaf(shape[key], rest, manual) : manual ? z.undefined() : undefined;
 }
 
-/** True when the schema itself accepts the value and parses it to the same canonical JSON. */
 export function schemaAcceptsUnchanged(schema: z.core.$ZodType, value: JsonValue): boolean {
   const parsed = z.core.safeParse(schema, value);
   return parsed.success && canonicalJsonStringify(parsed.data) === canonicalJsonStringify(value);

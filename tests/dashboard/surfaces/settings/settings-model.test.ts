@@ -42,11 +42,9 @@ async function mountFailedRead(section: string): Promise<HTMLElement> {
   } as unknown as DashboardClient;
   const element = createElement(DashboardClientProvider, {
     client,
-    children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined,
-      section,
-      actorId: "local-operator",
-      descriptorFingerprint: "a".repeat(64),
-      onSection: () => undefined,
+    children: createElement(SettingsPage, {
+      navigation: { section: section, onClose: () => undefined, onSection: () => undefined },
+      profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "a".repeat(64) },
     }),
   });
   await act(async () => {
@@ -139,7 +137,7 @@ describe("canonical Settings navigation", () => {
     const search = page.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
     assert.ok(search);
     await act(async () => {
-      // eslint-disable-next-line @typescript-eslint/unbound-method
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       if (setter === undefined) throw new Error("input setter unavailable");
       Reflect.apply(setter, search, ["backoff"]);
@@ -173,11 +171,9 @@ describe("focus on close", () => {
 describe("the settings nav renders real navigation, not buttons", () => {
   const markup = renderToStaticMarkup(createElement(DashboardClientProvider, {
     client: {} as DashboardClient,
-    children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined,
-      section: SETTINGS_KEYBOARD_SECTION_ID,
-      actorId: "local-operator",
-      descriptorFingerprint: "a".repeat(64),
-      onSection: () => undefined,
+    children: createElement(SettingsPage, {
+      navigation: { section: SETTINGS_KEYBOARD_SECTION_ID, onClose: () => undefined, onSection: () => undefined },
+      profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "a".repeat(64) },
     }),
   }));
 

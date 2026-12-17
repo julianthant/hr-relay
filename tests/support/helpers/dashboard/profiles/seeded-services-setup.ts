@@ -1,3 +1,5 @@
+import { lifecycleModel } from "../../backend/lifecycle-model.js";
+import { createTestTrustNotifications as createTrustNotifications } from "../../backend/notification-composition-world.js";
 import { resolveWriteCommandTarget } from "../../../../../src/backend/runs/commands/write-command-target.js";
 import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { UNOBSERVED_BACKFILL_GAP_NOTIFIER } from "../../../fixtures/dashboard-stream-seams.js";
@@ -11,7 +13,6 @@ import { syntheticStateRoot } from "../../synthetic-storage-admission.js";
 import { CONTRACT_FINGERPRINT } from "../served-fixtures/seeded-identity.js";
 import { SEEDED_APP_VERSION } from "../served-fixtures/seeded-identity.js";
 import { join } from "node:path";
-import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { composeNotificationPublications, composeNotificationRoutes } from "../../../../../src/backend/app/composition/dashboard/notification-wiring.js";
 import { ocrHostRun } from "../../../../../src/backend/runs/queries/ocr-record-members.js";
 import { createNotificationTargetQuery } from "../../../../../src/backend/runs/queries/notifications.js";
@@ -123,7 +124,7 @@ function appRoutes(input: ServiceInput, product: Product): Omit<DashboardAppDeps
         work({ get: repositories.commands.getBulk, insert: repositories.commands.acceptBulk })),
     },
     preflight: { ...healthyDashboardPreflightExecutor(clock), read: () => ({ state: "present" as const, report: healthyDashboardPreflightReport(clock) }) },
-    applicationLifecycle: createApplicationLifecycle({ database,
+    applicationLifecycle: createApplicationLifecycle({ database, model: lifecycleModel(database),
       requestQuit: () => { throw new Error("seeded fixture cannot quit the process"); },
       onFailure: error => { throw error; },
     }),

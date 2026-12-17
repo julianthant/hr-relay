@@ -5,7 +5,7 @@ import { describe, it } from "vitest";
 import { z } from "zod";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEXES, LIST_INDEX_MIGRATION, LIST_INDEX_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { restoreSchema39ListIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema39ListIndexes } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
 const AT = "2026-11-23T00:00:00.000Z";
@@ -22,10 +22,6 @@ function listIndexStore(): DatabaseSync {
   return database;
 }
 
-/**
- * Foreign keys left without an index that starts on the child column: no runtime path deletes or re-keys the parent row, or the
- * child table is bounded by the worker slots.
- */
 const UNINDEXED_FOREIGN_KEYS = {
   "settings.audit_id": "settings holds one row and command audits are never deleted",
   "settings.command_id": "settings holds one row and commands are never deleted",
@@ -94,8 +90,10 @@ describe("list index migration 40", () => {
       const database = new DatabaseSync(f.path);
       try {
         database.exec("PRAGMA foreign_keys=ON");
-        for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7 && migration.version <= LIST_INDEX_SCHEMA_VERSION) {
-          for (const statement of migration.statements) database.exec(statement);
+        for (const statement of SQLITE_MIGRATIONS
+          .filter(migration => migration.version > 7 && migration.version <= LIST_INDEX_SCHEMA_VERSION)
+          .flatMap(migration => migration.statements)) {
+          database.exec(statement);
         }
         database.prepare("UPDATE database_states SET schema_version=?").run(LIST_INDEX_SCHEMA_VERSION);
         database.exec(`PRAGMA user_version=${String(LIST_INDEX_SCHEMA_VERSION)}`);

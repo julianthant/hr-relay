@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, it, onTestFinished } from "vitest";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
 import { createSettingsAuthorityTestWorld } from "../../support/helpers/backend/settings-authority-world.js";
-import { inventoryRowOrder } from "../../support/fixtures/storage/historical-run-schema.js";
+import { inventoryRowOrder } from "../../support/fixtures/storage/historical-recent-schema.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";
@@ -57,7 +57,9 @@ const clock = manualClock(new Date(now));
 async function fixture() {
   const profile = await profileFixtures.create(); profiles.push(profile);
   const { stateRoot, path } = profile;
-  const open = () => { const db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "command-group-test" }, clock); opened.push(db); return db; };
+  const open = () => { const db = AuthorityDatabase.open({ path, busyTimeoutMs: 500, migrationOwner: "command-group-test" }, { clock });
+  opened.push(db);
+    return db; };
   return { path, stateRoot, open };
 }
 function acceptance() {
@@ -365,7 +367,7 @@ async function databasePath(): Promise<string> {
 
 async function openDatabase(path: string | undefined = undefined, busyTimeoutMs = 250): Promise<AuthorityDatabase> {
   path ??= await databasePath();
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, CLOCK);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, { clock: CLOCK });
   openDatabases.push(database);
 
   return database;

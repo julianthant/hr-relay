@@ -2,7 +2,8 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { AppLockup } from "./app-lockup.js";
 import { LogOut, PanelLeft, Settings, type LucideIcon } from "lucide-react";
-import { IconButton, Tooltip, useToasts } from "../../ds/ui.js";
+import { IconButton, Tooltip } from "../../ds/ui.js";
+import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
 import type { PaletteAction } from "./search/search-palette-model.js";
 import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
@@ -52,8 +53,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
       <h2><AppLockup /></h2>
       <div className="workspace-rail-actions">
         <RailButton side={collapsed ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />
-        <NotificationsPopover state={notificationRail.state} open={open} onOpenChange={notificationRail.changeOpen} show={show} onShow={setShow} notice={inbox.notice}
-          onReadAll={notificationRail.onReadAll} onClear={notificationRail.onClear} onClearAll={() => notificationRail.onClearAll(show)} onOpen={notificationRail.onOpenItem} onControl={(id, control) => { void notificationRail.onControl(id, control); }} canAct={notificationRail.canAct} canClear={notificationRail.canClear} />
+        <NotificationsPopover state={notificationRail.state} notice={inbox.notice} view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
+          actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,
+            onControl: (id, control) => { void notificationRail.onControl(id, control); }, canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />
         <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
       </div>
     </header>

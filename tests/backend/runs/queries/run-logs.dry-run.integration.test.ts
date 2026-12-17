@@ -9,7 +9,8 @@ import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-revie
 import { makeWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createDryRunPreviewResultTestWorld } from "../../../support/helpers/backend/dry-run-preview-result-world.js";
-import { WRITE_FIXTURE_RUN_ID, writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);

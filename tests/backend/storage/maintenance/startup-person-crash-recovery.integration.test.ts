@@ -37,7 +37,7 @@ async function profile(): Promise<Profile & { profileId: string }> {
 
 function openWriter(f: Profile, clock = manualClock(new Date("2026-10-15T20:00:00.000Z"))) {
   return AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "startup-recovery-tests" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    { clock, credentials: boundProfileCredentials(f.admission) });
 }
 
 async function start(f: Profile & { profileId: string }, at: string, refuseRecovery = false) {

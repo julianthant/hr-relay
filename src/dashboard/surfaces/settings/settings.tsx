@@ -1,7 +1,8 @@
 import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-remedy-model.js";
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
 import { useMemo, useRef, type ReactNode } from "react";
-import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame, dsSurface } from "../../ds/ui.js";
+import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame } from "../../ds/ui.js";
+import { dsSurface } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";
@@ -18,24 +19,36 @@ import { type StorageHealthSummary } from "./storage/storage-settings-model.js";
 
 export type { StorageHealthSummary };
 
-export type SettingsPageProps = {
+export type SettingsNavigation = Readonly<{
   section: string;
   searchTarget?: string;
-  dataContent?: ReactNode;
-  appearance?: ReactNode;
-  deleteAccount?: ReactNode;
-  accountPage?: AccountPage;
-  onOpenRun?: (runId: string, partitionDay: string) => void;
+  backToRun?: boolean;
+  onSection: (next: string, target?: string) => void;
+  onClose: () => void;
+  onExitGuardChange?: (guard: ((proceed: () => void) => void) | undefined) => void;
+}>;
+
+type SettingsProfile = Readonly<{
   actorId: string;
   profileName: string;
   descriptorFingerprint: string;
-  onSection: (next: string, target?: string) => void;
-  onClose: () => void;
-  backToRun?: boolean;
+  accountPage?: AccountPage;
+  deleteAccount?: ReactNode;
+}>;
+
+type SettingsSaveControls = Readonly<{
   onSaved?: SettingsSaveListener;
   onSaveProblem?: SettingsSaveProblemListener;
-  onExitGuardChange?: (guard: ((proceed: () => void) => void) | undefined) => void;
-};
+}>;
+
+export type SettingsPageProps = Readonly<{
+  navigation: SettingsNavigation;
+  profile: SettingsProfile;
+  save?: SettingsSaveControls;
+  dataContent?: ReactNode;
+  appearance?: ReactNode;
+  onOpenRun?: (runId: string, partitionDay: string) => void;
+}>;
 
 export function SettingsRefreshMark() {
   return <span data-settings-stale className="ml-auto mr-2 inline-flex size-4 items-center justify-center"><DelayedSpinner /></span>;
@@ -59,9 +72,10 @@ function SettingsNotices({ checkName, missingTarget }: { checkName: string | und
 }
 
 export function SettingsPage(page: SettingsPageProps) {
-  const { section, searchTarget: requestedTarget, onClose, backToRun = false } = page;
-  const editor = useEditableSettings({ actorId: page.actorId, descriptorFingerprint: page.descriptorFingerprint, onSaved: page.onSaved, onSaveProblem: page.onSaveProblem });
-  const exit = useExitGuard(editor, onClose, page.onExitGuardChange);
+  const { section, searchTarget: requestedTarget, onClose, onSection, onExitGuardChange, backToRun = false } = page.navigation;
+  const { actorId, descriptorFingerprint } = page.profile;
+  const editor = useEditableSettings({ actorId, descriptorFingerprint, onSaved: page.save?.onSaved, onSaveProblem: page.save?.onSaveProblem });
+  const exit = useExitGuard(editor, onClose, onExitGuardChange);
   const settingsDocument = editor.editor.state === "loaded" ? editor.editor.document : undefined;
   const groups = useMemo(() => buildSettingsNav(settingsDocument), [settingsDocument]);
   const requested = resolveSettingsSection(groups, section);
@@ -77,7 +91,7 @@ export function SettingsPage(page: SettingsPageProps) {
   const content = useRef<HTMLDivElement>(null);
   const { searchContext, onVisit } = useSectionArrival(content, { activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold });
   const openSection = (id: string, searchTargetId?: string): void => {
-    if (id === activeId) page.onSection(id, searchTargetId); else exit.requestExit(() => page.onSection(id, searchTargetId));
+    if (id === activeId) onSection(id, searchTargetId); else exit.requestExit(() => onSection(id, searchTargetId));
   };
   const header = <SettingsNavHeader refreshMark={editor.refreshing && editor.editor.state === "loaded" && <SettingsRefreshMark />} onClose={() => exit.requestExit(onClose)} />;
   return (

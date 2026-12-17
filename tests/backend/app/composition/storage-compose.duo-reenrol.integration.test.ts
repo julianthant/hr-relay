@@ -52,7 +52,7 @@ async function stagedRuntime() {
   const started = await runtime.storage.session.startDuoReenrol(active.token, opened.operationId, "key");
   const attemptId: string | undefined = started.methods.key.attemptId;
   assert.ok(attemptId);
-  runtime.storage.session.confirmDuoReenrol(active.token, opened.operationId, "key", attemptId);
+  runtime.storage.session.confirmDuoReenrol({ token: active.token, operationId: opened.operationId, method: "key", attemptId });
   assert.equal(runtime.storage.session.readDuoReenrol(active.token, opened.operationId).step, "ready");
   const lifecycle = new RunRecordService({ database: context.database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
   const startRun = () => context.database.withAuthorityTransaction(repositories => {
@@ -236,7 +236,7 @@ async function leftoverDraft(stage: "pending" | "proved", quit: "clean" | "crash
   const started = await runtime.storage.session.startDuoReenrol(active.token, opened.operationId, "key");
   const attemptId: string | undefined = started.methods.key.attemptId;
   assert.ok(attemptId);
-  if (stage === "proved") runtime.storage.session.confirmDuoReenrol(active.token, opened.operationId, "key", attemptId);
+  if (stage === "proved") runtime.storage.session.confirmDuoReenrol({ token: active.token, operationId: opened.operationId, method: "key", attemptId });
   if (quit === "clean") await runtime.logout.close("shutdown");
   const stateRoot = machine.stateRoot;
   machine.release();

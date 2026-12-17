@@ -25,7 +25,7 @@ export async function openPersonLookupReceiptDatabase(
   let database: AuthorityDatabase;
   try {
     database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner },
-      manualClock(new Date("2026-08-04T00:11:13.500Z")), undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+      { clock: manualClock(new Date("2026-08-04T00:11:13.500Z")), credentials: boundProfileCredentials(profile.admission) });
   } catch (error) {
     const failures: unknown[] = [error];
     try { await profile.close(); } catch (cleanupError) { failures.push(cleanupError); }

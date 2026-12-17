@@ -14,7 +14,7 @@ import {
   TaskIdSchema,
   TraceIdSchema,
 } from "../../../rules/identity/ids.js";
-import { NoteFieldWireSchema, ObservedDataPointWireSchema } from "../../events/types.js";
+import { NoteFieldWireSchema, ObservedDataPointWireSchema } from "../../events/span-wire.js";
 import { NativeRunEventWireSchema } from "./timeline.js";
 import { DeclaredActionReasonSchema, DeclaredActionStateSchema, ObservedDataDirectionSchema } from "../../workflow/operation-action-identity.js";
 

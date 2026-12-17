@@ -42,8 +42,8 @@ describe("names-check guard", () => {
     }
   });
 
-  it("checks.yml holds the required suites", () => {
-    const workflow = readFileSync(new URL("../../../.github/workflows/checks.yml", import.meta.url), "utf8");
+  it.each(["staging", "production"])("%s holds the required suites", name => {
+    const workflow = readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
     const names = [...(workflow.split("\njobs:\n")[1] ?? "").matchAll(/^ {2}([\w-]+):$/gmu)].map((match) => match[1] ?? "");
     for (const required of ["static", "privacy", "unit", "integration", "architecture"]) {
       expect(names).toContain(required);
