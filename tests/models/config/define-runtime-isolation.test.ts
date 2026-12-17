@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, it } from "vitest";
-import { definePreviewRuntime, PreviewRuntimeRefusedError } from "../../../src/models/config/define-runtime-isolation.js";
+import { defineSeededLaunch, SeededLaunchRefusedError } from "../../../src/models/config/define-runtime-isolation.js";
 
-const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102, storeDirectory: join(tmpdir(), "preview") };
+const launch = { backendPort: 45100, lockPort: 45101, frontendPort: 45102, storeDirectory: join(tmpdir(), "seeded") };
 
-describe("preview runtime launch", () => {
+describe("seeded runtime launch", () => {
   it("retains the three supplied ports and store directory", () => {
-    assert.deepEqual(definePreviewRuntime(launch), launch);
+    assert.deepEqual(defineSeededLaunch(launch), launch);
   });
 
   it.each([
@@ -21,7 +21,7 @@ describe("preview runtime launch", () => {
     ["storeDirectory", undefined],
     ["storeDirectory", ""],
   ] as const)("names the invalid launch field %s (%s)", (field, value) => {
-    assert.throws(() => definePreviewRuntime({ ...launch, [field]: value }), (error: unknown) =>
-      error instanceof PreviewRuntimeRefusedError && error.field === field && error.message.includes(field));
+    assert.throws(() => defineSeededLaunch({ ...launch, [field]: value }), (error: unknown) =>
+      error instanceof SeededLaunchRefusedError && error.field === field && error.message.includes(field));
   });
 });

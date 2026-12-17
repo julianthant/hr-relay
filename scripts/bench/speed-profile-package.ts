@@ -55,10 +55,10 @@ async function preparePackage(directory: string) {
   const runtime = join(resources, "relay"), workers = currentGeneration(join(runtime, "dist/backend"));
   if (workers === undefined) throw new Error("speed-profile-package-workers-missing");
   const output = join(runtime, "dist/dashboard-checkpoint");
-  const generation = await buildBackend(output, {
+  const generation = await buildBackend(output, { entries: {
     [CHECKPOINT_SERVE_ENTRY]: "scripts/bench/dashboard-checkpoint-serve.ts",
     [CHECKPOINT_FINISHER_ENTRY]: "scripts/bench/dashboard-checkpoint-finish.ts",
-  }, speedPatch, workers, runtime);
+  }, patch: speedPatch, starts: workers, packagedRoot: runtime });
   const shell = join(resources, "app");
   rmSync(join(resources, "app.asar"));
   mkdirSync(shell);

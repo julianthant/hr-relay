@@ -278,11 +278,11 @@ export async function withBoundRunConfigFingerprint<Result>(
   sessions: RunConfigFingerprintBinding,
   fingerprint: Fingerprint,
   operation: () => Promise<Result>,
-  ...[browserMode, screenshotContext]: [browserMode?: BrowserPresentationMode,
+  { browserMode, screenshotContext }: { browserMode?: BrowserPresentationMode,
     screenshotContext?: Readonly<{
       runId: string;
       descriptorFingerprint: string;
-    }>]
+    }> } = {}
 ): Promise<Result> {
   const releaseTabs = sessions.bindRunConfigFingerprint(fingerprint, browserMode, screenshotContext);
   try {

@@ -27,6 +27,10 @@ it.each([2, 3])("requires a structurally valid version %d copy before certifying
       { ...clean, history: [{}] },
       { ...clean, history: [{ request: { entries: {} }, setValueIds: {} }] },
     ]) {
+      checkCopies(invalid);
+    }
+
+    function checkCopies(invalid: unknown) {
       for (const path of [active, stage, backup]) {
         writeFileSync(path, JSON.stringify(invalid), { mode: 0o600 });
         const result = assessCredentialInventory(input);

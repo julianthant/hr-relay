@@ -308,7 +308,7 @@ it("reads a removed transaction through the receipt service using its SQLite con
   const { ledger, checkpoint } = publication;
   const clock = manualClock(new Date(ledger.confirmedAt));
   const profile = await createBoundProfileFixture();
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "retained-receipt-test" }, clock);
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "retained-receipt-test" }, { clock });
   try {
     const { authority } = database;
     testWorkerPorts(database, clock, { path: profile.path, descriptor: finalization, poolIndex: 1 });

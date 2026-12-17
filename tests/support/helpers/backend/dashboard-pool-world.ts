@@ -96,8 +96,7 @@ async function openControlHarness(cleanups: (() => Promise<void> | void)[], beha
     intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors"> }> = {}): Promise<ControlHarness> {
   const profile = await createBoundProfileFixture(real === undefined ? {} : { sharedMachine: true }), root = profile.stateRoot;
   const clock = manualClock(new Date(NOW));
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
-    undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials: boundProfileCredentials(profile.admission) });
   cleanups.push(async () => { database.close(); await profile.close(); });
   seedSyntheticRuntimeConfig(database);
   const scheduler = new ManualScheduler(clock, 0);
@@ -162,9 +161,12 @@ function launchCommands(harness: ControlHarness) {
   return Object.freeze({ ...service, startupPending: capacity.startupPending });
 }
 
-export function createDashboardPoolTestWorld() {
+export function createDashboardPoolTestWorld(world?: {
+  cleanups: (() => Promise<void> | void)[];
+  cleanup: () => Promise<void>;
+}) {
   const MEMBER_1: WorkerPoolMember = WorkerPoolMemberSchema.parse({ workflowId: WORKFLOW, poolIndex: 1, ordinal: 1, workerId: WORKER_1 });
-  const cleanups: (() => Promise<void> | void)[] = [];
+  const cleanups = world?.cleanups ?? [];
   let commandSequence = 0;
   function nextCommandId(): string {
     commandSequence += 1;
@@ -199,11 +201,11 @@ export function createDashboardPoolTestWorld() {
     return { plan, request };
   }
 
-  const cleanup = async () => {
+  const cleanup = world?.cleanup ?? (async () => {
     const failures: unknown[] = [];
     for (const step of cleanups.splice(0).reverse()) { try { await step(); } catch (error) { failures.push(error); } }
     if (failures.length > 0) throw new AggregateError(failures, "pool fixture cleanup failed");
-  };
+  });
   return { NOW, WORKFLOW, WORKER_1, MEMBER_1, openControlHarness: openControlHarness.bind(undefined, cleanups),
     nextCommandId, envelope, settleMicrotasks, view, waitForWorkerExit, memberTarget, planWorkers, dashboardLaunch, launchCommands, cleanup };
 }

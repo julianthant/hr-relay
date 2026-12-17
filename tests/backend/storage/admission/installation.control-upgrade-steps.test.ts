@@ -9,6 +9,7 @@ import { z } from "zod";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireStoppedProfileControlUpgrade, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "../../../../src/backend/storage/admission/installation.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { publishStoppedCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
@@ -44,7 +45,9 @@ const VerifiedReceiptSchema = ReceiptSchema.extend({ backups: z.tuple([z.looseOb
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function stopAfterReceipt(workspace: string, lifetime: RuntimeLifetimeLock, intent: string, phase: ControlUpgradePhase, createProbe: BrowserProfileProbeFactory) {
+async function stopAfterReceipt(target: Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; intent: string }>,
+  phase: ControlUpgradePhase, createProbe: BrowserProfileProbeFactory) {
+  const { workspace, lifetime, intent } = target;
   const rename = fs.renameSync;
   let fired = false;
   const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
@@ -55,14 +58,14 @@ async function stopAfterReceipt(workspace: string, lifetime: RuntimeLifetimeLock
   try {
     const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
-      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createProbe),
+      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } },
+        { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe }),
         /fixture stopped after the receipt/u);
     } finally { stopped.release(); }
   } finally { fault.mockRestore(); syncBuiltinESMExports(); }
   assert.equal(fired, true);
 }
 
-/** An empty installation whose schema-5 machine control upgrade stopped right after writing a receipt in `phase`. */
 async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true } = {}) {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "control-upgrade-steps-")));
   const held: { lifetime: RuntimeLifetimeLock } = { lifetime: await RuntimeLifetimeLock.acquire(0) };
@@ -79,7 +82,7 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   if (!existsSync(join(state, "machine", "profile-pepper"))) writeFileSync(join(state, "machine", "profile-pepper"), randomBytes(32), { mode: 0o600 });
   const retained = options.retained === true ? join(archives, `${randomUUID()}.receipt.json`) : undefined;
   if (retained !== undefined) { mkdirSync(archives, { mode: 0o700 }); writeFileSync(retained, "retained historical receipt", { mode: 0o600 }); }
-  await stopAfterReceipt(workspace, held.lifetime, intent, phase, probe);
+  await stopAfterReceipt({ workspace, lifetime: held.lifetime, intent }, phase, probe);
   await held.lifetime.close(); held.lifetime = await RuntimeLifetimeLock.acquire(0);
   const receipt = ReceiptSchema.parse(read(intent));
   assert.equal(receipt.phase, phase);
@@ -87,7 +90,6 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   return { workspace, held, intent, archives, receipt, prefix, registry, control, browsers, retained };
 }
 
-/** One registered schema-1 predecessor profile whose upgrade stopped after the publishing receipt, so its authority backup is verified. */
 async function profileStoppedAtPublishing() {
   const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
   cleanups.push(() => f.close());
@@ -99,7 +101,7 @@ async function profileStoppedAtPublishing() {
     return [file, stat === undefined ? null : [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String).join(":")] as const;
   })));
   const before = logFiles();
-  await stopAfterReceipt(f.workspace, f.lifetime, intent, "publishing", createNativeBrowserProbe);
+  await stopAfterReceipt({ workspace: f.workspace, lifetime: f.lifetime, intent }, "publishing", createNativeBrowserProbe);
   assert.deepEqual(logFiles(), before, "stopped backup preserves original log files and SQLite companions");
   const receipt = VerifiedReceiptSchema.parse(read(intent)), [backup] = receipt.backups;
   assert.equal(backup.profileId, f.profileId);
@@ -128,7 +130,10 @@ function refuses(stopped: Stopped, expected: string | ((error: unknown) => boole
 
 describe("stopped control-upgrade receipt refusals", () => {
   it.each(["preparing", "backing-up", "publishing"] as const)("admits an untampered %s receipt", async phase => {
-    admits(await stoppedAt(phase));
+    const stopped = await stoppedAt(phase);
+    assert.deepEqual(read(stopped.registry).profiles, []);
+    assert.equal(read(stopped.control).schemaVersion, 5);
+    admits(stopped);
   });
 
   it("refuses a receipt from an unsupported schema version", async () => {
@@ -314,8 +319,40 @@ describe("stopped control-upgrade receipt refusals", () => {
       refuses(stopped, error => error instanceof z.ZodError);
     });
 
+  it("requires the durable conversion plan and verified backup before stopped credential publication", async () => {
+    const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
+    cleanups.push(() => f.close());
+    writeStoppedProfileControlPredecessor(f, 1);
+    new FakeKeyringEntry("Relay", f.nativeKeyAccount).deletePassword();
+    const intent = join(f.workspace, ".tracker", "control", "profile-control-upgrade.json");
+    await stopAfterReceipt({ workspace: f.workspace, lifetime: f.lifetime, intent }, "backing-up", createNativeBrowserProbe);
+    const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    try {
+      const control = stopped.machine.beginStoppedMachineControlUpgrade(stopped.machine.maintenanceOperation());
+      try {
+        const claim = control.profileInventory(f.profileId);
+        const inventory = RuntimeAdmission.issue.forStoppedControlInventory(claim);
+        try {
+          const source = inventory.stopped.readStoppedControlCredentialInventorySource(claim);
+          const plan = source.pendingPlan();
+          assert.ok(plan);
+          source.assertCanonicalConversion(source.conversionOperationId, plan.digest);
+          const operation = { ...plan.operation, head: { ...plan.operation.head, mac: "0".repeat(64) } };
+          const changed = { operation, digest: sha256(Buffer.from(canonicalJsonStringify(operation))) };
+          assert.throws(() => publishStoppedCanonicalCredentials(inventory, claim, changed), /profile-control-upgrade-conversion-owner-mismatch/u);
+          assert.throws(() => publishStoppedCanonicalCredentials(inventory, claim, plan), /profile-control-upgrade-verified-backup-required/u);
+        } finally { inventory.release(); }
+      } finally { control.release(); }
+    } finally { stopped.release(); }
+  });
+
   it("admits an untampered publishing receipt with a verified backup", async () => {
-    admits(await profileStoppedAtPublishing());
+    const stopped = await profileStoppedAtPublishing();
+    assert.equal(stopped.receipt.phase, "publishing");
+    assert.equal(z.object({ schemaVersion: z.number() }).parse(stopped.receipt.prior).schemaVersion, 1);
+    assert.equal(stopped.receipt.backups.length, 1);
+    assert.ok(existsSync(join(stopped.directory, stopped.backup.verifiedBackup.manifest.backupFileName)));
+    admits(stopped);
   });
 
   it("refuses a verified backup in a directory not named for its operation and person", async () => {
@@ -344,10 +381,10 @@ describe("stopped control-upgrade receipt refusals", () => {
   });
 
   it.each([
-    ["whose closure is unproved", "registered", "receipt", "probing", "profile-control-upgrade-browser-closure-unproved"],
-    ["recorded by another operation", "registered", "other", "observed", "profile-control-upgrade-browser-membership"],
-    ["for an unregistered person", "unregistered", "receipt", "observed", "profile-control-upgrade-browser-membership"],
-  ] as const)("refuses a planned browser root %s", async (_case, person, operation, phase, code) => {
+    ["whose closure is unproved", { person: "registered", operation: "receipt", phase: "probing", code: "profile-control-upgrade-browser-closure-unproved" }],
+    ["recorded by another operation", { person: "registered", operation: "other", phase: "observed", code: "profile-control-upgrade-browser-membership" }],
+    ["for an unregistered person", { person: "unregistered", operation: "receipt", phase: "observed", code: "profile-control-upgrade-browser-membership" }],
+  ] as const)("refuses a planned browser root %s", async (_case, { person, operation, phase, code }) => {
     const stopped = await profileStoppedAtPublishing(), profileId = person === "registered" ? stopped.backup.profileId : randomUUID();
     const browsers = z.looseObject({ nextHandle: z.number(), nextGeneration: z.number(), roots: z.array(z.unknown()) }).parse(stopped.receipt.browsers);
     const root = { handle: browsers.nextHandle, profileId, profileRoot: `profiles/${profileId}/browser`, directory: `profiles/${profileId}/browser/commands/sharepoint`,

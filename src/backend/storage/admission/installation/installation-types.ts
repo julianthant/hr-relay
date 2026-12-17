@@ -62,7 +62,13 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   beginProfileSignUp(fields: Omit<z.infer<typeof SignUpOperationSchema>, "operationId" | "profileId" | "commandId" | "writeId" | "schemaVersion" | "kind" | "phase" | "onboarding" | "credentials">): z.infer<typeof SignUpOperationSchema>;
   publishProfileOperation(operation: ProfileOperation | string): void;
   completeStoppedLogout(admission: RuntimeAdmission, operation: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void;
-  publishStoppedLogoutSettlement(admission: RuntimeAdmission, expected: z.infer<typeof LogoutOperationSchema>, next: z.infer<typeof LogoutOperationSchema>, restore: OfflineMaintenanceOperation, source: AuthorityDatabase): void;
+  publishStoppedLogoutSettlement(options: Readonly<{
+    admission: RuntimeAdmission;
+    expected: z.infer<typeof LogoutOperationSchema>;
+    input: z.infer<typeof LogoutOperationSchema>;
+    restore: OfflineMaintenanceOperation;
+    source: AuthorityDatabase;
+  }>): void;
   readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }>;
   release(): void }>;
 export type ExclusiveInstallationLease = InstallationLease & AuthorityRestoreMethods;

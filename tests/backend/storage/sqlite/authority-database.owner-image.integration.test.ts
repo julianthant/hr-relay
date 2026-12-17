@@ -28,7 +28,7 @@ async function openOwner(migrationOwner: string) {
   const fixture = await createBoundProfileFixture(), { path, admission } = fixture;
   cleanups.push(() => fixture.close());
   const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner },
-    undefined, undefined, undefined, undefined, boundProfileCredentials(admission));
+    { credentials: boundProfileCredentials(admission) });
   cleanups.push(() => { database.close(); });
   const directory = mkdtempSync(join(tmpdir(), "owner-image-"));
   cleanups.push(() => { rmSync(directory, { recursive: true, force: true }); });

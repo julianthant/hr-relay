@@ -1,3 +1,4 @@
+import type { InboxPosition } from "./stream-sync-rows.js";
 import type { z } from "zod";
 import type { DashboardStreamEnvelope, StreamRow } from "../../../../models/dashboard/subscription.js";
 import type { ProjectionCursorSchema, RunId } from "../../../../rules/identity/ids.js";
@@ -24,6 +25,7 @@ export interface SnapshotRequest {
   readonly subscribers: Set<StreamOutbox>;
   readonly controller: AbortController;
   attempts: number;
+  publications?: { cursor: number; position: InboxPosition | undefined };
 }
 
 export interface SyncRead {
@@ -97,7 +99,8 @@ export class StreamOutbox {
   replay(cursor: ProjectionCursor, entries: readonly OutboxEntry[]): void {
     this.#delivery.cursor = cursor;
     this.#phase = { state: "open", outbox: entries };
-    this.#delivery.held = entries.length;
+    this.#delivery.held.clear();
+    for (const entry of entries) this.#delivery.held.add(entry);
   }
 
   drainInitial(initial: DashboardStreamEnvelope[]): void {
@@ -129,7 +132,7 @@ export class StreamOutbox {
     if (entries === undefined) return;
     this.release(entries);
     if (envelope.reason === "generation-changed") this.#delivery.hasRunPanel = false;
-    this.#delivery.held = 0;
+    this.#delivery.held.clear();
     this.replace([]);
     this.push({ kind: "ready", envelope });
   }
@@ -182,10 +185,11 @@ export class StreamOutbox {
       case "open": {
         const waitAt = this.#delivery.hasRunPanel && entry.kind === "ready" && entry.envelope.type === "run-notes"
           ? phase.outbox.findIndex(queued => !entryReady(queued)) : -1;
-        if (waitAt !== -1 && waitAt < this.#delivery.held) this.#delivery.held += 1;
         const outbox = waitAt === -1 ? [...phase.outbox, entry]
           : [...phase.outbox.slice(0, waitAt), entry, ...phase.outbox.slice(waitAt)];
-        if (outbox.length - this.#delivery.held > this.#deps.maxPending) {
+        const superseded = this.#delivery.supersededStatus(phase.outbox, entry);
+        if (superseded !== -1) this.release(outbox.splice(superseded, 1));
+        if (outbox.length - this.#delivery.held.size > this.#deps.maxPending) {
           this.#overflow(phase, outbox);
           return;
         }
@@ -204,7 +208,7 @@ export class StreamOutbox {
     this.monthCountRead.abort();
     this.release(outbox);
     this.#delivery.reset();
-    this.#delivery.held = 0;
+    this.#delivery.held.clear();
     if (phase.waiter === undefined) {
       this.#phase = { state: "reset-pending" };
       return;

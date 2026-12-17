@@ -38,7 +38,7 @@ async function open(hooks?: AuthorityWriteCommitHooks) {
   const profile = await createBoundProfileFixture();
   const { path } = profile;
   cleanups.push(() => profile.close());
-  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" }, CLOCK, hooks);
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "atomic-write-test" }, { clock: CLOCK, writeCommitHooks: hooks });
   cleanups.unshift(() => {
     releaseSeededWriteOwners(database, NOW);
     database.close();
@@ -96,8 +96,8 @@ describe("atomic write authority commit", () => {
     assert.equal("durableOutbox" in database.authority, false);
     assert.equal(database.getMeta().authorityGeneration, generationBeforeCommit + 1);
     const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
-    assert.deepEqual(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId,
-      checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration), checkpoint);
+    assert.deepEqual(database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId,
+      nodeId: checkpoint.nodeId, attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration }), checkpoint);
     assert.deepEqual(database.authority.timelineEvents.page({}).map((event) => event.payload.kind),
       ["checkpoint-recorded", "operation-confirmed"]);
   });
@@ -141,8 +141,8 @@ describe("atomic write authority commit", () => {
       assert.equal(database.authority.timelineEvents.page({}).filter((row) => row.payload.kind === "operation-confirmed").length, 0);
       assert.deepEqual(database.authority.timelineEvents.page({}), []);
       const checkpoint = atomicWriteCheckpoint(ATOMIC_WRITE_COMMIT);
-      assert.equal(database.authority.runCheckpoints.get(checkpoint.workflowId, checkpoint.itemId,
-        checkpoint.nodeId, checkpoint.attempt, checkpoint.claimGeneration), undefined);
+      assert.equal(database.authority.runCheckpoints.get({ workflowId: checkpoint.workflowId, itemId: checkpoint.itemId,
+        nodeId: checkpoint.nodeId, attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration }), undefined);
       assert.equal(AuthorityDatabase.stopped.inspectExistingReadOnly(path).invariants.state, "valid");
     });
   }

@@ -23,9 +23,8 @@ async function fixture(fault?:string) {
   let activeFault=fault;
   const profile=await profiles.create();
   const path=profile.path;const admission=profile.admission;
-  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},undefined,undefined,undefined,
-    {afterDeleteStep:({step})=>{if(step===activeFault)throw new Error("deletion-fault");},
-      afterDeletionFileRemoved:()=>{if(activeFault === "file")throw new Error("deletion-file-fault");}});
+  const open=()=>AuthorityDatabase.open({path,busyTimeoutMs:250,migrationOwner:"native-test"},{ lifecycleHooks: {afterDeleteStep:({step})=>{if(step===activeFault)throw new Error("deletion-fault");},
+      afterDeletionFileRemoved:()=>{if(activeFault === "file")throw new Error("deletion-file-fault");}} });
   let db=open();cleanups.push(async ()=>{db.close();await profile.close();});
   db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const terminalTemplate=RunRecordSchema.parse({...QUEUED_RUN,envelope:{...QUEUED_RUN.envelope,configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,

@@ -16,11 +16,11 @@ import { launchHarness } from "../../fixtures/run-launch-fixtures.js";
 
 type ReadinessWorkflow = "person-lookup" | "separations";
 
-function readinessSetup(fixtures: Awaited<ReturnType<typeof launchHarness>>[], profileFixture: Parameters<typeof launchHarness>[3]) {
+function readinessSetup(fixtures: Awaited<ReturnType<typeof launchHarness>>[], profileFixture: NonNullable<Parameters<typeof launchHarness>[3]>["profileFixture"]) {
   async function setup(workflowId: ReadinessWorkflow) {
     const module = workflowModuleOf(workflowId);
     const h = await launchHarness("reject-active", undefined, { descriptor: module.descriptor,
-      protectedSecrets: protectedSecretSource({ profileName: "Fixture Operator" }) }, profileFixture);
+      protectedSecrets: protectedSecretSource({ profileName: "Fixture Operator" }) }, { profileFixture });
     fixtures.push(h);
     const workflow: RunStartWorkflow = { ...h.workflow, role: module.role };
     return { ...h, workflow,
@@ -61,7 +61,7 @@ function readinessSetup(fixtures: Awaited<ReturnType<typeof launchHarness>>[], p
   return setup;
 }
 
-export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<typeof launchHarness>[3]) {
+export function createPlSeparationsReadinessWorld(profileFixture?: NonNullable<Parameters<typeof launchHarness>[3]>["profileFixture"]) {
   const controls = createMountedRerunWorld(profileFixture);
   const fixtures: Awaited<ReturnType<typeof launchHarness>>[] = [];
   let root: Root | undefined;

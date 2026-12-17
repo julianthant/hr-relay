@@ -34,14 +34,25 @@ function attachmentRow({ id, name, stage }: AssistantFile, retry: (() => void) |
     <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} onClick={remove}><X aria-hidden /></button></div>;
 }
 
-export function ComposerInput({ onSend, onStop, onAttachFile, disabled = false, sendDisabled = false, initialText = '', autoFocus = false, draft, preview = true, onEdit, settlementKey, modelLoading = false, modelPreference }: AssistantPorts & {
-  modelLoading?: boolean; modelPreference?: AssistantModelPreferenceView['preference']; settlementKey?: string; preview?: boolean; onEdit?: (value: string) => void; onSend: (value: ComposerValue) => Promise<boolean>; disabled?: boolean; initialText?: string; autoFocus?: boolean; draft?: ComposerDraftPort;
-  onStop?: () => void; sendDisabled?: boolean;
-}) {
+type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; onEdit?: (value: string) => void };
+type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference'] };
+type ComposerSubmitControls = { onStop?: () => void; sendDisabled?: boolean; settlementKey?: string };
+const NO_DRAFT: ComposerDraftControls = {};
+const NO_MODEL: ComposerModelControls = {};
+const NO_SUBMISSION: ComposerSubmitControls = {};
+
+type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
+  onSend: (value: ComposerValue) => Promise<boolean>; disabled?: boolean; autoFocus?: boolean; preview?: boolean;
+  draft?: ComposerDraftControls; model?: ComposerModelControls; submission?: ComposerSubmitControls;
+};
+
+export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true,
+  draft: { port, initialText = '', onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference } = NO_MODEL,
+  submission: { onStop, sendDisabled, settlementKey } = NO_SUBMISSION }: ComposerInputProps) {
   const preferences = usePersonPreferences();
   const { sendShortcut, assistantFullAccess } = preferences.value;
   const fullAccessAllowed = assistantFullAccess && (preferences.state === 'ready' || preferences.state === 'saving');
-  const composer = useComposer({ onSend, initialText, draft, settlementKey, fullAccessAllowed });
+  const composer = useComposer({ onSend, initialText, draft: port, settlementKey, fullAccessAllowed });
   const { text, files, effort, textarea, fileInput, approvalMode } = composer;
   const id = useId();
   const choice = useAssistantModelChoice();

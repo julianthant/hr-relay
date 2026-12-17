@@ -10,12 +10,18 @@ import { ACTIVITY_SNAPSHOT_LIFETIME_MS, createActivitySelectionService, createAc
 import { activitySummaryChunks, finishActivityRead, queryActivitySummaries } from "./activity-summaries.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { Clock } from "../../../rules/time/clock.js";
-import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
+import type { ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 
-export class ActivityPopulationError extends Error {
-  constructor(readonly code: Extract<ErrorCatalogCode, `ACTIVITY_POPULATION_${string}`>) {
-    super(ERROR_CATALOG[code].text);
+function populationDisposition(code: string) {
+  if (code === "ACTIVITY_POPULATION_RANGE_INVALID" || code === "ACTIVITY_POPULATION_BROWSE_INVALID") return "invalid";
+  return code === "ACTIVITY_POPULATION_SOURCE_MISMATCH" ? "failed" : "refused";
+}
+
+export class ActivityPopulationError extends CatalogedError<Extract<ErrorCatalogCode, `ACTIVITY_POPULATION_${string}`>> {
+  constructor(code: Extract<ErrorCatalogCode, `ACTIVITY_POPULATION_${string}`>) {
+    super(code, { disposition: populationDisposition(code), retryable: false, wireText: "message" });
     this.name = "ActivityPopulationError";
   }
 }

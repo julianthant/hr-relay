@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { launchOptionsFromArguments } from "../../../scripts/dev/dashboard.js";
-import { recordCheckoutBranch } from "../../../scripts/dev/checkout-profile.js";
+import { recordCheckoutBranch, resolveCheckoutProfile } from "../../../scripts/dev/checkout-profile.js";
 import { gitInCheckout, initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const roots: string[] = [];
@@ -55,7 +55,26 @@ it.each(["older head", "missing ref"])("refuses a recorded branch with %s", refS
   assertProfileRefusal(path, "CheckoutBranchMismatchError", `staging does not contain HEAD in checkout ${path}`);
 });
 
+it.each(["main", "task/example/branch"])("lets a named profile select the copy on %s but not on a profile or detached checkout", branch => {
+  expect(resolveCheckoutProfile(checkout(branch), "development")).toEqual({ profile: "development" });
+  expect(resolveCheckoutProfile(checkout("staging"), "development")).toEqual({ profile: "staging" });
+  const detached = checkout("development");
+  gitInCheckout(detached, ["checkout", "--detach"]);
+  expect(() => resolveCheckoutProfile(detached, "development")).toThrow(`Checkout ${detached} is detached`);
+});
+
 it.each(["main", "task/example/branch"])("refuses the copy launcher on %s", branch => {
   const path = checkout(branch);
   assertProfileRefusal(path, "CheckoutProfileMissingError", `${branch} in checkout ${path} has no profile`);
+});
+
+it.each(["staging", "development", "task/example/branch"])("seeds %s without opening a copy", branch => {
+  expect(launchOptionsFromArguments(["--seeded"], checkout(branch))).toEqual({
+    branch, scenario: "everyday", profile: branch === "staging" ? "staging" : "development",
+  });
+});
+
+it("refuses a seeded production checkout before building", () => {
+  const path = checkout("main");
+  assert.throws(() => launchOptionsFromArguments(["--seeded"], path), { name: "SeededLaunchRefusedError" });
 });

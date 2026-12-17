@@ -47,7 +47,7 @@ describe("worker browser session factory", () => {
       manager.bindRunConfigFingerprint(FINGERPRINT);
       const acquire = () => manager.withDriver(
         { system: "ucpath", access: "read", session: "reuse-worker" }, "prod",
-        new AbortController().signal, async () => assert.fail("unlaunched context cannot run"),
+        new AbortController().signal, { operation: async () => assert.fail("unlaunched context cannot run") },
       );
       await assert.rejects(acquire(), error => error instanceof AggregateError
         && error.cause === cause && error.errors.includes(cause) && /closure is unproved/.test(error.message));
@@ -70,8 +70,7 @@ describe("worker browser session factory", () => {
         config,
         harness,
         recordingBindings(),
-        NEVER_SCHEDULER,
-        protectedSecretSource(),
+        { scheduler: NEVER_SCHEDULER, protectedSecrets: protectedSecretSource() },
       );
       const manager = new WorkerSessionManager({
         workerId: WORKER_ID,
@@ -89,7 +88,7 @@ describe("worker browser session factory", () => {
           { system: "ucpath", access: "read", session: "reuse-worker" },
           "prod",
           new AbortController().signal,
-          async () => "must not run",
+          { operation: async () => "must not run" },
         ),
         (error: unknown) => error instanceof AggregateError
           && error.errors.some((failure: unknown) => failure instanceof Error
@@ -104,7 +103,7 @@ describe("worker browser session factory", () => {
           { system: "ucpath", access: "read", session: "reuse-worker" },
           "prod",
           new AbortController().signal,
-          async () => "must not run",
+          { operation: async () => "must not run" },
         ),
         /unresolved failed-close proof/,
       );

@@ -40,7 +40,7 @@ try {
   const credentials = createCredentialStore({ admission: child, stateRoot: child.stateRoot,
     });
   database = AuthorityDatabase.open(child, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "worker-composition-child" },
-    clock, undefined, undefined, undefined, credentials);
+    { clock, credentials });
   const active = database.authority.runtimeConfig.get(); assert.ok(active);
   const settingsRevision = readSettings(database.authority).revision, identity = statSync(selected.authorityPath);
   const run = once(process, "message");

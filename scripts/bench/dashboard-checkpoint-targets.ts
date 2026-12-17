@@ -20,7 +20,7 @@ function latest(databases: readonly Reader[], filter: string): Target | undefine
 }
 
 export function checkpointTargets(databases: readonly Reader[], data: "copy" | "seeded"): CheckpointTargets {
-  const logs = latest(databases, "parent_id IS NULL AND workflow IS NOT 'ocr'");
+  const logs = latest(data === "seeded" ? databases.slice(1) : databases, "parent_id IS NULL AND workflow IS NOT 'ocr'");
   if (logs === undefined) throw new Error("checkpoint-logs-run-missing");
   const review = latest(data === "seeded" ? databases.slice(0, 1) : databases, "workflow IS 'ocr'");
   if (review === undefined) throw new Error("checkpoint-review-run-missing");

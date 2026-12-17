@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { measurement, runBench } from "./bench-result.js";
+import { BenchResultError, measurement, runBench } from "./bench-result.js";
 import { checkScreenTrials } from "./bench-trials.js";
 import { benchGit } from "./profile-launch.js";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLedger, isArtifact, readArtifact, requireCaptures, type Capture, type Ledger } from "./dashboard-checkpoint-captures.js";
 import { comparisonTable, hostLoadLine } from "./dashboard-checkpoint-compare.js";
-import { heapAttribution, heapBreakdownList, HeapProfileSchema } from "./dashboard-checkpoint-heap-report.js";
+import { heapAttemptList, HeapAttemptsSchema, heapAttribution, heapBreakdownList, HeapProfileSchema } from "./dashboard-checkpoint-heap-report.js";
 import { heapProfileFile } from "./dashboard-checkpoint-heap.js";
 import { checkpointServe, freeLockPort, trackLoad, walkLaunch, type LaunchInput } from "./dashboard-checkpoint-launch.js";
 import { checkpointDataMode, type CheckpointMode } from "./dashboard-checkpoint-options.js";
@@ -57,7 +57,18 @@ function attribution(profiled: CheckpointLaunch, output: string, files: readonly
   return [backend, ...lanes, ...browser, heapSection(profiled, output, files)].join("\n\n");
 }
 
-const HeapCaptureSchema = z.strictObject({ attempts: z.int().positive() });
+const HeapCaptureSchema = z.strictObject({ attempts: HeapAttemptsSchema });
+
+function validHeapProfile(output: string, entry: Capture) {
+  const { attempts } = HeapCaptureSchema.parse(entry.data);
+  const name = `checkpoint-heap-profile-invalid: ${entry.id} attempts=${String(attempts.length)}`;
+  try {
+    return runBench(name, { profile: HeapProfileSchema }, { profile: readArtifact(output, entry) }).profile;
+  } catch (cause) {
+    if (!(cause instanceof BenchResultError)) throw cause;
+    throw new BenchResultError(`${cause.message}; ${heapAttemptList(attempts)}`, { cause });
+  }
+}
 
 function heapSection(profiled: CheckpointLaunch, output: string, files: readonly Capture[]): string {
   const moments = ["ready", "peak", "quit"];
@@ -65,9 +76,7 @@ function heapSection(profiled: CheckpointLaunch, output: string, files: readonly
   const profiles = files.flatMap(entry => {
     const file = heapProfileFile(entry.id);
     if (file === undefined) return [];
-    const { attempts } = HeapCaptureSchema.parse(entry.data);
-    const name = `checkpoint-heap-profile-invalid: ${entry.id} attempts=${String(attempts)}`;
-    const { profile } = runBench(name, { profile: HeapProfileSchema }, { profile: readArtifact(output, entry) });
+    const profile = validHeapProfile(output, entry);
     if (file.moment === "peak" && entry.role !== last?.role) return [];
     return [{ ...file, profile }];
   }).sort((a, b) => moments.indexOf(a.moment) - moments.indexOf(b.moment) || a.thread.localeCompare(b.thread));

@@ -16,7 +16,7 @@ import type { AuthorityDatabase } from "../../../../support/helpers/synthetic-st
 const WORKER_ID = WorkerIdSchema.parse(`${WORKFLOW_ID}-worker-1`);
 const databases: AuthorityDatabase[] = [];
 const { openDatabase, claimOne, cleanup } = createRunClaimFixtures(manualClock(new Date(NOW)), [], databases,
-  { ...BASE_WORKER_START_REQUEST, workerId: WORKER_ID }, WORKER_ID);
+  { request: { ...BASE_WORKER_START_REQUEST, workerId: WORKER_ID }, workerId: WORKER_ID });
 afterEach(cleanup);
 
 const resolve = (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor;

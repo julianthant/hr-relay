@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const { harness, claimRunning, contextFor, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);

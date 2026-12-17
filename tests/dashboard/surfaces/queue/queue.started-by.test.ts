@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
 import { QueueSurfaceWireSchema } from '../../../../src/models/dashboard/projection.js';
-import { queueBatches } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
+import { queueBatches } from '../../../../src/dashboard/surfaces/queue/queue-batches-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { StartedByLine } from '../../../../src/dashboard/surfaces/run-detail/run-state-chips.js';
 import { OperatorLabelContext } from '../../../../src/dashboard/state/operator-label.js';
@@ -39,7 +39,6 @@ it('draws a batch attribution from the exact visible member attempt, across a da
   const batch = queueBatches([original, other, retry])[0]; assert(batch);
   const batchRow = (selectedRunId?: string) => renderToStaticMarkup(createElement(OperatorLabelContext.Provider, { value: 'Ada' }, createElement(QueueRow, { surface: batch.representative, batch,
     state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>(), ...(selectedRunId === undefined ? {} : { selectedRunId }) }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup' })));
-  // Item one's visible attempt is the dashboard's retry; item two is untouched and keeps its assistant line.
   const lines = (html: string) => html.match(/>Started by the assistant for Ada · read only</g)?.length ?? 0;
   assert.equal(lines(batchRow()), 1);
   assert.equal(lines(batchRow(retry.runId)), 1);

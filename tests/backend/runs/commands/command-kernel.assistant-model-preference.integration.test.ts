@@ -45,8 +45,7 @@ async function harness(prepare?: CommandKernelDependencies["prepareAssistantMode
   try {
     const clock = manualClock(new Date(NOW));
     const credentials = boundProfileCredentials(profile.admission);
-    const initializer = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, clock,
-      undefined, undefined, undefined, credentials);
+    const initializer = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "selected-profile-runtime" }, { clock, credentials });
     owner.initializer = initializer;
     initializer.withAuthorityTransaction(repositories => {
       const initial = readBootSettings(repositories);
@@ -173,7 +172,6 @@ describe("operator assistant model preference", () => {
     const snapshot = () => ["assistant_model_preference", "commands", "command_audits"].map(table => raw.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
     try {
       const current = snapshot();
-      // Rewrite the stored rows to the schema-26 form: effort "low" and request digests over that request.
       raw.exec("DROP TRIGGER command_audits_immutable; DROP TRIGGER assistant_model_preference_monotonic");
       const low = (json: string) => json.replaceAll('"effort":"light"', '"effort":"low"');
       for (const row of raw.prepare("SELECT id,request_json,outcome_json FROM commands WHERE family='assistant-model-preference'").all()) {

@@ -253,8 +253,10 @@ its fail-loud mixed-authority-snapshot check.
 Claim admission refuses with `PREFLIGHT_BLOCKED`, `PREFLIGHT_OBSERVATION_CHANGED`, or
 `PREFLIGHT_TIMEOUT` before claiming the queued run. A timeout uses the registered check name as its
 summary. A claim preparation refused as `PREFLIGHT_BLOCKED` with reason `unavailable` also logs one
-worker debug event whose code is the underlying cause's error code, without its message or stack. The selected run's Logs name the timeout and point to Settings › Preflight while the run
-is still queued. Consecutive identical refusals from one worker share one run note. Standing
+worker debug event whose code is the underlying cause's error code, without its message or stack.
+Preflight rereads protected settings for up to 400 ms while another process takes or releases the
+credential lock. A store that stays busy longer refuses as `unavailable`. The selected run's Logs
+name the timeout and point to Settings › Preflight while the run is still queued. Consecutive identical refusals from one worker share one run note. Standing
 workers defer boot readiness to the selected claim and retry refusals with
 exponential backoff from the configured idle cadence, capped at one minute. Readiness gates browser
 preparation and every claim. Drain workers exit with `stopped: preflight-refused` and retain the exact
@@ -269,7 +271,8 @@ Each readiness check for an open store prepares a fresh, private image. A worker
 image and reconciles span evidence. When the image sits at the change-log position the owning
 connection has just admitted, under the same schema cookie, the worker skips the row-schema and
 search-coverage scans and still runs every other check. Any other image gets the full scan.
-Guarded preserved-image copies run in a child process while the backend awaits their completion.
+The private image and guarded preserved-image copies run in child processes while the backend awaits
+their completion. Cancellation kills the private-image child and removes its directory.
 The preflight caller checks source custody, credential presence and the upgrade journal before
 accepting the worker's result.
 

@@ -241,6 +241,10 @@ it('serves implemented saved-row and CRM starts without stale implementation ref
       expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start')]).toEqual([true, true]);
     }
     assertPdfStarts();
+    const emergency = DESCRIPTORS.find(descriptor => descriptor.id === "emergency-contact");
+    assert.ok(emergency);
+    assert.equal(emergency.surfaces.uploadRun?.supportsDryRun, false);
+    assert.equal(workflowDryRunSupport(emergency).state, "supported");
     const onboarding = wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === 'onboarding');
     expect(onboarding?.availability).toEqual({ state: 'available' });
     expect(onboarding?.start?.inputRun?.workbookRows).toEqual({ typeId: 'onboarding-roster', inputField: 'email' });
@@ -438,7 +442,7 @@ describe("bootstrap storage summary", () => {
     }
   });
 
-  it("serves GET /api/v1/bootstrap through the composed shell with authority probed on the read lane and main getMeta disabled", async () => {
+  it("serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane", async () => {
     const profiles = createProfileFixtureSet();
     try {
       const profile = await profiles.create();
@@ -450,7 +454,7 @@ describe("bootstrap storage summary", () => {
         const deps = depsOf(world, { authorityReachable: true });
         const shell = composeShell({ database: world.database, readLanes: lanes, clock: world.clock, ids: { uuid: randomUUID }, artifacts,
           descriptors: { resolve: () => undefined }, appVersion: deps.appVersion, actorLabel: deps.actorLabel, descriptorSetHash: deps.descriptorSetHash,
-          preflightReport: deps.preflightReport, workbookCompatibility: deps.workbookCompatibility, projection: world.projection,
+          preflightReport: deps.preflightReport, workbookCompatibility: () => { throw new Error("bootstrap read workbook compatibility on the main thread"); }, projection: world.projection,
           activity: { read: () => { throw new Error("unused activity"); }, readSelected: () => { throw new Error("unused activity"); } },
           backfillGaps: { detected: () => { throw new Error("unused gap"); } } });
         try {

@@ -12,8 +12,7 @@ import {
 } from "./fixture-capabilities.js";
 
 function isUnitTest(path: string): boolean {
-  return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path)
-    && !/\.integration\.test\.(?:ts|js)$/u.test(path)
+  return path.startsWith("tests/") && /\.test\.(?:ts|js)$/u.test(path) && !/\.integration\.test\.(?:ts|js)$/u.test(path)
     && !/^tests\/(?:architecture|perf)\//u.test(path);
 }
 const ARCHITECTURE_HELPERS_ROOT = /^tests\/architecture\/(?:support|[^/]+)\/helpers\//u;
@@ -29,7 +28,6 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/integration/separations-run-fixtures.ts",
   "tests/support/fixtures/integration/settings-runtime-corruption-fixtures.ts",
   "tests/support/helpers/integration/storage-recovery-fixture.ts",
-
   "tests/support/fixtures/preflight/corpus.ts",
   "tests/support/helpers/synthetic-storage-admission.ts",
   "tests/support/helpers/admission-fixture.ts",
@@ -41,6 +39,8 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
   "tests/support/fixtures/storage/retained-historical-data.ts",
   "tests/support/fixtures/storage/historical-run-schema.ts",
+  "tests/support/fixtures/storage/historical-recent-schema.ts",
+  "tests/support/fixtures/storage/historical-authority-archive.ts",
   "tests/support/fixtures/storage/older-build-authority.ts",
 ]);
 const SHARED_ROOTS = ["tests/support/fixtures", "tests/support/helpers"];
@@ -65,6 +65,7 @@ function importsOf(path: string) {
 const RETENTION_CASE_IMPORTS = [["credential-source-retention-worker", "startup-upgrade-retention-cases"], ["startup-upgrade-retention-cases", "startup-upgrade-faults"], ["credential-source-retention-worker", "browser-root-retention"], ["credential-source-retention-worker", "logout-retention-cases"], ["credential-source-retention-worker", "setup-protected-close-retention"], ["credential-source-retention-worker", "source-retention-assertions"], ["logout-retention-cases", "logout-retention-seed"], ["logout-retention-cases", "logout-retention-resume"], ["logout-retention-cases", "logout-retention-faults"], ["logout-retention-seed", "logout-retention-cases"], ["logout-retention-resume", "logout-retention-cases"], ["logout-retention-faults", "logout-retention-fault-hooks"], ["logout-retention-fault-hooks", "logout-retention-cases"], ["logout-retention-faults", "logout-retention-cases"], ["logout-retention-faults", "source-retention-assertions"], ["setup-protected-close-retention", "source-retention-assertions"]].map(([owner, module]) => ({ owner: `tests/support/processes/${owner}.ts`, module: `tests/support/processes/${module}.js` }));
 const RETENTION_CASE_FILES = [...new Set(RETENTION_CASE_IMPORTS.map(({ module }) => module))].map(path => path.split("/").at(-1)?.replace(/\.js$/u, ".ts"));
 const PROCESS_ENTRYPOINTS = [
+  { file: "owned-child-probe.ts", consumers: ["tests/support/helpers/owned-child.integration.test.ts"] },
   { file: "ec-member-retry-controller.ts", consumers: ["tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts"] },
   { file: "relay-launcher-parent.ts", consumers: ["tests/scripts/dev/relay.windows-native.integration.test.ts"] },
   { file: "relay-drain-child.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
@@ -189,6 +190,10 @@ describe("test-data ownership", () => {
     assert.equal(childEntrypointBound(importer, `${prefix} function launch({ URL }: { URL: unknown }) { spawn(process.execPath, [fromUrl(${canonical})]); }`, file), false);
     assert.equal(childEntrypointBound(importer, `import { fileURLToPath as wrapper } from "node:url"; const holder = function wrapper() { spawn(wrapper(${canonical}), []); };`, file), false);
     assert.equal(childEntrypointBound(importer, `import { fileURLToPath as wrapper } from "node:url"; const holder = class wrapper { launch() { spawn(wrapper(${canonical}), []); } };`, file), false);
+    const owned = `import { startOwnedChild } from '../../../support/helpers/owned-child.js'; import { join } from 'node:path';`;
+    assert.equal(childEntrypointBound(importer, `${owned} startOwnedChild({ command: process.execPath, args: [join(process.cwd(), 'tests', 'support', 'processes', '${file}')] });`, file), true);
+    assert.equal(childEntrypointBound(importer, `${owned} startOwnedChild({ command: process.execPath, env: [join(process.cwd(), 'tests', 'support', 'processes', '${file}')] });`, file), false);
+    assert.equal(childEntrypointBound(importer, `import { startOwnedChild } from './elsewhere.js'; import { join } from 'node:path'; startOwnedChild({ args: [join(process.cwd(), 'tests', 'support', 'processes', '${file}')] });`, file), false);
 
   });
 

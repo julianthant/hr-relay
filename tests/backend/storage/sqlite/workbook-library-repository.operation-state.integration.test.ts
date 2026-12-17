@@ -102,38 +102,43 @@ function reach(phase: Phase): Opened {
   return { ...opened, operation, receipt };
 }
 
-function observe(phase: Phase, event: Event, opened: Opened): Effect {
-  const before = queue(opened);
-  if (event === "enqueue-same" || event === "enqueue-other") {
-    const body = opened.operation === undefined
-      ? patch(event, "001", event)
-      : event === "enqueue-same" ? opened.operation
-      : { ...opened.operation, change: { ...opened.operation.change, values: { "roster.notes": "other-note" } } };
-    try {
-      const sequence = opened.repository.enqueue(opened.id, body);
-      const after = queue(opened);
-      if (before.length === 0 && after.length === 1 && after[0].receipt_json === null && after[0].sequence === sequence) return "queued";
-      if (JSON.stringify(before) === JSON.stringify(after) && before[0]?.sequence === sequence) {
-        return before[0].receipt_json === null ? "replay" : "replay-with-receipt";
-      }
-    } catch (error) {
-      if (isConflict(error) && JSON.stringify(queue(opened)) === JSON.stringify(before)) return CONFLICT;
-      throw error;
-    }
-    throw new Error(`workbook-operation-test-enqueue:${phase}:${event}`);
-  }
-  if (event === "settle") {
-    opened.repository.drain(opened.id);
+type QueueRows = ReturnType<typeof queue>;
+
+function enqueueBody(event: Event, opened: Opened): unknown {
+  if (opened.operation === undefined) return patch(event, "001", event);
+  if (event === "enqueue-same") return opened.operation;
+  return { ...opened.operation, change: { ...opened.operation.change, values: { "roster.notes": "other-note" } } };
+}
+
+function observeEnqueue(phase: Phase, event: Event, opened: Opened, before: QueueRows): Effect {
+  try {
+    const sequence = opened.repository.enqueue(opened.id, enqueueBody(event, opened));
     const after = queue(opened);
-    if (before.length === 0 && after.length === 0) return "not-queued";
-    if (JSON.stringify(before) === JSON.stringify(after)) return "already-settled";
-    const written = after.find((row, index) => before[index]?.receipt_json == null && row.receipt_json != null);
-    const receipt = opened.repository.journal(opened.id).find(item => item.sequence === written?.sequence);
-    if (receipt?.state !== "applied" || opened.service.read(opened.id).workbook.sheets[0].rows[1].cells[2].value !== "settled-note") {
-      throw new Error(`workbook-operation-test-settle:${receipt?.state}`);
+    if (before.length === 0 && after.length === 1 && after[0].receipt_json === null && after[0].sequence === sequence) return "queued";
+    if (JSON.stringify(before) === JSON.stringify(after) && before[0]?.sequence === sequence) {
+      return before[0].receipt_json === null ? "replay" : "replay-with-receipt";
     }
-    return "receipt";
+  } catch (error) {
+    if (isConflict(error) && JSON.stringify(queue(opened)) === JSON.stringify(before)) return CONFLICT;
+    throw error;
   }
+  throw new Error(`workbook-operation-test-enqueue:${phase}:${event}`);
+}
+
+function observeSettle(opened: Opened, before: QueueRows): Effect {
+  opened.repository.drain(opened.id);
+  const after = queue(opened);
+  if (before.length === 0 && after.length === 0) return "not-queued";
+  if (JSON.stringify(before) === JSON.stringify(after)) return "already-settled";
+  const written = after.find((row, index) => before[index]?.receipt_json == null && row.receipt_json != null);
+  const receipt = opened.repository.journal(opened.id).find(item => item.sequence === written?.sequence);
+  if (receipt?.state !== "applied" || opened.service.read(opened.id).workbook.sheets[0].rows[1].cells[2].value !== "settled-note") {
+    throw new Error(`workbook-operation-test-settle:${receipt?.state}`);
+  }
+  return "receipt";
+}
+
+function observeBind(phase: Phase, opened: Opened, before: QueueRows): Effect {
   const version = opened.service.read(opened.id).version;
   const original = opened.operation ?? patch("missing-head", "001", "unbound");
   const digest = opened.receipt === undefined ? "a".repeat(64) : sha256Hex(canonicalJsonStringify(opened.receipt));
@@ -149,6 +154,13 @@ function observe(phase: Phase, event: Event, opened: Opened): Effect {
     throw error;
   }
   throw new Error(`workbook-operation-test-bind:${phase}`);
+}
+
+function observe(phase: Phase, event: Event, opened: Opened): Effect {
+  const before = queue(opened);
+  if (event === "enqueue-same" || event === "enqueue-other") return observeEnqueue(phase, event, opened, before);
+  if (event === "settle") return observeSettle(opened, before);
+  return observeBind(phase, opened, before);
 }
 
 for (const phase of Object.keys(expected) as Phase[]) {

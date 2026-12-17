@@ -1,32 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
-import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeDashboardTimeline } from "../../../../src/backend/app/composition/dashboard/timeline.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
-import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { readQueueRecordMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
-import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
-import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
-import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
+import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
-import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { importedLibraryId, importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
-import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
-import { openDashboardLogReader, openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { withUpgradedBackupCopy } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { RUN_EVIDENCE_SQL, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
@@ -35,16 +26,15 @@ import { readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "../.
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
-import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
+import { createRowStore } from "../../../../src/dashboard/client/index.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { DASHBOARD_REQUEST_REPORT_MESSAGE, debugFailureOutcome } from "../../../../src/models/events/debug-report.js";
 import { OcrPageReadingSchema } from "../../../../src/models/workflows/ocr/page-accounting.js";
 import { NotificationCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { dropRunSearchFts, restoreSchema36QueryIndexes, restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { dropRunSearchFts, restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
+import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { preAssistantFullAccessSnapshot, prePanelModeRetirementSnapshot } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
 import { DESCRIPTOR_SET_HASH, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -53,96 +43,15 @@ import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-revie
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { sessionFactoryHarness, healthyUcpathDriver } from "../../../support/helpers/phase1f-executor-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
-import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 import { historyWorld } from "../../../support/helpers/storage/transaction-history-fixture.js";
+import { clock, cleanups, openCurrentWorld, takeBackup, queryIndexes, invocationPlan, initializeCopyConfig, openCopyDashboard, assertImportCloseFailure } from "./imported-history-fixture.js";
 
-const clock = manualClock(new Date("2026-11-23T12:00:00.000Z"));
-const cleanups: (() => void | Promise<void>)[] = [];
+const credentials = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
+
 afterEach(async () => { try { for (const close of cleanups.splice(0).reverse()) await close(); } finally { vi.unstubAllGlobals(); } });
-const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, clock);
-const queryIndexes = (db: DatabaseSync) => db.prepare(`SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL
-  AND tbl_name IN (SELECT name FROM sqlite_master WHERE type='table') ORDER BY name`).all().map(row => String(row.name)).filter(name => !/_(lookup|owner)$/u.test(name));
-const invocationPlan = (db: DatabaseSync) => db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM commands WHERE family='run-lifecycle'
-  AND json_extract(request_json,'$.operation')='delegation-invocation' AND json_extract(request_json,'$.request.manifestId')=? ORDER BY id`).all("x").map(row => String(row.detail)).join("\n");
-
-function initializeCopyConfig(copy: Awaited<ReturnType<typeof openCurrentWorld>>, at: Clock) {
-  const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, hostConfigFacts({}), at,
-    { stateRoot: copy.stateRoot, artifactRoot: join(copy.stateRoot, "artifacts") });
-  const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
-  copy.database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId,
-    fingerprint: resolved.fingerprint, config: resolved.config, provenance: resolved.provenance });
-  return { configSnapshotId, fingerprint: resolved.fingerprint };
-}
-
-async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorld>>, at: Clock) {
-  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(copy.workspace, name));
-  const runtime = composeProfileRuntime({ admission: copy.machine, clock: at, hostFacts: { primaryDisplay: null } });
-  cleanups.push(() => runtime.logout.close());
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: at.now().toISOString() });
-  assert.ok(active.state === "active");
-  const lock = copy.admission.lifetime;
-  assert.ok(lock instanceof RuntimeLifetimeLock);
-  const realFetch = globalThis.fetch, outbound: string[] = [];
-  vi.stubGlobal("fetch", ((url, options) => {
-    const host = new URL(url instanceof Request ? url.url : url).hostname;
-    if (host !== "127.0.0.1") { outbound.push(host); throw new Error("unexpected-external-request"); }
-    return realFetch(url, options);
-  }) satisfies typeof fetch);
-  const spawn = vi.fn(() => { throw new Error("unexpected-worker-start"); });
-  const dashboard = await composeDashboardRuntime({ lifetimeLock: lock, admission: copy.machine, profile: { runtime, token: active.token },
-    repoRoot: copy.workspace, clock: at, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {},
-    preflightRunnerFactory: healthyRuntimePreflightRunners, workerProcess: { spawn } });
-  cleanups.push(() => dashboard.stop());
-  const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
-  return { client: createDashboardClient({ baseUrl }), baseUrl, outbound, spawn,
-    debugRecords: () => {
-      const reader = openDashboardLogReader(copy.stateRoot, copy.admission.profileBinding, 2000);
-      try { return reader.page({ after: 0, limit: 1000 }); } finally { reader.close(); }
-    } };
-}
 
 it("preserves the migration error when closing the private import copy fails", async () => {
-  const world = await openCurrentWorld();
-  const { manifest } = await takeBackup(world);
-  const backupPath = join(world.backupDirectory, manifest.backupFileName);
-  const predecessor = new DatabaseSync(backupPath);
-  try {
-    restoreSchema36QueryIndexes(predecessor);
-    predecessor.exec("DROP INDEX checkpoints_replay_idx");
-  } finally { predecessor.close(); }
-  const before = readFileSync(backupPath);
-  const closeError = new Error("private-import-copy-close-refused");
-  const actualClose: unknown = Reflect.get(DatabaseSync.prototype, "close");
-  assert.ok(typeof actualClose === "function");
-  let retained: { database: DatabaseSync; directory: string } | undefined;
-  const close = vi.spyOn(DatabaseSync.prototype, "close").mockImplementation(function (this: DatabaseSync) {
-    const path = this.location();
-    if (path !== null && basename(dirname(path)).startsWith(`${readonlyAuthorityCopyPrefix}${process.pid}-import-`)) {
-      retained = { database: this, directory: dirname(path) };
-      throw closeError;
-    }
-    Reflect.apply(actualClose, this, []);
-  });
-  try {
-    assert.throws(() => withReadonlyAuthoritySnapshot(backupPath, source =>
-      withUpgradedBackupCopy(world.admission, source, 36, world.admission.profileBinding, clock.now().toISOString(),
-        () => assert.fail("the migration must finish before reading"))), (error: unknown) => {
-      assert.ok(error instanceof AuthoritySourceClosureUnprovedError);
-      assert.ok(error.cause instanceof Error);
-      assert.match(error.cause.message, /no such index: checkpoints_replay_idx/u);
-      assert.deepEqual(error.errors, [error.cause, closeError]);
-      return true;
-    });
-    assert.ok(retained);
-    assert.equal(existsSync(retained.directory), true);
-    assert.deepEqual(readFileSync(backupPath), before);
-  } finally {
-    close.mockRestore();
-    if (retained !== undefined) {
-      retained.database.close();
-      rmSync(retained.directory, { recursive: true, force: true });
-    }
-  }
+  await assertImportCloseFailure();
 });
 
 it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history and workbooks without admitting their writes", async schemaVersion => {
@@ -254,7 +163,7 @@ it("serves archived notices as read alongside actionable copy notices", async ()
   copy.database.authority.notifications.create({ ...NOTIFICATION, notificationId: localId });
   copy.closeDatabase();
   const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite"), archive = readFileSync(archivePath);
-  const { client } = await openCopyDashboard(copy, clock), day = searchPartitionDay(clock.now());
+  const { client } = await openCopyDashboard(copy, clock, credentials), day = searchPartitionDay(clock.now());
   const archived = { notificationId: archivedId, readState: "read", state: "read", readOnlyHistory: true };
   const streamRows = createRowStore(), ready = Promise.withResolvers<void>();
   let live = false;
@@ -316,7 +225,7 @@ it.each([false, true])("records a refused command with an open run (imported arc
       configSnapshotId: config.configSnapshotId, configFingerprint: config.fingerprint } });
   }
   copy.closeDatabase();
-  const { client, baseUrl, debugRecords } = await openCopyDashboard(copy, clock);
+  const { client, baseUrl, debugRecords } = await openCopyDashboard(copy, clock, credentials);
   expect((await client.runDetail(runId)).runId).toBe(runId);
   const post = (path: string, body: unknown) => fetch(`${baseUrl}${path}`, {
     method: "POST", headers: { origin: baseUrl, "content-type": "application/json" }, body: JSON.stringify(body),
@@ -485,7 +394,7 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
       DROP TABLE run_requests; DROP TABLE settings_snapshots; DROP TABLE artifacts; DROP TABLE run_state_facts;
       UPDATE history_header SET schema_version=39,format=1`);
   } finally { archive.close(); }
-  const { client, outbound, spawn } = await openCopyDashboard(copy, clock);
+  const { client, outbound, spawn } = await openCopyDashboard(copy, clock, credentials);
   expect((await client.runDetail(sourceRun.envelope.runId)).runId).toBe(sourceRun.envelope.runId);
   const logs = await client.runSection(sourceRun.envelope.runId, "logs");
   assert.ok(logs.section === "logs");
@@ -657,7 +566,7 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
   expect(copy.database.authority.runs.listNonTerminal()).toEqual([]);
   copy.closeDatabase();
 
-  const { client, outbound, spawn } = await openCopyDashboard(copy, sourceClock);
+  const { client, outbound, spawn } = await openCopyDashboard(copy, sourceClock, credentials);
   const visible = new Set<string>();
   for (const day of days) for (const row of (await client.dashboardDay(day)).queueSurfaces) visible.add(row.runId);
   expect(visible).toContain(parentRun.envelope.runId);

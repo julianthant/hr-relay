@@ -3,6 +3,7 @@ import { describe,it } from "vitest";
 import { z } from "zod";
 import type { ApproveContext,PreviewRecord } from "../../../src/models/workflow/completion.js";
 import {
+CompletionConsumptionSpecSchema, CompletionGateSchema, ExtractedFieldSchema, MemberPlanEntrySchema, PreviewRecordSchema,
 defineCompletionProgram,
 definePredicate,
 revealCompletionProgram,
@@ -111,7 +112,6 @@ describe("completion program", () => {
       context: CONTEXT,
       document: DOCUMENT_SEED,
     });
-    // `sealed.stages` is a type error; the runtime shape agrees.
     assert.equal(Object.hasOwn(sealed, "stages"), false);
     assert.equal(revealCompletionProgram(sealed).stages.length, 2);
     assert.throws(
@@ -220,7 +220,6 @@ describe("completion program", () => {
       stages: [{
         per: "record" as const,
         to: signerWorkflow,
-        // "1234" is not an EID; the target's schema is what says so.
         derive: () => ({ emplId: "1234", recordId: RECORD_ID }),
         deriveItemId: itemIdFromRecord,
       }] as const,
@@ -253,8 +252,56 @@ describe("completion program", () => {
       },
     }, { mode: "complete-then-enqueue", plan });
     assert.equal(sealed.mode, "complete-then-enqueue");
-    // No approval gate exists for this arm — there is nothing to approve.
+    const program = revealCompletionProgram(sealed);
+    assert.equal(program.then.displayFailures, true);
+    const invalid = { ...program, then: { ...program.then } };
+    Reflect.set(invalid.then, "displayFailures", false);
+    assert.throws(() => defineCompletionProgram(invalid, { mode: "complete-then-enqueue", plan }), /display-only rows/u);
     assert.equal(sealed.gate, "none");
     assert.equal(revealCompletionProgram(sealed).then.per, "person");
   });
+});
+
+it("distinguishes blank from absent extraction", () => {
+  const key = "employee-id";
+  for (const value of [{ state: "present", text: "" }, { state: "absent" }]) {
+    assert.deepEqual(ExtractedFieldSchema.parse({ key, value }), { key, value });
+  }
+  for (const value of [undefined, "", { state: "present" }, { state: "absent", text: "" }]) {
+    assert.equal(ExtractedFieldSchema.safeParse({ key, value }).success, false);
+  }
+});
+
+it("requires stable record identity instead of an index", () => {
+  const preview = record(RECORD_ID, "10800001");
+  assert.equal(PreviewRecordSchema.parse(preview).recordId, RECORD_ID);
+  for (const recordId of [0, "0", "1", undefined]) {
+    assert.equal(PreviewRecordSchema.safeParse({ ...preview, recordId }).success, false);
+  }
+});
+
+it("requires a member item id before dispatch", () => {
+  const member = { recordId: RECORD_ID, itemId: UUID("5"), parentRunId: UUID("2"), delegatedRunId: UUID("3"),
+    sourceArtifactId: UUID("1"), subject: { kind: "eid", emplId: "10873698" } };
+  assert.deepEqual(MemberPlanEntrySchema.parse(member), member);
+  assert.throws(() => MemberPlanEntrySchema.parse({ ...member, itemId: undefined }));
+});
+
+it("admits approval as the sole staged gate", () => {
+  assert.equal(CompletionGateSchema.parse("approval"), "approval");
+  for (const gate of ["none", "review", "other"]) assert.throws(() => CompletionGateSchema.parse(gate));
+});
+
+it("requires an explicit membership policy", () => {
+  for (const memberShape of ["natural", "operation-member"]) {
+    assert.deepEqual(CompletionConsumptionSpecSchema.parse({ memberShape }), { memberShape });
+  }
+  assert.throws(() => CompletionConsumptionSpecSchema.parse({}));
+  assert.throws(() => CompletionConsumptionSpecSchema.parse({ memberShape: "operation" }));
+});
+
+it("permits suppression of document stages alone", () => {
+  const spec = { memberShape: "operation-member", suppress: ["document"] };
+  assert.deepEqual(CompletionConsumptionSpecSchema.parse(spec), spec);
+  assert.throws(() => CompletionConsumptionSpecSchema.parse({ ...spec, suppress: ["record"] }));
 });

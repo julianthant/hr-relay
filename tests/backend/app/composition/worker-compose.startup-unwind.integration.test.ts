@@ -40,8 +40,7 @@ it.each([
         "--session-generation", String(registry.sessionGeneration)],
       openDatabase: (options, openClock) => {
         assert.ok(issued);
-        opened = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined,
-          createStore({ admission: issued, stateRoot }));
+        opened = AuthorityDatabase.open(issued, options, { clock: openClock, credentials: createStore({ admission: issued, stateRoot }) });
         opened.bindLogPublisher(() => undefined);
         return opened;
       },

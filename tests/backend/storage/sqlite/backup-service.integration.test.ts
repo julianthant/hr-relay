@@ -63,13 +63,13 @@ describe("DB-only authority backups", () => {
       const partialBytes = readFileSync(stage), unpublishedBytes = readFileSync(unpublished);
 
       await assert.rejects(
-        upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { plan: true, hostFacts }, CLOCK),
+        upgradeReadyProfileStorage(profileBrowserClosure, f.machine, f.claim, { input: { plan: true, hostFacts }, clock: CLOCK }),
         /profile-stopped-upgrade-backup-membership-unproved/u,
       );
       assert.deepEqual(readFileSync(stage), partialBytes);
       assert.deepEqual(readFileSync(unpublished), unpublishedBytes);
 
-      const retry = await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, CLOCK);
+      const retry = await upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: CLOCK });
       assert.equal(retry.state, "upgraded");
       assert.equal(existsSync(stage), false);
       assert.equal(existsSync(unpublished), false);
@@ -91,7 +91,7 @@ describe("DB-only authority backups", () => {
 
       const recordedBytes = readFileSync(verified.backupPath);
       rmSync(manifestPath);
-      await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, hostFacts, CLOCK),
+      await assert.rejects(upgradeProfileAtStartup(profileBrowserClosure, f.machine, f.claim, { hostFacts, clock: CLOCK }),
         /profile-stopped-upgrade-backup-membership-unproved/u);
       assert.deepEqual(readFileSync(verified.backupPath), recordedBytes);
     } finally { await f.close(); }
@@ -381,7 +381,7 @@ describe("backup log copy and state snapshot order", () => {
     assert.throws(() => sealBackupLogDatabases(world.authorityPath, ordinaryLogs, true), /log-database-state-schema-mismatch/u);
 
     prepareUnenrolledPredecessor(world.machine, profileId);
-    const report = await upgradeProfileAtStartup(profileBrowserClosure, world.machine, profileId, hostFacts, CLOCK);
+    const report = await upgradeProfileAtStartup(profileBrowserClosure, world.machine, profileId, { hostFacts, clock: CLOCK });
     assert.equal(report.state, "upgraded");
     assert.equal(report.fromSchemaVersion, predecessor);
     assert.equal(report.toSchemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);

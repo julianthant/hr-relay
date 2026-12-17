@@ -125,13 +125,13 @@ function successCheckpoint(database: AuthorityDatabase, run: ReturnType<typeof p
     provenance: [{ path: "state", source: "derived", observedAt: NOW, originalObservedAt: NOW }],
     writtenAt: NOW,
   });
-  if (database.authority.runCheckpoints.get(
-    checkpoint.workflowId,
-    checkpoint.itemId,
-    checkpoint.nodeId,
-    checkpoint.attempt,
-    checkpoint.claimGeneration,
-  ) === undefined) {
+  if (database.authority.runCheckpoints.get({
+    workflowId: checkpoint.workflowId,
+    itemId: checkpoint.itemId,
+    nodeId: checkpoint.nodeId,
+    attempt: checkpoint.attempt,
+    claimGeneration: checkpoint.claimGeneration,
+  }) === undefined) {
     database.authority.runCheckpoints.insert(checkpoint);
   }
   return checkpoint;
@@ -187,7 +187,7 @@ export function createAuthorityAccountingTestWorld() {
 
   async function openDatabase(path: string | undefined = undefined, busyTimeoutMs = 250): Promise<AuthorityDatabase> {
     path ??= await databasePath();
-    const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, CLOCK);
+    const database = AuthorityDatabase.open({ path, busyTimeoutMs, migrationOwner: "unit-test" }, { clock: CLOCK });
     openDatabases.push(database);
     databasePaths.set(database, path);
     return database;

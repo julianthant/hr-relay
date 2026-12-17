@@ -6,7 +6,8 @@ import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-regist
 import { defineTaskContract, ContractFieldPathSchema } from "../../../src/models/task/task-contract.js";
 import { EidSchema, taskId, TaskIdSchema } from "../../../src/rules/identity/ids.js";
 import { fixtureDescriptor } from "../../support/fixtures/descriptor-fixtures.js";
-import { WRITE_FIXTURE_OBSERVATION, writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_OBSERVATION } from "../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../support/fixtures/write-sequencer-descriptors.js";
 
 const ALL_DESCRIPTORS = [
   ...DESCRIPTORS,

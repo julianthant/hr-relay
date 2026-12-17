@@ -32,7 +32,7 @@ function sequentialIds(lane = "0"): { uuid: () => string } {
 async function openDatabase(): Promise<AuthorityDatabase> {
   const profile = await createBoundProfileFixture();
   disposers.push(() => profile.close());
-  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "notification-durability" }, manualClock(new Date(NOW)));
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "notification-durability" }, { clock: manualClock(new Date(NOW)) });
   disposers.unshift(() => database.close());
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_2 }));

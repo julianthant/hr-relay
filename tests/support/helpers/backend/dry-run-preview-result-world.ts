@@ -8,7 +8,9 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSessions, type WriteFixtureWorld } from "../../fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions, type WriteFixtureWorld } from "../../fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../fixtures/write-sequencer-descriptors.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { type FinalizationHarness } from "../kuali-finalization-fixtures.js";
 import { ManualScheduler, recordingLogger, recordingTimelineEmitter } from "../phase1f-executor-harness.js";
@@ -96,7 +98,7 @@ export function createDryRunPreviewResultTestWorld() {
     const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
     const database = AuthorityDatabase.open(
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      clock,
+      { clock },
     );
     openDatabases.push(database);
 

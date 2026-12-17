@@ -11,7 +11,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { correctOcrField } from "../../../support/fixtures/ocr/source-pages.js";
-import { restoreSchema40OcrSearchTerms } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema40OcrSearchTerms } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
 import { scaledMs } from "../../../support/time-scale.js";
@@ -45,7 +45,7 @@ it("upgrades a stopped schema-40 profile and indexes the latest OCR review", asy
       assert.equal(originalReviews.length, 2);
     } finally { start.close(); }
 
-    const result = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, f.clock);
+    const result = await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { hostFacts: { primaryDisplay: null }, clock: f.clock });
     assert.deepEqual(result, { state: "upgraded", fromSchemaVersion: 40, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
     const directory = join(profile.stateRoot, "backups", "authority");
     const [backup] = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));

@@ -9,7 +9,7 @@ import {
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
-import { QUEUE_SORTS, type QueueOrder, type QueueSortKey } from "./queue-model.js";
+import { QUEUE_SORTS, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { needsYouCount, statusCount, totalCount, type StatusBucket, type StatusCountWire } from "../shell/shell-model.js";
 import { nonDefaultOptionCount, QUEUE_STATUS_FILTER_GROUPS, queueStatusFilterLabel, shownStatuses, statusFilterValue, toggleQueueFilter } from "./queue-filter-model.js";
 import { formatMonthDay } from "../../lib/date-format.js";
@@ -84,12 +84,17 @@ function AttentionToggle({ sort, order, onSort }: SortProps) {
   </DropdownMenuCheckboxItem>;
 }
 
-export function QueueHeader({ title, ask, startId, onStartRun, day, today, onDay, sort, order: grouped, onSort, active, counts, onFilter, dayMark }: {
-  title: string; ask: ReactNode; startId: string; onStartRun: () => void;
-  day: string; today: string; onDay: (day: string) => void; dayMark?: ReactNode;
+export type QueueHeaderDays = Readonly<{ day: string; today: string; onDay: (day: string) => void }>;
+
+export type QueueHeaderOptions = Readonly<{
   sort: QueueSortKey; order: QueueOrder; onSort: (next: QueueSortKey, order: QueueOrder) => void;
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
-}) {
+}>;
+
+export function QueueHeader({ title, ask, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
+  title: string; ask: ReactNode; startId: string; onStartRun: () => void; dayMark?: ReactNode;
+  days: QueueHeaderDays; options: QueueHeaderOptions;
+}>) {
   const order = sort === "attention" ? grouped : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };

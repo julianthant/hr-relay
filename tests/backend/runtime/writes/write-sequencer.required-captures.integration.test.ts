@@ -5,7 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { afterEach, describe, it } from "vitest";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import {
+  absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_ITEM_ID,
+  WRITE_FIXTURE_NODE_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();

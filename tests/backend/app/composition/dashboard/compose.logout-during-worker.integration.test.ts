@@ -54,8 +54,8 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     const credential = login.headers.get("x-relay-session") ?? undefined; assert.ok(credential); assert.ok(context);
     const profileId = f.machine.readProfileRegistry().activeProfileId; assert.ok(profileId);
     workerOwner = f.machine.profiles.admitProfile(profileId);
-    worker = AuthorityDatabase.open(workerOwner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-worker-fixture" }, clock,
-      undefined, undefined, undefined, createCredentialStore({ admission: workerOwner, stateRoot: f.stateRoot }));
+    worker = AuthorityDatabase.open(workerOwner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-worker-fixture" },
+      { clock, credentials: createCredentialStore({ admission: workerOwner, stateRoot: f.stateRoot }) });
     const logWriter = activeLogWriter(f.path); assert.ok(logWriter);
     worker.bindLogPublisher(logWriter.publish);
     const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: [{ emplId: "10873698" }], dryRun: false }, credential)).json());
@@ -91,13 +91,16 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     assert.equal(context.database.authority.runs.admission().state, "open", "fresh login must not inherit the prior generation's drain hold");
   } catch (error) { primary = error; }
   const failures: unknown[] = primary === undefined ? [] : [primary];
-  release.resolve();
-  worker?.close(); workerOwner?.release();
-  if (!exited) child?.exit(0, null);
-  if (logout !== undefined) await logout.catch(error => { failures.push(error); });
-  try { await app?.stop(); } catch (error) { failures.push(error); }
-  if (context !== undefined) { try { await context.account.close(); context.database.close(); context.admission.release(); } catch (error) { failures.push(error); } }
-  factory.mockRestore();
-  try { await f.close(); } catch (error) { failures.push(error); }
+  const closeOwnedResources = async () => {
+    release.resolve();
+    worker?.close(); workerOwner?.release();
+    if (!exited) child?.exit(0, null);
+    if (logout !== undefined) await logout.catch(error => { failures.push(error); });
+    try { await app?.stop(); } catch (error) { failures.push(error); }
+    if (context !== undefined) { try { await context.account.close(); context.database.close(); context.admission.release(); } catch (error) { failures.push(error); } }
+    factory.mockRestore();
+    try { await f.close(); } catch (error) { failures.push(error); }
+  };
+  await closeOwnedResources();
   if (failures.length > 0) throw new AggregateError(failures, "logout worker proof or owned fixture closure failed");
 });

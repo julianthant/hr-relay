@@ -13,10 +13,11 @@ import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { TransactionOutcomeSchema } from "../../../../src/rules/write-safety/write-safety-primitives.js";
 import { testRunLifecycle, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, buildWriteFixtureRegistry, WRITE_FIXTURE_EID, WRITE_FIXTURE_MOVED_EID, WRITE_FIXTURE_NODE_ID,
-  WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit, writeFixtureDescriptor,
-  writeFixtureQueuedRun,
-} from "../../../support/fixtures/write-sequencer-fixtures.js";
+  absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
+  WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_MOVED_EID, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 
@@ -48,8 +49,8 @@ function executeNext(h: Harness, writeSequencer: Sequencer = h.sequencer, taskNo
   };
   const claim = { workerId, claimGeneration: run.claimGeneration };
   return withBoundRunConfigFingerprint(manager, configFingerprint,
-    () => executeClaimedRun(deps, { run, claim, signal: new AbortController().signal }), "headless",
-    { runId, descriptorFingerprint: contractFingerprint });
+    () => executeClaimedRun(deps, { run, claim, signal: new AbortController().signal }), { browserMode: "headless",
+    screenshotContext: { runId, descriptorFingerprint: contractFingerprint } });
 }
 
 function divergentSettlement(h: Harness): Sequencer {

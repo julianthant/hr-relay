@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import type { RunQueuedWire, SpanEventWire } from "../../../models/events/types.js";
+import type { RunQueuedWire, SpanEventWire } from "../../../models/events/span-wire.js";
 import { NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { type TimelineAuthorityVisit } from "./authority-doctor-reads.js";
 import type { EarlierRunEvents } from "./authority-repositories.js";

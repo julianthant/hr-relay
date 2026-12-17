@@ -41,12 +41,18 @@ async function assertLabel(environment: object, build: object | undefined, text:
 }
 
 it.each([
-  ["a preview", { kind: "preview", scenario: "everyday" }, { branch: "task/review", commit: "3bd36f7" }, "task/review · 3bd36f7 · Seeded · everyday"],
+  ["a seeded dashboard", { kind: "installed", profile: "development", scenario: "everyday" }, { branch: "task/review", commit: "3bd36f7" }, "task/review · 3bd36f7 · Seeded · everyday"],
+  ["seeded staging", { kind: "installed", profile: "staging", scenario: "everyday" }, { branch: "staging", commit: "3bd36f7" }, "staging · 3bd36f7 · Seeded · everyday"],
+  ["a seeded dashboard without a stamped branch", { kind: "installed", profile: "development", scenario: "empty" }, { commit: "3bd36f7" }, "Unknown environment"],
+] as const)("labels %s from the seeded environment and the build stamp", async (_title, environment, build, text) => {
+  await assertLabel(environment, build, text);
+});
+
+it.each([
   ["production", { kind: "installed", profile: "production" }, { branch: "main", commit: "3bd36f7" }, "Production · 3bd36f7"],
   ["a missing commit", { kind: "installed", profile: "development" }, { branch: "development" }, "Unknown environment"],
-  ["a preview without a stamped branch", { kind: "preview", scenario: "empty" }, { commit: "3bd36f7" }, "Unknown environment"],
   ["a build without a stamp", { kind: "installed", profile: "production" }, undefined, "Unknown environment"],
-] as const)("labels %s from the served environment and the build stamp", async (_title, environment, build, text) => {
+] as const)("labels %s from the installed environment and the build stamp", async (_title, environment, build, text) => {
   await assertLabel(environment, build, text);
 });
 

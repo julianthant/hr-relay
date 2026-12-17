@@ -122,7 +122,7 @@ export interface StartupPersonStoreDependencies {
     read(): { readonly activeProfileId: string | null };
     advanceSession(profileId: null, reason: "profile-startup-held"): unknown;
   };
-  readonly readableWorkflowDescriptors: () => NonNullable<Parameters<typeof upgradeProtectedSettings>[5]>;
+  readonly readableWorkflowDescriptors: () => NonNullable<Parameters<typeof upgradeProtectedSettings>[3]["descriptors"]>;
   readonly upgradeStoppedControl: (control: RuntimeAdmission, hostFacts: HostConfigFacts, clock: Clock) => Promise<void>;
   readonly openFixedLayoutSource: (machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock) => AuthorityDatabase;
   readonly readBootSettings: (repositories: AuthorityRepositories) => SettingsFileRecord;

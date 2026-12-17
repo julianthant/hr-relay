@@ -62,8 +62,8 @@ function captureCurrentControlRemovals({ lifetime, workspace, options, coldLogou
   const operating = new Set(profileOperationInventory(locator.stateRoot)
     .map(entry => readProfileEvidence(join(machine, "operations", `${entry.operationId}.json`), ProfileOperationSchema).profileId));
   const publishing = lstatMaybe(join(control, "profile-publication.json")) !== undefined;
-  removals.push(...captureCanonicalCredentialStartupLocks(lifetime, workspace, locator.stateRoot, locator.installationId,
-    profileId => !publishing && !registered.has(profileId) && !operating.has(profileId)));
+  removals.push(...captureCanonicalCredentialStartupLocks(lifetime, workspace, locator.stateRoot, { installationId: locator.installationId,
+    abandonable: profileId => !publishing && !registered.has(profileId) && !operating.has(profileId) }));
 }
 
 function captureMachineRemovals({ workspace, options, readLocator, readMachineRegistry }: StartupRecovery,

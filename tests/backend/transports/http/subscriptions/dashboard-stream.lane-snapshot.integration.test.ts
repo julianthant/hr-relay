@@ -316,10 +316,10 @@ describe("a stream snapshot read on the navigation lane", () => {
   });
 
   it("bounds the outbox while the read is pending and resets a connection that overflows it", async () => {
-    const { hub, reads, status } = await laneHarness({ maxPending: 4, status: true });
+    const { hub, reads, listChanged } = await laneHarness({ maxPending: 4 });
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
-    for (let move = 0; move < 3; move++) status.move();
+    for (let move = 0; move < 3; move++) listChanged();
     assert.equal(read.signal?.aborted, true, "the overflowed connection gives up its place");
     read.answer(read.capture());
     const connection = await connecting;
@@ -340,6 +340,34 @@ describe("a stream snapshot read on the navigation lane", () => {
     const envelopes = [...connection.initial, ...await drain(connection)];
     assert.equal(envelopes.filter(envelope => envelope.type === "snapshot").length, 1);
     assertConverges(main, envelopes);
+  });
+
+  it("refuses three overtaken reads without overflowing on status moves and recovers on reconnect", async () => {
+    const { main, hub, reads, publish, status } = await laneHarness({ status: true });
+    const opening = Promise.allSettled([hub.connect({ day: DAY })]);
+    for (const identity of ["a", "b", "c"]) {
+      const read = lastRead(reads);
+      await publish(identity);
+      for (let move = 0; move < 100; move++) status.move();
+      assert.equal(read.signal?.aborted, false, "status updates did not overflow the waiting subscription");
+      read.answer(read.capture());
+      await tick();
+    }
+    const [outcome] = await opening;
+    assert.equal(outcome.status, "rejected");
+    const result = failureStatus(outcome.reason);
+    assert.equal(result.status, 503);
+    assert.ok(result.body.retryable && result.body.code === "DASHBOARD_SNAPSHOT_OVERTAKEN");
+    assert.equal(reads.length, 3);
+    assert.equal(hub.subscriberCount(), 0);
+    const reconnect = hub.connect({ day: DAY });
+    await answerAll(reads, 3);
+    const connection = await reconnect;
+    await status.settle(status.reads.at(-1), READY_STATUS);
+    const envelopes = [...connection.initial, ...await drain(connection)];
+    assertConverges(main, envelopes);
+    assert.deepEqual(envelopes.map(envelope => envelope.type), ["hello", "snapshot", "health", "change"]);
+    connection.close();
   });
 
   it("refuses a fresh handoff by name when a publication overtakes each of its reads, twice in a row, and frames the day once publications pause", async () => {
@@ -413,9 +441,8 @@ describe("a stream snapshot read on the navigation lane", () => {
     const { hub, reads, publish, status } = await laneHarness({ maxPending: 4, status: true });
     const connecting = hub.connect({ day: DAY });
     await publish("a");
-    status.move();
-    status.move();
-    assert.equal(lastRead(reads).signal?.aborted, false, "the place, health and two row changes are four");
+    for (let move = 0; move < 100; move++) status.move();
+    assert.equal(lastRead(reads).signal?.aborted, false, "the place, health and latest status fit the bound");
     await answerAll(reads);
     const connection = await connecting;
     for (const read of [...status.reads]) await status.settle(read, READY_STATUS);

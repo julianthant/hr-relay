@@ -10,7 +10,8 @@ import { describe,it } from "vitest";
 import { NativeCommandAuditSchema } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
-import { absentProbeEvidence,writeFixtureDescriptor,writeFixtureParallelDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor, writeFixtureParallelDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 async function harness(parallel = false) { const h = await sourceBoundHarness(parallel ? writeFixtureParallelDescriptor : writeFixtureDescriptor); return h; }
 async function completed(h: Awaited<ReturnType<typeof harness>>) {
@@ -32,7 +33,7 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
     try {
       const source = await completed(h);
       h.database.close();
-      const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, h.clock);
+      const database = AuthorityDatabase.open({ path: h.authorityPath, busyTimeoutMs: 250, migrationOwner: "repeat-proof" }, { clock: h.clock });
       held.database = database;
       const raw = new DatabaseSync(h.authorityPath);
       held.raw = raw;

@@ -112,8 +112,7 @@ function assertExactCheckpoint(
   connection: Pick<StoredTerminalDependencyConnection, "readCheckpoint">,
   dependency: Exclude<Dependency, ResolvedDelegation | { state: "asserted" | "not-run" | "gate-resolved" }>,
 ): void {
-  const stored = connection.readCheckpoint(checkpointLookupKey(dependency.checkpoint.workflowId, dependency.checkpoint.itemId,
-    dependency.nodeId, dependency.checkpoint.attempt, dependency.checkpoint.claimGeneration));
+  const stored = connection.readCheckpoint(checkpointLookupKey({ ...dependency.checkpoint, nodeId: dependency.nodeId }));
   if (stored === undefined) throw new Error(`terminal dependency ${dependency.nodeId} has no exact stored checkpoint`);
   if (stored.runId !== dependency.checkpoint.runId
     || stored.output.schemaHash !== dependency.outputSchemaHash

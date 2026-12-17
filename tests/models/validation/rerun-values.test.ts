@@ -6,7 +6,7 @@ import { RerunValueMappingSchema } from "../../../src/models/workflow/rerun-valu
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { eidMapping,mappedReadDescriptor } from "../../support/fixtures/rerun-values-fixtures.js";
-import { writeFixtureDescriptor } from "../../support/fixtures/write-sequencer-fixtures.js";
+import { writeFixtureDescriptor } from "../../support/fixtures/write-sequencer-descriptors.js";
 
 describe("explicit Rerun mapping admission", () => {
   it("retains frozen explicit coordinates without inventing a mapping for any other field", () => {
@@ -76,4 +76,11 @@ describe("explicit Rerun mapping admission", () => {
     assert.equal(descriptor.capabilities?.editData, undefined);
   });
 
+});
+
+it("refuses a checkpoint value on a Rerun mapping", () => {
+  assert.equal(RerunValueMappingSchema.safeParse(eidMapping).success, true);
+  for (const patch of [{ value: "10812345" }, { checkpoint: { output: { eid: "10812345" } } }]) {
+    assert.equal(RerunValueMappingSchema.safeParse({ ...eidMapping, ...patch }).success, false);
+  }
 });

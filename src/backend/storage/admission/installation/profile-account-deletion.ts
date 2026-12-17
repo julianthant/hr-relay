@@ -15,7 +15,7 @@ import { profileOperationInventory, profileRegistryWitness, readProfilePublicati
 
 export function finishAccountDeletion(control: string, locator: InstallationLocator, assertHeld: () => void, stoppedForward = false): void {
   const journal = join(control, "account-deletion.json");
-  try { resumeAccountDeletion(locator, journal, assertHeld, {
+  try { resumeAccountDeletion(locator, journal, assertHeld, { registry: {
     validate(prior, next) {
       const source = readProfilePublicationSource(control, locator);
       const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
@@ -29,7 +29,7 @@ export function finishAccountDeletion(control: string, locator: InstallationLoca
       atomicJson(source.witnessPath, profileRegistryWitness(locator.installationId, source.path, source.document));
       dropProfileRegistryProof(control, locator);
     },
-  }, stoppedForward); } catch (cause) { throw new AccountDeletionRefusedError(cause); }
+  }, stoppedForward }); } catch (cause) { throw new AccountDeletionRefusedError(cause); }
 }
 
 type DeletionOwner = Readonly<{

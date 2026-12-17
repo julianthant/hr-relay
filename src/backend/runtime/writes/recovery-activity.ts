@@ -42,8 +42,8 @@ export async function executeRecoveryFindings(input: RecoveryReadInput) {
   }
   const parsed = contract.input.parse({ emplId: target.emplId, expectedName: target.expectedName });
   return await executeRecoveryRead(input, async (deps, options) => {
-    return await deps.sessions.withDriver(need, options.instance, options.signal, async (driver, captureScreenshot) => {
-      const invocation = beginBoundedTask(deps, contract.id, options.signal, async (signal, recordData) => {
+    return await deps.sessions.withDriver(need, options.instance, options.signal, { operation: async (driver, captureScreenshot) => {
+      const invocation = beginBoundedTask(deps, contract.id, options.signal, { run: async (signal, recordData) => {
         options.onTaskSignal?.(signal);
         const raw: unknown = await Reflect.apply(task.impl.run, undefined, [{
           input: parsed, ctx: {
@@ -54,13 +54,13 @@ export async function executeRecoveryFindings(input: RecoveryReadInput) {
           }
         }]);
         return raw;
-      });
+      } });
       deps.retainCallback?.(invocation.settlement);
       const result = await invocation.bounded;
       const output = UcpathTransactionFindingsReadSchema.parse(result.raw);
       await captureScreenshot();
       return output;
-    }, { ...options.screenshotOwner, taskId: contract.id });
+    }, screenshotOwner: { ...options.screenshotOwner, taskId: contract.id } });
   });
 }
 

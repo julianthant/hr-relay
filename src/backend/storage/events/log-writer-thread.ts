@@ -4,15 +4,25 @@ import { LogWriterRequestSchema, LogWriterStartSchema, type LogAppendResult, typ
 import { createLogWriterBatch } from "./log-writer-batch.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 
-function run(port: NonNullable<typeof parentPort>) {
-  const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
-  const databases = openLogDatabases(statePath, root, "live");
-  let last = through;
+function reconcile(port: NonNullable<typeof parentPort>, databases: ReturnType<typeof openLogDatabases>) {
   try {
     port.postMessage({ kind: "reconciling" });
     databases.reconcile();
   }
   catch (error) { databases.close(); throw error; }
+}
+
+function urgentMutation(mutation: Extract<LogWriterRequest, { kind: "append" }>["mutation"]) {
+  const payload = mutation.kind === "append" ? mutation.record.payload : undefined;
+  return (mutation.kind !== "append")
+    || (payload?.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task");
+}
+
+function run(port: NonNullable<typeof parentPort>) {
+  const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
+  const databases = openLogDatabases(statePath, root, "live");
+  let last = through;
+  reconcile(port, databases);
   const rows: { sequence: number; eventId: string; result: LogAppendResult }[] = [];
   let notes: TimelineEventRecord[] = [];
   const acknowledge = (through: number) => {
@@ -40,11 +50,8 @@ function run(port: NonNullable<typeof parentPort>) {
     last = request.sequence;
     if (request.kind === "append") {
       const { mutation } = request;
-      // A prune or purge must follow the commit for any append it can remove.
       if (mutation.kind !== "append") batch.drain();
-      const payload = mutation.kind === "append" ? mutation.record.payload : undefined;
-      const urgent = (mutation.kind !== "append")
-        || (payload?.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task");
+      const urgent = urgentMutation(mutation);
       batch.append(last, request, urgent);
       return;
     }

@@ -260,7 +260,7 @@ function savingStep(flow: Flow, step: Step, index: number, operation: AssistantC
   const approved = proposalId(step);
   if (approved !== undefined && ports.proposals.hasCurrentChainAnswer(approved, step.id) && !needsReview(step)) {
     change("running", step, { next: "running", event: { phase: "started" } });
-    return { kind: "execute" as const, execution: ports.proposals.runChainStep(approved, step.id, signal, check, wait) };
+    return { kind: "execute" as const, execution: ports.proposals.runChainStep(approved, step.id, signal, { check, waitForRun: wait }) };
   }
   const candidates = depends(operation) ? [step] : chain.steps.slice(index).filter(candidate =>
     candidate.kind === "saving" && candidate.state !== "done" && !depends(candidate.operation) && notes(candidate, "done") === undefined

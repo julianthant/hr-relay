@@ -299,12 +299,9 @@ describe("history push on re-press (unit F4b finding 2)", () => {
 describe("the settings nav renders real navigation, not buttons (unit F4b finding 4)", () => {
   const markup = renderToStaticMarkup(createElement(DashboardClientProvider, {
     client: STATIC_SETTINGS_CLIENT,
-    children: createElement(SettingsPage, { profileName: "Synthetic Operator", onClose: () => undefined,
-
-    section: SETTINGS_KEYBOARD_SECTION_ID,
-    actorId: "local-operator",
-    descriptorFingerprint: "a".repeat(64),
-    onSection: () => undefined,
+    children: createElement(SettingsPage, {
+      navigation: { section: SETTINGS_KEYBOARD_SECTION_ID, onClose: () => undefined, onSection: () => undefined },
+      profile: { actorId: "local-operator", profileName: "Synthetic Operator", descriptorFingerprint: "a".repeat(64) },
     }),
   }));
 

@@ -1,185 +1,26 @@
 import { ProtectedInputBindingsSchema, valueFreeProtectedInput } from "../write-safety/protected-input.js";
 import { z } from "zod";
 import { RunCompletionSchema } from "./completion.js";
-import { DiagnosticSafetyVersionSchema } from "../trust/failure.js";
-import { JsonValueSchema, canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { WriteParkCodeSchema } from "../../rules/write-safety/write-safety-primitives.js";
+import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
 import { RunDisplayNameSchema } from "./display-name.js";
-import {
-  CommandIdSchema,
-  EvidenceReceiptIdSchema,
-  FailureIdSchema,
-  FingerprintSchema,
-  GateIdSchema,
-  IsoInstantSchema,
-  NodeIdSchema,
-  NonNegativeIntSchema,
-  PositiveIntSchema,
-  WorkerIdSchema,
-  WriteIntentIdSchema,
-  RunSessionIdSchema,
-} from "../../rules/identity/ids.js";
+import { FingerprintSchema, IsoInstantSchema, NonNegativeIntSchema, PositiveIntSchema, WorkerIdSchema, RunSessionIdSchema } from "../../rules/identity/ids.js";
 import { AppVersionSchema } from "../dashboard/primitives.js";
 import { SchemaBoundCanonicalValueSchema } from "../validation/schema-bound-value.js";
-import { VerdictKeySchema } from "../workflow/presentation.js";
 import { PredecessorRunEnvelopeSchema, RunEnvelopeSchema } from "./envelope.js";
-import type { DependencyRecord } from "../../rules/workflow/dependencies.js";
-import { GateSourceKindSchema } from "../workflow/gates.js";
-import { RunOutcomeSchema, RequeueCauseSchema } from "./lifecycle-vocabulary.js";
 
+import { RunLifecycleSchema, RunDelegationRefreshSchema, isClaimedRunState } from "./run-lifecycle.js";
+export {
+  RunStateSchema,
+  type RunState,
+  RunLifecycleSchema,
+  type RunLifecycle,
+  isClaimedRunState,
+  isTerminalRunState,
+  runTransitionViolation,
+  delegationDependencyTransitionViolation,
+  RunDelegationRefreshSchema,
+} from "./run-lifecycle.js";
 export { RunOutcomeSchema } from "./lifecycle-vocabulary.js";
-export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
-
-export type RequeueCause = z.infer<typeof RequeueCauseSchema>;
-
-export const RunStateSchema = z.enum([
-  "queued",
-  "claimed",
-  "validating",
-  "running",
-  "parked-gate",
-  "parked-write",
-  "terminal",
-]);
-export type RunState = z.infer<typeof RunStateSchema>;
-
-const ClaimFields = {
-  workerId: WorkerIdSchema,
-  claimedAt: IsoInstantSchema,
-  heartbeatAt: IsoInstantSchema,
-} as const;
-
-export const RunLifecycleSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("queued"),
-    notBefore: IsoInstantSchema.optional(),
-    requeuedFrom: RequeueCauseSchema.optional(),
-  }),
-  z.strictObject({ state: z.literal("claimed"), ...ClaimFields }),
-  z.strictObject({ state: z.literal("validating"), ...ClaimFields }),
-  z.strictObject({
-    state: z.literal("running"),
-    ...ClaimFields,
-    currentNodeId: NodeIdSchema.optional(),
-  }),
-  z.strictObject({
-    state: z.literal("parked-gate"),
-    gateId: GateIdSchema,
-    parkedAt: IsoInstantSchema,
-    resumeAt: NodeIdSchema,
-    sourceBinding: z.strictObject({
-      kind: GateSourceKindSchema,
-      sourceId: z.string().min(1),
-      correlationKey: z.string().min(1),
-      correlationDigest: FingerprintSchema,
-      eventSchemaHash: FingerprintSchema,
-      resultSchemaHash: FingerprintSchema,
-      attempt: PositiveIntSchema,
-      parkedVersion: PositiveIntSchema,
-    }).optional(),
-  }),
-  z.strictObject({
-    state: z.literal("parked-write"),
-    writeIntentId: WriteIntentIdSchema,
-    intentGeneration: PositiveIntSchema,
-    parkedAt: IsoInstantSchema,
-    code: WriteParkCodeSchema,
-    message: z.string().min(1),
-  }),
-  z.strictObject({
-    state: z.literal("terminal"),
-    outcome: RunOutcomeSchema,
-    endedAt: IsoInstantSchema,
-    failureId: FailureIdSchema.optional(),
-    errorSummary: z.string().min(1).optional(),
-    diagnosticSafetyVersion: DiagnosticSafetyVersionSchema.optional(),
-    verdict: VerdictKeySchema.optional(),
-    evidenceReceiptId: EvidenceReceiptIdSchema.optional(),
-  }),
-]).superRefine((lifecycle, context) => {
-  if (lifecycle.state !== "terminal") return;
-  if (lifecycle.outcome === "failed" && lifecycle.failureId === undefined) {
-    context.addIssue({
-      code: "custom",
-      path: ["failureId"],
-      message: "a failed run must name its structured failure record",
-    });
-  }
-  if (lifecycle.outcome !== "failed" && lifecycle.failureId !== undefined) {
-    context.addIssue({
-      code: "custom",
-      path: ["failureId"],
-      message: `outcome ${lifecycle.outcome} cannot carry a failure record`,
-    });
-  }
-});
-export type RunLifecycle = z.infer<typeof RunLifecycleSchema>;
-
-export const ClaimedRunStateSchema = z.enum(["claimed", "validating", "running"]);
-export type ClaimedRunState = z.infer<typeof ClaimedRunStateSchema>;
-
-export function isClaimedRunState(state: RunState): state is ClaimedRunState {
-  return ClaimedRunStateSchema.safeParse(state).success;
-}
-
-export function isTerminalRunState(lifecycle: RunLifecycle): boolean {
-  return lifecycle.state === "terminal";
-}
-
-const LEGAL_RUN_TRANSITIONS: ReadonlyMap<RunState, readonly RunState[]> = new Map([
-  ["queued", ["queued", "claimed", "terminal"]],
-  ["claimed", ["claimed", "validating", "parked-write", "queued", "terminal"]],
-  ["validating", ["validating", "running", "parked-write", "queued", "terminal"]],
-  ["running", ["running", "parked-gate", "parked-write", "queued", "terminal"]],
-  ["parked-gate", ["parked-gate", "queued", "terminal"]],
-  ["parked-write", ["parked-write", "queued", "terminal"]],
-  ["terminal", ["queued"]],
-]);
-
-export const TERMINAL_RUN_REQUEUES = Object.freeze({
-  "interrupted-requeue": Object.freeze(["interrupted"] as const),
-  "delegation-refresh-reopen": Object.freeze(["done", "failed"] as const),
-});
-
-export function runTransitionViolation(from: RunLifecycle, to: RunLifecycle,
-  target?: Readonly<{ delegationRefresh?: RunDelegationRefresh }>): string | undefined {
-  if (canonicalJsonStringify(from) === canonicalJsonStringify(to)) return undefined;
-  const allowed = LEGAL_RUN_TRANSITIONS.get(from.state);
-  if (allowed === undefined) return `unknown run state ${from.state}`;
-  if (!allowed.includes(to.state)) {
-    return `${from.state} cannot transition to ${to.state}; legal next states are ${allowed.join(", ")}`;
-  }
-  if (from.state === "terminal") {
-    const requeues: Readonly<Record<keyof typeof TERMINAL_RUN_REQUEUES, readonly RunOutcome[]>> = TERMINAL_RUN_REQUEUES;
-    if (requeues["delegation-refresh-reopen"].includes(from.outcome)) {
-      if (target?.delegationRefresh?.phase !== "waiting") {
-        return `a ${from.outcome} run is final; only an interrupted run may be requeued, or a done or failed parent reopened with a waiting delegation refresh`;
-      }
-    } else if (!requeues["interrupted-requeue"].includes(from.outcome)) {
-      return `a ${from.outcome} run is final; only an interrupted run may be requeued`;
-    }
-  }
-  if (from.state === "queued" && to.state === "terminal"
-    && !["cancelled", "discarded", "superseded"].includes(to.outcome)) {
-    return `a queued run cannot end as ${to.outcome} without being claimed first`;
-  }
-  return undefined;
-}
-
-type DelegationDependencyState = DependencyRecord["state"];
-const LEGAL_DELEGATION_DEPENDENCY_TRANSITIONS: ReadonlyMap<DelegationDependencyState, readonly DelegationDependencyState[]> = new Map([
-  ["active", ["satisfied", "failed", "cancelled"]],
-  ["failed", ["active"]],
-  ["cancelled", ["active"]],
-  ["satisfied", []],
-]);
-
-export function delegationDependencyTransitionViolation(from: DelegationDependencyState, to: DelegationDependencyState): string | undefined {
-  const allowed = LEGAL_DELEGATION_DEPENDENCY_TRANSITIONS.get(from) ?? [];
-  if (allowed.includes(to)) return undefined;
-  return allowed.length === 0 ? `a ${from} delegation member is final`
-    : `a ${from} delegation member cannot become ${to}; legal next states are ${allowed.join(", ")}`;
-}
 
 export const RunInputStorageSchema = z.strictObject({
   workbookReferences: z.array(SchemaBoundCanonicalValueSchema).optional(),
@@ -200,15 +41,6 @@ export const RunPauseSchema = z.discriminatedUnion("state", [
   SettledPauseSchema.extend({ origin: RunPauseOriginSchema }),
 ]);
 export type RunPause = z.infer<typeof RunPauseSchema>;
-
-export const RunDelegationRefreshSchema = z.strictObject({
-  commandId: CommandIdSchema,
-  nodeId: NodeIdSchema,
-  phase: z.enum(["waiting", "settled"]),
-  retryCommandIds: z.array(CommandIdSchema).min(1),
-}).refine(value => new Set(value.retryCommandIds).size === value.retryCommandIds.length,
-  { message: "delegation refresh retries must be unique" });
-export type RunDelegationRefresh = z.infer<typeof RunDelegationRefreshSchema>;
 
 const RunRecordBaseSchema = z.strictObject({
   envelope: RunEnvelopeSchema,
@@ -256,13 +88,14 @@ function refineRunRecord(record: RefinedRunRecord, context: z.RefinementCtx): vo
     });
   }
 }
+function hasSettledOutcome(lifecycle: RefinedRunRecord["lifecycle"]): boolean {
+  return lifecycle.state === "terminal" && ["done", "failed"].includes(lifecycle.outcome);
+}
+
 function refineRunCompletion(run: RefinedRunRecord, context: z.RefinementCtx): void {
-  if (run.delegationRefresh?.phase === "waiting" && run.lifecycle.state !== "queued"
-    && !(run.lifecycle.state === "terminal" && !["done", "failed"].includes(run.lifecycle.outcome))) {
-    context.addIssue({ code: "custom", path: ["delegationRefresh"], message: "a waiting delegation refresh cannot execute or complete" });
-  }
+  refineDelegationRefresh(run, context);
   const completion = run.completion;
-  const settled = run.lifecycle.state === "terminal" && ["done", "failed"].includes(run.lifecycle.outcome);
+  const settled = hasSettledOutcome(run.lifecycle);
   if (settled !== (completion !== undefined)) {
     context.addIssue({ code: "custom", path: ["completion"], message: "done/failed requires completion; other states cannot carry it" });
     return;
@@ -274,6 +107,13 @@ function refineRunCompletion(run: RefinedRunRecord, context: z.RefinementCtx): v
     || (run.version === completion.expectedVersion + 1 && run.updatedAt !== completion.authorizedAt)
     || (completion.kind === "failed" && run.lifecycle.failureId !== completion.failureId)) {
     context.addIssue({ code: "custom", path: ["completion"], message: "completion does not bind the exact terminal consequence" });
+  }
+}
+
+function refineDelegationRefresh(run: RefinedRunRecord, context: z.RefinementCtx): void {
+  if (run.delegationRefresh?.phase === "waiting" && run.lifecycle.state !== "queued"
+    && !(run.lifecycle.state === "terminal" && !["done", "failed"].includes(run.lifecycle.outcome))) {
+    context.addIssue({ code: "custom", path: ["delegationRefresh"], message: "a waiting delegation refresh cannot execute or complete" });
   }
 }
 

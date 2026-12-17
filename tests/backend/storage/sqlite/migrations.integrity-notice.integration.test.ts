@@ -104,7 +104,7 @@ function assertCanSignIn(profile: FixtureProfile, profileId: string, keptId: str
     const admission = machine.profiles.admitProfile(profileId);
     try {
       const credentials = createCredentialStore({ admission, stateRoot });
-      using reopened = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "integrity-notice-removal" }, clock, undefined, undefined, undefined, credentials);
+      using reopened = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "integrity-notice-removal" }, { clock, credentials });
       assert.equal(reopened.getMeta().schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
       assert.equal(reopened.authority.notificationHealth.get("disk-space")?.active, false);
       assert.equal(reopened.authority.notifications.get(keptId)?.trigger, "storage");

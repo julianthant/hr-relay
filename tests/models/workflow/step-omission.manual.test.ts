@@ -53,6 +53,8 @@ describe("manual field kinds", () => {
     assert.deepEqual(schema.parse({ oathDate: "2026-06-18" }), { oathDate: "2026-06-18" });
     assert.equal(schema.safeParse({ oathDate: "06/18/2026" }).success, false);
     assert.equal(schema.safeParse({ oathDate: "2026-02-30" }).success, false);
+    assert.equal(schema.safeParse({ oathDate: "02/29/2028" }).success, false);
+    assert.deepEqual(schema.parse({ oathDate: "2028-02-29" }), { oathDate: "2028-02-29" });
   });
 });
 
@@ -101,6 +103,12 @@ describe("representation check", () => {
   const integer = { key: "count", label: "Count", kind: "integer", min: 3 } as const;
   const list = { key: "codes", label: "Codes", kind: "text-list" } as const;
 
+  it("requires a sufficient first inclusive arm", () => {
+    assert.equal(stepManualFieldFitsLeaf(text, z.union([z.string(), z.literal("ok")])), true);
+    assert.equal(stepManualFieldFitsLeaf(text, z.union([z.literal("ok"), z.string()])), false);
+    assert.equal(stepManualFieldFitsLeaf(text, z.xor([z.string(), z.literal("ok")])), false);
+  });
+
   it("accepts a leaf whose every check the field's own constraints imply", () => {
     for (const [field, leaf] of [
       [text, z.string()], [text, z.string().min(1)], [text, z.string().optional()], [text, z.union([z.string(), z.number()])],
@@ -113,6 +121,7 @@ describe("representation check", () => {
 
   it("refuses a narrower same-kind leaf, a transform, a refinement or anything it cannot establish", () => {
     for (const [field, leaf] of [
+      [text, z.string().min(2).catch("fallback")], [text, z.string().toLowerCase()],
       [text, z.literal("Typed value")], [text, z.string().min(5)], [text, z.string().max(20)], [text, z.string().refine(() => true)],
       [text, z.string().trim()], [text, z.string().transform((value) => value)], [text, z.string().catch("x")], [text, z.email()], [text, EidSchema],
       [usDate, z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/u)], [usDate, z.iso.date()], [isoDate, UsDateFactSchema], [eid, z.string().regex(/^108\d{5}$/u)],

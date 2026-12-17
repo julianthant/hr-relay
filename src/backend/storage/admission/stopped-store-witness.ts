@@ -7,17 +7,21 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { noSymlinkAncestry, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
-import { readMetaRow } from "../sqlite/authority-connection.js";
+import { readIntPragma, readMetaRow } from "../sqlite/authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
-import { captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
+import { advanceRestoreFenceDigest, captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
 import type { RuntimeAdmission } from "./admission.js";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
-export const StoreWitnessSchema = z.strictObject({
+const StoreWitnessSchema = z.strictObject({
   version: z.literal(1), installationId: z.uuid(), profileId: z.uuid(), sourceDatabaseIdentity: digest,
   schemaVersion: z.number().int().positive(), generation: z.number().int().nonnegative(),
   epoch: z.uuid(), publication: z.uuid(), fences: digest,
+});
+export const LostStoreSchema = z.strictObject({
+  witness: StoreWitnessSchema,
+  file: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/u), byteSize: z.number().int().nonnegative() }).nullable(),
 });
 type StoreWitness = z.infer<typeof StoreWitnessSchema>;
 const UpgradeSource = z.strictObject({
@@ -217,7 +221,26 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
     fingerprint: inspection.authorityContentFingerprint });
 }
 
-type Commit = Readonly<{ admission: RuntimeAdmission; database: Source; path: string; upgrade?: UpgradeSource; unchanged?: boolean }>;
+type Delta = Readonly<{ cursor: number; high: number; dataVersion: number; tables: ReadonlySet<string> }>;
+type Commit = Readonly<{ admission: RuntimeAdmission; database: Source; path: string; upgrade?: UpgradeSource; delta?: Delta | undefined }>;
+type Cache = Readonly<{
+  publication: string; high: number; dataVersion: number; schema: number; proof: ReturnType<typeof advanceRestoreFenceDigest>;
+}>;
+const committed = new WeakMap<Source, Cache>();
+const unrelated = new Set(["worker_slots", "worker_pools", "auth_leases", "notifications", "notification_states"]);
+
+function commitDigest({ database, delta, upgrade }: Commit, prior: StoreWitness | null) {
+  if (!prior || !delta || upgrade) return undefined;
+  const cache = committed.get(database);
+  const schema = readIntPragma(database, "schema_version");
+  const reusable = cache && cache.publication === prior.publication && cache.proof.digest === prior.fences
+    && cache.high === delta.cursor && cache.dataVersion === delta.dataVersion && cache.schema === schema;
+  const previous = reusable ? cache.proof : undefined;
+  const unchanged = [...delta.tables].every(name => unrelated.has(name));
+  const proof = unchanged ? previous : advanceRestoreFenceDigest(database, delta.tables, previous);
+  return { digest: proof?.digest ?? prior.fences, cache: proof && { proof, schema, high: delta.high, dataVersion: delta.dataVersion } };
+}
+
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
   const { admission, database, path, upgrade } = input;
   if (path !== join(admission.stateRoot, "state.db") || admission.checks.isProfileInitialization()
@@ -225,7 +248,8 @@ export function commitWithStoreWitness(input: Commit, commit: () => void) {
   const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
   withPrivateFileLock(store.control, paths.lock, held => {
     const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
-    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), input.unchanged ? prior?.fences : undefined);
+    const fences = commitDigest(input, prior);
+    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), fences?.digest);
     const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
     if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
     held.assertHeld();
@@ -233,6 +257,8 @@ export function commitWithStoreWitness(input: Commit, commit: () => void) {
     commit();
     held.assertHeld();
     settle(paths, next, prior);
+    if (fences?.cache) committed.set(database, { ...fences.cache, publication: next.publication });
+    else committed.delete(database);
   });
 }
 

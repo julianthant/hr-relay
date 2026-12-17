@@ -1,20 +1,10 @@
-import { FingerprintSchema } from "../../../rules/identity/ids.js";
-import { compileWorkflow, composeWorkflowModule, type AnyWorkflowDefinition, type PrecomputedWorkflowIdentity, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
+import { composeWorkflowModule, type AnyWorkflowDefinition, type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { taskStoreRegistry } from "./task-registry.js";
+import { compileRegisteredWorkflow } from "./workflow-descriptors.js";
 import { ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
 
-declare const RELAY_WORKFLOW_FINGERPRINTS: Readonly<Record<string, string>> | undefined;
-const BUILT_FINGERPRINTS = typeof RELAY_WORKFLOW_FINGERPRINTS === "undefined" ? undefined : RELAY_WORKFLOW_FINGERPRINTS;
-
-function builtIdentity(definition: AnyWorkflowDefinition): PrecomputedWorkflowIdentity | undefined {
-  if (BUILT_FINGERPRINTS === undefined) return undefined;
-  const id = String(definition.id);
-  if (!Object.hasOwn(BUILT_FINGERPRINTS, id)) throw new Error(`relay-workflow-fingerprint-unbuilt: ${id}`);
-  return { contractFingerprint: FingerprintSchema.parse(BUILT_FINGERPRINTS[id]) };
-}
-
 export function composeRegisteredWorkflow(definition: AnyWorkflowDefinition): WorkflowModule {
-  return composeWorkflowModule(compileWorkflow(definition, builtIdentity(definition)), taskStoreRegistry.stores);
+  return composeWorkflowModule(compileRegisteredWorkflow(definition), taskStoreRegistry.stores);
 }
 
 export const WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS]

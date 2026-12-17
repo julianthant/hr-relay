@@ -41,7 +41,7 @@ it("propagates a run abort and proves a late login closed before leasing again",
   const run = new AbortController();
   const cause = new Error("run cancelled");
   const refused = assert.rejects(
-    sessions.withDriver(NEED, "prod", run.signal, async () => assert.fail("cancelled login reached its lease")),
+    sessions.withDriver(NEED, "prod", run.signal, { operation: async () => assert.fail("cancelled login reached its lease") }),
     error => error === cause,
   );
   try {
@@ -51,7 +51,7 @@ it("propagates a run abort and proves a late login closed before leasing again",
     assert.equal(loginSignal?.reason, cause);
     assert.equal(harness.closes(), 0);
 
-    const next = sessions.withDriver(NEED, "prod", new AbortController().signal, async driver => driver.system);
+    const next = sessions.withDriver(NEED, "prod", new AbortController().signal, { operation: async driver => driver.system });
     finishLogin.resolve();
     assert.equal(await next, "ucpath");
     assert.equal(harness.opens(), 2);
@@ -69,10 +69,10 @@ it("refuses profile preparation and a later driver lease after native close fail
   const sessions = await world.manager(harness, events);
   const signal = new AbortController().signal;
   try {
-    await sessions.withDriver(NEED, "prod", signal, async () => undefined);
+    await sessions.withDriver(NEED, "prod", signal, { operation: async () => undefined });
     await assert.rejects(sessions.prepareProfile(NEED, "different", signal), /injected close failure/u);
     await assert.rejects(
-      sessions.withDriver(NEED, "prod", signal, async () => assert.fail("unproved closure reached its lease")),
+      sessions.withDriver(NEED, "prod", signal, { operation: async () => assert.fail("unproved closure reached its lease") }),
       /unresolved failed-close proof/u,
     );
     assert.equal(harness.probes(), 0);
@@ -138,7 +138,7 @@ it("releases Duo before yielding the parent login lock and opens a new gate for 
   sessions.bindRunConfigFingerprint(world.RUN_FINGERPRINT);
   try {
     await assert.rejects(
-      sessions.withDriver(NEED, "prod", new AbortController().signal, async () => assert.fail("Duo refused both logins")),
+      sessions.withDriver(NEED, "prod", new AbortController().signal, { operation: async () => assert.fail("Duo refused both logins") }),
       error => error instanceof Error && error.cause === refusal && /refused .* AGAIN/u.test(error.message),
     );
     assert.deepEqual(trace, ["open ceremony", "open browser", "take parent login lock", "attempt login",

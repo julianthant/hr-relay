@@ -88,8 +88,7 @@ function readRun(admission: RuntimeAdmission, identity: string, json: boolean, c
     person.assertProfileRuntime();
     const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
     database = AuthorityDatabase.open(person,
-      { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-explain" }, clock,
-      undefined, undefined, undefined, credentials);
+      { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-explain" }, { clock, credentials });
     selected.assertCurrent();
     const view = explainRunFrom(database, identity, runId => {
       const reader = openDashboardLogReader(person.stateRoot, person.profileBinding, 250);

@@ -255,8 +255,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
 
   it("refuses service and direct backup capture while preserving source and credentials", async () => {
     const f = await openProfile();
-    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
     const credential = join(f.stateRoot, "credentials", "protected.json");
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
     try {
@@ -303,8 +302,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
   });
   it("refuses a readable public restore before payload capture and preserves UNKNOWN evidence", async () => {
     const f = await openProfile();
-    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-readable-restore" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-readable-restore" }, { clock, credentials: boundProfileCredentials(f.admission) });
     let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
@@ -325,8 +323,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       assert.equal(existsSync(join(f.stateRoot, "backups", "suspects")), false);
       assert.throws(() => operation?.assertAvailable());
       f.admission.assertLive(); f.lifetime.assertHeld();
-      const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-unknown-readback" }, clock,
-        undefined, undefined, undefined, boundProfileCredentials(f.admission));
+      const reopened = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-unknown-readback" },
+        { clock, credentials: boundProfileCredentials(f.admission) });
       try {
         assert.deepEqual(reopened.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), unknown.intent);
         assert.deepEqual(reopened.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId), unknown.run);
@@ -336,8 +334,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
 
   it("preserves a valid pending backup retirement before reading or unlinking retained payload", async () => {
     const f = await openProfile();
-    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-pending-retirement" }, clock,
-      undefined, undefined, undefined, boundProfileCredentials(f.admission));
+    const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-pending-retirement" },
+      { clock, credentials: boundProfileCredentials(f.admission) });
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
       parkUnknown(database, f.path, f.stateRoot);
@@ -401,7 +399,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const before = workspaceSnapshot(f.workspace);
       reads = watchPayloadReads([f.path, join(f.stateRoot, "credentials", "protected.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`)]);
-      await assert.rejects(f.machine.upgrade.forStoppedProfileLayout(profileBrowserClosure, profileId, operation, clock, { primaryDisplay: null }),
+      await assert.rejects(f.machine.upgrade.forStoppedProfileLayout({ browserClosure: profileBrowserClosure, profileId, restore: operation, clock, hostFacts: { primaryDisplay: null } }),
         error => assertRefusal(error, "layout-migration"));
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);

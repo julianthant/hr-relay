@@ -153,6 +153,11 @@ describe("the Run dialog's Checks section", () => {
     for (let wait = 0; wait < 6; wait += 1) await h.settle();
     assert.equal(reruns, 2);
     assert.equal(dialog.disabled("Start run"), false);
+    await dialog.rerender({ hidden: true });
+    evidence = stale;
+    await dialog.rerender({ hidden: false });
+    for (let wait = 0; wait < 6; wait += 1) await h.settle();
+    assert.equal(reruns, 2, "only a Fix visit earns one more preparation in the open dialog");
   });
 
   it("says on a failed check with no Fix button what is wrong and what to do, in one sentence", async () => {
@@ -319,6 +324,7 @@ describe("asking for a re-check", () => {
     await pick(h.WORKFLOWS[0].label);
     await reachChecks(dialog);
     assert.match(dialog.text(), /This workflow has no readiness report yet/u);
+    assert.doesNotMatch(dialog.text(), /Ready to start/u, "Separations' checks never stand for this workflow's");
     await dialog.rerender({ hidden: true });
     await dialog.rerender({ hidden: false });
     assert.deepEqual(reruns, [h.WORKFLOW_ID, separations.id], "an already checked workflow gets no second automatic check");

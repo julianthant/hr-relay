@@ -16,7 +16,8 @@ import { FingerprintSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../..
 import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/registry.js";
 import { childCrashWrite, childPreviewMembersRoot as root } from "../../../support/fixtures/child-execution-write-workflow.js";
 import { testAdmittedWorker, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence, buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
@@ -49,7 +50,7 @@ async function fixture(workerCount = 1) {
   const workers: { connection: ReturnType<typeof AuthorityDatabase.open>; driver: ReturnType<typeof createWriteFixtureWorld>;
     execution: ReturnType<typeof canonicalChildExecution>; logs: ReturnType<typeof captureLogs>; workerId: string }[] = [];
   for (const poolIndex of Array.from({ length: workerCount }, (_, index) => index + 1)) {
-    const connection = poolIndex === 1 ? database : AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "preview-worker-test" }, clock);
+    const connection = poolIndex === 1 ? database : AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "preview-worker-test" }, { clock });
     const logs = captureLogs(connection);
     const driver = createWriteFixtureWorld(), stores = buildWriteFixtureRegistry(driver), scheduler = new ManualScheduler(clock);
     const admitted = testAdmittedWorker(connection, clock, { path, workflow: root.descriptor.id, poolIndex, browserSystems: ["ucpath"] });

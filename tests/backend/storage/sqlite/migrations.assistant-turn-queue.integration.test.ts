@@ -21,8 +21,10 @@ it("preserves existing Assistant history through the stopped upgrade and fences 
     let chat: string, before: ReturnType<typeof historyRows>;
     {
       using database = open();
-      for (const migration of SQLITE_MIGRATIONS) if (migration.version > 7 && migration.version <= predecessor) {
-        for (const statement of migration.statements) database.exec(statement);
+      for (const statement of SQLITE_MIGRATIONS
+        .filter(migration => migration.version > 7 && migration.version <= predecessor)
+        .flatMap(migration => migration.statements)) {
+        database.exec(statement);
       }
       database.prepare("UPDATE database_states SET schema_version=?").run(predecessor);
       database.exec(`PRAGMA user_version=${String(predecessor)}`);

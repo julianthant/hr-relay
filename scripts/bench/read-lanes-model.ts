@@ -2,6 +2,7 @@ import { z } from "zod";
 import { runBench } from "./bench-result.js";
 import { benchDatabase } from "./bench-sqlite.js";
 import { setTimeout as delay } from "node:timers/promises";
+import { createApplicationLifecycle } from "../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { ReadModel } from "../../src/backend/storage/sqlite/read-model/read-model.js";
@@ -30,19 +31,38 @@ function keylessInvalidations(database: AuthorityDatabase, after: number) {
   });
 }
 
+const targetSchema = z.strictObject({ table: z.enum(KEYLESS_MODEL_TABLES), rowsReadPerRefresh: z.int(), changedEntries: z.int(),
+  invalidatedPages: z.int(), changedRowsAcrossPages: z.int() });
+const countsSchema = z.strictObject({ entries: z.int(), pages: z.int(), through: z.int(), targets: z.array(targetSchema).length(KEYLESS_MODEL_TABLES.length) });
+const lifecycleUpdateSchema = z.strictObject({ committed: z.int(), published: z.int(), peakMs: z.number().nonnegative(),
+  stalls: z.array(z.strictObject({ atMs: z.number(), delayMs: z.number() })) });
+
 export async function measureKeylessInvalidations(database: AuthorityDatabase, model: ReadModel) {
   const seed = keylessInvalidations(database, 0);
   const workload = initializeKeylessWorkload(database);
   const after = database.changes.capturedChangeKey().changeLogSeq;
   const signal = AbortSignal.timeout(120_000);
   await model.whenAt(after, signal);
-  writeKeylessWorkload(database, workload);
+  const lifecycle = createApplicationLifecycle({ database, model, requestQuit() { throw new Error("unexpected-quit"); },
+    onFailure: error => { throw error; }, updateHost: { pending: () => true, async install() { throw new Error("unexpected-install"); } } });
+  let lifecycleUpdate;
+  const probe = startModelStallSeries();
+  try {
+    writeKeylessWorkload(database, workload);
+    const committed = database.changes.capturedChangeKey().changeLogSeq;
+    const snapshot = await lifecycle.snapshot(signal);
+    const published = model.body("lifecycle")?.seq;
+    if (committed <= after || published !== committed || snapshot.update !== "deferred") throw new Error("read-lanes-lifecycle-update-unproved");
+    await delay(5, undefined, { signal });
+    lifecycleUpdate = { committed, published, ...probe.result() };
+  } finally {
+    probe.stop();
+    lifecycle.dispose();
+  }
   const changed = keylessInvalidations(database, after);
   await model.whenAt(changed.through, signal);
-  const target = z.strictObject({ table: z.enum(KEYLESS_MODEL_TABLES), rowsReadPerRefresh: z.int(), changedEntries: z.int(),
-    invalidatedPages: z.int(), changedRowsAcrossPages: z.int() });
-  const counts = z.strictObject({ entries: z.int(), pages: z.int(), through: z.int(), targets: z.array(target).length(KEYLESS_MODEL_TABLES.length) });
-  return runBench("model counts", { seed: counts, changed: counts, modelSequence: z.int() }, { seed, changed, modelSequence: model.position().seq });
+  return runBench("model counts", { seed: countsSchema, changed: countsSchema, modelSequence: z.int(), lifecycleUpdate: lifecycleUpdateSchema },
+    { seed, changed, modelSequence: model.position().seq, lifecycleUpdate });
 }
 
 export function startModelStallSeries() {

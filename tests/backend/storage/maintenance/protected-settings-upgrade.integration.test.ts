@@ -48,13 +48,13 @@ it("backs up stopped authority before converting credentials and preserves write
     await assert.rejects(inspector.convert(source, systemClock.now().toISOString()), { code: "CREDENTIAL_UNAVAILABLE" });
     assert.deepEqual(readFileSync(join(profile.stateRoot, "credentials", "protected.json")), before);
     if (process.platform === "win32") {
-      await assert.rejects(upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock, root), { code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
+      await assert.rejects(upgradeProtectedSettings(owner, profileBrowserClosure, operation, { clock: systemClock, processLockRoot: root }), { code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
       assert.deepEqual(readFileSync(join(profile.stateRoot, "credentials", "protected.json")), before);
       assert.equal(existsSync(backupDirectory), false);
       assert.equal(inspector.read()?.revision, source.revision);
       return;
     }
-    assert.equal(await upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock, root), "upgraded");
+    assert.equal(await upgradeProtectedSettings(owner, profileBrowserClosure, operation, { clock: systemClock, processLockRoot: root }), "upgraded");
     const frame = createStoppedProtectedSettingsStore(owner).read(); assert.ok(frame);
     const document = authenticateDocument(frame.value);
     assert.equal(frame.revision, prior.record.revision + 1);
@@ -71,7 +71,7 @@ it("backs up stopped authority before converting credentials and preserves write
     assert.equal(manifest.manifest.profileId, owner.profileBinding.profileId);
     assert.equal(manifest.manifest.manifestVersion, 4);
     const convertedBytes = readFileSync(join(profile.stateRoot, "credentials", "protected.json"));
-    assert.equal(await upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock, root), "current");
+    assert.equal(await upgradeProtectedSettings(owner, profileBrowserClosure, operation, { clock: systemClock, processLockRoot: root }), "current");
     assert.deepEqual(readFileSync(join(profile.stateRoot, "credentials", "protected.json")), convertedBytes);
     assert.deepEqual(readdirSync(backupDirectory).filter(name => name.endsWith(".manifest.json")), manifests);
   } finally { owner.release(); operation.release(); await profile.close(); }
@@ -85,7 +85,7 @@ it("leaves the old authenticated source unchanged when the required backup canno
   const operation = profile.machine.machine.acquireOfflineMaintenance();
   const owner = profile.machine.profiles.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
   try {
-    await assert.rejects(upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock, join(profile.workspace, rebuildRuntimeIsolation.processLockRoot)));
+    await assert.rejects(upgradeProtectedSettings(owner, profileBrowserClosure, operation, { clock: systemClock, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) }));
     assert.deepEqual(readFileSync(path), before);
   } finally { owner.release(); operation.release(); await profile.close(); }
 });
@@ -95,7 +95,7 @@ it("authenticates an already-current profile without backup or credential mutati
   const before = readFileSync(path), operation = profile.machine.machine.acquireOfflineMaintenance();
   const owner = profile.machine.profiles.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
   try {
-    assert.equal(await upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock, join(profile.workspace, rebuildRuntimeIsolation.processLockRoot)), "current");
+    assert.equal(await upgradeProtectedSettings(owner, profileBrowserClosure, operation, { clock: systemClock, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) }), "current");
     assert.deepEqual(readFileSync(path), before);
     assert.equal(existsSync(join(profile.stateRoot, "backups")), false);
   } finally { owner.release(); operation.release(); await profile.close(); }
@@ -122,8 +122,8 @@ it("preserves persisted predecessor local and delegated previews, receipts and l
     const operation = profile.machine.machine.acquireOfflineMaintenance();
     const owner = profile.machine.profiles.admitStoppedProfileSettingsUpgrade(profile.admission.profileBinding.profileId, operation);
     try {
-      const upgrade = () => upgradeProtectedSettings(owner, profileBrowserClosure, operation, systemClock,
-        join(profile.workspace, rebuildRuntimeIsolation.processLockRoot));
+      const upgrade = () => upgradeProtectedSettings(owner, profileBrowserClosure, operation, { clock: systemClock,
+        processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) });
       if (process.platform === "win32") {
         await assert.rejects(upgrade(), { code: "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE" });
         assert.deepEqual(readFileSync(join(profile.stateRoot, "credentials", "protected.json")), before);

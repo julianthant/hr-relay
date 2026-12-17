@@ -88,7 +88,10 @@ it("renders an invalid browse as a named refusal and revokes export after unmoun
   const selected = selection([]); const client = clientOf(selected);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   let state: ReturnType<typeof useActivityWiring>;
-  function Scene() { state = useActivityWiring(client, selected.report, { metric: "completed", page: -1 }, sources, true); return null; }
+  function Scene() {
+    state = useActivityWiring(client, selected.report, { metric: "completed", page: -1 }, { sources, enabled: true });
+    return null;
+  }
   try {
     await act(async () => root.render(createElement(Scene)));
     assert.deepEqual(state!.browse, { state: "unavailable", reason: ERROR_CATALOG.ACTIVITY_POPULATION_BROWSE_INVALID.text });
@@ -108,7 +111,10 @@ it("never paints unknown or warning completion evidence as verified", async () =
     const run = report.runs?.[0]; assert.ok(run);
     const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
     try {
-      await act(async () => root.render(createElement(ActivityView, { data: { state: "loaded", report }, range: report.range, today: selected.report.to, onRange: () => {}, selection: { metric: "outstanding", page: 0 }, onSelection: () => {}, browse: { state: "loaded", total: 1, totalMatches: 1, start: 0, rows: [run] } })));
+      await act(async () => root.render(createElement(ActivityView, {
+        data: { state: "loaded", report }, period: { range: report.range, today: selected.report.to, onRange: () => {} },
+        browsing: { selection: { metric: "outstanding", page: 0 }, onSelection: () => {}, browse: { state: "loaded", total: 1, totalMatches: 1, start: 0, rows: [run] } },
+      })));
       const statusTitles = [...host.querySelectorAll<HTMLElement>("[title]")].map(element => element.title);
       assert.equal(statusTitles.includes(DS_STATUS.verifiedDone.meaning), false);
       assert.equal(statusTitles.includes(DS_STATUS.doneWarnings.meaning), true);
@@ -122,7 +128,10 @@ it("serves a revisit from the kept report; a run change inside the range refresh
   const selected = selection(), client = clientOf(selected);
   const held = Promise.withResolvers<ActivityPopulationSelection>();
   let state: ReturnType<typeof useActivityWiring> | undefined;
-  function Probe() { state = useActivityWiring(client, { from: selected.report.from, to: selected.report.to }, null, sources, true); return null; }
+  function Probe() {
+    state = useActivityWiring(client, { from: selected.report.from, to: selected.report.to }, null, { sources, enabled: true });
+    return null;
+  }
   const current = () => state;
   const root = createRoot(document.createElement("div"));
   changeRunData(client, "2026-08-31");
@@ -155,7 +164,10 @@ it("reads each range once: A, B, A makes two reads, and a change on a day re-rea
   client.activityPopulation = vi.fn(async (from: string) => from === wide.report.from ? wide : narrow);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   let state: ReturnType<typeof useActivityWiring>;
-  function Scene({ range }: { range: { from: string; to: string } }) { state = useActivityWiring(client, range, null, sources, true); return null; }
+  function Scene({ range }: { range: { from: string; to: string } }) {
+    state = useActivityWiring(client, range, null, { sources, enabled: true });
+    return null;
+  }
   const calls = () => vi.mocked(client.activityPopulation).mock.calls.length;
   const total = () => { const data = state.data; if (data.state !== "loaded") throw new Error(`loaded expected, got ${data.state}`); return data.report.total; };
   const A = wide.report, B = { from: "2026-08-02", to: wide.report.to };
@@ -190,7 +202,10 @@ it("refreshes a kept Activity report after a status-only Queue change on an evic
   const client: DashboardClient = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), ...clientOf(initial), activityPopulation,
     subscribeDay: input => { subscription = input; return { select() {}, close() {} }; } };
   let state: ReturnType<typeof useActivityWiring> | undefined;
-  function ActivityProbe() { state = useActivityWiring(client, initial.report, null, sources, true); return null; }
+  function ActivityProbe() {
+    state = useActivityWiring(client, initial.report, null, { sources, enabled: true });
+    return null;
+  }
   function QueueProbe({ day }: { day: string }) { useDashboardDay(day); return null; }
   const root = createRoot(document.createElement("div"));
   const show = (child: ReactElement) => act(async () => root.render(createElement(DashboardClientProvider, { client, children: child })));
@@ -229,8 +244,12 @@ it("keeps the exact report rendered while the first browse is held and gates exp
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   let state: ReturnType<typeof useActivityWiring>;
   function Scene() {
-    state = useActivityWiring(client, selected.report, { metric: "completed", page: 0 }, sources, true);
-    return createElement(ActivityView, { data: state.data, browse: state.browse, pending: state.pending, notice: state.notice, selection: { metric: "completed", page: 0 }, onSelection: () => {}, range: selected.report, today: selected.report.to, onRange: () => {} });
+    state = useActivityWiring(client, selected.report, { metric: "completed", page: 0 }, { sources, enabled: true });
+    return createElement(ActivityView, {
+      data: state.data, pending: state.pending, notice: state.notice,
+      browsing: { selection: { metric: "completed", page: 0 }, onSelection: () => {}, browse: state.browse },
+      period: { range: selected.report, today: selected.report.to, onRange: () => {} },
+    });
   }
   try {
     await act(async () => root.render(createElement(Scene)));
@@ -254,7 +273,10 @@ it("refuses an in-flight export after same-client authority replacement loads an
   client.exportActivityPopulationCsv = vi.fn(() => held.promise);
   const root = createRoot(document.createElement("div"));
   let state: ReturnType<typeof useActivityWiring>;
-  function Probe() { state = useActivityWiring(client, a.report, null, sources, true); return null; }
+  function Probe() {
+    state = useActivityWiring(client, a.report, null, { sources, enabled: true });
+    return null;
+  }
   const render = (nowIso: string) => createElement(DashboardClientProvider, { client: client as DashboardClient, children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso, children: createElement(Probe) }) });
   try {
     await act(async () => root.render(render("2026-08-07T12:00:00.000Z")));
@@ -290,8 +312,11 @@ it("retains a coherent completed report and browse across population refresh, fa
   changeRunData(client, "2026-08-31");
   let state: ReturnType<typeof useActivityWiring>;
   function Probe() {
-    state = useActivityWiring(client, a.report, browse, sources, true);
-    return createElement(ActivityView, { data: state.data, browse: state.browse, pending: state.pending, blocked: !state.exportReady, notice: state.notice, selection: browse, onSelection: () => {}, range: a.report, today: a.report.to, onRange: () => {} });
+    state = useActivityWiring(client, a.report, browse, { sources, enabled: true });
+    return createElement(ActivityView, {
+      data: state.data, pending: state.pending, blocked: !state.exportReady, notice: state.notice,
+      browsing: { selection: browse, onSelection: () => {}, browse: state.browse }, period: { range: a.report, today: a.report.to, onRange: () => {} },
+    });
   }
   const render = (show: boolean, nowIso = "2026-08-07T12:00:00.000Z") => createElement(DashboardClientProvider, { client: client as DashboardClient, children: createElement(FixtureCommandBinding, { actorId: "local-operator", nowIso, children: show ? createElement(Probe) : null }) });
   try {
