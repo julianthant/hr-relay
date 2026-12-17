@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { SETTINGS_SCHEMA_HASH } from "../../../../models/config/settings.js";
 import type { RunQueueProjection } from "../../../runs/projections/run-queue-projection.js";
-import { laneAuthorityMeta, type BootstrapQueryDeps } from "../../../runs/queries/bootstrap.js";
+import { laneAuthorityMeta, laneWorkbookCompatibility, type BootstrapQueryDeps } from "../../../runs/queries/bootstrap.js";
 import { createCalendarQuery } from "../../../runs/queries/calendar.js";
 import { createAuthorityCrossDateSearchService, storedSearchQueuedTitle } from "../../../runs/queries/search.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -25,7 +25,7 @@ export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8
     modules: DASHBOARD_CATALOG_MODULES, descriptorSetHash: input.descriptorSetHash, settingsSchemaHash: SETTINGS_SCHEMA_HASH,
     preflightReport: input.preflightReport, projection: input.projection,
     authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
-    workbookCompatibility: input.workbookCompatibility };
+    workbookCompatibility: input.readLanes === undefined ? input.workbookCompatibility : laneWorkbookCompatibility(input.readLanes) };
   return { routes: { bootstrap, search, calendar: lane?.calendar ?? createCalendarQuery(database.dashboard, clock),
     ...(lane?.searchPage === undefined ? {} : { searchPage: lane.searchPage }) }, sourceIdentity };
 }

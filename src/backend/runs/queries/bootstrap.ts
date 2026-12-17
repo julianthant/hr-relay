@@ -10,9 +10,10 @@ import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module
 import { projectStartRows, projectStartSteps, startRowWire, startStepWireControl } from "../start/step-selection.js";
 import type { RunQueueProjection } from "../projections/run-queue-projection.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../models/config/protected-settings.js";
-import type { WorkbookLibraryService, WorkbookReferenceWorkflow } from "../../workbooks/workbook-library-service.js";
+import { projectWorkbookCompatibilityFromRepository, type WorkbookReferenceWorkflow } from "../../workbooks/workbook-library-service.js";
 
-import type { WorkbookCompatibility } from "../../../models/dashboard/workbook-library.js";
+import { WorkbookCompatibilitySchema, type WorkbookCompatibility } from "../../../models/dashboard/workbook-library.js";
+import { WorkflowWorkbookRequirementSchema } from "../../../models/dashboard/workbook-compatibility.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { AuthorityMetaSchema } from "../../storage/sqlite/authority-connection.js";
 import { defineLaneRead, type DashboardReadLanes } from "../../storage/sqlite/dashboard-read-host.js";
@@ -35,7 +36,7 @@ export interface BootstrapQueryDeps {
   readonly projection: Pick<RunQueueProjection, "generation">;
 
   readonly authorityMeta: () => AuthorityMetaProbe | Promise<AuthorityMetaProbe>;
-  readonly workbookCompatibility: (workflows: readonly WorkbookReferenceWorkflow[]) => ReturnType<WorkbookLibraryService["compatibility"]>;
+  readonly workbookCompatibility: (workflows: readonly WorkbookReferenceWorkflow[]) => WorkbookCompatibility | Promise<WorkbookCompatibility>;
 
   readonly preflightReport: () => z.infer<typeof PreflightReportSchema>;
 }
@@ -49,6 +50,22 @@ const authorityMetaLaneRead = defineLaneRead(import.meta.url, "authority-meta", 
 
 export const laneAuthorityMeta = (lanes: Pick<DashboardReadLanes, "read">) => async (): Promise<AuthorityMetaProbe> =>
   AuthorityMetaSchema.parse(JSON.parse((await lanes.read(authorityMetaLaneRead, {})).body));
+
+const WORKBOOK_COMPATIBILITY_TABLES = ["workbook_library", "workbook_library_state", "workbook_payloads", "workbook_types", "workflow_workbook_selections"] as const;
+const WorkbookCompatibilityArgsSchema = z.strictObject({ workflows: z.array(WorkflowWorkbookRequirementSchema) });
+
+const workbookCompatibilityLaneRead = defineLaneRead(import.meta.url, "workbook-compatibility", {
+  lane: "navigation", priority: "interactive", tables: WORKBOOK_COMPATIBILITY_TABLES, args: WorkbookCompatibilityArgsSchema,
+  run: ({ native: { authority } }, { workflows }) => projectWorkbookCompatibilityFromRepository(authority.workbooks, workflows),
+});
+
+export const laneWorkbookCompatibility = (lanes: Pick<DashboardReadLanes, "read">) =>
+  async (workflows: readonly WorkbookReferenceWorkflow[]): Promise<WorkbookCompatibility> => {
+    const args = WorkbookCompatibilityArgsSchema.parse({ workflows: workflows.map(({ id, label, requiredWorkbookFields, workbookReference }) => ({
+      id, label, requiredWorkbookFields, ...(workbookReference === undefined ? {} : { workbookReference }),
+    })) });
+    return WorkbookCompatibilitySchema.parse(JSON.parse((await lanes.read(workbookCompatibilityLaneRead, args)).body));
+  };
 
 export function projectWorkflowStartSteps(descriptor: AnyWorkflowDescriptor): WorkflowStartWire["steps"] {
   const nodes = descriptorRuntimeNodes(descriptor);
@@ -90,7 +107,7 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
       requiredFields: [...projection.requiredWorkbookFields] } };
 }
 
-function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: ReturnType<BootstrapQueryDeps["workbookCompatibility"]>) {
+function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: WorkbookCompatibility) {
   return deps.modules.map(({ descriptor, role, intake }) => ({
     id: descriptor.id,
     code: descriptor.code,
@@ -131,7 +148,7 @@ export async function buildBootstrap(deps: BootstrapQueryDeps): Promise<Frontend
     storageAuthority = "unavailable";
   }
   const preflight = PreflightReportSchema.parse(deps.preflightReport());
-  const workbookCompatibility = deps.workbookCompatibility(deps.modules.map(module => module.descriptor));
+  const workbookCompatibility = await deps.workbookCompatibility(deps.modules.map(module => module.descriptor));
   return FrontendBootstrapWireSchema.parse({
     wireVersion: 1,
     appVersion: deps.appVersion,

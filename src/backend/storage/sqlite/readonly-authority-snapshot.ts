@@ -9,6 +9,7 @@ import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof, withOperationProof } from "../configuration/credential-safe-file.js";
 import { existsSync, statSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, type BigIntStats } from "node:fs";
+import { copyOwnerImage, copyOwnerImageInBackground, disposeFailedCopy } from "./readonly-authority-owner-image.js";
 import { copyAuthorityFiles, copyAuthorityFilesSync, type AuthorityFileCopyResult } from "./readonly-authority-copy.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fileStatus, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
@@ -38,7 +39,10 @@ function inspect(path: string): BigIntStats | undefined {
   }
 }
 
-export interface AuthorityImageOwner { writeCommittedImage(destination: string, companions?: readonly BigIntStats[]): { readonly identity: DirectoryIdentity; readonly startupProof?: StartupInspectionProof; readonly startupRows?: ReadinessRows } | undefined }
+export interface AuthorityImageOwner {
+  writeCommittedImage(destination: string, companions?: readonly BigIntStats[], background?: Readonly<{ signal: AbortSignal | undefined }>):
+    Readonly<{ identity: DirectoryIdentity; startupProof?: StartupInspectionProof; startupRows?: ReadinessRows; copied?: Promise<void> }> | undefined;
+}
 type SnapshotMarkers = Readonly<{ files: string; authority: string; copiedBytes: bigint }>;
 type ReadonlySnapshot = Readonly<{ path: string; assertUnchanged: () => void; dispose: () => void; pointInTime?: true; markers?: SnapshotMarkers; startupProof?: StartupInspectionProof; startupRows?: ReadinessRows }>;
 type ReadonlyAuthorityImage = Readonly<{ path: string; marker: string; copy: SnapshotMarkers }>;
@@ -123,12 +127,30 @@ function snapshotMarker(sourcePath: string): string {
   return ["", "-wal", "-shm", "-journal"].map(suffix => identity(inspect(`${sourcePath}${suffix}`))).join("|");
 }
 
+function ownedObservation(sourcePath: string): ActiveObservation | undefined {
+  const scope = activeObservation.getStore();
+  return scope?.owner !== undefined && existsSync(sourcePath) && realpathSync(sourcePath) === scope.statePath ? scope : undefined;
+}
+
+export async function captureActiveAuthoritySnapshot(sourcePath: string, signal: AbortSignal | undefined): Promise<ReadonlySnapshot> {
+  const scope = ownedObservation(sourcePath);
+  if (scope?.owner !== undefined && scope.snapshot === undefined) {
+    const { owner } = scope;
+    scope.owner = undefined;
+    scope.snapshot = await copyOwnerImageInBackground(prepareSnapshot(sourcePath), owner, signal);
+    if (scope.snapshot !== undefined) scope.owner = owner;
+  }
+  return createReadonlyAuthoritySnapshot(sourcePath);
+}
+
 export function createReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySnapshot {
   const owned = readinessOwnedImage(sourcePath);
   if (owned !== undefined) return owned;
-  const scope = activeObservation.getStore();
-  if (scope?.owner !== undefined && existsSync(sourcePath) && realpathSync(sourcePath) === scope.statePath) {
-    const owner = scope.owner; scope.owner = undefined; scope.snapshot ??= copyReadonlyAuthoritySnapshot(sourcePath, owner);
+  const scope = ownedObservation(sourcePath);
+  if (scope?.owner !== undefined) {
+    const { owner } = scope;
+    scope.owner = undefined;
+    scope.snapshot ??= copyOwnerImage(prepareSnapshot(sourcePath), owner);
     if (scope.snapshot !== undefined) {
       scope.owner = owner; scope.snapshot.assertUnchanged();
       return scope.view ??= Object.freeze({ path: scope.snapshot.path, assertUnchanged: scope.snapshot.assertUnchanged, dispose() {}, pointInTime: true, startupProof: scope.snapshot.startupProof, startupRows: scope.snapshot.startupRows });
@@ -250,20 +272,6 @@ function prepareSnapshot(sourcePath: string) {
   return { snapshot, sources, fileIdentity, holdOwnerImage: (identity: DirectoryIdentity) => { ownerImage = identity; } };
 }
 
-function captureOwnerImage({ snapshot, sources, fileIdentity, holdOwnerImage }: ReturnType<typeof prepareSnapshot>, owner: AuthorityImageOwner) {
-  const { path } = snapshot;
-  let image: ReturnType<AuthorityImageOwner["writeCommittedImage"]>;
-  try {
-    const before = fileIdentity();
-    const companions = sources.filter(({ suffix }) => suffix === "-wal" || suffix === "-shm").flatMap(({ stats }) => stats === undefined ? [] : [stats]);
-    image = owner.writeCommittedImage(path, companions);
-    if (image !== undefined && !(sameDirectory(before, image.identity) && sameDirectory(fileIdentity(), image.identity))) image = undefined;
-  } catch (error) { throw new Error("authority-readonly-owner-image-failed", { cause: error }); }
-  if (image === undefined) { snapshot.dispose(); return undefined; }
-  holdOwnerImage(image.identity);
-  return Object.freeze({ ...snapshot, startupProof: image.startupProof, startupRows: image.startupRows });
-}
-
 function finishFileCopy({ snapshot, sources }: ReturnType<typeof prepareSnapshot>, copy: AuthorityFileCopyResult) {
   const copyFailed = () => new Error("authority-readonly-snapshot-copy-failed", {
     cause: copy.error ?? { status: copy.status, signal: copy.signal },
@@ -288,26 +296,15 @@ function finishFileCopy({ snapshot, sources }: ReturnType<typeof prepareSnapshot
   return Object.freeze({ ...snapshot, markers });
 }
 
-function disposeFailedCopy(snapshot: ReadonlySnapshot, error: unknown): never {
-  try { snapshot.dispose(); }
-  catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { snapshot }); }
-  throw error;
-}
-
 const copyRequest = ({ snapshot, sources }: ReturnType<typeof prepareSnapshot>) => ({
   path: snapshot.path,
   sources: sources.map(source => ({ path: source.path, suffix: source.suffix, expected: source.stats === undefined ? null : identity(source.stats) })),
 });
 
-function copyReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySnapshot & { readonly markers: SnapshotMarkers };
-function copyReadonlyAuthoritySnapshot(sourcePath: string, owner: AuthorityImageOwner): ReadonlySnapshot | undefined;
-function copyReadonlyAuthoritySnapshot(sourcePath: string, owner?: AuthorityImageOwner): ReadonlySnapshot | undefined {
+function copyReadonlyAuthoritySnapshot(sourcePath: string): ReadonlySnapshot & { readonly markers: SnapshotMarkers } {
   const draft = prepareSnapshot(sourcePath);
-  try {
-    return owner === undefined ? finishFileCopy(draft, copyAuthorityFilesSync(copyRequest(draft))) : captureOwnerImage(draft, owner);
-  } catch (error) {
-    return disposeFailedCopy(draft.snapshot, error);
-  }
+  try { return finishFileCopy(draft, copyAuthorityFilesSync(copyRequest(draft))); }
+  catch (error) { return disposeFailedCopy(draft.snapshot, error); }
 }
 
 export async function capturePreservedAuthoritySnapshot(sourcePath: string, signal?: AbortSignal): Promise<ReadonlySnapshot> {
