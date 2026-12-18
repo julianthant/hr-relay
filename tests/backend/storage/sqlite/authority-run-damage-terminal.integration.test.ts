@@ -7,6 +7,8 @@ import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { inspectRunDamage } from "../../../../src/backend/storage/sqlite/authority-run-damage.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { seedFinishedRunTerminalChain, TERMINAL_CHAIN_NODE } from "../../../support/fixtures/integration/finished-run-terminal-chain.js";
 import { EXIT_TERMINAL_AT } from "../../../support/fixtures/receipt-run-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -143,6 +145,40 @@ it("holds a finished run whose terminal audit is relinked to a peer's own lifecy
   const reader = new DatabaseSync(path, { readOnly: true, enableForeignKeyConstraints: true });
   try { expect(["held", "corrupt"]).toContain(prove(reader).kind); }
   finally { reader.close(); }
+});
+
+function rebindWorker(database: DatabaseSync, chain: Chain, workerId: string) {
+  const ClaimSchema = z.object({ workerId: z.string() }).passthrough();
+  const CommandSchema = z.object({
+    fence: z.object({ workerId: z.string() }).passthrough(),
+    request: z.object({ terminal: z.object({ authorization: z.object({ claim: ClaimSchema }).passthrough() }).passthrough() }).passthrough(),
+  }).passthrough();
+  const row = z.object({ request_json: z.string(), outcome_json: z.string() })
+    .parse(database.prepare("SELECT request_json, outcome_json FROM commands WHERE id=?").get(chain.commandId));
+  const command = CommandSchema.parse(JSON.parse(row.request_json));
+  expect(command.fence.workerId).toBe(command.request.terminal.authorization.claim.workerId);
+  expect(command.fence.workerId).not.toBe(workerId);
+  const rebound = { ...command, fence: { ...command.fence, workerId },
+    request: { ...command.request, terminal: { ...command.request.terminal, authorization: { ...command.request.terminal.authorization,
+      claim: { ...command.request.terminal.authorization.claim, workerId } } } } };
+  const json = canonicalJsonStringify(rebound);
+  const outcome = canonicalJsonStringify({ ...z.object({}).passthrough().parse(JSON.parse(row.outcome_json)), request: rebound });
+  expect(database.prepare("UPDATE commands SET request_json=?, request_digest=?, outcome_json=? WHERE id=?")
+    .run(json, sha256Hex(json), outcome, chain.commandId).changes).toBe(1);
+  expect(database.prepare("UPDATE command_audits SET payload_json=? WHERE command_id=?").run(outcome, chain.commandId).changes).toBe(1);
+}
+
+it("holds a finished run whose consistent terminal chain names another worker than the stored completion", async () => {
+  const { path, chain } = await seed((database, seeded) => rebindWorker(database, seeded, "foreign-worker"));
+  const reader = new DatabaseSync(path, { readOnly: true, enableForeignKeyConstraints: true });
+  try {
+    const command = z.object({ request_json: z.string(), outcome_json: z.string() })
+      .parse(reader.prepare("SELECT request_json, outcome_json FROM commands WHERE id=?").get(chain.commandId));
+    const audit = PayloadSchema.parse(reader.prepare("SELECT payload_json FROM command_audits WHERE command_id=?").get(chain.commandId));
+    expect(command.request_json).toContain('"workerId":"foreign-worker"');
+    expect(audit.payload_json).toBe(command.outcome_json);
+    expect(["held", "corrupt"]).toContain(prove(reader).kind);
+  } finally { reader.close(); }
 });
 
 it.each<[string, Mutation]>([
