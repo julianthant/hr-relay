@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result-record.js";
-import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import { deriveCheckpointProvenanceDigest } from "../../../models/run/result.js";
+import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -12,6 +13,7 @@ import { CanonicalSuccessTerminalizeRequestSchema } from "./run-store-contracts.
 type Owner = CheckpointDamage["owner"];
 type Row = Record<string, unknown>;
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
+type ResolvedDependency = Extract<RunResultRecord["dependencies"][number], { state: "resolved" }>;
 export type TerminalEvidence = { runs: Row[]; checkpoints: Row[]; results: Row[]; commands: Row[]; audits: Row[] };
 
 function unproved(reason: string) {
@@ -34,10 +36,6 @@ function only(rows: readonly Row[], reason: string) {
   return row;
 }
 
-function withoutOutput({ output: _output, ...identity }: RunCheckpointRecord) {
-  return canonicalJsonStringify(identity);
-}
-
 export function isTerminalChainTable(table: string) {
   return table === "run_results" || table === "commands" || table === "command_audits";
 }
@@ -54,11 +52,15 @@ export function collectTerminalEvidence(evidence: TerminalEvidence, owner: Owner
   else if (table === "commands" && row.family === "run-lifecycle" && row.target_id === owner.runId) evidence.commands.push(row);
 }
 
-function assertStoredCheckpoint(evidence: TerminalEvidence, owner: Owner, embedded: RunCheckpointRecord) {
+function assertStoredCheckpoint(evidence: TerminalEvidence, owner: Owner, dependency: ResolvedDependency) {
   const stored = RunCheckpointRecordSchema.parse(JSON.parse(text(only(evidence.checkpoints, "checkpoint-count"), "payload_json")));
-  if (withoutOutput(stored) !== withoutOutput(embedded) || stored.writtenAt !== owner.writtenAt
-    || embedded.output.reusedWrite !== undefined || stored.output.reusedWrite !== undefined
-    || embedded.operationSources !== undefined || stored.operationSources !== undefined) throw unproved("checkpoint-mismatch");
+  const { workflowId, itemId, attempt, claimGeneration, runId } = stored;
+  if (canonicalJsonStringify(dependency.checkpoint) !== canonicalJsonStringify({ workflowId, itemId, attempt, claimGeneration, runId })
+    || stored.nodeId !== owner.nodeId || stored.writtenAt !== owner.writtenAt
+    || dependency.descriptorVersion !== stored.descriptorVersion || dependency.contractFingerprint !== stored.contractFingerprint
+    || dependency.implFingerprint !== stored.implFingerprint || dependency.provenanceDigest !== deriveCheckpointProvenanceDigest(stored.provenance)
+    || dependency.operationSources !== undefined || stored.output.reusedWrite !== undefined || stored.operationSources !== undefined)
+    throw unproved("checkpoint-mismatch");
 }
 
 function readResult(evidence: TerminalEvidence, owner: Owner, row: Row) {
@@ -70,7 +72,7 @@ function readResult(evidence: TerminalEvidence, owner: Owner, row: Row) {
   const [hit, ...rest] = result.dependencies.filter(dependency => names(dependency, owner));
   if (hit === undefined || rest.length > 0 || hit.state !== "resolved" || hit.nodeId !== owner.nodeId
     || names({ ...result, dependencies: [] }, owner) || names(JSON.parse(text(row, "terminal_run_json")), owner)) throw unproved("result-reference");
-  assertStoredCheckpoint(evidence, owner, hit.checkpoint);
+  assertStoredCheckpoint(evidence, owner, hit);
   return result;
 }
 

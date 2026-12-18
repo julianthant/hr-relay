@@ -132,9 +132,9 @@ it.each<[string, Mutation]>([
     .run(chain.commandId)],
   ["a mismatched terminal claim generation", (database, chain) => database.prepare("UPDATE commands SET request_json=json_set(request_json, '$.fence.claimGeneration', 99) WHERE id=?")
     .run(chain.commandId)],
-  ["a mismatched embedded checkpoint field", (database, chain) => setResult(database, chain, ".checkpoint.implFingerprint", JSON.stringify("0".repeat(64)))],
-  ["a write-linked result dependency", (database, chain) => setResult(database, chain, ".checkpoint.output.reusedWrite",
-    JSON.stringify({ writeIntentId: randomUUID(), publicationEventId: randomUUID() }))],
+  ["a mismatched embedded checkpoint field", (database, chain) => setResult(database, chain, ".implFingerprint", JSON.stringify("0".repeat(64)))],
+  ["a write-linked result dependency", (database, chain) => setResult(database, chain, ".operationSources",
+    JSON.stringify([{ path: "status", identity: { writeIntentId: randomUUID() } }]))],
   ["a delegation result naming the checkpoint", (database, chain) => setResult(database, chain, ".state", JSON.stringify("child-resolved"))],
   ["a mixed reference inside the result", (database, chain) => {
     const tuple = database.prepare(`SELECT run_id AS runId, workflow AS workflowId, item_id AS itemId, node_id AS nodeId, attempt, claim_generation AS claimGeneration
