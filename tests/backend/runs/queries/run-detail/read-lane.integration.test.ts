@@ -54,8 +54,8 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
       for (let i = 0; i < 20; i++) if (!replica.step()) return;
       throw new Error("model did not settle");
     };
-    const read = async (id: string) => {
-      const pending = host.readModel.open(`run-detail:${id}`, AbortSignal.timeout(5000));
+    const read = async (id: string, signal = AbortSignal.timeout(5000)) => {
+      const pending = host.readModel.open(`run-detail:${id}`, signal);
       settle();
       return served.parse(JSON.parse(await pending));
     };
@@ -73,7 +73,9 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
     requestedRuns.length = 0;
     assert.deepEqual(await read(runId), reply);
     assert.deepEqual(requestedRuns, []);
-    assert.equal((await read(peer.envelope.runId)).state, "served");
+    const peerPin = new AbortController();
+    assert.equal((await read(peer.envelope.runId, AbortSignal.any([peerPin.signal, AbortSignal.timeout(5000)]))).state, "served");
+    peerPin.abort();
     assert.equal(listing.mock.calls.length, 0);
     assert.deepEqual([...new Set(requestedRuns)], [peer.envelope.runId]);
 
