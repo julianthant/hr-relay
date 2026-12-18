@@ -48,7 +48,7 @@ afterEach(_afterEachFixture0);
     const lstat = fs.lstatSync;
     let visits = 0, replaced = false;
     const probe = vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
-      if (file === root) {
+      if (file === root && options?.throwIfNoEntry === false) {
         visits++;
         if (replaced) return lstat(join(root, ".."), options);
       }
@@ -64,7 +64,8 @@ afterEach(_afterEachFixture0);
       check();
       expect(visits).toBe(3);
       replaced = true;
-      expect(check).toThrow(/credential ancestor identity changed/u);
+      if (process.platform === "win32") expect(check).toThrow(expect.objectContaining({ reason: "native-path-identity-changed" }));
+      else expect(check).toThrow(/credential ancestor identity changed/u);
     } finally {
       probe.mockRestore();
       syncBuiltinESMExports();

@@ -15,11 +15,13 @@ it.each([false, true])("commits SQLite before witness settlement and only acknow
     const store = storeOwner(admission, admission.profileBinding.profileId);
     const prior = requireStoreWitness(store, path);
     const witness = join(store.stateRoot, "machine", `stopped-store-${prior.profileId}.json`);
+    const pin = join(store.control, `stopped-store-${prior.profileId}.pin`);
     const original = readFileSync(witness);
     using database = new DatabaseSync(path);
     using reader = new DatabaseSync(path, { readOnly: true });
     database.exec("BEGIN IMMEDIATE; UPDATE database_states SET authority_generation=authority_generation+1,search_generation=search_generation+1 WHERE id=1");
     const write = () => commitWithStoreWitness({ admission, database, path }, () => {
+      assert.match(readFileSync(pin, "utf8"), /"pending":/u);
       database.exec("COMMIT");
       assert.equal(readMetaRow(reader).authority_generation, prior.generation + 1);
       assert.deepEqual(readFileSync(witness), original);
