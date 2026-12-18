@@ -85,7 +85,7 @@ afterEach(_afterEachFixture0);
   it("refuses a released admission inside a snapshot and checks closure before admission", async () => {
     const { admission, open } = await fixture();
     using database = open();
-    const read = vi.fn();
+    const read = vi.fn<() => void>();
     const released = /missing or released admission/u;
     expect(() => database.withAuthorityReadSnapshot(() => {
       admission.release();
