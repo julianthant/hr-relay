@@ -48,8 +48,8 @@ function profileSnapshot({ admission }: Fixture, clock: ReturnType<typeof manual
 async function attachArchive(fixture: Fixture, clock: ReturnType<typeof manualClock>) {
   const source = await createBoundProfileFixture();
   try {
-    using writer = AuthorityDatabase.open(source.admission, { ...OPEN, path: source.path }, clock, undefined, undefined, undefined,
-      boundProfileCredentials(source.admission));
+    using writer = AuthorityDatabase.open(source.admission, { ...OPEN, path: source.path },
+      { clock, credentials: boundProfileCredentials(source.admission) });
     const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
     const snapshot = profileSnapshot(source, clock);
     writer.authority.runtimeConfig.initialize({ ...snapshot, configSnapshotId });
@@ -108,8 +108,8 @@ async function seedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manual
   const finished = runRecordOf({ seed: 933, enqueuedAt: AT });
   let bundles: { readonly damaged: string; readonly finished: string } | undefined;
   {
-    using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-      boundProfileCredentials(fixture.admission));
+    using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path },
+      { clock, credentials: boundProfileCredentials(fixture.admission) });
     writer.authority.runtimeConfig.initialize(snapshot);
     for (const run of [damaged, healthy, finished]) run.envelope.configFingerprint = snapshot.fingerprint;
     const backups = new AuthorityBackupService(fixture.admission, writer.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock);

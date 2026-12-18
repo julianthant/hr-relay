@@ -147,8 +147,8 @@ it("keeps a damaged run on the live database and still reads a healthy run added
     using _machine = { [Symbol.dispose]() { machine.release(); } };
     const profile = machine.profiles.admitProfile(profileId);
     try {
-      using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-        createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+      using database = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path },
+        { clock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
       const run = damaged.envelope;
       database.dashboard.registerRunSearchDeclarations([{ workflow: run.workflow, version: run.descriptorVersion,
         contractFingerprint: run.contractFingerprint, subjectProjection: null }]);
@@ -178,8 +178,8 @@ it("keeps a damaged run on the live database and still reads a healthy run added
 async function archiveRun(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
   const source = await createBoundProfileFixture();
   try {
-    using writer = AuthorityDatabase.open(source.admission, { ...OPEN, path: source.path }, clock, undefined, undefined, undefined,
-      boundProfileCredentials(source.admission));
+    using writer = AuthorityDatabase.open(source.admission, { ...OPEN, path: source.path },
+      { clock, credentials: boundProfileCredentials(source.admission) });
     const configSnapshotId = ConfigSnapshotIdSchema.parse(randomUUID());
     writer.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, configSnapshotId });
     const archived = runRecordOf({ seed: 896, enqueuedAt: NOW });
@@ -200,8 +200,8 @@ function commitPeerRun(fixture: Awaited<ReturnType<typeof createBoundProfileFixt
   using _machine = { [Symbol.dispose]() { machine.release(); } };
   const profile = machine.profiles.admitProfile(profileId);
   using _profile = { [Symbol.dispose]() { profile.release(); } };
-  using peer = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined,
-    createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }));
+  using peer = AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path },
+    { clock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
   peer.authority.runs.enqueue(runRecordOf({ seed: 897, enqueuedAt: NOW }));
 }
 
@@ -258,7 +258,7 @@ it("keeps an unreadable identity beside healthy runs on cold and incremental Que
     const profile = machine.profiles.admitProfile(profileId);
     using _profile = { [Symbol.dispose]() { profile.release(); } };
     const credentials = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot });
-    const open = () => AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined, credentials);
+    const open = () => AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, { clock, credentials });
     using database = open();
     using peer = open();
     const day = summaryDay(database, fixture.stateRoot);
@@ -291,7 +291,7 @@ it("reads live and archived runs after a peer commit while refusing the damaged 
     const profile = machine.profiles.admitProfile(profileId);
     using _profile = { [Symbol.dispose]() { profile.release(); } };
     const credentials = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot });
-    const open = () => AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, clock, undefined, undefined, undefined, credentials);
+    const open = () => AuthorityDatabase.open(profile, { ...OPEN, path: fixture.path }, { clock, credentials });
     using owner = open();
     const history = owner.history.dashboardHistory();
     expect(history).not.toBe(owner);
