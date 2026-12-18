@@ -17,7 +17,7 @@ import { createFailureResolutionQuery } from "../../../runs/queries/failure-reso
 import { ProjectionDegradedError } from "../../../runs/commands/refusals.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { createOperatorProjection } from "./queue.js";
-import { PackageVersionSchema } from "./runtime-contracts.js";
+import { PackageVersionSchema } from "./package-version.js";
 
 export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRoot" | "projection" | "trust" | "captures" | "canonical" | "runReader" | "workerMembers" | "operatorName"> & { database: AuthorityDatabase; timeline?: RunDetailQueryDeps["timeline"] }): RunDetailQueryDeps {
   const { stateRoot, projection, database, trust, captures, canonical, runReader } = input;
