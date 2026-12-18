@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { completionFromAuthorization } from "../../../models/run/completion.js";
 import { deriveCheckpointProvenanceDigest, RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
@@ -7,6 +8,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { commandFromRow } from "./command-record-row.js";
 import { nativeOrdinaryRecordFromRow, type CheckpointDamage } from "./native-record-row.js";
 import { containsReference } from "./native-run-deletion.js";
+import { runRecordFromRow } from "./run-record-row.js";
 import { CanonicalSuccessTerminalizeRequestSchema } from "./run-store-contracts.js";
 
 type Owner = CheckpointDamage["owner"];
@@ -75,12 +77,21 @@ function readResult(evidence: TerminalEvidence, owner: Owner, row: Row) {
   return result;
 }
 
+function storedCompletion(evidence: TerminalEvidence) {
+  const completion = runRecordFromRow(only(evidence.runs, "run-count")).completion;
+  if (completion?.kind !== "done") throw unproved("completion");
+  return completion;
+}
+
 function readCommand(evidence: TerminalEvidence, owner: Owner, result: RunResultRecord, settlementVersion: number) {
   const row = only(evidence.commands.filter(candidate => RunLifecycleCommandRecordSchema.parse(commandFromRow(candidate)).operation === "terminalize"),
     "command-count");
   const command = RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
   const request = CanonicalSuccessTerminalizeRequestSchema.parse(command.request);
+  const completion = storedCompletion(evidence);
   if (row.state !== "succeeded" || command.fence.kind !== "terminal" || command.fence.claimGeneration !== owner.claimGeneration
+    || command.fence.workerId !== request.terminal.authorization.claim.workerId
+    || canonicalJsonStringify(completionFromAuthorization(request.terminal.authorization)) !== canonicalJsonStringify(completion)
     || command.fence.expectedVersion + 1 !== settlementVersion || request.terminal.authorization.claim.claimGeneration !== owner.claimGeneration
     || canonicalJsonStringify(request.terminal.result) !== canonicalJsonStringify(result)
     || names({ ...request, terminal: { ...request.terminal, result: null } }, owner)) throw unproved("command");
