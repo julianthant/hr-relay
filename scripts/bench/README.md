@@ -94,7 +94,8 @@ evidence. Both data modes use the same per-lane first-read gate.
 
 ## Timing window
 
-On the main Mac, take `timing-window` custody before measuring. While you hold the window, Fleet
+When your ticket's acceptance names a timing number, measure it yourself with the commands on
+this page. On the main Mac, take `timing-window` custody before measuring. While you hold the window, Fleet
 pauses fresh automatic coder and reviewer starts on that Mac, across all its projects. Sessions
 already running continue, and Fleet can still prompt, wake or replace them, so they can add load.
 
@@ -112,7 +113,9 @@ profile marks its own start. When done, run `fleet custody release timing-window
 
 ## Operator speed profile
 
-Only the operator runs this command. Tickets pin work with tests in task CI. The stress and
+Only the operator runs this command, because it verifies an operator session. A ticket pins work
+with tests in task CI and measures a timing number its acceptance names with the other commands
+on this page under the [timing window](#timing-window). The stress and
 profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
 
 On the main Mac, obtain Fleet custody of `timing-window` before starting. The command runs
@@ -274,7 +277,7 @@ schema, serves it on its own ports, ignores any exported copy snapshot and reads
 failure, it removes the store and probe files once it can prove the processes have exited. If closure remains unproved,
 the command prints the retained store, probe and comparison checkout paths for verification.
 When a seeded dashboard command fails, the backend writes each distinct cause's code and sanitized message to standard error before exiting.
-The operator holds `timing-window` on the main Mac. Seeded runs need no Development-copy custody.
+Hold [`timing-window`](#timing-window) on the main Mac while you measure. Seeded runs need no Development-copy custody.
 
 ```sh
 node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm 3
