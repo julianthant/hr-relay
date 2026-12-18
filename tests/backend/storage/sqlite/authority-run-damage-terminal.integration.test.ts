@@ -127,6 +127,10 @@ it("holds a finished run whose terminal audit is relinked to a peer's own lifecy
   finally { reader.close(); }
 });
 
+function causes(error: unknown): string[] {
+  return error instanceof Error ? [error.message, ...causes(error.cause)] : [];
+}
+
 function rebindWorker(database: DatabaseSync, chain: Chain, workerId: string) {
   const ClaimSchema = z.object({ workerId: z.string() }).passthrough();
   const CommandSchema = z.object({
@@ -157,7 +161,9 @@ it("holds a finished run whose consistent terminal chain names another worker th
     const audit = PayloadSchema.parse(reader.prepare("SELECT payload_json FROM command_audits WHERE command_id=?").get(chain.commandId));
     expect(command.request_json).toContain('"workerId":"foreign-worker"');
     expect(audit.payload_json).toBe(command.outcome_json);
-    expect(["held", "corrupt"]).toContain(prove(reader).kind);
+    const proof = prove(reader);
+    expect(["held", "corrupt"]).toContain(proof.kind);
+    expect(causes("error" in proof ? proof.error : undefined)).toContain("checkpoint-damage-terminal-command");
   } finally { reader.close(); }
 });
 
