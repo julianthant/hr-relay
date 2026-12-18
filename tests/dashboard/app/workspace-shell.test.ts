@@ -52,7 +52,7 @@ async function mountWorkspace(): Promise<HTMLElement> {
 function assertFooterEndsWithSettings(rail: HTMLElement): void {
   const footer = rail.querySelector(".workspace-rail-footer");
   assert.ok(footer);
-  assert.equal(footer.querySelector(".workspace-rail-profile"), null);
+  assert.equal(footer.querySelector(".workspace-rail-profile") === null, true);
   assert.doesNotMatch(footer.textContent ?? "", /Jordan Lee|\bJL\b/u);
   const labels = [...footer.querySelectorAll("button")].map(button => button.getAttribute("aria-label"));
   assert.equal(labels.includes("Log out"), false);
@@ -60,7 +60,7 @@ function assertFooterEndsWithSettings(rail: HTMLElement): void {
   assert.ok(first);
   assert.deepEqual([...first.querySelectorAll("button")].map(button => button.getAttribute("aria-label")), ["Settings"]);
   assert.equal(labels[0], "Settings");
-  assert.equal(document.querySelector(".hub-logout"), null);
+  assert.equal(document.querySelector(".hub-logout") === null, true);
   assert.doesNotMatch(document.body.textContent ?? "", /Log out\?/u);
 }
 
