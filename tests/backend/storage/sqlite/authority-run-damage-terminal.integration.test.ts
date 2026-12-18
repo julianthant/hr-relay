@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { inspectRunDamage } from "../../../../src/backend/storage/sqlite/authority-run-damage.js";
+import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
@@ -49,6 +50,12 @@ function dependency(database: DatabaseSync, runId: string) {
   return `$.dependencies[${String(index)}]`;
 }
 
+function checkpointPayload(path: string, runId: string) {
+  const reader = new DatabaseSync(path, { readOnly: true });
+  try { return PayloadSchema.parse(reader.prepare("SELECT payload_json FROM run_checkpoints WHERE run_id=? AND node_id=?").get(runId, TERMINAL_CHAIN_NODE)).payload_json; }
+  finally { reader.close(); }
+}
+
 async function seed(mutation?: Mutation) {
   const fixture = await createBoundProfileFixture();
   fixtures.push(fixture);
@@ -62,7 +69,7 @@ async function seed(mutation?: Mutation) {
   });
   const chain = { runId: seeded.runId, commandId: seeded.commandId, peerId: peer.envelope.runId, peerCommandId };
   if (mutation !== undefined) withoutTriggers(fixture.path, ["commands", "command_audits", "run_results"], database => mutation(database, chain));
-  damageTerminalChainCheckpoint(fixture.path, chain.runId);
+  damageTerminalChainCheckpoint(fixture.path, checkpointPayload(fixture.path, chain.runId));
   return { path: fixture.path, chain };
 }
 
@@ -134,6 +141,8 @@ function causes(error: unknown): string[] {
 function rebindWorker(database: DatabaseSync, chain: Chain, workerId: string) {
   const ClaimSchema = z.object({ workerId: z.string() }).passthrough();
   const CommandSchema = z.object({
+    operation: z.string(),
+    requestFingerprint: z.string(),
     fence: z.object({ workerId: z.string() }).passthrough(),
     request: z.object({ terminal: z.object({ authorization: z.object({ claim: ClaimSchema }).passthrough() }).passthrough() }).passthrough(),
   }).passthrough();
@@ -142,9 +151,11 @@ function rebindWorker(database: DatabaseSync, chain: Chain, workerId: string) {
   const command = CommandSchema.parse(JSON.parse(row.request_json));
   expect(command.fence.workerId).toBe(command.request.terminal.authorization.claim.workerId);
   expect(command.fence.workerId).not.toBe(workerId);
-  const rebound = { ...command, fence: { ...command.fence, workerId },
-    request: { ...command.request, terminal: { ...command.request.terminal, authorization: { ...command.request.terminal.authorization,
-      claim: { ...command.request.terminal.authorization.claim, workerId } } } } };
+  expect(command.requestFingerprint).toBe(runLifecycleRequestFingerprint(command.operation, command.request));
+  const request = { ...command.request, terminal: { ...command.request.terminal, authorization: { ...command.request.terminal.authorization,
+    claim: { ...command.request.terminal.authorization.claim, workerId } } } };
+  const rebound = { ...command, fence: { ...command.fence, workerId }, request,
+    requestFingerprint: runLifecycleRequestFingerprint(command.operation, request) };
   const json = canonicalJsonStringify(rebound);
   const outcome = canonicalJsonStringify({ ...z.object({}).passthrough().parse(JSON.parse(row.outcome_json)), request: rebound });
   expect(database.prepare("UPDATE commands SET request_json=?, request_digest=?, outcome_json=? WHERE id=?")
@@ -163,7 +174,8 @@ it("holds a finished run whose consistent terminal chain names another worker th
     expect(audit.payload_json).toBe(command.outcome_json);
     const proof = prove(reader);
     expect(["held", "corrupt"]).toContain(proof.kind);
-    expect(causes("error" in proof ? proof.error : undefined)).toContain("checkpoint-damage-terminal-command");
+    const chainOfCauses = causes("error" in proof ? proof.error : undefined);
+    expect(chainOfCauses, JSON.stringify(chainOfCauses)).toContain("checkpoint-damage-terminal-command");
   } finally { reader.close(); }
 });
 
