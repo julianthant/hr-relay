@@ -159,9 +159,11 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   if (priorDamageCursor !== undefined) reproveDamage(database, priorDamageCursor);
   if (state.dirty) {
     const changes = readAuthorityChanges(database, cursor, 256);
-    const unchanged = changes.length > 0 && changes.length === changeLogHighWater(database) - cursor
-      && changes.every((row, index) => row.seq === cursor + index + 1 && ["worker_slots", "worker_pools", "auth_leases", "notifications", "notification_states"].includes(row.table));
-    commitWithStoreWitness({ ...connection.store(), database, unchanged }, () => database.exec("COMMIT"));
+    const high = changeLogHighWater(database);
+    const contiguous = changes.length > 0 && changes.length === high - cursor
+      && changes.every((row, index) => row.seq === cursor + index + 1);
+    const delta = contiguous ? { cursor, high, dataVersion: insideDataVersion, tables: new Set(changes.map(row => row.table)) } : undefined;
+    commitWithStoreWitness({ ...connection.store(), database, delta }, () => database.exec("COMMIT"));
   } else database.exec("COMMIT");
   if (searchValidation === "none" && !connection.hasChangeReader()) readState.validatedExternalDataVersion = readState.snapshotExternalDataVersion;
   settleChangeLog?.();

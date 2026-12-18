@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import childProcesses from "node:child_process";
+import childProcesses, { type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { openSync, readSync, writeSync, closeSync, statSync, copyFileSync, renameSync } from "node:fs";
+import { openSync, readSync, writeSync, closeSync, statSync, copyFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,7 +17,7 @@ import { NOW, UUID_1 } from "../../../support/fixtures/phase1c-contract-fixtures
 
 const cleanups: (() => void | Promise<void>)[] = [];
 const { fixture } = createCredentialDoctorFixtures(cleanups);
-const actualSpawn = childProcesses.spawnSync;
+const actualSpawn = childProcesses.spawnSync, actualChild = childProcesses.spawn;
 afterEach(async () => { vi.restoreAllMocks(); syncBuiltinESMExports(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const context = { signal: new AbortController().signal, timeoutMs: 10_000, deadlineMonotonicMs: 10_000, redaction: "presence-only" as const };
 const SNAPSHOT_DIRECTORY = /relay-readonly-authority-/u;
@@ -224,31 +224,90 @@ it("rejects the pass as changed when another database is renamed onto the path d
   assert.equal(race.fired, true);
 });
 
-it.each(["copy failure", "timeout"] as const)("reports an owner image %s in readiness after one authority capture", async failure => {
-  const f = await fixture();
-  const captures: string[] = [];
-  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
-    if (Array.isArray(args) && typeof args[2] === "string") {
-      if (args[3] === f.options.authorityPath && args[2].includes("PRAGMA schema_version")) {
-        captures.push("owner image");
-        if (failure === "copy failure") return actualSpawn(command, ["-e", "process.exit(1)"], options);
-        assert.equal(options?.timeout, 5_000);
-        assert.equal(options?.killSignal, "SIGKILL");
-        const stalled = actualSpawn(command, ["-e", "setInterval(() => {}, 1000)"], { ...options, timeout: 300 });
-        assert.ok(stalled.error && "code" in stalled.error);
-        assert.equal(stalled.error.code, "ETIMEDOUT");
-        return stalled;
-      }
-      if (args[2].includes("source.descriptor") && typeof args[4] === "string" && args[4].includes(JSON.stringify(f.options.authorityPath))) {
-        captures.push("file copy");
-      }
-    }
-    return actualSpawn(command, args, options);
+function replaceOwnerImageChild(replace: (start: typeof actualChild, ...call: [command: string, args: string[], options: SpawnOptions]) => ChildProcess) {
+  const state: { child?: ChildProcess; directory?: string } = {};
+  vi.spyOn(childProcesses, "spawn").mockImplementation((command, args, options) => {
+    if (typeof args[2] !== "string" || typeof args[4] !== "string" || !args[2].includes("PRAGMA schema_version")) return actualChild(command, args, options);
+    assert.equal(state.child, undefined, "readiness started a second owner image");
+    state.directory = dirname(args[4]);
+    state.child = replace(actualChild, command, [...args], options);
+    return state.child;
   });
   syncBuiltinESMExports();
+  return state;
+}
+
+function assertOwnerImageRemoved({ directory }: ReturnType<typeof replaceOwnerImageChild>) {
+  assert.ok(directory !== undefined, "readiness started no owner image child");
+  assert.equal(existsSync(directory), false);
+}
+
+it.each(["copy failure", "timeout"] as const)("reports an owner image %s in readiness after one authority capture", async failure => {
+  const f = await fixture();
+  const mainThreadCopies: string[] = [];
+  vi.spyOn(childProcesses, "spawnSync").mockImplementation((command, args, options) => {
+    if (Array.isArray(args) && typeof args[2] === "string" && /PRAGMA schema_version|source\.descriptor/u.test(args[2])
+      && args.slice(3).some(arg => String(arg).includes(f.options.authorityPath))) mainThreadCopies.push(String(args[3]));
+    return actualSpawn(command, args, options);
+  });
+  const capture = replaceOwnerImageChild((start, command, _args, options) => {
+    if (failure === "copy failure") return start(command, ["-e", "process.exit(1)"], options);
+    assert.equal(options.timeout, 5_000);
+    assert.equal(options.killSignal, "SIGKILL");
+    return start(command, ["-e", "setInterval(() => {}, 1000)"], { ...options, timeout: 300 });
+  });
   const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup, true);
   if (report.authority.state !== "degraded") throw new Error("owner-image-failure-unreported");
   assert.equal(report.authority.cause.summary, "authority-readonly-owner-image-failed");
-  assert.deepEqual(captures, ["owner image"]);
+  assert.equal(capture.child?.signalCode, failure === "timeout" ? "SIGKILL" : null);
+  assertOwnerImageRemoved(capture);
+  assert.deepEqual(mainThreadCopies, []);
   assert.deepEqual(report.authorityUpgrades, { state: "unavailable", cause: report.authority.cause });
+});
+
+it("keeps the main thread running while live readiness copies the owner image", async () => {
+  const f = await fixture();
+  const gate = join(f.workspace, "owner-image-gate");
+  let mainThreadRan = false;
+  replaceOwnerImageChild((start, command, args, options) => {
+    setImmediate(() => {
+      journalWrite(f);
+      mainThreadRan = true;
+      writeFileSync(gate, "");
+    });
+    const wait = `while (!require("node:fs").existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);\n`;
+    return start(command, args.map((arg, index) => index === 2 ? wait + arg : arg), options);
+  });
+  const observation = await new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup).run(context);
+  assert.equal(mainThreadRan, true, "the owner image copy held the main thread");
+  assert.equal(observation.state, "healthy", observation.summary);
+});
+
+it("kills the owner image child and removes its directory when live readiness is aborted", async () => {
+  const f = await fixture();
+  const abort = new AbortController();
+  const capture = replaceOwnerImageChild((start, command, _args, options) => start(command, ["-e", "setInterval(() => {}, 1000)"], options)
+    .once("spawn", () => { abort.abort(new Error("operator cancelled")); }));
+  await assert.rejects(new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, f.database.backup)
+    .run({ ...context, signal: abort.signal }), /operator cancelled/u);
+  assert.equal(capture.child?.signalCode, "SIGKILL");
+  assertOwnerImageRemoved(capture);
+});
+
+it.each([
+  { reason: "owner-image-source-mismatch", index: 6, value: "0" },
+  { reason: "owner-image-companion-mismatch", index: 7, value: "[]" },
+])("refuses live readiness on $reason in the owner image child", async ({ reason, index, value }) => {
+  const f = await fixture();
+  let output = "";
+  const capture = replaceOwnerImageChild((start, command, args, options) => {
+    const child = start(command, args.map((arg, position) => position === index ? value : arg), options);
+    child.stdout?.on("data", chunk => { output += String(chunk); });
+    return child;
+  });
+  const report = await doctorAuthorityStorage(f.admission, f.options, undefined, f.credentialStore, f.database.backup, true);
+  assert.equal(output, JSON.stringify({ message: reason }));
+  if (report.authority.state !== "degraded") throw new Error("owner-image-refusal-unreported");
+  assert.equal(report.authority.cause.summary, "authority-readonly-owner-image-failed");
+  assertOwnerImageRemoved(capture);
 });

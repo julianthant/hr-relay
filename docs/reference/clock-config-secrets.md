@@ -916,6 +916,12 @@ its snapshots.
 It repeats the proof on reopen and after changes. Backup verification stays strict. A second damaged owner or any unproved dependency
 holds the person.
 
+A live writer reuses SHA-256 prefixes and up to 8 MiB of encoded restore rows per connection.
+Reuse requires the authenticated prior publication and digest, the same SQLite data and schema
+versions, and a contiguous change log from the committed cursor. Changed tables are sorted again.
+Oversized tables use the private SQLite index. The writer installs the new cache only after
+witness settlement. Offline proof still reads the full source.
+
 An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation
 unchanged; a failed rebuild is `STORAGE_PROFILE_PROJECTION_REPAIR_FAILED`. A record that fails its strict
