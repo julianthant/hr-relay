@@ -1,6 +1,5 @@
 import type { z } from "zod";
-import { RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result-record.js";
-import { deriveCheckpointProvenanceDigest } from "../../../models/run/result.js";
+import { deriveCheckpointProvenanceDigest, RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
