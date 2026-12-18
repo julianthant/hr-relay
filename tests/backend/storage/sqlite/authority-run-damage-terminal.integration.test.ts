@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
@@ -9,7 +8,7 @@ import { inspectRunDamage } from "../../../../src/backend/storage/sqlite/authori
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
-import { seedFinishedRunTerminalChain, TERMINAL_CHAIN_NODE } from "../../../support/fixtures/integration/finished-run-terminal-chain.js";
+import { damageTerminalChainCheckpoint, seedFinishedRunTerminalChain, TERMINAL_CHAIN_NODE } from "../../../support/fixtures/integration/finished-run-terminal-chain.js";
 import { EXIT_TERMINAL_AT } from "../../../support/fixtures/receipt-run-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -50,25 +49,6 @@ function dependency(database: DatabaseSync, runId: string) {
   return `$.dependencies[${String(index)}]`;
 }
 
-function damageCheckpoint(path: string, runId: string) {
-  const reader = new DatabaseSync(path, { readOnly: true });
-  let payload: string;
-  try {
-    payload = PayloadSchema.parse(reader.prepare("SELECT payload_json FROM run_checkpoints WHERE run_id=? AND node_id=?").get(runId, TERMINAL_CHAIN_NODE)).payload_json;
-  } finally { reader.close(); }
-  const bytes = readFileSync(path), needle = Buffer.from(payload), nested = Buffer.from('"checkpoint":'), hashKey = Buffer.from('"schemaHash":"');
-  let flipped = 0;
-  for (let at = bytes.indexOf(needle); at >= 0; at = bytes.indexOf(needle, at + 1)) {
-    if (bytes.subarray(at - nested.length, at).equals(nested)) continue;
-    const hash = bytes.indexOf(hashKey, at) + hashKey.length;
-    expect(hash).toBeLessThan(at + needle.length);
-    bytes[hash] = bytes[hash] === 48 ? 49 : 48;
-    flipped += 1;
-  }
-  expect(flipped).toBeGreaterThan(0);
-  writeFileSync(path, bytes);
-}
-
 async function seed(mutation?: Mutation) {
   const fixture = await createBoundProfileFixture();
   fixtures.push(fixture);
@@ -82,7 +62,7 @@ async function seed(mutation?: Mutation) {
   });
   const chain = { runId: seeded.runId, commandId: seeded.commandId, peerId: peer.envelope.runId, peerCommandId };
   if (mutation !== undefined) withoutTriggers(fixture.path, ["commands", "command_audits", "run_results"], database => mutation(database, chain));
-  damageCheckpoint(fixture.path, chain.runId);
+  damageTerminalChainCheckpoint(fixture.path, chain.runId);
   return { path: fixture.path, chain };
 }
 

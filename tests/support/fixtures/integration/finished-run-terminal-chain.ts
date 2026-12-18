@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { buildRunResult } from "../../../../src/backend/runs/lifecycle/run-result.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
@@ -32,4 +35,24 @@ export function seedFinishedRunTerminalChain(database: AuthorityDatabase, path: 
   } }, personLookupDescriptor, built.authorization);
   if (outcome.state !== "applied") throw new Error(`finished run fixture did not terminalize: ${outcome.state}`);
   return { runId: EXIT_RUN_ID, commandId, nodeId: TERMINAL_CHAIN_NODE };
+}
+
+export function damageTerminalChainCheckpoint(path: string, runId: string) {
+  const reader = new DatabaseSync(path, { readOnly: true });
+  let payload: string;
+  try {
+    payload = z.object({ payload_json: z.string() })
+      .parse(reader.prepare("SELECT payload_json FROM run_checkpoints WHERE run_id=? AND node_id=?").get(runId, TERMINAL_CHAIN_NODE)).payload_json;
+  } finally { reader.close(); }
+  const bytes = readFileSync(path), needle = Buffer.from(payload), nested = Buffer.from('"checkpoint":'), hashKey = Buffer.from('"schemaHash":"');
+  let flipped = 0;
+  for (let at = bytes.indexOf(needle); at >= 0; at = bytes.indexOf(needle, at + 1)) {
+    if (bytes.subarray(at - nested.length, at).equals(nested)) continue;
+    const hash = bytes.indexOf(hashKey, at) + hashKey.length;
+    if (hash < hashKey.length || hash >= at + needle.length) throw new Error("terminal chain checkpoint schema hash not found");
+    bytes[hash] = bytes[hash] === 48 ? 49 : 48;
+    flipped += 1;
+  }
+  if (flipped === 0) throw new Error("terminal chain checkpoint not found in the database file");
+  writeFileSync(path, bytes);
 }

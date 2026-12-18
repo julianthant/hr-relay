@@ -24,13 +24,14 @@ import { createDashboardClient } from "../../../../../src/dashboard/client/index
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { ConfigSnapshotIdSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
+import { damageTerminalChainCheckpoint, seedFinishedRunTerminalChain } from "../../../../support/fixtures/integration/finished-run-terminal-chain.js";
 import { TERMINAL_SEPARATIONS_RUN } from "../../../../support/fixtures/integration/separations-run-fixtures.js";
 import { CONFIG_SNAPSHOT, HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
-import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
 const AT = "2026-10-21T12:00:00.000Z";
 const DAY = searchPartitionDay(new Date(AT));
@@ -224,7 +225,11 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
   expect(activity.find(row => row.id === runs.healthy[0])).toMatchObject({ target: { kind: "run", runId: runs.healthy[0] } });
 }
 
-it.each([false, true])("composes the dashboard over a confined run and keeps every healthy run served (archive=%s)", async archive => {
+type SelectedDatabase = ReturnType<ReturnType<typeof composeProfileRuntime>["storage"]["selectedContext"]>["database"];
+type Composed = Readonly<{ database: SelectedDatabase; model: ReadModel; baseUrl: string; sweeps: Readonly<{ mock: { results: readonly { type: string }[] } }>; refresh: () => void }>;
+
+async function withConfinedDashboard<Seeded>(archive: boolean, seed: (fixture: Fixture, clock: ReturnType<typeof manualClock>) => Promise<Seeded>,
+  work: (composed: Composed, seeded: Seeded, archived: readonly string[]) => Promise<void>) {
   const fixture = await createBoundProfileFixture();
   const clock = manualClock(new Date(AT));
   const original = readHosts.createDashboardReadHost;
@@ -239,7 +244,7 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
   try {
     const { profileId } = fixture.admission.profileBinding;
     const archived = archive ? [await attachArchive(fixture, clock)] : [];
-    const { configFingerprint, damaged, healthy, finished, bundles } = await seedConfinedRun(fixture, clock);
+    const seeded = await seed(fixture, clock);
     await bootPerson(fixture, profileId, clock);
     const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", fixture.lifetime);
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(fixture.workspace, name));
@@ -254,28 +259,87 @@ it.each([false, true])("composes the dashboard over a confined run and keeps eve
       workerProcess: { spawn() { throw new Error("fixture forbids real workers"); } } });
     const lanes = hosts.find(host => host.model !== undefined);
     if (lanes?.model === undefined) throw new Error("production composition did not request the model lane");
-    const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
+    await work({ database, model: lanes.model, baseUrl: `http://127.0.0.1:${String(dashboard.port)}`, sweeps,
+      refresh: () => lanes.refreshModel?.() }, seeded, archived);
+  } finally {
+    vi.restoreAllMocks();
+    try { if (dashboard !== undefined) await dashboard.stop(); else await runtime?.logout.close(); }
+    finally { await fixture.close(); }
+  }
+}
+
+async function writePeer(composed: Composed, configFingerprint: string, seed: number) {
+  const added = runRecordOf({ seed, enqueuedAt: AT });
+  added.envelope.configFingerprint = configFingerprint;
+  composed.database.authority.runs.enqueue(added);
+  composed.refresh();
+  await composed.model.whenAt(composed.database.changes.capturedChangeKey().changeLogSeq, AbortSignal.timeout(10_000));
+  return added.envelope.runId;
+}
+
+it.each([false, true])("composes the dashboard over a confined run and keeps every healthy run served (archive=%s)", async archive => {
+  await withConfinedDashboard(archive, seedConfinedRun, async (composed, { configFingerprint, damaged, healthy, finished, bundles }, archived) => {
+    const { database, sweeps } = composed;
     expect(sweeps.mock.results.length).toBeGreaterThanOrEqual(2);
     expect(sweeps.mock.results.map(result => result.type)).not.toContain("throw");
     expect(database.authority.diagnosticBundles.get(bundles.damaged)?.availability).toBeUndefined();
     const swept = database.authority.diagnosticBundles.get(bundles.finished);
     expect(swept === undefined || swept.availability?.state === "purged").toBe(true);
     const before = { damaged, healthy: [healthy, finished, ...archived] };
-    await expectModelServes(lanes.model, before);
-    await expectHttpServes(baseUrl, before);
-
-    const added = runRecordOf({ seed: 937, enqueuedAt: AT });
-    added.envelope.configFingerprint = configFingerprint;
-    database.authority.runs.enqueue(added);
-    lanes.refreshModel?.();
-    await lanes.model.whenAt(database.changes.capturedChangeKey().changeLogSeq, AbortSignal.timeout(10_000));
-    const after = { damaged, healthy: [...before.healthy, added.envelope.runId] };
-    await expectModelServes(lanes.model, after);
-    await expectHttpServes(baseUrl, after);
+    await expectModelServes(composed.model, before);
+    await expectHttpServes(composed.baseUrl, before);
+    const after = { damaged, healthy: [...before.healthy, await writePeer(composed, configFingerprint, 937)] };
+    await expectModelServes(composed.model, after);
+    await expectHttpServes(composed.baseUrl, after);
     expect(() => database.authority.runs.get(damaged)).toThrow(/Run unreadable/u);
-  } finally {
-    vi.restoreAllMocks();
-    try { if (dashboard !== undefined) await dashboard.stop(); else await runtime?.logout.close(); }
-    finally { await fixture.close(); }
+  });
+});
+
+async function seedFinishedConfinedRun(fixture: Fixture, clock: ReturnType<typeof manualClock>) {
+  const snapshot = profileSnapshot(fixture, clock);
+  const healthy = runRecordOf({ seed: 938, enqueuedAt: AT });
+  healthy.envelope.configFingerprint = snapshot.fingerprint;
+  let damaged: string;
+  {
+    using writer = AuthorityDatabase.open(fixture.admission, { ...OPEN, path: fixture.path },
+      { clock, credentials: boundProfileCredentials(fixture.admission) });
+    writer.authority.runtimeConfig.initialize(snapshot);
+    const backups = new AuthorityBackupService(fixture.admission, writer.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock);
+    expect((await backups.request({ trigger: "schema-migration", requiredGeneration: writer.getMeta().authorityGeneration })).manifests).toHaveLength(1);
+    damaged = seedFinishedRunTerminalChain(writer, fixture.path).runId;
+    writer.withAuthorityTransaction(repositories => {
+      const workflow = personLookupDescriptor.id, pool = repositories.workerPools.get(workflow);
+      if (pool === undefined) throw new Error("finished run fixture admitted no worker pool");
+      expect(repositories.workerPools.plan({ workflow, expectedVersion: pool.version, desiredWorkers: 0, requestedBy: LOCAL_OPERATOR_ACTOR_ID, now: AT }).state).toBe("applied");
+      for (const slot of repositories.workerSlots.active(workflow)) repositories.workerSlots.retire({ workerId: slot.workerId, now: AT });
+    });
+    expect(writer.authority.runs.get(damaged)?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+    writer.authority.runs.enqueue(healthy);
   }
+  fixture.admission.release();
+  fixture.machine.release();
+  damageTerminalChainCheckpoint(fixture.path, damaged);
+  return { configFingerprint: snapshot.fingerprint, damaged, healthy: healthy.envelope.runId };
+}
+
+async function expectFinishedHttpServes(baseUrl: string, runs: { readonly damaged: string; readonly healthy: readonly string[] }) {
+  await vi.waitFor(async () => {
+    const response = await fetch(`${baseUrl}/api/v1/runs/${runs.damaged}`);
+    expect(await response.text()).toContain("RUN_UNREADABLE");
+    expect(response.status).toBe(409);
+  }, { timeout: 10_000 });
+  for (const id of runs.healthy) {
+    const response = await fetch(`${baseUrl}/api/v1/runs/${id}`);
+    expect(response.status, id).toBe(200);
+    expect(await response.text(), id).toContain(id);
+  }
+}
+
+it.each([false, true])("composes the dashboard over a confined finished run and keeps its peers served (archive=%s)", async archive => {
+  await withConfinedDashboard(archive, seedFinishedConfinedRun, async (composed, { configFingerprint, damaged, healthy }, archived) => {
+    const before = { damaged, healthy: [healthy, ...archived] };
+    await expectFinishedHttpServes(composed.baseUrl, before);
+    await expectFinishedHttpServes(composed.baseUrl, { damaged, healthy: [...before.healthy, await writePeer(composed, configFingerprint, 939)] });
+    expect(() => composed.database.authority.runs.get(damaged)).toThrow(/Run unreadable/u);
+  });
 });
