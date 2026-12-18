@@ -14,7 +14,12 @@ import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); window.history.replaceState(null, "", "/"); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
+});
 
 const ACTIVE_PROFILE = { state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready",
   account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL", lastSignedInAt: "2026-11-10T08:30:00-08:00" } };
@@ -24,15 +29,22 @@ async function mountWorkspace(): Promise<HTMLElement> {
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) =>
     new URL(url).pathname === "/api/v1/profile/state" ? Response.json(ACTIVE_PROFILE) : app.request(url, init) });
   const client: DashboardClient = { ...transport, subscribeDay: options => {
-    options.onDay(FIXTURE_DAY_WIRE); options.onState({ state: "live" }); return { select() {}, close() {} };
+    options.onDay(FIXTURE_DAY_WIRE);
+    options.onState({ state: "live" });
+    return { select() {}, close() {} };
   } };
   window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}`);
-  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {
     workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview"),
   }) })));
   let rail: HTMLElement | null = null;
-  await vi.waitFor(() => { rail = document.querySelector<HTMLElement>('aside[aria-label="Workspace"]'); assert.ok(rail); });
+  await vi.waitFor(() => {
+    rail = document.querySelector<HTMLElement>('aside[aria-label="Workspace"]');
+    assert.ok(rail);
+  });
   assert.ok(rail);
   return rail;
 }
