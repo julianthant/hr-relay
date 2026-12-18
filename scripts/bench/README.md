@@ -94,24 +94,21 @@ evidence. Both data modes use the same per-lane first-read gate.
 
 ## Timing window
 
-When your ticket's acceptance names a timing number, measure it yourself with the commands on
-this page. On the main Mac, take `timing-window` custody before measuring. Holding the window
-pauses nothing: coder and reviewer starts and running sessions continue on that Mac. The window
-only keeps two measurements from running at once, so the next ticket in the queue waits until
-you release it.
-
-The grant's time budget is 120 minutes. Never ask to extend it. When a measurement is still
-running at the budget, let it finish and release the window when it exits.
+The commands on this page and the speed profile are the operator's. A ticket pins speed work
+with tests in task CI, never with a measured time. On the main Mac, the operator takes
+`timing-window` custody before measuring. Holding the window pauses nothing: coder and reviewer
+starts and running sessions continue on that Mac. The window only keeps two measurements from
+running at once. The grant's time budget is 120 minutes.
 
 Just before the first command, mark the measurement started with
-`fleet custody started timing-window`. The operator speed profile marks its own start. When
-done, run `fleet custody release timing-window`.
+`fleet custody started timing-window`. The speed profile marks its own start. When done, run
+`fleet custody release timing-window`.
 
 ## Operator speed profile
 
 Only the operator runs this command, because it verifies an operator session. A ticket pins work
-with tests in task CI and measures a timing number its acceptance names with the other commands
-on this page under the [timing window](#timing-window). The stress and
+with tests in task CI. The operator runs the other commands on this page under the
+[timing window](#timing-window). The stress and
 profiling write-up belongs to #2531. Workflows, hooks, tests and Fleet never invoke the command.
 
 On the main Mac, obtain Fleet custody of `timing-window` before starting. The command runs
@@ -283,7 +280,7 @@ The seeded run prints the same table, with the same measures and targets, and wr
 profiles. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
 keep no target. Both build modes take a private lock. Only the checkpoint gives its store a per-run
 sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused, <mix> mix` or
-`<profile> clone`), so a seeded report cannot stand in for real-data acceptance evidence. Before timing, the command
+`<profile> clone`), so a seeded report cannot stand in for real-data evidence. Before timing, the command
 checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
 missing. Only the seeded checkpoint adds a finished native OCR run and its page run to the requested background
 counts. It verifies the review record before launch and measures the first and warm reads of OCR review.
