@@ -68,13 +68,16 @@ function movingWorld(moves: number) {
 }
 
 it("validates the model detail once when capture verification leaves sections unchanged", async () => {
-  const body = bodyOf(first, 1);
+  const { captures: _captures, ...projected } = detail(selection(first));
+  const body = JSON.stringify(projected);
+  const expected = JSON.stringify(RunDetailWireSchema.parse({ ...projected, captures }));
   const { host } = answeringHost((key, acknowledged, { publish }) => {
     publish({ state: "live", acknowledged, seq: 1, removed: [], views: [{ key, pinned: true, body }] });
   });
   const parse = vi.spyOn(RunDetailWireSchema, "parse");
   const opened = openRunBodies(host.readModel, { kind: "detail", runId: first, captures }, "{}",
     { signal: undefined, unwrap: body => body, panel: panelOf });
+  expect(await opened).toBe(expected);
   expect(JSON.parse(await opened)).toMatchObject({ runId: first, captures, availableSections: ["logs"] });
   expect(parse).toHaveBeenCalledTimes(1);
 });
