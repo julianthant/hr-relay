@@ -61,7 +61,7 @@ export function invariantQueries(schemaVersion = CURRENT_AUTHORITY_SCHEMA_VERSIO
       WHERE ${only("run.id")} AND json_type(json_set(run.lifecycle_json,'$.envelope',json(run.envelope_json)), '$.completion') IS 'object'
         AND run.version - json_extract(json_set(run.lifecycle_json,'$.envelope',json(run.envelope_json)), '$.completion.expectedVersion') - 1 <> (
           SELECT count(DISTINCT json_extract(audit.payload_json, '$.result.appliedVersion')) FROM ${schemaVersion >= CHANGE_LOG_SCHEMA_VERSION
-            ? `${RUN_REFERENCES_TABLE} AS reference JOIN command_audits AS audit ON audit.id = json_extract(reference.row_key, '$[0]')
+            ? `${RUN_REFERENCES_TABLE} AS reference CROSS JOIN command_audits AS audit ON audit.id = json_extract(reference.row_key, '$[0]')
           WHERE reference.run_id = run.id AND reference.table_name = 'command_audits' AND`
             : "command_audits AS audit WHERE"} json_extract(audit.payload_json, '$.kind') = 'run-lifecycle'
             AND json_extract(audit.payload_json, '$.result.kind') = 'run'

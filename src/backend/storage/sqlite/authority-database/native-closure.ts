@@ -83,8 +83,12 @@ export function closeNativeAuthority(connection: NativeClosure): void {
   if (plannerFailure !== undefined) throw plannerFailure.error;
 }
 
-export function assertNativeAdmissionLive(connection: Pick<NativeClosure, "state" | "database" | "admission">): void {
+export function assertNativeOpen(connection: Pick<NativeClosure, "state" | "database">): void {
   if (connection.state.closed || !connection.database().isOpen) throw new Error("authority database is closed");
+}
+
+export function assertNativeAdmissionLive(connection: Pick<NativeClosure, "state" | "database" | "admission">): void {
+  assertNativeOpen(connection);
   connection.admission().assertLive();
 }
 

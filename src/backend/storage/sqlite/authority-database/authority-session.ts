@@ -8,7 +8,7 @@ import { bindActivityReadConnection, bindDashboard, bindQueueReadConnection, bin
 import { bindCrashRecoveryConnection, bindExecutionProofConnection, bindRunLifecycle,
   bindStoredTerminalDependencyConnection, bindTerminalizationConnection, bindTerminalResultProof, bindTerminalResultWriter } from "./execution-binding.js";
 import { bindHistory, bindHistoryLaneConnection } from "./history-lanes.js";
-import { assertNativeAdmissionLive, bindBackup, bindNativeClosure } from "./native-closure.js";
+import { assertNativeOpen, bindBackup, bindNativeClosure } from "./native-closure.js";
 import { bindLogout, type LogoutOpens } from "./pending-logout.js";
 import { assertOpenDatabaseBinding, completeNativeOpen } from "./native-open.js";
 import { createNativeRows } from "./native-rows.js";
@@ -46,7 +46,7 @@ function bindNativeSession(
     credentialCommandIds: credentialCommandIds(opened, settings),
     now: () => clock.now().toISOString(),
     assertOpen: () => {
-      assertNativeAdmissionLive(nativeClosure);
+      assertNativeOpen(nativeClosure);
       assertOpenDatabaseBinding(database, admission);
     },
   };

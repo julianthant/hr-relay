@@ -905,11 +905,25 @@ person with `STORAGE_STOPPED_STORE_WITNESS_REFUSED`. A missing file with SQLite 
 backup that cannot preserve the evidence, or corruption after the catalog and profile metadata
 are readable holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and leaves the source in place.
 
+The dashboard publishes notifications before submitting the health records as one transaction
+to a storage worker. The worker inherits the runtime listener, admits the selected profile and
+writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
+The observer waits for witness settlement and worker closure before advancing its sample.
+A lost reply leaves the outcome unknown. The observer does not retry the transaction.
+
 A live writer reuses SHA-256 prefixes and up to 8 MiB of encoded restore rows per connection.
 Reuse requires the authenticated prior publication and digest, the same SQLite data and schema
 versions, and a contiguous change log from the committed cursor. Changed tables are sorted again.
 Oversized tables use the private SQLite index. The writer installs the new cache only after
 witness settlement. Offline proof still reads the full source.
+
+On macOS the writer checks the device IDs of the control and machine directories and the
+database and WAL files. It requires WAL mode with full synchronization and a WAL on the database
+volume. It fully flushes the lock nonce and the control directory after each pin rename, first
+before SQLite commits and then before reporting success. When the volumes differ it also fully
+flushes the WAL after commit and the machine directory after witness publication if that directory
+is on a separate volume from control. Intermediate writes use barriers. A failed barrier requires
+a full flush. If macOS cannot confirm a required full flush, the write reports failure.
 
 An exactly missing `run_search` projection is recreated from the current DDL and
 rebuilt in one stopped transaction that must leave every other row and the authority generation

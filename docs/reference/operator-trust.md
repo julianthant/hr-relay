@@ -392,6 +392,10 @@ workflow identity.
 `src/backend/storage/sqlite/authority-database.ts` owns notification create, fold, and versioned
 state updates. A fold increments count and version, updates last-seen time, and marks the row unread.
 Read state and snooze are independent. The command kernel applies actor and expected-version checks.
+For a published storage warning, the clear command also checks the latest publication against the saved health observation
+for that concern. If the observation is missing or predates the warning, the command refuses the entire selection before
+clearing any row. A failed health write leaves that protection in place. An observation at or after the warning restores
+individual clearing. The warning remains standing for Clear all until an observation marks the concern inactive.
 Backfill-gap rows remain immutable. Notification mutability does not make receipt or write evidence
 mutable.
 
