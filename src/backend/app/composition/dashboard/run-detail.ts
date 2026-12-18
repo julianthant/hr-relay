@@ -78,17 +78,36 @@ function gateReader(input: RunViewInput, read: RunDetailQueryDeps["authority"]["
   return (id: string) => (id === input.id ? input.entity : input.entities.runs.get(id))?.gates ?? read(id);
 }
 
-function composeRunReads({ native, history, start, logs }: LaneComposeContext, initialFacts: ReturnType<typeof ProcessFactsSchema.parse>): RunDetailLaneResources {
+function runReplay(timeline: RunDetailQueryDeps["timeline"]) {
+  let scope: string | undefined;
+  let inSnapshot = false;
+  return {
+    timeline: { ...timeline, page: request => timeline.page({ ...request, runId: scope }) } satisfies RunDetailQueryDeps["timeline"],
+    withSnapshot: <T>(read: () => T) => {
+      scope = undefined;
+      inSnapshot = true;
+      try { return timeline.withReadSnapshot(read); }
+      finally { inSnapshot = false; }
+    },
+    load(runId: string, projection: Parameters<typeof replayRunLogs>[0], through: number | undefined) {
+      if (inSnapshot && scope === runId && projection.logPosition() === through && projection.logHealth().state !== "degraded") return;
+      scope = runId;
+      replayRunLogs(projection, through);
+    },
+  };
+}
+
+function composeRunReads({ native, history, start, logs }: LaneComposeContext, initialFacts: ReturnType<typeof ProcessFactsSchema.parse>):
+  RunDetailLaneResources & { withSnapshot: <T>(read: () => T) => T } {
   let facts = initialFacts;
   let through: number | undefined;
   const { stateRoot } = start;
   const reader = createRunReadLaneReader(history);
   const { authority } = history;
   const timeline = laneTimeline(authority.timelineEvents, logs.timeline());
-  let scope: string | undefined;
+  const replay = runReplay(timeline);
   const projection = createOperatorProjection({
-    stateRoot, clock: systemClock,
-    timeline: { ...timeline, page: request => timeline.page({ ...request, runId: scope }) },
+    stateRoot, clock: systemClock, timeline: replay.timeline,
     appVersion: PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version,
     descriptorSetHash: descriptorSetHash(PUBLIC_WORKFLOW_DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
     ledger: createTransactionHistory(authority), database: history, descriptors: { resolve: readableWorkflowDescriptor }, reader, workerBaseline: "on-use",
@@ -115,13 +134,13 @@ function composeRunReads({ native, history, start, logs }: LaneComposeContext, i
   });
   return {
     deps,
+    withSnapshot: replay.withSnapshot,
     update(next, logsPosition) {
       facts = next;
       through = logsPosition;
     },
     forRun(runId, input) {
-      scope = runId;
-      replayRunLogs(projection, through);
+      replay.load(runId, projection, through);
       if (input === undefined) return deps;
       return { ...deps, authority: { ...deps.authority, listGateResults: gateReader(input, id => authority.gateResults.listByRun(id)) } };
     },
@@ -133,5 +152,6 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, composeRun
 export function createRunDetailView(context: LaneComposeContext | Pick<LaneReadContext, "native" | "history" | "start" | "retain">) {
   const logs = "logs" in context ? context.logs : readLaneLogSources(context.start, 250, context.retain);
   const facts = { operatorName: "", workers: [] };
-  return runDetailView(composeRunReads({ ...context, logs }, facts), buildRunDetail);
+  const resources = composeRunReads({ ...context, logs }, facts);
+  return { ...runDetailView(resources, buildRunDetail), withSnapshot: resources.withSnapshot };
 }
