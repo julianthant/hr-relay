@@ -3,16 +3,18 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { inspectRunDamage } from "../../../../src/backend/storage/sqlite/authority-run-damage.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { seedFinishedRunTerminalChain, TERMINAL_CHAIN_NODE } from "../../../support/fixtures/integration/finished-run-terminal-chain.js";
 import { EXIT_TERMINAL_AT } from "../../../support/fixtures/receipt-run-fixtures.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
-type Chain = Readonly<{ runId: string; commandId: string; peerId: string }>;
+type Chain = Readonly<{ runId: string; commandId: string; peerId: string; peerCommandId: string }>;
 type Mutation = (database: DatabaseSync, chain: Chain) => void;
 const clock = manualClock(new Date(EXIT_TERMINAL_AT));
 const fixtures: Awaited<ReturnType<typeof createBoundProfileFixture>>[] = [];
@@ -69,12 +71,14 @@ async function seed(mutation?: Mutation) {
   const fixture = await createBoundProfileFixture();
   fixtures.push(fixture);
   const peer = runRecordOf({ seed: 961, enqueuedAt: EXIT_TERMINAL_AT });
+  const peerCommandId = randomUUID();
   const seeded = write(fixture.path, database => {
     const finished = seedFinishedRunTerminalChain(database, fixture.path);
     database.authority.runs.enqueue(peer);
+    requireLifecycleApplied(testRunService(database, clock).pause({ commandId: peerCommandId, runId: peer.envelope.runId, expectedVersion: peer.version }));
     return finished;
   });
-  const chain = { runId: seeded.runId, commandId: seeded.commandId, peerId: peer.envelope.runId };
+  const chain = { runId: seeded.runId, commandId: seeded.commandId, peerId: peer.envelope.runId, peerCommandId };
   if (mutation !== undefined) withoutTriggers(fixture.path, ["commands", "command_audits", "run_results"], database => mutation(database, chain));
   damageCheckpoint(fixture.path, chain.runId);
   return { path: fixture.path, chain };
@@ -122,12 +126,29 @@ it("holds a confined finished run when its terminal evidence changes between pro
   } finally { reader.close(); }
 });
 
+it("holds a finished run whose terminal audit is relinked to a peer's own lifecycle command", async () => {
+  const { path, chain } = await seed();
+  const control = new DatabaseSync(path, { readOnly: true, enableForeignKeyConstraints: true });
+  try { expect(prove(control)).toMatchObject({ kind: "confined", runId: chain.runId }); }
+  finally { control.close(); }
+  withoutTriggers(path, ["command_audits"], database => {
+    expect(database.prepare("SELECT family, target_id AS targetId FROM commands WHERE id=?").get(chain.peerCommandId))
+      .toMatchObject({ family: "run-lifecycle", targetId: chain.peerId });
+    const audits = (commandId: string) => z.object({ n: z.number() }).parse(database.prepare("SELECT count(*) AS n FROM command_audits WHERE command_id=?").get(commandId)).n;
+    const peerAudits = audits(chain.peerCommandId);
+    expect(audits(chain.commandId)).toBe(1);
+    expect(database.prepare("UPDATE command_audits SET command_id=? WHERE command_id=?").run(chain.peerCommandId, chain.commandId).changes).toBe(1);
+    expect([audits(chain.commandId), audits(chain.peerCommandId)]).toEqual([0, peerAudits + 1]);
+  });
+  const reader = new DatabaseSync(path, { readOnly: true, enableForeignKeyConstraints: true });
+  try { expect(["held", "corrupt"]).toContain(prove(reader).kind); }
+  finally { reader.close(); }
+});
+
 it.each<[string, Mutation]>([
   ["an unrelated run's command naming the checkpoint", (database, chain) => copyCommand(database, chain, chain.peerId)],
   ["a second terminal command", (database, chain) => copyCommand(database, chain, chain.runId)],
   ["a second audit for the terminal command", secondAudit],
-  ["an audit linked to another command", (database, chain) => database.prepare(`UPDATE command_audits SET command_id=(SELECT id FROM commands
-    WHERE id<>? AND family='run-lifecycle' AND target_id=? ORDER BY id LIMIT 1) WHERE command_id=?`).run(chain.commandId, chain.runId, chain.commandId)],
   ["a malformed audit", (database, chain) => database.prepare("UPDATE command_audits SET payload_json=json_remove(payload_json, '$.completedAt') WHERE command_id=?")
     .run(chain.commandId)],
   ["a mismatched terminal claim generation", (database, chain) => database.prepare("UPDATE commands SET request_json=json_set(request_json, '$.fence.claimGeneration', 99) WHERE id=?")
