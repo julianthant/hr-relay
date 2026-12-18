@@ -91,7 +91,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 
 ## Testing instructions
 
-- Run tests, typecheck and lint in GitHub Actions only. When a ticket's acceptance names a timing number, measure it yourself on the main Mac under [`timing-window` custody](scripts/bench/README.md#timing-window). Skip timing when acceptance names none. Run `fleet custody take timing-window` and end the turn if queued. Before each timing command, check the one-minute load average with `uptime`. Start only when it is below 11 and record the load with the result. Mark the start of the measurement with `fleet custody started timing-window`. Run `fleet custody release timing-window` when done. Post Take and Release notes with results on #2512. Builds, installs, clones and screenshots, including seeded preview screenshots, need no timing window.
+- Run tests, typecheck and lint in GitHub Actions only. Never run timing measurements. The operator runs the [speed profile](scripts/bench/README.md#operator-speed-profile) when they choose, and `timing-window` custody is for those runs. Accept a speed ticket on a test that pins the cause of the cost, such as an import graph, a call count or a flush count, never on a measured time.
 - Diagnose timeouts and regressions with profiles, timings or call counts from the authorized runner before changing the measured hot path.
 - Fix the cost of timed-out tests. Preserve deadlines, time scales and total budgets across test splits unless the operator grants a named exception.
 - Push the task branch and end the round with `fleet done --pushed <sha>`. Fleet watches task CI on the pushed `task/**` SHA and starts the reviewer on green.
@@ -150,7 +150,7 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
   - Add one test-only case that pins behaviour a deleted comment stated.
   - Make import-only or argument-only edits in files outside the owned paths when an owned change forces them.
   - Export an existing bench helper instead of duplicating it.
-  - Carry a gate result (copy proof, live dry run, timing) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
+  - Carry a gate result (copy proof, live dry run) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
 - Open the milestone's `development` to `staging` PR once its Features merge. The `staging` to `main` PR runs every suite, the native proofs and the coverage floors. Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
 - At the operator's request, run `npm run profile -- staging` or `npm run profile -- development` from another checkout to update the detached copy and record its branch.
