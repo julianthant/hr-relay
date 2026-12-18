@@ -76,7 +76,8 @@ export class RuntimeAdmission {
     return this.#r.locator;
   }
   assertProfileRuntime(): void {
-    this.assertLive();
+    if (!(#r in this) || this.#r.released || this.#r.scope !== "profile"
+      || this.#r.profileParent === undefined || this.#r.authority.assertProfileRuntime === undefined) this.assertLive();
     if (this.#r.scope === "read-lane") return;
     if (this.#r.scope !== "profile") throw new Error("profile-bound-authority-required");
     assertCurrentProfileAccess(this);
