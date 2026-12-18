@@ -56,8 +56,8 @@ async function exercise(request: NativePathPickerRequest, action: "select" | "ca
     for (const { child } of launched) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   };
   const timer = setTimeout(() => {
-    deadlineError = new Error(driverReady ? "native picker UI proof exceeded its bounded condition wait"
-      : "NATIVE_PICKER_DRIVER_READY_DEADLINE");
+    const reason = driverReady ? "native picker UI proof exceeded its bounded condition wait" : "NATIVE_PICKER_DRIVER_READY_DEADLINE";
+    deadlineError = new Error(`${reason}: ${JSON.stringify({ stdout, stderr })}`);
     stopOwnedProcesses();
   }, 20_000);
   const pending = createNativePathPicker().pick(request, controller.signal).finally(() => { requestPending = false; });

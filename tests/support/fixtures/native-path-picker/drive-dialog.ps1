@@ -15,7 +15,7 @@ try {
     throw 'NATIVE_PICKER_DESKTOP_UNAVAILABLE: WinForms requires a UserInteractive window station'
   }
   $request = ConvertFrom-Json ([Console]::ReadLine())
-  if ($request.kind -eq 'file' -and $request.action -eq 'select') { Add-Type -Path $request.shim }
+  Add-Type -Path $request.shim
   $targetPid = [int]$request.pid
   $target = [Diagnostics.Process]::GetProcessById($targetPid)
   $null = $target.Handle
@@ -28,11 +28,6 @@ try {
   $authorized = $true
   if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_AUTHORIZED_ENUMERATION' }
   $scope = [System.Windows.Automation.TreeScope]::Descendants
-  $pidCondition = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $targetPid)
-  $classCondition = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
-  $condition = New-Object System.Windows.Automation.AndCondition($pidCondition, $classCondition)
 
   function Check-Deadline {
     if ($watch.ElapsedMilliseconds -ge 15000) { throw 'NATIVE_PICKER_UI_DEADLINE' }
@@ -60,7 +55,6 @@ try {
   $nativeOpen = $null
   $dialogHandle = [IntPtr]::Zero
   $ready = $false
-  $desktop = [System.Windows.Automation.AutomationElement]::RootElement
   [Console]::WriteLine('DRIVER_READY')
   [Console]::Out.Flush()
   $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -68,20 +62,15 @@ try {
   while (-not $ready) {
     Check-Deadline
     if ($target.HasExited) { throw 'NATIVE_PICKER_EXITED_BEFORE_DIALOG_READY' }
-    if ($needsFile) {
-      $handle = [NativePickerDialogControl]::FindDialog($targetPid)
-      if ($dialogHandle -ne [IntPtr]::Zero -and $handle -ne $dialogHandle) { throw 'NATIVE_PICKER_OWNED_DIALOG_UNAVAILABLE' }
-      if ($handle -ne [IntPtr]::Zero -and $null -eq $window) {
-        $dialogHandle = $handle
-        $window = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
-        if ($window.Current.ProcessId -ne $targetPid -or $window.Current.NativeWindowHandle -ne $dialogHandle.ToInt32()) {
-          throw 'NATIVE_PICKER_DIALOG_OWNER_MISMATCH'
-        }
+    $handle = [NativePickerDialogControl]::FindDialog($targetPid)
+    if ($dialogHandle -ne [IntPtr]::Zero -and $handle -ne $dialogHandle) { throw 'NATIVE_PICKER_OWNED_DIALOG_UNAVAILABLE' }
+    if ($handle -ne [IntPtr]::Zero -and $null -eq $window) {
+      $dialogHandle = $handle
+      $window = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
+      if ($window.Current.ProcessId -ne $targetPid -or $window.Current.NativeWindowHandle -ne $dialogHandle.ToInt32()) {
+        throw 'NATIVE_PICKER_DIALOG_OWNER_MISMATCH'
       }
-    } else {
-      $windows = $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)
-      if ($windows.Count -gt 1) { throw 'NATIVE_PICKER_AMBIGUOUS_DIALOG' }
-      $window = if ($windows.Count -eq 1) { $windows.Item(0) }
+      [Console]::Error.WriteLine("acquiredMs=$($watch.ElapsedMilliseconds)")
     }
     if ($null -ne $window) {
       $phase = 'controls'
