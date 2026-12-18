@@ -227,7 +227,7 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   replica.cursor = { ...current, seq };
   if (seq < current.seq) return true;
   const publish = () => publishCurrent(replica, model, seq, after.seq);
-  return replica.runView?.withSnapshot === undefined ? publish() : replica.runView.withSnapshot(publish);
+  return replica.runView?.withSnapshot === undefined ? publish() : replica.runView.withSnapshot(publish, dirty, replica.repin);
 }
 
 function publishCurrent(replica: Replica, model: ModelEntities, seq: number, previous: number): boolean {

@@ -68,7 +68,8 @@ function movingWorld(moves: number) {
 }
 
 it("validates the model detail once when capture verification leaves sections unchanged", async () => {
-  const { captures: _captures, ...projected } = detail(selection(first));
+  const projected = detail(selection(first));
+  delete projected.captures;
   const body = JSON.stringify(projected);
   const expected = JSON.stringify(RunDetailWireSchema.parse({ ...projected, captures }));
   const { host } = answeringHost((key, acknowledged, { publish }) => {

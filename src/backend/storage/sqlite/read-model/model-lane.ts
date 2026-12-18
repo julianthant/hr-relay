@@ -5,7 +5,7 @@ import { modelCloseRequested, noteLaneActivity } from "../dashboard-read-lane-cl
 import { admitReadLane, openReadLane } from "../read-lane-admission.js";
 import { ModelRequestSchema, type ModelFrame, type ModelRequest } from "./model-protocol.js";
 import { createModelReplica, type NotificationView } from "./model-replica.js";
-import { loadRunView, retainRunView } from "./run-views.js";
+import { retainRunView } from "./run-views.js";
 
 const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema]);
 
@@ -25,14 +25,13 @@ export function provedModelStep(input: { readonly withProvedSource: <Result>(rea
 }
 
 export async function runModelLane(port: MessagePort, input: unknown, notifications?: NotificationView): Promise<void> {
-  const factory = await loadRunView();
   const { start, gate, activity } = LaneDataSchema.parse(input);
   if (gate.length !== laneGate.GATE_LENGTH || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-model-gate-invalid");
   const lane = admitReadLane(start);
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
-  const runs = retainRunView(factory, { native, history, start: lane.start });
+  const runs = retainRunView({ native, history, start: lane.start }, schedule);
   const model = createModelReplica({ closing: () => modelCloseRequested(activity),
     activity: phase => noteLaneActivity(activity, `read model ${phase}`),
     runView: runs.view, database: native, history, notifications, emit: frame => { outbox.push(frame); } });

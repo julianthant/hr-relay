@@ -10,7 +10,10 @@ type Request = (Target & { kind: "detail" | "panel" }) | { kind: "panels"; targe
 
 function verifiedDetail(detail: RunDetailWire, target: Target) {
   if (detail.runId !== target.runId) throw new Error("dashboard-model-detail-identity-mismatch");
-  if (target.captures.state !== "available") return { ...detail, captures: target.captures };
+  if (target.captures.state !== "available") {
+    const { omittedSteps, decision, settledSaveDecision, availableSections, ...prefix } = detail;
+    return { ...prefix, captures: target.captures, omittedSteps, decision, settledSaveDecision, availableSections };
+  }
   const availableSections = [...detail.availableSections];
   const index = availableSections.findIndex(name => name === "parked-write" || name === "identity-gate");
   availableSections.splice(index < 0 ? availableSections.length : index, 0, "captures");

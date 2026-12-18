@@ -11,8 +11,8 @@ export interface RunViewInput {
 }
 
 export interface RunView {
-  withSnapshot?<T>(read: () => T): T;
-  highWaterMark(): number;
+  withSnapshot?(read: () => boolean, dirty: ReadonlySet<ViewKey>, repin: ReadonlySet<ViewKey>): boolean;
+  highWaterMark(): number | undefined;
   render(input: RunViewInput): unknown;
   updateFacts?(facts: string): void;
 }
@@ -24,13 +24,44 @@ export function registerRunView(loader: () => Promise<Factory>): void {
   load = loader;
 }
 
-export function loadRunView() {
-  return load?.();
+function needsRun(keys: ReadonlySet<ViewKey>) {
+  for (const key of keys) if (key.startsWith("run-")) return true;
+  return false;
 }
 
-export function retainRunView(factory: Factory | undefined, sources: Pick<LaneReadContext, "start" | "native" | "history">) {
+export function retainRunView(sources: Pick<LaneReadContext, "start" | "native" | "history">, schedule: () => void) {
+  const loader = load;
   const retained: { close(): void }[] = [];
-  const view = factory?.({ ...sources, retain: resource => { retained.push(resource); } });
+  let loaded: RunView | undefined, factory: Factory | undefined, facts: string | undefined;
+  let pending: Promise<void> | undefined;
+  const view: RunView | undefined = loader === undefined ? undefined : {
+    withSnapshot(read, dirty, repin) {
+      if (loaded === undefined) {
+        if (!needsRun(dirty) && !needsRun(repin)) return read();
+        if (factory === undefined) {
+          pending ??= loader().then(create => {
+            factory = create;
+          }, (cause: unknown) => {
+            factory = () => { throw new Error("dashboard-run-view-load-failed", { cause }); };
+          }).then(schedule);
+          return false;
+        }
+        const current = factory({ ...sources, retain: resource => { retained.push(resource); } });
+        if (facts !== undefined) current.updateFacts?.(facts);
+        loaded = current;
+      }
+      return loaded.withSnapshot === undefined ? read() : loaded.withSnapshot(read, dirty, repin);
+    },
+    highWaterMark: () => loaded?.highWaterMark(),
+    updateFacts(value) {
+      facts = value;
+      loaded?.updateFacts?.(value);
+    },
+    render(input) {
+      if (loaded === undefined) throw new Error("dashboard-run-view-not-loaded");
+      return loaded.render(input);
+    },
+  };
   return { view, close() { for (const resource of retained.reverse()) resource.close(); } };
 }
 
