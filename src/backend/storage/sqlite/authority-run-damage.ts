@@ -6,6 +6,7 @@ import { changeLogHighWater, readAuthorityChanges } from "./authority-change-adm
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import { containsReference } from "./native-run-deletion.js";
+import { collectTerminalEvidence, emptyTerminalEvidence, isTerminalChainTable, proveOwnTerminalChain, terminalChainKey, type TerminalEvidence } from "./authority-run-damage-terminal.js";
 
 type Database = Parameters<typeof inspectNativeAuthority>[0];
 type Owner = CheckpointDamage["owner"];
@@ -44,28 +45,36 @@ function sharesWriteItem(row: Row, owner: Owner) {
   return intent.workflowId === owner.workflowId && intent.itemId === owner.itemId;
 }
 
-function assertIndependentRow(table: string, row: Row, owners: readonly Owner[]) {
+function independentRow(table: string, row: Row, owners: readonly Owner[], deferrable: boolean) {
   const { runId } = owners[0];
   if (table === "write_intents" && sharesWriteItem(row, owners[0])) throw new Error("checkpoint-damage-write-linked");
   if (row.parent_run_id === runId || (row.run_id === runId && (table === "write_intents" || table === "write_attempts")))
     throw new Error("checkpoint-damage-dependent-run");
-  if (table === "run_evidence" && row.kind === "checkpoint-recorded" && row.run_id === runId) return;
-  assertNoCheckpointReferences(table, row, owners);
+  if (table === "run_evidence" && row.kind === "checkpoint-recorded" && row.run_id === runId) return true;
+  if (!namesCheckpoint(table, row, owners)) return true;
+  if (deferrable && isTerminalChainTable(table)) return false;
+  throw new Error("checkpoint-damage-dependent-evidence");
 }
 
-function assertNoCheckpointReferences(table: string, row: Row, owners: readonly Owner[]) {
+function namesCheckpoint(table: string, row: Row, owners: readonly Owner[]) {
   const { runId } = owners[0];
-  for (const [column, value] of Object.entries(row)) {
-    if (typeof value !== "string" || !column.endsWith("_json")) continue;
-    if (!value.includes(runId) && !value.includes("\\u")) continue;
-    if (dependsOnCheckpoint(table, row, value, owners))
-      throw new Error("checkpoint-damage-dependent-evidence");
-  }
+  return Object.entries(row).some(([column, value]) => typeof value === "string" && column.endsWith("_json")
+    && (value.includes(runId) || value.includes("\\u")) && dependsOnCheckpoint(table, row, value, owners));
+}
+
+function admitTerminalChain(evidence: TerminalEvidence, owner: Owner | undefined, deferred: readonly (readonly [string, Row])[]) {
+  if (owner === undefined || !deferred.length) return "none";
+  for (const [table, row] of deferred) if (table === "command_audits") evidence.audits.push(row);
+  const chain = proveOwnTerminalChain(evidence, owner);
+  if (deferred.some(([table, row]) => !chain.keys.has(terminalChainKey(table, row)))) throw new Error("checkpoint-damage-dependent-evidence");
+  return chain.identity;
 }
 
 function proveIsolation(database: Database, damage: CheckpointDamage) {
   const owners = [...damage.rows.values()];
   if (!owners.length) throw new Error("checkpoint-damage-not-reproduced");
+  const single = owners.length === 1 ? owners[0] : undefined;
+  const evidence = emptyTerminalEvidence(), deferred: (readonly [string, Row])[] = [];
   let table = "", found = false;
   authorityContentFingerprint(database, undefined, {
     table(name) { table = name; },
@@ -73,11 +82,13 @@ function proveIsolation(database: Database, damage: CheckpointDamage) {
       if (table === "runs" && owners.every(owner => independentRun(row, owner))) found = true;
       if (table === "deleted_runs" && row.workflow === damage.owner.workflowId && row.item_id === damage.owner.itemId)
         throw new Error("checkpoint-damage-shared-item");
-      assertIndependentRow(table, row, owners);
+      if (single !== undefined) collectTerminalEvidence(evidence, single, table, row);
+      if (!independentRow(table, row, owners, single !== undefined)) deferred.push([table, row]);
       return "";
     },
   });
   if (!found) throw new Error("checkpoint-damage-run-missing");
+  damage.terminal = admitTerminalChain(evidence, single, deferred);
 }
 
 function prove(database: Database, owner: Owner, writable: boolean) {
@@ -89,6 +100,7 @@ function prove(database: Database, owner: Owner, writable: boolean) {
     if (previous && (previous.rows.size !== damage.rows.size || [...damage.rows.keys()].some(key => !previous.rows.has(key))))
       throw new Error("checkpoint-damage-changed");
     proveIsolation(database, damage);
+    if (previous && previous.terminal !== damage.terminal) throw new Error("checkpoint-damage-changed");
     return inspection;
   });
   return { kind: "confined" as const, runId: owner.runId, result };

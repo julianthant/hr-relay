@@ -9,7 +9,8 @@ failure holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and keeps the d
 
 A mismatched checkpoint output digest can leave the database structurally sound. When the
 remaining evidence proves one terminal run owns the damage and no other run depends on it,
-Relay marks that run unreadable. Other runs stay available on the original database. A broken
+Relay marks that run unreadable. A finished run's own result, terminal command and audit may name
+the checkpoint when they agree with each other and the stored row. Other runs stay available on the original database. A broken
 SQLite overflow chain still holds the person because a later page allocation could connect
 unrelated data to the broken chain.
 

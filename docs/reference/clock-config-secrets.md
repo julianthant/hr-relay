@@ -908,7 +908,9 @@ For the current schema, startup can isolate checkpoint output digest mismatches 
 terminal run. Full SQLite integrity, foreign keys, schema, profile binding and shared record
 checks must pass. The run must have no shared item, delegation, write dependency or replay.
 Each damaged checkpoint needs its own recorded timeline event with matching identity and time.
-Only the output hash may disagree. Relay leaves the bytes in place, refuses reads of that run
+Only the output hash may disagree. A finished `done` run may still name the checkpoint in its own
+single result, `terminalize` command and audit when they agree with each other, the run, the claim
+generation and the stored checkpoint. Any other row that names it holds the person. Relay leaves the bytes in place, refuses reads of that run
 with `RUN_UNREADABLE` and keeps other runs available. Collection reads, such as dashboard
 model pages, Queue days, search, notifications and Assistant activity, list that run as an
 identity without checkpoints or evidence. Diagnostic retention treats it as unsettled and keeps

@@ -227,6 +227,7 @@ export type CheckpointDamage = {
   owner: DamageOwner;
   rows: Map<string, DamageOwner>;
   recorded: Set<string>;
+  terminal?: string;
 };
 const proving = new WeakMap<object, CheckpointDamage>();
 const admitted = new WeakMap<object, CheckpointDamage>();
