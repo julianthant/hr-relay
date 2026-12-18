@@ -16,7 +16,7 @@ import { createItemAttemptHistoryQuery, createRunReadLaneReader } from "../../..
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
 import { ProjectionDegradedError } from "../../../runs/commands/refusals.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
-import { createOperatorProjection } from "./queue.js";
+import { createOperatorQueueProjection } from "./operator-projection.js";
 import { PackageVersionSchema } from "./package-version.js";
 
 export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRoot" | "projection" | "trust" | "captures" | "canonical" | "runReader" | "workerMembers" | "operatorName"> & { database: AuthorityDatabase; timeline?: RunDetailQueryDeps["timeline"] }): RunDetailQueryDeps {
@@ -67,7 +67,7 @@ function laneTimeline(events: RunDetailQueryDeps["timeline"], log: ReturnType<La
   return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
 }
 
-function replayRunLogs(projection: Pick<ReturnType<typeof createOperatorProjection>, "rebuildFromTimeline" | "logHealth" | "logPosition">, through: number | undefined): void {
+function replayRunLogs(projection: Pick<ReturnType<typeof createOperatorQueueProjection>, "rebuildFromTimeline" | "logHealth" | "logPosition">, through: number | undefined): void {
   projection.rebuildFromTimeline();
   const health = projection.logHealth();
   if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
@@ -106,7 +106,7 @@ function composeRunReads({ native, history, start, logs }: LaneComposeContext, i
   const { authority } = history;
   const timeline = laneTimeline(authority.timelineEvents, logs.timeline());
   const replay = runReplay(timeline);
-  const projection = createOperatorProjection({
+  const projection = createOperatorQueueProjection({
     stateRoot, clock: systemClock, timeline: replay.timeline,
     appVersion: PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version,
     descriptorSetHash: descriptorSetHash(PUBLIC_WORKFLOW_DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
