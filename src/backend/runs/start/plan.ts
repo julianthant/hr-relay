@@ -284,7 +284,7 @@ export function planStart(deps: StartPlannerDeps, request: StartPlanRequest, onA
     configSnapshotId: request.configSnapshotId,
     ingressSchemaHash,
     canonicalInputSchemaHash: canonicalSchemaHash,
-    inputFingerprint: derivePlannedInputFingerprint(planned, ingressSchemaHash, canonicalSchemaHash, request.rerun, request.stepOmissions, request.testSubject),
+    inputFingerprint: derivePlannedInputFingerprint(planned, ingressSchemaHash, canonicalSchemaHash, request),
     ...(request.requestedInstance === undefined ? {} : { requestedInstance: request.requestedInstance }),
     resolvedInstance,
     shape: request.shape,

@@ -20,6 +20,7 @@ EvidenceFieldClassificationSchema,
 classifyEvidenceLeaf,
 evidenceLeaves,
 redactEvidenceLeaf,
+redactObservedEvidenceLeaf,
 } from "../../../src/models/trust/evidence-classification.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -34,8 +35,6 @@ it.each(["emergency-contact", "emergency-contact-members"])("serves the %s stopp
     assert.partialDeepStrictEqual(redactEvidenceLeaf(scope, leaf), { value: leaf.value });
   }
 });
-
-/* ── the write-proof redaction table is total over every commit contract ─── */
 
 interface CommitLike {
   readonly contract: AnyTaskContract & {
@@ -183,4 +182,37 @@ describe("approved snapshot and contact plan evidence", () => {
     assert.equal(rows.classification, "sensitive-hr");
     assert.equal(rows.transform, "drop");
   });
+});
+
+it("classifies an evidence path only inside its declared scope", () => {
+  assert.equal(classifyEvidenceLeaf({ kind: "task-output", taskId: ExtractFormPage.id }, "record.answers").transform, "drop");
+  assert.throws(() => classifyEvidenceLeaf({ kind: "task-output", taskId: UcpathReadEmergencyContacts.id }, "record.answers"),
+    /no declared evidence classification/u);
+});
+
+it("refuses a declared transform that its classification forbids", () => {
+  const declaration = classifyEvidenceLeaf({ kind: "task-output", taskId: ExtractFormPage.id }, "record.answers");
+  const result = EvidenceFieldClassificationSchema.safeParse({ ...declaration, transform: "allow" });
+  assert.deepEqual(result.error?.issues.map(({ path, message }) => ({ path, message })),
+    [{ path: ["transform"], message: "allow is forbidden for sensitive-hr" }]);
+});
+
+it("refuses an evidence value that JSON cannot represent", () => {
+  for (const value of [undefined, 1n, Number.NaN]) assert.throws(() => evidenceLeaves({ sample: value }));
+});
+
+it("masks an OCR SSN in the observed copy and keeps the original answer", () => {
+  const [leaf] = evidenceLeaves([
+    { state: "read", path: "ssn", raw: "902-48-1357", value: "902481357", confidence: 0.9 },
+    { state: "read", path: "lastName", raw: "Example", value: "Example", confidence: 0.9 },
+  ], "record.answers");
+  assert.ok(leaf);
+  const scope = { kind: "task-output", taskId: ExtractFormPage.id } as const;
+  const original = JSON.stringify(redactEvidenceLeaf(scope, leaf));
+  const observed = JSON.stringify(redactObservedEvidenceLeaf(scope, leaf));
+  for (const ssn of ["902-48-1357", "902481357"]) {
+    assert.equal(original.includes(ssn), true);
+    assert.equal(observed.includes(ssn), false);
+  }
+  assert.equal(observed.includes("Example"), true);
 });

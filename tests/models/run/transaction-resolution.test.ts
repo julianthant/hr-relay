@@ -21,7 +21,6 @@ const KEY = "kuali:4444|finalization|T009000001";
 const TERMINATION_KEY = "ucpath:termination|10800000|06/11/2026";
 const SWEEP_KEY = "ucpath:pending-terminations|10800000";
 
-/** The pointer, through its own schema — `sequence` is a branded non-negative. */
 function at(system: string, date: string, sequence: number): LedgerLinePointer {
   return LedgerLinePointerSchema.parse({ system, date, sequence });
 }
@@ -91,6 +90,7 @@ describe("current proof-bound transaction presentation", () => {
         "kuali/save-separation-finalization",
       ],
     );
+    assert.equal(Object.isFrozen(LEDGER_PRESENTATION_DECLARATIONS), true);
     const hashes = LEDGER_PRESENTATION_DECLARATIONS.map(({ proofSchema }) => deriveSchemaHash(proofSchema, "output"));
     assert.equal(new Set(hashes).size, hashes.length, "two declarations share a proof-schema hash");
   });
@@ -147,6 +147,7 @@ describe("current proof-bound transaction presentation", () => {
       `Cleared pending terminations for ${directIdentifierDisplay("10800000")} (grid scanned 3 rows)`,
     );
     assert.equal(resolved.confirmation.state, "absent");
+    assert.equal(JSON.stringify(resolved).includes("T002200001"), false);
     const reason = resolved.confirmation.state === "absent" ? resolved.confirmation.reason : "";
     assert.match(reason, /issues no confirmation number/u);
     assert.doesNotMatch(reason, /no commit contract declares/u);
@@ -157,10 +158,11 @@ describe("current proof-bound transaction presentation", () => {
     const resolved = resolveLedgerLine(at("kuali", "2026-08-04", 0), entryPayload({
       proof: {
         schemaHash: deriveSchemaHash(KualiSaveSeparationFinalization.writeSafety.completion.proofSchema, "output"),
-        value: { kind: "kuali-saved-finalization" },
+        value: { kind: "kuali-saved-finalization", transactionNumber: "T009000001" },
       },
     }), "public");
     assert.equal(resolved.state, "resolved");
+    assert.equal(JSON.stringify(resolved).includes("T009000001"), false);
     if (resolved.state !== "resolved") return;
     assert.equal(resolved.action.state, "absent");
     assert.match(
@@ -182,4 +184,12 @@ describe("current proof-bound transaction presentation", () => {
     assert.equal(JSON.stringify(line).includes(deriveIdempotencyKeyDigest("kuali", KEY)), false);
     assert.deepEqual(z.array(ResolvedLedgerLineWireSchema).parse([line]), [line]);
   });
+});
+
+it("refuses an empty ledger column value or absence reason", () => {
+  const line = resolveLedgerLine(at("kuali", "2026-08-04", 0), entryPayload(), "public");
+  assert.equal(ResolvedLedgerLineWireSchema.safeParse(line).success, true);
+  for (const action of [{ state: "present", value: "" }, { state: "absent", reason: "" }]) {
+    assert.equal(ResolvedLedgerLineWireSchema.safeParse({ ...line, action }).success, false);
+  }
 });

@@ -271,7 +271,8 @@ Each readiness check for an open store prepares a fresh, private image. A worker
 image and reconciles span evidence. When the image sits at the change-log position the owning
 connection has just admitted, under the same schema cookie, the worker skips the row-schema and
 search-coverage scans and still runs every other check. Any other image gets the full scan.
-Guarded preserved-image copies run in a child process while the backend awaits their completion.
+The private image and guarded preserved-image copies run in child processes while the backend awaits
+their completion. Cancellation kills the private-image child and removes its directory.
 The preflight caller checks source custody, credential presence and the upgrade journal before
 accepting the worker's result.
 

@@ -13,23 +13,13 @@
     "src/backend/storage/sqlite/isolated-history-store.ts": 469,
     "src/backend/storage/sqlite/offline-restore.ts": 772,
     "src/backend/storage/sqlite/profile-local-databases.ts": 771,
-    "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 458,
+    "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 455,
     "src/backend/storage/sqlite/run-search-index.ts": 668,
     "src/backend/storage/sqlite/run-store-contracts.ts": 399,
     "src/backend/storage/sqlite/storage-doctor.ts": 378,
     "src/backend/storage/sqlite/timeline-repository.ts": 303,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 757,
-    "src/backend/storage/sqlite/worker-custody-migration.ts": 327,
-    "src/models/profiles/profile.ts": 352,
-    "src/models/run/record.ts": 304,
-    "src/models/run/result.ts": 596,
-    "src/models/run/transaction-resolution.ts": 210,
-    "src/models/runtime/runtime-dependencies.ts": 558,
-    "src/models/runtime/runtime-environment.ts": 494,
-    "src/models/task/task-contract.ts": 453,
-    "src/models/trust/dry-run-scenario.ts": 213,
-    "src/models/trust/evidence-classification.ts": 212,
-    "src/models/trust/evidence-classification/ocr-and-intake.ts": 230
+    "src/backend/storage/sqlite/worker-custody-migration.ts": 327
   },
   "functions": {
     "src/backend/storage/sqlite/assistant-history.ts#createAssistantM1HistoryRepository": 413,
@@ -39,8 +29,7 @@
     "src/backend/storage/sqlite/offline-restore.ts#OfflineAuthorityRestoreService.#restoreHeld.<anonymous>": 265,
     "src/backend/storage/sqlite/run-search-index.ts#createRunSearchIndex": 339,
     "src/backend/storage/sqlite/run-summaries.ts#createRunSummaries": 219,
-    "src/backend/storage/sqlite/workbook-library-repository.ts#workbookLibraryRepository": 314,
-    "src/models/runtime/runtime-dependencies.ts#auditRuntimeDependencyCoverage": 208
+    "src/backend/storage/sqlite/workbook-library-repository.ts#workbookLibraryRepository": 314
   },
   "classes": {}
 }

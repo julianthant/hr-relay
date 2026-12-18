@@ -254,7 +254,7 @@ describe("Rerun of a retained pre-initials Separations run with a completed Kual
     const rerun = buildRerunPlan(repositoriesOf(retained), descriptor, source, { planned: fresh.planned,
       acknowledgment: previewRerunWarnings(repositoriesOf(retained), descriptor, source, reader).warningDigest, stepOmissions: undefined, schemaReader: reader });
     const plan = StartPlanRecordSchema.parse({ ...fresh, rerun,
-      inputFingerprint: derivePlannedInputFingerprint(fresh.planned, fresh.ingressSchemaHash, fresh.canonicalInputSchemaHash, rerun, fresh.stepOmissions) });
+      inputFingerprint: derivePlannedInputFingerprint(fresh.planned, fresh.ingressSchemaHash, fresh.canonicalInputSchemaHash, { ...fresh, rerun }) });
     const created: CreateRunRequest[] = [], consumed: unknown[] = [];
     const runtimeConfig = { generation: 1, settingsRevision: 1, settingsFingerprint: HASH_A, configFingerprint: plan.configFingerprint, configSnapshotId: plan.configSnapshotId };
     let journaled: unknown, run: RunRecord | undefined;

@@ -124,7 +124,6 @@ function preserveAuthority(f: Awaited<ReturnType<typeof fixture>>) {
 }
 
 describe("credential presence doctor", () => {
-
   it("reports the same presence facts through authority.health and fails unreadable closed", async () => {
     const f = await fixture();
     writeCredentials(f, { ucpathUserId: { set: "Protected Doctor Canary" } });
@@ -221,15 +220,16 @@ describe("live readiness with an attached owner", () => {
   it("ends a failed or aborted worker and serves the next pass from a fresh one", async () => {
     const f = await fixture();
     let ownerImageCause: string;
+    const classify = (error: unknown): never => {
+      const cause: unknown = error instanceof Error ? error.cause ?? error : undefined;
+      const detail = typeof cause === "object" && cause !== null && "output" in cause ? cause.output : cause instanceof Error ? ("code" in cause ? cause.code : cause.message) : undefined;
+      ownerImageCause = /owner-image-(?:(?:source|companion|schema-cookie)-mismatch|source-handle-unproved)|authority-image-inside-transaction|database is locked|database is busy|disk I\/O error|unable to open database file|ETIMEDOUT|EAGAIN|ENOMEM|EACCES|EMFILE|ENFILE|ENOSPC|SIGKILL/u.exec(typeof detail === "string" ? detail : "")?.[0] ?? "unclassified";
+      throw error;
+    };
+    const observed = (image: ReturnType<typeof f.database.backup.writeCommittedImage>) => image && { ...image, copied: image.copied?.catch(classify) };
     const runner = new AuthorityHealthPreflightRunner(f.admission, f.options, undefined, f.credentialStore, {
       writeCommittedImage(...args) {
-        try { return f.database.backup.writeCommittedImage(...args); } catch (error) {
-          const cause: unknown = error instanceof Error ? error.cause ?? error : undefined;
-          const detail = typeof cause === "object" && cause !== null && "output" in cause ? cause.output
-            : cause instanceof Error ? ("code" in cause ? cause.code : cause.message) : undefined;
-          ownerImageCause = /owner-image-(?:(?:source|companion|schema-cookie)-mismatch|source-handle-unproved)|authority-image-inside-transaction|database is locked|database is busy|disk I\/O error|unable to open database file|ETIMEDOUT|EAGAIN|ENOMEM|EACCES|EMFILE|ENFILE|ENOSPC|SIGKILL/u.exec(typeof detail === "string" ? detail : "")?.[0] ?? "unclassified";
-          throw error;
-        }
+        try { return observed(f.database.backup.writeCommittedImage(...args)); } catch (error) { return classify(error); }
       },
     });
     await assert.rejects(inspectDoctorOffThread({ path: f.options.authorityPath, busyTimeoutMs: 100, preserved: Array.from({ length: 129 }, (_, index) => String(index)) }),
