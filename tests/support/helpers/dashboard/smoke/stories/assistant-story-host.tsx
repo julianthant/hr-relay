@@ -76,6 +76,6 @@ export function ChatListHost({ chats }: { chats: readonly HubChat[] }) {
   const port = useMemo(() => assistantChatsPort(chats), [chats]);
   useLayoutEffect(() => { assistantOpen.set(true); return () => { assistantOpen.set(false); }; }, []);
   return <StoryFrame><DashboardClientProvider client={SHELL_CLIENT}>
-    <HubShell settingsOpen={false} logoutOpen={false} onLogoutOpenChange={noop} onLogout={noop} chatsPort={port} />
+    <HubShell settingsOpen={false} chatsPort={port} />
   </DashboardClientProvider></StoryFrame>;
 }

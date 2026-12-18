@@ -1,7 +1,7 @@
 import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter.js";
 import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { AppLockup } from "./app-lockup.js";
-import { LogOut, PanelLeft, Settings, type LucideIcon } from "lucide-react";
+import { PanelLeft, Settings, type LucideIcon } from "lucide-react";
 import { IconButton, Tooltip } from "../../ds/ui.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
@@ -22,7 +22,7 @@ type WorkspaceRailWorkflows = Readonly<{
   onSelect: (id: string) => void; onStart: (id: string) => void; canStart: (id: string) => boolean;
 }>;
 type WorkspaceRailProfile = Readonly<{
-  account?: { name: string; initials: string; email?: string | undefined } | undefined; onSettings: () => void; onLogout: () => void; sessionControls: ReactNode;
+  onSettings: () => void; sessionControls: ReactNode;
 }>;
 
 function RailButton({ label, icon: Icon, side = "right", ...button }: { label: string; icon: LucideIcon; side?: "right" | "bottom" } & Omit<ComponentProps<typeof IconButton>, "label" | "icon">) {
@@ -38,7 +38,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   onSearch: (result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => void;
   onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
 }) {
-  const { account, onSettings, onLogout, sessionControls } = profile;
+  const { onSettings, sessionControls } = profile;
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState<NotificationsShow>("all");
   const { toast } = useToasts();
@@ -63,12 +63,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
       <WorkflowRail {...rail} collapsed={collapsed} />
     </div>
     <footer className="workspace-rail-footer">
-      {account && <div className="workspace-rail-profile" title={collapsed ? [account.name, account.email].filter(Boolean).join(" · ") : account.email}><span aria-hidden className="workspace-rail-avatar">{account.initials}</span>
-        <span className="workspace-rail-profile-text"><strong>{account.name}</strong>{account.email !== undefined && <small>{account.email}</small>}</span></div>}
       <div className="workspace-rail-icons">
         <span className="workspace-rail-icon-group">
           <RailButton id={SETTINGS_GEAR_ID} label="Settings" onClick={onSettings} icon={Settings} />
-          <RailButton className="hub-logout" label="Log out" onClick={onLogout} icon={LogOut} />
         </span>
         <span className="workspace-rail-icon-group">{sessionControls}</span>
       </div>

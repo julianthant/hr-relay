@@ -39,7 +39,7 @@ function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount } }: { 
 
 function profileOf(session: DashboardSession): WorkspaceInput["profile"] {
   const { active, publicProfile, target } = session;
-  return { target, onLogout: publicProfile.logout, accountPage: accountPageOf(session),
+  return { target, accountPage: accountPageOf(session),
     deleteAccount: active?.duoState === "ready" ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} /> : undefined };
 }
 

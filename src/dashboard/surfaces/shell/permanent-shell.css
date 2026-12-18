@@ -78,33 +78,20 @@
 .settings-content[data-settings-target]::after { content: ""; height: calc(50vh - 24px); flex-shrink: 0; }
 .settings-content [data-settings-path]:focus { outline: none; }
 .settings-content [data-settings-path]:focus-visible { box-shadow: inset 0 0 0 1px var(--ui-stroke-control); }
-/* Settings and Log out sit at the bottom of the sidebar as 28px icon buttons. */
 
-/* The sidebar is flush: full window height, square, one divider on the right. Its list scrolls between the fixed header and footer. */
 .workspace-rail-footer { display: flex; flex-shrink: 0; flex-direction: column; gap: 8px; padding: 10px; pointer-events: auto; }
-.workspace-rail-profile { display: flex; min-width: 0; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--ui-stroke); border-radius: 12px; background: var(--ds-surface-2, var(--ui-panel)); }
-.workspace-rail-avatar { display: inline-flex; width: 28px; height: 28px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 9999px; background: color-mix(in srgb, var(--ui-info) 25%, var(--ds-surface-1)); font-size: 11px; font-weight: 600; }
-.workspace-rail-profile-text { display: flex; min-width: 0; flex-direction: column; }
-.workspace-rail-profile-text strong, .workspace-rail-profile-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-rail-profile-text strong { font-size: 13px; font-weight: 600; }
-.workspace-rail-profile-text small { color: var(--ui-secondary); font-size: 12px; }
 .workspace-rail-icons { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--ui-stroke); padding-top: 8px; margin: 0 -10px; padding-inline: 10px; }
 .workspace-rail-icon-group { display: flex; align-items: center; gap: 4px; }
-/* Footer icons share one 26px box and 15px glyph, expanded and collapsed. */
 .workspace-rail-icons button { width: 26px; height: 26px; min-width: 26px; border-radius: 8px; }
 .workspace-rail-icons button svg { width: 15px; height: 15px; }
-.workspace-rail[data-collapsed] .workspace-rail-profile-text { display: none; }
-.workspace-rail[data-collapsed] .workspace-rail-profile { justify-content: center; padding: 6px 0; border: 0; background: transparent; }
 .workspace-rail[data-collapsed] .workspace-rail-icons { flex-direction: column; gap: 4px; }
 .workspace-rail[data-collapsed] .workspace-rail-icon-group { flex-direction: column; gap: 4px; }
-/* Start run beside a workflow: a sibling of the row, so Tab reaches it; it shows on hover and keyboard focus only, never after a click. */
 .workflow-rail-item { position: relative; }
 .workflow-rail .workflow-rail-start { position: absolute; top: 50%; right: 4px; display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ui-primary); opacity: 0; transform: translateY(-50%); cursor: pointer; }
 .workflow-rail-item:hover .workflow-rail-start, .workflow-rail .workflow-rail-item:has(:focus-visible) .workflow-rail-start { opacity: 1; }
 .workflow-rail .workflow-rail-start:hover { background: var(--ds-surface-3); }
 .workflow-rail[data-collapsed] .workflow-rail .workflow-rail-start { display: none; }
 
-/* The queue header card: the workflow's title, then icon buttons with no button background. */
 .queue-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 16px; border: 1px solid var(--ui-stroke); border-radius: var(--ds-radius-lg); background: var(--ui-panel); margin-bottom: var(--ds-space-cozy); }
 .queue-header-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
 .queue-header-actions { display: flex; flex-shrink: 0; align-items: center; gap: 14px; }
@@ -115,22 +102,18 @@
 .queue-options-menu.ds-menu-surface { width: 288px; padding: 6px; }
 .queue-options-menu > .ds-menu-item { min-height: 36px; padding-inline: 10px; gap: 10px; }
 .queue-options-value { display: inline-flex; margin-left: auto; align-items: center; gap: 8px; color: var(--ui-secondary); }
-/* The value, not the chevron, takes the free space. */
 .queue-options-value ~ svg { margin-left: 0; }
 .queue-options-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--ds-switch-on); }
-/* The toggle row draws a switch where a checked item draws its check. */
 .queue-options-menu > .queue-options-toggle.ds-menu-item { justify-content: space-between; padding-right: 10px; }
 .queue-options-toggle .ds-menu-indicator { display: none; }
 .queue-options-switch { display: inline-flex; flex: none; }
 .queue-options-menu > .queue-options-reset.ds-menu-item { color: var(--ds-fg-link); }
-/* Sort and Status submenus share the Options menu's row, label, note and check geometry. */
 .queue-options-sub.ds-menu-surface { padding: 6px; }
 .queue-options-sub .ds-menu-item { min-height: 36px; padding-left: 34px; padding-right: 10px; gap: 10px; }
 .queue-options-sub .ds-menu-indicator { left: 10px; right: auto; }
 .queue-options-sub .ds-menu-label { padding: 6px 10px 4px 34px; }
 .queue-options-count { margin-left: auto; color: var(--ui-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .queue-options-note { margin: 0; padding: 0 10px 4px; color: var(--ui-secondary); font-size: 12px; line-height: 1.4; }
-/* The calendar's 7 x 32px columns sit centred with equal insets; the footer shares them. */
 .queue-date-menu.ds-menu-surface { padding: 8px; }
 .queue-date-menu .ds-calendar { margin-inline: auto; }
 .queue-date-menu .ds-calendar header { padding: 0 0 8px; }

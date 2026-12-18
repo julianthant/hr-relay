@@ -5,7 +5,6 @@ import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/l
 import { KeptDayMark } from "../../../../../../src/dashboard/app/workspace-queue-column.js";
 import { QueueHeader } from "../../../../../../src/dashboard/surfaces/queue/queue-header.js";
 import { QuitDialog } from "../../../../../../src/dashboard/surfaces/queue/queue-toolbar.js";
-import { HubShell } from "../../../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { StartupLoading } from "../../../../../../src/dashboard/surfaces/shell/startup-loading.js";
 import { WorkflowRail } from "../../../../../../src/dashboard/surfaces/shell/workflow-rail.js";
 import { AssistantLauncher } from "../../../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
@@ -127,12 +126,10 @@ const SEARCH_ANSWER = {
   "no-match": searchStory("Search that matches nothing", "results", async page => { await opening(page); await page.getByRole("combobox", { name: "Search Relay" }).fill("zzzz"); }, 'text="No matches"'),
 } satisfies Record<SearchAnswer, Story>;
 
-type ShellDialog = "quit" | "logout";
+type ShellDialog = "quit";
 const DIALOG = {
   quit: { title: "Asked to pause everything and quit", ready: '[role="dialog"]',
     render: () => <StoryFrame><QuitDialog requested canQuit onDismiss={noop} onQuit={noop} /></StoryFrame> },
-  logout: { title: "Asked to log out", slowFetch: { region: "#hub-shell-assistant" }, ready: '[role="dialog"]', render: () => <StoryFrame><DashboardClientProvider client={CLIENT}>
-    <HubShell settingsOpen={false} logoutOpen onLogoutOpenChange={noop} onLogout={noop} /></DashboardClientProvider></StoryFrame> },
 } satisfies Record<ShellDialog, Story>;
 
 export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });

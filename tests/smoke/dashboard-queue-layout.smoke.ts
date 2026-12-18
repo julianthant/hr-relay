@@ -6,7 +6,6 @@ import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashbo
 test.use({ scenario: "live-lifecycle" });
 
 const FRAMES = join(import.meta.dirname, ".output/states/queue-layout-frames");
-const EMAIL = "a.very.long.ucpath.address@ucsd.edu";
 const VIEWPORTS = [{ width: 1280, height: 720 }, { width: 1600, height: 900 }] as const;
 
 for (const viewport of VIEWPORTS) {
@@ -16,10 +15,6 @@ for (const viewport of VIEWPORTS) {
     test("Options closes on Escape and returns focus; the sidebar + shows on focus; Start run opens with its workflow list", async ({ dashboard, failures, page }) => {
       failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
       mkdirSync(FRAMES, { recursive: true });
-      await page.route("**/api/v1/profile/state", async route => {
-        const response = await route.fetch(), body = await response.json() as { account?: object };
-        await route.fulfill({ response, json: body.account === undefined ? body : { ...body, account: { ...body.account, ucpathUsername: EMAIL } } });
-      });
       await dashboard.open();
       const shot = (name: string) => page.screenshot({ path: join(FRAMES, `${name}-${String(viewport.width)}.png`), animations: "disabled" });
       await shot("main");
@@ -76,7 +71,7 @@ async function checkOptions(page: Page, shot: Shot) {
   const menu = page.getByRole("menu", { name: "Queue options" });
   await expect(menu).toBeVisible();
   await shot("options");
-  await expect(page.locator(".workspace-rail-profile")).toHaveAttribute("title", EMAIL);
+  await expect(page.getByRole("complementary", { name: "Workspace" }).getByRole("button", { name: "Log out" })).toHaveCount(0);
 
   await checkDate(page, menu, shot);
   for (const [name, label, frame] of [[/^Sort by/, "Sort by", "options-sort"], [/^Status/, "Filter by status", "options-status"]] as const) {
