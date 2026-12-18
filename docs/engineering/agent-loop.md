@@ -18,7 +18,7 @@ early December 2026 this loop merged more than 1,100 pull requests into `develop
 | Tracking | The only part that reads GitHub, about every three seconds. Everything else reads from it, and it streams every project to the roadmap page. |
 | Ticket store | Holds each ticket's stage and its lease. |
 | Loop | Checks about once a minute. It starts a coder on each ready ticket and restarts a coder whose lease has died. When a coder ends its round with `fleet done`, it takes the coder's lease, parks the terminal and owns CI, review and landing from there. |
-| Coder | Owns one ticket's code in one worktree from the first read until it pushes. It stays inside the paths the ticket names, pushes only its own `task/**` branch and ends the round with `fleet done`. It renews a 15-minute lease while it works, and `fleet done` hands the lease to Fleet. Fleet watches CI, starts the reviewer, merges development, opens the pull request and cleans up. |
+| Coder | Owns one ticket's code in one worktree from the first read until it pushes. It decides scope itself and names each path outside the ticket, with its reason, in the pull request body. It measures a timing number the ticket's acceptance names. It pushes only its own `task/**` branch and ends the round with `fleet done`. It renews a 15-minute lease while it works, and `fleet done` hands the lease to Fleet. Fleet watches CI, starts the reviewer, merges development, opens the pull request and cleans up. |
 | Reviewer | Started by the loop on a green commit, and always a different model from it. It judges one exact commit against the ticket and answers PUSH or FIX. It edits nothing. |
 
 The coders and reviewers are Claude Code, Codex and Gemini sessions. Which tool takes which ticket
@@ -34,8 +34,9 @@ changes with the work; the pairing rule does not.
    ready, claims it so two coders can never hold it, and starts a coder in a fresh worktree on
    `task/<feature>/<lane>`, branched from `development`. The coder renews its lease as it works.
    If the lease runs out, the loop starts a fresh coder from the last one's notes.
-3. **Code.** The coder stays inside the owned paths and asks before it touches anything else. New
-   behavior starts with a failing test.
+3. **Code.** The coder decides scope itself, records each decision with its reason and names each
+   path outside the owned paths in the pull request body. It asks only for sign-in or Duo, a live
+   run on real data or a production release. New behavior starts with a failing test.
 4. **Task CI.** Every push runs the fast plan on that commit: lint, typecheck and build, the
    privacy scan, unit and architecture shards, and only the integration shards the change affects.
    The loop watches the run. A red run goes back to the coder to fix.
