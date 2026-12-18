@@ -67,6 +67,18 @@ function movingWorld(moves: number) {
   return { model: host.readModel, pins, versions, run };
 }
 
+it("validates the model detail once when capture verification leaves sections unchanged", async () => {
+  const body = bodyOf(first, 1);
+  const { host } = answeringHost((key, acknowledged, { publish }) => {
+    publish({ state: "live", acknowledged, seq: 1, removed: [], views: [{ key, pinned: true, body }] });
+  });
+  const parse = vi.spyOn(RunDetailWireSchema, "parse");
+  const opened = openRunBodies(host.readModel, { kind: "detail", runId: first, captures }, "{}",
+    { signal: undefined, unwrap: body => body, panel: panelOf });
+  expect(JSON.parse(await opened)).toMatchObject({ runId: first, captures, availableSections: ["logs"] });
+  expect(parse).toHaveBeenCalledTimes(1);
+});
+
 function heldDeadline() {
   const deadline = new AbortController();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);

@@ -38,9 +38,11 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
     const logSources = readLaneLogSources(start, 500, resource => sources.push(resource));
     const timeline = logSources.timeline();
     const requestedRuns: (string | undefined)[] = [];
+    const replayed: (string | undefined)[] = [];
     const runView = createRunDetailView({
       start, native: database, history: database,
       logs: { ...logSources, timeline: () => ({ ...timeline, page: request => {
+        if (request.spanTypes !== undefined) replayed.push(request.runId);
         requestedRuns.push(request.runId);
         return timeline.page(request);
       } }) },
@@ -88,7 +90,9 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
       lifecycle: { state: "validating", workerId, claimedAt: now, heartbeatAt: now } });
     assert.equal(step.state, "applied");
     if (step.state !== "applied") throw new Error("fixture transition failed");
+    replayed.length = 0;
     settle();
+    assert.deepEqual(replayed.filter(id => id === runId), [runId]);
     const active = host.readModel.body(`run-detail:${runId}`);
     assert.equal(active?.seq, database.changes.capturedChangeKey().changeLogSeq);
     const updated = served.parse(JSON.parse(active?.body ?? "null"));
@@ -98,7 +102,9 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
       workflow, address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message: "Validation started",
     });
     store.apply(captured.mutations.splice(0));
+    replayed.length = 0;
     settle();
+    assert.deepEqual(replayed.filter(id => id === runId), [runId]);
     const panel = served.parse(JSON.parse(host.readModel.body(`run-panel:${runId}`)?.body ?? "null"));
     const refreshed = LanePanelSchema.parse(JSON.parse(panel.body));
     assert.equal(refreshed.logsPosition, timeline.highWaterMark());
