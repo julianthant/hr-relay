@@ -13,7 +13,7 @@ early December 2026 this loop merged more than 1,100 pull requests into `develop
 | Role | What it does |
 | --- | --- |
 | Operator (me) | Says what to build, approves designs and live dry runs, and starts every production release. |
-| Orchestrator | An agent I talk to. It opens a planner for new work, makes the rulings that need judgment, files a fix ticket for each full-suite failure and brings me the decisions that are mine. It hears only decisions, not progress, and writes no code. |
+| Orchestrator | An agent I talk to. It opens a planner for new work, files a fix ticket for each full-suite failure and brings me the decisions that are mine. It hears only decisions, not progress, and writes no code. |
 | Planner | An agent the orchestrator opens. It works out the design with me and writes the tickets. It writes no code. |
 | Tracking | The only part that reads GitHub, about every three seconds. Everything else reads from it, and it streams every project to the roadmap page. |
 | Ticket store | Holds each ticket's stage and its lease. |
@@ -43,8 +43,9 @@ changes with the work; the pairing rule does not.
 5. **Review.** On a green commit the loop starts a reviewer for that exact commit. The reviewer reads the commit against the ticket and the repository's rules and
    answers `REVIEW VERDICT: PUSH <sha>` or `REVIEW VERDICT: FIX <sha>` with findings.
 6. **FIX rounds.** The coder fixes every blocking finding and pushes. The loop watches CI and asks again.
-   A verdict covers one commit, so a new commit needs a new verdict unless Fleet carries the PUSH forward under the range-diff rule in [`AGENTS.md`](../../AGENTS.md). A third FIX goes to the
-   orchestrator for a ruling instead of a fourth round.
+   A verdict covers one commit, so a new commit needs a new verdict unless Fleet carries the PUSH forward under the range-diff rule in [`AGENTS.md`](../../AGENTS.md). A coder whose fixes keep failing
+   on the same problem runs `fleet escalate`. An advisor on a stronger model diagnoses the failure and gives the coder a fix plan.
+   If the fixes still fail, Fleet hands the worktree to a coder on that stronger model.
 7. **Merge.** The loop merges `development`, carries a PUSH forward only as the range-diff rule in [`AGENTS.md`](../../AGENTS.md) allows and opens a pull request whose body says `Closes #<issue>` with auto-merge on. GitHub merges it when the required checks pass. Nobody merges by hand, and nothing
    is pushed straight to `development`, `staging` or `main`.
 8. **Clean up.** The loop removes the worktree and the branch after the merge.
