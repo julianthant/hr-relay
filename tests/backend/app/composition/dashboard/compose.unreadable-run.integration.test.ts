@@ -24,7 +24,7 @@ import { createDashboardClient } from "../../../../../src/dashboard/client/index
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { ConfigSnapshotIdSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
-import { damageTerminalChainCheckpoint, seedFinishedRunTerminalChain } from "../../../../support/fixtures/integration/finished-run-terminal-chain.js";
+import { damageTerminalChainCheckpoint, seedFinishedRunTerminalChain, TERMINAL_CHAIN_NODE } from "../../../../support/fixtures/integration/finished-run-terminal-chain.js";
 import { TERMINAL_SEPARATIONS_RUN } from "../../../../support/fixtures/integration/separations-run-fixtures.js";
 import { CONFIG_SNAPSHOT, HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -319,7 +319,13 @@ async function seedFinishedConfinedRun(fixture: Fixture, clock: ReturnType<typeo
   }
   fixture.admission.release();
   fixture.machine.release();
-  damageTerminalChainCheckpoint(fixture.path, damaged);
+  const reader = new DatabaseSync(fixture.path, { readOnly: true });
+  let payload: string;
+  try {
+    payload = z.object({ payload_json: z.string() }).parse(reader.prepare("SELECT payload_json FROM run_checkpoints WHERE run_id=? AND node_id=?")
+      .get(damaged, TERMINAL_CHAIN_NODE)).payload_json;
+  } finally { reader.close(); }
+  damageTerminalChainCheckpoint(fixture.path, payload);
   return { configFingerprint: snapshot.fingerprint, damaged, healthy: healthy.envelope.runId };
 }
 
