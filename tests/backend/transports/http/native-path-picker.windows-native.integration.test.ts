@@ -195,19 +195,20 @@ describe.runIf(process.platform === "win32")("Windows native picker dialogs", ()
       { state: "selected", field: "paths.i9CheckTrackerPath", path: p.file });
   });
 
-  it("selects the owned file when the desktop UI Automation search returns no dialog", async () => {
-    const p = paths();
-    const script = driverScript.replace("$condition = New-Object System.Windows.Automation.AndCondition($pidCondition, $classCondition)",
-      "$condition = [System.Windows.Automation.Condition]::FalseCondition")
-      .replace("$phase = 'filename'", `$phase = 'filename'
+  it.each([["file", "paths.i9CheckTrackerPath"], ["folder", "paths.reportsDir"]] as const)(
+    "selects the owned %s when the desktop UI Automation search returns no dialog", async (kind, field) => {
+      const path = paths()[kind];
+      const script = driverScript.replace("$phase = 'acquire'", `$phase = 'acquire'
+  $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+  $condition = [System.Windows.Automation.Condition]::FalseCondition`)
+        .replace("$phase = 'filename'", `$phase = 'filename'
       if ($desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $condition).Count -ne 0) {
         throw 'NATIVE_PICKER_EXPECTED_EMPTY_SEARCH'
       }`);
-    assert.ok(script.includes("::FalseCondition"));
-    assert.ok(script.includes("NATIVE_PICKER_EXPECTED_EMPTY_SEARCH"));
-    assert.deepEqual(await exercise({ field: "paths.i9CheckTrackerPath", initialPath: p.file }, "select", p.file, script),
-      { state: "selected", field: "paths.i9CheckTrackerPath", path: p.file });
-  });
+      assert.ok(script.includes("::FalseCondition"));
+      assert.ok(script.includes("NATIVE_PICKER_EXPECTED_EMPTY_SEARCH"));
+      assert.deepEqual(await exercise({ field, initialPath: path }, "select", path, script), { state: "selected", field, path });
+    });
 
   it("refuses to enter the filename after losing the acquired dialog handle", async () => {
     const p = paths();
