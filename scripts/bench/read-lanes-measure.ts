@@ -22,16 +22,22 @@ export const RunSchema = z.strictObject({ shape: ShapeSchema, readyMs: z.number(
   historyArchive: z.boolean(), cursorOffset: z.int().nonnegative(), timelineHighWater: z.int().nonnegative(), model: ModelRunSchema.optional() });
 export type Run = z.infer<typeof RunSchema>;
 
-async function measureReads(database: StorageDatabase, admission: RuntimeAdmission, shape: Shape, model: boolean): Promise<Run> {
-  const [{ createDashboardReadHost }, { createDashboardBackgroundReader }] = await Promise.all([
-    import("../../src/backend/storage/sqlite/dashboard-read-host.js"),
-    import("../../src/backend/storage/sqlite/dashboard-background-read-worker.js"),
-  ]);
+type MeasureInput = Readonly<{ admission: RuntimeAdmission; shape: Shape; model: boolean }>;
+
+async function bindReads(database: StorageDatabase, { admission, shape, model }: MeasureInput) {
+  const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
   const history = database.history.dashboardHistory();
   if (history === database) throw new Error("read-lanes-bench-history-required: import history with the profile copy command first");
-  const cursorOffset = history.history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
   const openHost = () => createDashboardReadHost({ admission, database, clock: systemClock, lanes: model ? [...LANES[shape], "model"] : LANES[shape],
     entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
+  return { history, openHost };
+}
+
+async function measureStartup(database: StorageDatabase, input: MeasureInput): Promise<Omit<Run, "firstReads">> {
+  const { admission, shape, model } = input;
+  const { createDashboardBackgroundReader } = await import("../../src/backend/storage/sqlite/dashboard-background-read-worker.js");
+  const { history, openHost } = await bindReads(database, input);
+  const cursorOffset = history.history.timelineCursorOffset(), timelineHighWater = history.authority.timelineEvents.highWaterMark();
   await delay(SETTLE_MS);
   const rssBeforeBytes = process.memoryUsage.rss(), started = systemClock.monotonicMs();
   const cold = startModelStallSeries();
@@ -57,16 +63,26 @@ async function measureReads(database: StorageDatabase, admission: RuntimeAdmissi
       throw new Error("read-lanes-bench-timeline-records-mismatch");
     }
     const rebuild = model ? await measureModelRebuild(lanes, join(admission.stateRoot, "state.db")) : undefined;
-    await lanes.close();
-    const firstReads = await measureLaneFirstReads({ openHost, shape, history });
-    return RunSchema.parse({ shape, readyMs, firstReads, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
+    return { shape, readyMs, rssBeforeBytes, rssReadyBytes, rssAfterReadBytes,
       addedRssBytes: Math.max(rssReadyBytes, rssAfterReadBytes, ...rebuild === undefined ? [] : [rebuild.rssAfterRebuildBytes]) - rssBeforeBytes,
       historyArchive: true, cursorOffset, timelineHighWater,
-      ...(rebuild === undefined ? {} : { model: { coldLoadMs: readyMs, coldStalls: cold.result(), rebuild } }) });
+      ...(rebuild === undefined ? {} : { model: { coldLoadMs: readyMs, coldStalls: cold.result(), rebuild } }) };
   } finally { cold.stop(); await lanes.close(); }
 }
 
-async function withMeasureAuthority<Value>(workspace: string, mode: "shared" | "exclusive", run: (database: StorageDatabase, admission: RuntimeAdmission) => Promise<Value>): Promise<Value> {
+async function measureReads(openAuthority: () => StorageDatabase, input: MeasureInput): Promise<Run> {
+  const firstReads = async (database: StorageDatabase) => measureLaneFirstReads({ ...await bindReads(database, input), shape: input.shape });
+  let startup: Omit<Run, "firstReads">;
+  {
+    using database = openAuthority();
+    startup = await measureStartup(database, input);
+    if (!input.model) return RunSchema.parse({ ...startup, firstReads: await firstReads(database) });
+  }
+  using reopened = openAuthority();
+  return RunSchema.parse({ ...startup, firstReads: await firstReads(reopened) });
+}
+
+async function withMeasureAuthority<Value>(workspace: string, mode: "shared" | "exclusive", run: (openAuthority: () => StorageDatabase, admission: RuntimeAdmission) => Promise<Value>): Promise<Value> {
   const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchAuthority }, { createCredentialStore }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("./bench-store.js"),
@@ -81,15 +97,15 @@ async function withMeasureAuthority<Value>(workspace: string, mode: "shared" | "
       const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
-        using database = benchAuthority(admission, "read-lanes-bench", credentials);
-        return await run(database, admission);
+        return await run(() => benchAuthority(admission, "read-lanes-bench", credentials), admission);
       } finally { admission.release(); }
     } finally { machine.release(); }
   } finally { await lock.close(); }
 }
 
-async function measureCounts(database: StorageDatabase, admission: RuntimeAdmission) {
+async function measureCounts(openAuthority: () => StorageDatabase, admission: RuntimeAdmission) {
   const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
+  using database = openAuthority();
   const lanes = createDashboardReadHost({ database, admission, clock: systemClock, lanes: ["navigation", "model"] });
   try {
     if (lanes.model === undefined) throw new Error("read-lanes-model-missing");
@@ -98,6 +114,6 @@ async function measureCounts(database: StorageDatabase, admission: RuntimeAdmiss
 }
 
 export function measure(shape: Shape, workspace: string, mode: "lanes" | "model" | "counts") {
-  return withMeasureAuthority<Run | Awaited<ReturnType<typeof measureCounts>>>(workspace, mode === "counts" ? "shared" : "exclusive", (database, admission) => mode === "counts"
-    ? measureCounts(database, admission) : measureReads(database, admission, shape, mode === "model"));
+  return withMeasureAuthority<Run | Awaited<ReturnType<typeof measureCounts>>>(workspace, mode === "counts" ? "shared" : "exclusive", (openAuthority, admission) => mode === "counts"
+    ? measureCounts(openAuthority, admission) : measureReads(openAuthority, { admission, shape, model: mode === "model" }));
 }

@@ -1,3 +1,4 @@
+import { runSeededDashboard, type SeededRequest } from "./seeded.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -7,7 +8,7 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
-  DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PREVIEW_RUNTIME_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
+  DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
   windowsLocalApplicationData, workerBootstrapEnvironment,
 } from "../../src/models/config/secrets.js";
 import {
@@ -16,10 +17,10 @@ import {
 } from "../../src/backend/transports/http/frontend-owner.js";
 
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
-import { reservePreviewFolders, validatePreviewRuntime } from "../../src/backend/app/config/launch-workspace.js";
-import { runtimeProfiles, definePreviewRuntime, PreviewRuntimeRefusedError, type PreviewRuntime, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
+import { reserveSeededFolders, validateSeededLaunch } from "../../src/backend/app/config/launch-workspace.js";
+import { runtimeProfiles, defineSeededLaunch, SeededLaunchRefusedError, type SeededLaunch, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { bindLauncherLock, closeServer } from "./launcher-bind.js";
-import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "./checkout-profile.js";
+import { branchEnvironment, checkoutBranch, resolveCheckoutProfile, type CheckoutProfile } from "./checkout-profile.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -43,7 +44,7 @@ export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
   readonly branch?: CheckoutProfile["branch"];
-  readonly preview?: PreviewRuntime;
+  readonly seeded?: SeededLaunch;
   readonly webArgs?: readonly string[];
   readonly frontendOwnerFile?: string;
   readonly signals?: EventEmitter;
@@ -59,19 +60,15 @@ function backendCommand(profile: RuntimeProfile, copySignin: DashboardLauncherOp
     ...(copySignin.skipQueuedRestore ? ["--skip-queued-restore"] : [])];
 }
 
-function previewChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
-  if (options.preview === undefined) return undefined;
-  const preview = validatePreviewRuntime(definePreviewRuntime(options.preview));
-  if ((options.mode !== undefined && options.mode !== "dashboard") || options.profile !== undefined || options.copySignin !== undefined) {
-    throw new PreviewRuntimeRefusedError("launch", "requires the combined dashboard without an installed profile");
+function seededChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
+  if (options.seeded === undefined) return undefined;
+  const seeded = validateSeededLaunch(defineSeededLaunch(options.seeded));
+  if ((options.mode !== undefined && options.mode !== "dashboard") || options.profile === "production" || options.copySignin !== undefined) {
+    throw new SeededLaunchRefusedError("launch", "requires the combined dashboard on a non-production checkout");
   }
-  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
-    [PREVIEW_RUNTIME_ENV]: JSON.stringify(preview),
+  return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: options.profile ?? "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
+    [SEEDED_LAUNCH_ENV]: JSON.stringify(seeded),
     ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
-}
-
-function launchPort(value: string | undefined): number | undefined {
-  return value === undefined ? undefined : Number(value);
 }
 
 export async function launchDashboard(options: DashboardLauncherOptions): Promise<number> {
@@ -84,7 +81,7 @@ export async function launchDashboard(options: DashboardLauncherOptions): Promis
 }
 
 function launchConfig(options: DashboardLauncherOptions) {
-  const previewEnvironment = previewChildEnvironment(options);
+  const seededEnvironment = seededChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
   const profile = options.profile ?? readRuntimeProfile();
   const copySignin = options.copySignin;
@@ -93,12 +90,12 @@ function launchConfig(options: DashboardLauncherOptions) {
   }
   const frontendOwnerFile = options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard", profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
-  return { previewEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError };
+  return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError };
 }
 
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
   const config = launchConfig(options);
-  const { previewEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError } = config;
+  const { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError } = config;
   let launchNonce: string;
   try {
     launchNonce = mode === "web" ? DashboardLaunchNonceSchema.parse(readFileSync(frontendOwnerFile, "utf8"))
@@ -109,13 +106,13 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     return Promise.resolve(1);
   }
   const webArgs = mode === "backend" ? undefined : options.webArgs ?? viteLaunchArgs();
-  const childEnvironment = { ...(previewEnvironment ?? {
-    ...process.env, [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(options.branch), [PREVIEW_RUNTIME_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
+  const childEnvironment = { ...(seededEnvironment ?? {
+    ...process.env, [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(options.branch), [SEEDED_LAUNCH_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
     ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
   }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
-  const releasePreview = options.preview === undefined ? () => undefined : reservePreviewFolders(options.preview, launchNonce);
+  const releaseSeeded = options.seeded === undefined ? () => undefined : reserveSeededFolders(options.seeded, launchNonce);
   const signals = options.signals ?? process;
-  const session = new DashboardSession({ ...config, launchNonce, webArgs, childEnvironment, releasePreview, signals });
+  const session = new DashboardSession({ ...config, launchNonce, webArgs, childEnvironment, releaseSeeded, signals });
   return session.start(options);
 }
 
@@ -123,7 +120,7 @@ type SessionConfig = ReturnType<typeof launchConfig> & {
   launchNonce: string;
   webArgs: readonly string[] | undefined;
   childEnvironment: NodeJS.ProcessEnv;
-  releasePreview: () => void;
+  releaseSeeded: () => void;
   signals: EventEmitter;
 };
 
@@ -148,7 +145,7 @@ class DashboardSession {
   }
 
   private completeIfClosed(): void {
-    const { signals, mode, frontendOwnerFile, launchNonce, writeError, releasePreview } = this.config;
+    const { signals, mode, frontendOwnerFile, launchNonce, writeError, releaseSeeded } = this.config;
     if (!this.stopping || !this.managed.every(item => item.closed)) return;
     signals.removeListener("SIGINT", this.onInterrupt);
     signals.removeListener("SIGTERM", this.onTerminate);
@@ -161,9 +158,9 @@ class DashboardSession {
         }
       }
     }
-    try { releasePreview(); }
+    try { releaseSeeded(); }
     catch {
-      writeError("[dashboard] could not clean up the preview launch directories.\n");
+      writeError("[dashboard] could not clean up the seeded launch directories.\n");
       this.result = 1;
     }
     this.completion.resolve(this.result);
@@ -225,8 +222,8 @@ class DashboardSession {
       this.launch("web", webArgs);
       return done;
     }
-    const backend = this.launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.preview !== undefined
-      ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/preview-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], true);
+    const backend = this.launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.seeded !== undefined
+      ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/seeded-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], true);
     this.progress = setInterval(() => {
       if (this.stopping || this.ready) return;
       writeError("[dashboard] still starting (preparing saved data)...\n");
@@ -273,27 +270,27 @@ class DashboardSession {
   }
 }
 
-const PREVIEW_SWITCHES = ["backend-port", "lock-port", "frontend-port", "store-directory"] as const;
-
-export function launchOptionsFromArguments(args: readonly string[], checkout = repositoryRoot): DashboardLauncherOptions {
+export function launchOptionsFromArguments(args: readonly string[], checkout = repositoryRoot): DashboardLauncherOptions | SeededRequest {
   const { values } = parseArgs({ args: [...args], options: {
     profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
-    "backend-port": { type: "string" }, "lock-port": { type: "string" }, "frontend-port": { type: "string" }, "store-directory": { type: "string" },
+    seeded: { type: "boolean" }, scenario: { type: "string" }, ref: { type: "string" },
   } });
   const mode = values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard";
-  if (values.profile === "preview") {
-    return { mode, preview: definePreviewRuntime({
-      backendPort: launchPort(values["backend-port"]), lockPort: launchPort(values["lock-port"]),
-      frontendPort: launchPort(values["frontend-port"]), storeDirectory: values["store-directory"],
-    }) };
-  }
   if (values.profile !== undefined) throw new TypeError("The checkout branch selects the profile. Start with npm run dashboard.");
-  const stray = PREVIEW_SWITCHES.find(name => values[name] !== undefined);
-  if (stray !== undefined) throw new PreviewRuntimeRefusedError("launch", `--${stray} requires --profile preview`);
+  if (values.seeded) {
+    if (mode !== "dashboard") throw new SeededLaunchRefusedError("launch", "requires the combined dashboard");
+    const branch = checkoutBranch(checkout);
+    if (branch === "main") throw new SeededLaunchRefusedError("launch", "production cannot start seeded");
+    return { branch, profile: branch === "staging" ? "staging" : "development", scenario: values.scenario ?? "everyday",
+      ...(values.ref === undefined ? {} : { ref: values.ref }) };
+  }
+  if (values.ref !== undefined || values.scenario !== undefined) throw new SeededLaunchRefusedError("launch", "--ref and --scenario require --seeded");
   return { mode, ...resolveCheckoutProfile(checkout) };
 }
 
 const entryPath = process.argv[1];
 if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
-  process.exitCode = await launchDashboard(launchOptionsFromArguments(process.argv.slice(2)));
+  const options = launchOptionsFromArguments(process.argv.slice(2));
+  if ("scenario" in options) await runSeededDashboard(options);
+  else process.exitCode = await launchDashboard(options);
 }

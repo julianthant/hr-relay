@@ -74,7 +74,7 @@ async function fixture(ambiguous=false) {
   if(ambiguous) {
     const original=database.authority.startPlans.get(plan.startPlanId);assert.ok(original && original.planned[0]);
     const planned=[original.planned[0],original.planned[0]],inputFingerprint=derivePlannedInputFingerprint(planned,
-      original.ingressSchemaHash,original.canonicalInputSchemaHash,original.rerun,original.stepOmissions);
+      original.ingressSchemaHash,original.canonicalInputSchemaHash,original);
     const admitted=StartPlanRecordSchema.parse({...original,startPlanId:ids.uuid(),planned,inputFingerprint});
     assert.equal(database.authority.startPlans.create(admitted).state,"inserted");
     plan={...plan,startPlanId:admitted.startPlanId,planned:[...plan.planned,...plan.planned],fingerprints:{...plan.fingerprints,inputFingerprint:FingerprintSchema.parse(inputFingerprint)}};

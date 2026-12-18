@@ -2,7 +2,10 @@
 
 | Term | Meaning |
 | --- | --- |
-| Onboarding (sign-up) | Creating a Relay profile and signing in with Duo, owned by `src/backend/profiles/`. |
+| Profile | The checkout’s runtime environment, with its own data and ports. The branch selects it. A detached copy records its branch. Production runs from a release tag on `main` in a dedicated checkout. |
+| Branch profile | A development-class profile for a task or other working branch. It starts with a copy of the stopped development store and gets four registered ports. |
+| Seeded | A tag on any non-production profile. The dashboard serves read-only sample data on free ports without sign-in, credentials, browser automation or workers. |
+| Onboarding (sign-up) | Creating a Relay account and signing in with Duo, owned by `src/backend/profiles/`. |
 | Onboarding workflow | Hiring a person through CRM, UCPath and I-9, owned by `src/workflows/onboarding/`. |
 | Operator | The one HR person using the dashboard. |
 | Served / mock | Dashboard workflow data from the backend or fixtures. The static source policy also declares hidden and Assistant-only workflows. [Source selection](../../src/dashboard/app/workflow-sources.ts), [source policy](../../config/dashboard-workflow-sources.json). |

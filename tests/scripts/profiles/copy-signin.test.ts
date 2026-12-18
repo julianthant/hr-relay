@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Browser } from "playwright";
 import { assertCopySigninFixture, assertCopySigninTarget, bindCopySigninBrowser, copySigninLaunchOptions, driveCopySignin,
   useCopySigninFixture, formatCopyDuoScreens, parseCopySigninLaunch } from "../../../scripts/profiles/copy-signin.js";
-import { readCopySigninCredentials } from "../../../scripts/profiles/copy-signin-credentials.js";
+import * as registry from "../../../src/backend/app/config/branch-registry.js";
+import { CopySigninError, readCopySigninCredentials } from "../../../scripts/profiles/copy-signin-credentials.js";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
@@ -75,6 +76,29 @@ it("derives the copy sign-in profile and rejects an explicit mismatch", () => {
   expect(parseCopySigninLaunch([], directory).profile).toBe("development");
   expect(parseCopySigninLaunch(["development"], directory).profile).toBe("development");
   expect(() => parseCopySigninLaunch(["staging"], directory)).toThrow("copy-signin-profile-mismatch");
+});
+
+it("allows a named installed copy only until the task branch owns a registered copy", () => {
+  const branch = "task/profiles/development-signin";
+  gitInCheckout(directory, ["init", "-b", branch]);
+  const lookup = vi.spyOn(registry, "findBranch").mockReturnValue(undefined);
+  try {
+    expect(parseCopySigninLaunch(["development"], directory)).toMatchObject({ profile: "development", branch: undefined });
+    expect(parseCopySigninLaunch(["staging"], directory).profile).toBe("staging");
+    expect(() => parseCopySigninLaunch([], directory)).toThrow(CopySigninError);
+    expect(() => parseCopySigninLaunch([], directory)).toThrow(/^copy-signin-checkout-refused: Branch task\/profiles\/development-signin /u);
+    expect(() => parseCopySigninLaunch(["production"], directory)).toThrow(/^Usage: /u);
+    const binding = { branch, folder: "branch-task-profiles-development-signin", profile: "development" as const,
+      backendPort: 18000, lockPort: 18001, launcherLockPort: 18002, frontendPort: 18003 };
+    const registered = { id: "10000000-0000-4000-8000-000000000001", binding, workspace: directory };
+    lookup.mockReturnValue(registered);
+    expect(parseCopySigninLaunch([], directory).branch).toEqual(registered);
+    expect(parseCopySigninLaunch([branch], directory).branch).toEqual(registered);
+    expect(() => parseCopySigninLaunch(["development"], directory)).toThrow("copy-signin-profile-mismatch");
+    expect(() => parseCopySigninLaunch(["staging"], directory)).toThrow("copy-signin-profile-mismatch");
+    lookup.mockImplementation(() => { throw new registry.BranchProfileRefusedError("branch removing"); });
+    expect(() => parseCopySigninLaunch(["development"], directory)).toThrow("copy-signin-checkout-refused: branch removing");
+  } finally { lookup.mockRestore(); }
 });
 
 it.each([

@@ -40,7 +40,11 @@ function collectBinding(node: ts.BindingElement, name: ts.Identifier, names: Mod
   const source = ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
   const exported = node.propertyName !== undefined && ts.isIdentifier(node.propertyName) ? node.propertyName.text : name.text;
   const specifier = dynamicSpecifier(source);
-  if (specifier !== undefined) { names.functions.add(name.text); names.dynamic.set(name.text, [specifier, exported]); return; }
+  if (specifier !== undefined) {
+    names.functions.add(name.text);
+    names.dynamic.set(name.text, [specifier, exported]);
+    return;
+  }
   if (source === undefined || !ts.isIdentifier(source) || !names.namespaces.has(source.text)) {
     if (!ts.isParameter(declaration)) names.locals.add(name.text);
     return;

@@ -48,7 +48,16 @@ const quitReplies = new Map<string, object>([
   ["missing at quit", orphanSampleHeapProfile], ["duplicate at quit", duplicateOrdinalHeapProfile], ["mixed at quit", orphanAndDuplicateHeapProfile],
 ]);
 
+const orphanReply = (...samples: { nodeId: number; ordinal: number }[]) => (
+  { ...orphanSampleHeapProfile, samples: samples.map(sample => ({ ...sample, size: MiB })) });
+const changingReplies = new Map([
+  [2, orphanSampleHeapProfile],
+  [3, orphanReply({ nodeId: 2, ordinal: 650 }, { nodeId: 9, ordinal: 700 }, { nodeId: 0, ordinal: 5 })],
+  [4, orphanReply({ nodeId: 12, ordinal: 900 }, { nodeId: 2, ordinal: 950 })],
+]);
+
 function allocationReply(scenario: string, call: number) {
+  if (scenario === "changing at quit") return changingReplies.get(call);
   if (call === 2 && growthReplies.has(scenario)) return growthReplies.get(scenario);
   return call > 1 ? quitReplies.get(scenario) : undefined;
 }
@@ -280,6 +289,21 @@ it.each([
 ])("identifies %s in the rejected allocation profile", async (scenario, attempts, sample, counts) => {
   const { output, result } = run(scenario);
   await expect(result).rejects.toThrow(`heap-quit-main.heapprofile ${attempts}: profile: ${sample} ${counts}`);
+  expect(existsSync(join(output, "report.json"))).toBe(false);
+  expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
+});
+
+it("numbers every attempt of a refused quit profile without naming a path or function", async () => {
+  const { output, result } = run("changing at quit");
+  const refusal = await result.then(() => "published", (error: unknown) => String(error));
+  expect(refusal).toContain("heap-quit-main.heapprofile attempts=3: profile: invalid heap sample 900 samples=2 missing-node=1 duplicate-ordinal=0");
+  expect(refusal).toContain([
+    "attempt 1: samples=2 missing-node=1 missing-ordinal=621 max-ordinal=621 missing-node-id=3 max-tree-node-id=2",
+    "attempt 2: samples=3 missing-node=2 missing-ordinal=5 max-ordinal=700 missing-node-id=0 max-tree-node-id=2",
+    "attempt 3: samples=2 missing-node=1 missing-ordinal=900 max-ordinal=950 missing-node-id=12 max-tree-node-id=2",
+  ].join("; "));
+  expect(refusal).not.toContain(output);
+  expect(refusal).not.toContain("keep");
   expect(existsSync(join(output, "report.json"))).toBe(false);
   expect(existsSync(join(output, "checkpoint.md"))).toBe(false);
 });

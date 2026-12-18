@@ -22,7 +22,7 @@
     "tests/models/dashboard/artifacts.test.ts": 41,
     "tests/models/dashboard/run-detail.test.ts": 45,
     "tests/models/run/note-scope.integration.test.ts": 32,
-    "tests/models/trust/evidence-classification.test.ts": 30,
+    "tests/models/trust/evidence-classification.test.ts": 28,
     "tests/models/trust/evidence.test.ts": 28,
     "tests/scripts/test/ci-files.test.ts": 31,
     "tests/support/fixtures/dashboard/spreadsheet-mock-data.ts": 229,
