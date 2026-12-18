@@ -225,6 +225,7 @@ async function expectHttpServes(baseUrl: string, runs: { readonly damaged: strin
   expect(activity.find(row => row.id === runs.healthy[0])).toMatchObject({ target: { kind: "run", runId: runs.healthy[0] } });
 }
 
+type RunEnvelopeFingerprint = ReturnType<typeof runRecordOf>["envelope"]["configFingerprint"];
 type SelectedDatabase = ReturnType<ReturnType<typeof composeProfileRuntime>["storage"]["selectedContext"]>["database"];
 type Composed = Readonly<{ database: SelectedDatabase; model: ReadModel; baseUrl: string; sweeps: Readonly<{ mock: { results: readonly { type: string }[] } }>; refresh: () => void }>;
 
@@ -268,7 +269,7 @@ async function withConfinedDashboard<Seeded>(archive: boolean, seed: (fixture: F
   }
 }
 
-async function writePeer(composed: Composed, configFingerprint: string, seed: number) {
+async function writePeer(composed: Composed, configFingerprint: RunEnvelopeFingerprint, seed: number) {
   const added = runRecordOf({ seed, enqueuedAt: AT });
   added.envelope.configFingerprint = configFingerprint;
   composed.database.authority.runs.enqueue(added);
