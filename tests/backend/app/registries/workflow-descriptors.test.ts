@@ -87,10 +87,20 @@ async function expectLight(entry: keyof typeof lanes) {
   expect(files.filter(file => /\/(?:task-registry|task-store-loaders|session-provider|interpreter|duo-[^/]+-gate|write-recovery)\.ts$/u.test(file)
     && file.startsWith("src/backend/"))).toEqual([]);
   expect(packages.filter(name => name.startsWith("playwright"))).toEqual([]);
+  return { files, packages, under };
 }
 
 it("loads only passive declarations and pure rules into the model lane through the run view", async () => {
   await expectLight("src/backend/app/composition/dashboard/run-detail.ts");
+});
+
+it("keeps the HTTP server, Queue composition and assistant replies out of the run view's cold import", async () => {
+  const { files, packages, under } = await expectLight("src/backend/app/composition/dashboard/run-detail.ts");
+  expect(under("src/backend/transports/")).toEqual([]);
+  expect(under("src/backend/assistant/")).toEqual(["usage-counts"]);
+  expect(files.filter(file => ["queue", "queue-process-facts", "queue-summaries", "runtime-contracts"]
+    .some(name => file === `src/backend/app/composition/dashboard/${name}.ts`))).toEqual([]);
+  expect(packages.filter(name => name.startsWith("@hono/") || name.startsWith("node:http"))).toEqual([]);
 });
 
 it("keeps the notification view and the lane itself free of system code", async () => {
