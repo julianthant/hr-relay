@@ -86,6 +86,7 @@ describe("production dashboard smoke", () => {
       .rejects.toThrow(/^Production dashboard smoke failed at Person Lookup test-data check\.$/u);
     expect(checkLookupSubject).toHaveBeenCalledOnce();
     expect(input.waitForSignedOut).not.toHaveBeenCalled();
+    expect(input.assertListener).not.toHaveBeenCalled();
     expect(() => readFileSync(join(input.checkout, "invocation"))).toThrow();
     expect(report).not.toHaveBeenCalled();
   });
