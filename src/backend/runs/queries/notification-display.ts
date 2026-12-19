@@ -13,6 +13,7 @@ import { retainedRunProtectedBindings } from "../../../models/write-safety/prote
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
 import { serveRunProjection } from "../projections/served-run-projection.js";
+import { readConfinedRun } from "../../storage/sqlite/authority-errors.js";
 
 type DisplayDependencies = {
   read(id: string): RunExistence;
@@ -52,8 +53,10 @@ export function notificationDisplayContext(record: NotificationRecord, deps: Dis
   if (link === undefined || link.kind === "storage" || link.kind === "bulk-result") return { state: "not-applicable" };
   const runId = notificationDisplayRunId(record, deps.command);
   if (runId === undefined) return { state: "unavailable" };
-  const current = deps.read(runId);
-  return current.state === "present" ? projectRun(current.run) : { state: "unavailable" };
+  return readConfinedRun<NotificationDisplayContext>({ runId, keyed: () => deps.read(runId), identity: () => ({ state: "unavailable" }), read: () => {
+    const current = deps.read(runId);
+    return current.state === "present" ? projectRun(current.run) : { state: "unavailable" };
+  } });
 }
 
 export function notificationDisplayRunId(record: NotificationRecord, command: DisplayDependencies["command"]): string | undefined {

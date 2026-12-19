@@ -32,8 +32,9 @@ their own browser profiles and their own encrypted credentials, and signing in o
   backup, then migrates. Startup never replaces a database it cannot read with an empty one.
 - **Repair is narrow.** Startup tries to restore the newest verified backup only if the database
   is missing or SQLite cannot open it or read its catalog or profile metadata. Restore requires
-  proof of the source's writes. If that proof is unavailable or Relay finds other damage, it
-  holds the person out of sign-in and leaves their storage in place.
+  proof of the source's writes. If Relay can isolate a damaged saved step to one finished run,
+  it shows “Run unreadable” for that run and keeps the others available. If it cannot prove
+  isolation or a safe restore, it holds the person out of sign-in and leaves their storage in place.
 - **Credentials are separate.** They are encrypted on disk with keys held in the OS keychain.
   Backups carry no key bytes, and restoring a database does not replace the credentials.
 

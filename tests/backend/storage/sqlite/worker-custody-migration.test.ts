@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { commandFromRow } from "../../../../src/backend/storage/sqlite/command-record-row.js";
 import { AUTHORITY_APPLICATION_ID, SQLITE_MIGRATIONS, WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { runRecordColumns, runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createSettingsActivationRepositories } from "../../../../src/backend/storage/sqlite/settings-activation.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -105,6 +105,11 @@ it("deletes the worker-lifetime closure and worker history and keeps unrelated r
     insertCommand(database, UUID_8, "run-lifecycle", { kind: "run-lifecycle", operation: "claim-next", request: { workflow: "person-lookup", workerId: WORKER, workerLifetime: LIFETIME } });
     insertCommand(database, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "worker-browser", { family: "worker-browser", type: "pause-worker", target: { workerId: WORKER, membershipRevision: 1 } });
     insertCommand(database, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "run-lifecycle", { kind: "run-lifecycle", operation: "worker-admission", request: {} });
+    const stored = database.prepare("SELECT * FROM runs WHERE id=?").get(RUN_ID);
+    assert.equal(database.prepare("SELECT json_extract(lifecycle_json, '$.lifecycle.workerLifetime') AS lifetime FROM runs WHERE id=?").get(RUN_ID)?.lifetime,
+      canonicalJsonStringify(LIFETIME));
+    assert.throws(() => runRecordFromRow(stored), /workerLifetime/u);
+    assert.equal(count(database, "SELECT count(*) AS count FROM commands WHERE family='worker-browser' OR request_json LIKE '%worker-admission%'"), 2);
     const kept = database.prepare("SELECT * FROM runs WHERE id=?").get(UUID_6);
     const before = triggers(database).filter(row => !String(row.name).startsWith("worker_") && !String(row.name).startsWith("browser_"));
     migrate(database);

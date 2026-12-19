@@ -788,8 +788,7 @@ with `authority-native-schema-shape-mismatch`.
 Schema 62 deletes stored notification-health rows whose concern is `integrity-check` and
 notifications whose publication event carries that concern. Stopped upgrade and backup inspection
 validate the published predecessor records before cleanup. The dashboard health pass skips the
-active database integrity scan. Startup still repairs SQLite damage from the newest verified
-backup without a dashboard notice.
+active database integrity scan. Startup owns the repair decision.
 
 Schema 63 adds the Open assistant keyboard binding to retained settings snapshots and moves
 settings initialization records to the new settings schema. The conversion preserves saved overrides
@@ -904,6 +903,20 @@ source's identity, generation and write evidence. Missing, stale or invalid proo
 person with `STORAGE_STOPPED_STORE_WITNESS_REFUSED`. A missing file with SQLite companions, a
 backup that cannot preserve the evidence, or corruption after the catalog and profile metadata
 are readable holds the person with `STORAGE_AUTOMATIC_REPAIR_REFUSED` and leaves the source in place.
+
+For the current schema, startup can isolate checkpoint output digest mismatches to one
+terminal run. Full SQLite integrity, foreign keys, schema, profile binding and shared record
+checks must pass. The run must have no shared item, delegation, write dependency or replay.
+Each damaged checkpoint needs its own recorded timeline event with matching identity and time.
+Only the output hash may disagree. A finished `done` run may still name the checkpoint in its own
+single result, `terminalize` command and audit when they agree with each other, the run, the claim
+generation and the stored checkpoint. Any other row that names it holds the person. Relay leaves the bytes in place, refuses reads of that run
+with `RUN_UNREADABLE` and keeps other runs available. Collection reads, such as dashboard
+model pages, Queue days, search, notifications and Assistant activity, list that run as an
+identity without checkpoints or evidence. Diagnostic retention treats it as unsettled and keeps
+its snapshots.
+It repeats the proof on reopen and after changes. Backup verification stays strict. A second damaged owner or any unproved dependency
+holds the person.
 
 A live writer reuses SHA-256 prefixes and up to 8 MiB of encoded restore rows per connection.
 Reuse requires the authenticated prior publication and digest, the same SQLite data and schema
