@@ -27,7 +27,6 @@ export interface WorkspaceNavigationInput {
 export interface WorkspaceInput {
   readonly profile: Readonly<{
     target?: DashboardAuthority["profileTarget"];
-    onLogout?: () => Promise<void>;
     deleteAccount?: ReactNode;
     accountPage?: AccountPage;
   }>;
