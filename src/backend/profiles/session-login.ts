@@ -1,7 +1,6 @@
 import type { SessionContext } from "./session-context.js";
 import { readyPeopleSentence } from "../../models/failures/error-catalog-profile.js";
-import { readyPeople } from "../../models/profiles/profile-registry.js";
-import { type ProfileRegistryRow, type SignUpOperation, type ProfileDetailsChange, profileDetailsPatch } from "../../models/profiles/profile.js";
+import { type ProfileRegistryRow, type SignUpOperation, type ProfileDetailsChange, profileDetailsPatch, readyPeople } from "../../models/profiles/profile.js";
 import { type SignIn, storeFor, releaseOrdinary, admittedProfile, readOperations, refusal, deleteOperation, requireSession, checkLoginPassword, openLogout, cancelling, accountOf } from "./session-authority.js";
 import { restoreInterruptedLogin, type RelayLogin, type RelayLoginChange, changeRelayLogin, RelayLoginOutcomeUnknownError } from "./login-change.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";

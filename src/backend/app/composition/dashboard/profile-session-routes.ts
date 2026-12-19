@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { join } from "node:path";
 import { DashboardEnvironmentSchema } from "../../../../models/dashboard/environment.js";
 import { PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
-import { readyPeople } from "../../../../models/profiles/profile-registry.js";
+import { readyPeople } from "../../../../models/profiles/profile.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { startDashboardHttpServer, type DashboardHttpListener } from "../../../transports/http/http-server.js";
