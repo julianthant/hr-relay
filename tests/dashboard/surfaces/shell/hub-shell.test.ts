@@ -27,7 +27,7 @@ it("keeps the served assistant closed until requested and preserves its close an
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-      settingsOpen: false, logoutOpen: false, onLogoutOpenChange() {}, onLogout() {},
+      settingsOpen: false,
     })) })));
     const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]'); assert.ok(launcher);
     let panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
@@ -80,7 +80,7 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
   try {
     await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
       createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-        settingsOpen: false, logoutOpen: false, onLogoutOpenChange() {}, onLogout() {},
+        settingsOpen: false,
       })) }))));
     await press("j");
     assert.equal(expanded(), "true");
@@ -115,7 +115,7 @@ it("reads an existing chat history and the model preference at load, and the mod
   try {
     await act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: { ...preview, mode: "live" as const },
       children: createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-        settingsOpen: false, logoutOpen: false, onLogoutOpenChange() {}, onLogout() {},
+        settingsOpen: false,
       })) }) })));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 0]);
@@ -145,7 +145,7 @@ it("announces rename and delete only after the chat port acknowledges them and k
   const submit = () => { const found = document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]'); assert.ok(found); return found; };
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-      chatsPort: port, settingsOpen: false, logoutOpen: false, onLogoutOpenChange() {}, onLogout() {},
+      chatsPort: port, settingsOpen: false,
     })) })));
     await act(async () => button("History").click());
     assert.equal(document.activeElement === host.querySelector('.hub-slot-title'), true, "opening History keeps the focus in the panel");

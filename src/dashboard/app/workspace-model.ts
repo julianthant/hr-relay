@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext } from "react";
 import { useAssistantOpen } from "../surfaces/shell/assistant-launcher-model.js";
 import { useTakeoverCloseFocus } from "./navigation/takeover-focus-model.js";
 import { activeTakeover, type AppRouteState } from "./navigation/url-state.js";
@@ -31,11 +31,10 @@ export function useWorkspace(input: WorkspaceInput) {
   const takeover = activeTakeover(route);
   const closeTakeoverTo = useTakeoverCloseFocus(takeover, setRoute);
   const [sessionsOpen, setSessionsOpen] = useViewState("sessions", false);
-  const [logoutOpen, setLogoutOpen] = useState(false);
   const assistantIsOpen = useAssistantOpen();
   usePreflightAttention(commandScope.client, toast);
   useWindowSignals(pageName(takeover, route, catalog.workflows.find(flow => flow.id === rows.activeWorkflowId)?.label), priorityUnread(opening.inbox));
-  return { ...base, ...opening, revealed, recovery, takeover, closeTakeoverTo, sessionsOpen, setSessionsOpen, logoutOpen, setLogoutOpen, assistantIsOpen,
+  return { ...base, ...opening, revealed, recovery, takeover, closeTakeoverTo, sessionsOpen, setSessionsOpen, assistantIsOpen,
     pageCovered: takeover !== "none" && takeover !== "intake", activeLabel: workflow.labelOf(rows.activeWorkflowId), queueView: input.queueView,
     destinationProblem: destinationProblem(route, catalog), ready: !catalog.servesRuns || !dayView.loading };
 }
