@@ -46,12 +46,18 @@ async function installation() {
         workerProcess: { spawn() { throw new Error("opening must not spawn a worker"); } } });
       port = app.port;
     },
-    async quit() { await app?.stop(); app = undefined; },
+    async quit() {
+      await app?.stop();
+      app = undefined;
+    },
     async prepare() {
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       machine = acquireEntrypointAdmission(f.workspace, "shared", f.lifetime);
     },
-    async close() { await app?.stop(); await f.close(); },
+    async close() {
+      await app?.stop();
+      await f.close();
+    },
   };
 }
 
@@ -165,7 +171,11 @@ it("still asks for sign-up when nobody is registered", async () => {
       const response = await fetch(`http://127.0.0.1:${String(app.port)}${statePath}`);
       assert.deepEqual(await response.json(), { state: "signed-out", signUpRequired: true });
     }
-  } finally { await app.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
+  } finally {
+    await app.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
 });
 
 it("refuses to open when more than one ready person is registered and names the count", async () => {
@@ -187,7 +197,10 @@ it("refuses to open when more than one ready person is registered and names the 
     assert.deepEqual([open.mock.calls.length, openObserved.mock.calls.length], [0, 0]);
     assert.deepEqual(world.machine().readProfileRegistry(), before);
     assert.equal((await world.get("/api/v1/bootstrap")).status, 401);
-  } finally { vi.restoreAllMocks(); await world.close(); }
+  } finally {
+    vi.restoreAllMocks();
+    await world.close();
+  }
 });
 
 it("keeps the startup refusal of a held person on every read", async () => {
@@ -205,5 +218,8 @@ it("keeps the startup refusal of a held person on every read", async () => {
     assert.deepEqual(world.machine().readProfileRegistry(), before);
     const signIn = await world.post("sign-in", login);
     assert.deepEqual([signIn.status, await signIn.json()], [409, { state: "refused", code: "PROFILE_STARTUP_CONVERSION_REFUSED" }]);
-  } finally { failure.mockRestore(); await world.close(); }
+  } finally {
+    failure.mockRestore();
+    await world.close();
+  }
 });
