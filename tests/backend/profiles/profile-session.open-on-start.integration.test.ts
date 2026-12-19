@@ -48,7 +48,7 @@ it("refuses an installation with nobody or with several ready people", async () 
   try {
     const session = world.open();
     assert.equal(session.openInstallationPerson({ at }).state, "refused");
-    for (const [index, email] of ["alex@ucsd.edu", "sam@ucsd.edu", "kit@ucsd.edu"].entries()) {
+    for (const [index, email] of ["alex@ucsd.edu", "other@ucsd.edu", "fixture@ucsd.edu"].entries()) {
       const active = await world.signUp(session, { ...alex, email });
       assert.equal((await world.logOut(session, active.token, at)).state, "signed-out");
       const opened = index === 0 ? undefined : session.openInstallationPerson({ at });
