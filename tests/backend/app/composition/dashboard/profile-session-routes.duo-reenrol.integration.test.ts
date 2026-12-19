@@ -72,8 +72,8 @@ it("refuses every Duo re-enrolment route without the session credential or the m
     const { post, credential, state } = await signedIn(started.base);
     for (const [route, body] of DOORS) {
       const path = `/api/v1/profile/duo/reenrol/${route}`;
-      const missingCredential = await post(path, body);
-      assert.deepEqual([route, missingCredential.status, await missingCredential.json()], [route, 409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+      const foreignCredential = await post(path, body, "active.foreign");
+      assert.deepEqual([route, foreignCredential.status, await foreignCredential.json()], [route, 409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
       const missingOrigin = await fetch(`${started.base}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-relay-session": credential }, body: JSON.stringify(body) });
       assert.equal(missingOrigin.status, 403, route);
       assert.equal(z.object({ code: z.string() }).parse(await missingOrigin.json()).code, "OPERATOR_MUTATION_ORIGIN_REFUSED");

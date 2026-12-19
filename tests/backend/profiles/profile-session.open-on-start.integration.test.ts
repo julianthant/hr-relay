@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { it } from "vitest";
+import { createProfileVerifiers } from "../../../src/backend/storage/configuration/verifier-store.js";
+import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
+
+const at = "2026-09-06T12:00:00.000Z";
+const alex = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "relay-fixture-password", createdAt: at };
+
+it("opens the one ready person while the password lockout holds", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const { profileId, epoch } = await world.signUp(world.open(), alex);
+    const verifiers = createProfileVerifiers(world.machineRoot), nowMs = Date.parse(at);
+    while (!verifiers.locked(profileId, nowMs)) verifiers.recordFailure(profileId, nowMs);
+    const session = world.open();
+    assert.equal(session.signIn({ email: alex.email, password: alex.password, at }).state, "refused");
+    const opened = session.openInstallationPerson({ at });
+    assert.ok(opened.state === "active", JSON.stringify(opened));
+    assert.deepEqual([opened.profileId, opened.epoch], [profileId, epoch + 1]);
+  } finally { await world.close(); }
+});
+
+it("opens the one ready person after a log out cleared the selection", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const first = world.open(), active = await world.signUp(first, alex);
+    assert.equal((await world.logOut(first, active.token, at)).state, "signed-out");
+    assert.equal(world.machine.readProfileRegistry().activeProfileId, null);
+    const opened = world.open().openInstallationPerson({ at });
+    assert.ok(opened.state === "active" && opened.profileId === active.profileId);
+  } finally { await world.close(); }
+});
+
+it("does not open a person whose log out is unsettled", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const first = world.open(), active = await world.signUp(first, alex);
+    assert.equal(first.logOut(active.token, { at }).state, "cancelling");
+    const before = world.machine.readProfileRegistry();
+    const refused = world.open().openInstallationPerson({ at });
+    assert.ok(refused.state === "cancelling" && refused.code === "PROFILE_LOGOUT_BLOCKED");
+    assert.deepEqual(world.machine.readProfileRegistry(), before);
+  } finally { await world.close(); }
+});
+
+it("refuses an installation with nobody or with several ready people", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const session = world.open();
+    assert.equal(session.openInstallationPerson({ at }).state, "refused");
+    for (const [index, email] of ["alex@ucsd.edu", "sam@ucsd.edu", "kit@ucsd.edu"].entries()) {
+      const active = await world.signUp(session, { ...alex, email });
+      assert.equal((await world.logOut(session, active.token, at)).state, "signed-out");
+      const opened = index === 0 ? undefined : session.openInstallationPerson({ at });
+      if (opened === undefined) continue;
+      assert.ok(opened.state === "refused" && opened.code === "PROFILE_MULTIPLE_PEOPLE");
+      assert.match(opened.message, new RegExp(`^${String(index + 1)} people `, "u"));
+    }
+  } finally { await world.close(); }
+});

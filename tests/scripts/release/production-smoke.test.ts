@@ -41,7 +41,7 @@ function production(checkout = releaseCheckout("passed\n"), gitOverrides: Readon
   const report = vi.fn();
   const input = {
     checkout, origin, target,
-    waitForSignedOut: vi.fn(async () => "4321"),
+    waitForReady: vi.fn(async () => "4321"),
     assertListener: vi.fn(),
     git: vi.fn((...args: string[]) => {
       const command = args.join(" ");
@@ -58,7 +58,7 @@ function production(checkout = releaseCheckout("passed\n"), gitOverrides: Readon
 
 function browser() {
   const heading = vi.fn(async () => {});
-  const getByRole = vi.fn(() => ({ waitFor: heading }));
+  const getByRole = vi.fn(() => ({ or: () => ({ waitFor: heading }) }));
   const goto = vi.fn(async (): Promise<{ ok: () => boolean; url: () => string }> => ({ ok: () => true, url: () => signIn }));
   const context = {
     route: vi.fn(async () => {}),
@@ -80,12 +80,12 @@ describe("production dashboard smoke", () => {
     await expect(probeProductionDashboard({ ...input, checkLookupSubject }, report))
       .rejects.toThrow(/^Production dashboard smoke failed at Person Lookup test-data check\.$/u);
     expect(checkLookupSubject).toHaveBeenCalledOnce();
-    expect(input.waitForSignedOut).not.toHaveBeenCalled();
+    expect(input.waitForReady).not.toHaveBeenCalled();
     expect(() => readFileSync(join(input.checkout, "invocation"))).toThrow();
     expect(report).not.toHaveBeenCalled();
   });
 
-  it("passes when the release checkout's own install probes the owned signed-out dashboard", async () => {
+  it("passes when the release checkout's own install probes the owned dashboard", async () => {
     const { input, report } = production();
 
     await probeProductionDashboard(input, report);
@@ -107,13 +107,13 @@ describe("production dashboard smoke", () => {
     expect(report).not.toHaveBeenCalled();
   });
 
-  it("waits for shutdown after signed-out startup fails and suppresses the raw diagnostic", async () => {
+  it("waits for shutdown after dashboard startup fails and suppresses the raw diagnostic", async () => {
     const { input, report } = production();
     const shutdown = Promise.withResolvers<void>();
-    input.waitForSignedOut.mockRejectedValue(new Error(privateDiagnostic));
+    input.waitForReady.mockRejectedValue(new Error(privateDiagnostic));
     input.stop.mockReturnValue(shutdown.promise);
 
-    const failure = expect(probeProductionDashboard(input, report)).rejects.toThrow(/^Production dashboard smoke failed at signed-out startup\.$/u);
+    const failure = expect(probeProductionDashboard(input, report)).rejects.toThrow(/^Production dashboard smoke failed at dashboard startup\.$/u);
     await vi.waitFor(() => expect(input.stop).toHaveBeenCalledOnce());
     expect(report).not.toHaveBeenCalled();
     shutdown.resolve();
@@ -164,10 +164,10 @@ describe("production dashboard smoke", () => {
 
   it("reports an unconfirmed shutdown without exposing its diagnostic", async () => {
     const { input, report } = production();
-    input.waitForSignedOut.mockRejectedValue(new Error(privateDiagnostic));
+    input.waitForReady.mockRejectedValue(new Error(privateDiagnostic));
     input.stop.mockRejectedValue(new Error(privateDiagnostic));
 
-    await expect(probeProductionDashboard(input, report)).rejects.toThrow(/^Production dashboard smoke failed at signed-out startup\. Dashboard shutdown could not be confirmed\.$/u);
+    await expect(probeProductionDashboard(input, report)).rejects.toThrow(/^Production dashboard smoke failed at dashboard startup\. Dashboard shutdown could not be confirmed\.$/u);
     expect(report).not.toHaveBeenCalled();
   });
 });
@@ -246,7 +246,9 @@ describe("release checkout browser probe", () => {
 
     expect(chromium.launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channel: "chromium", headless: true }));
     expect(goto).toHaveBeenCalledExactlyOnceWith(signIn, expect.anything());
-    expect(getByRole).toHaveBeenCalledExactlyOnceWith("heading", { name: "Log in to Relay", exact: true });
+    expect(getByRole).toHaveBeenCalledWith("heading", { name: "Log in to Relay", exact: true });
+    expect(getByRole).toHaveBeenCalledWith("complementary", { name: "Workspace", exact: true });
+    expect(getByRole).toHaveBeenCalledTimes(2);
     expect(heading).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "visible" }));
     expect(instance.close).toHaveBeenCalledOnce();
   });
@@ -282,7 +284,7 @@ describe("release checkout browser probe", () => {
     expect(instance.close).toHaveBeenCalledOnce();
   });
 
-  it("fails if the page loads without the visible sign-in heading", async () => {
+  it("fails if the page loads without the sign-in heading or the workspace", async () => {
     const { instance, heading } = browser();
     heading.mockRejectedValue(new Error(privateDiagnostic));
 

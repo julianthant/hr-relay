@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { copyFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { it, vi } from "vitest";
+import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { initializeRegisteredPersonStores } from "../../../../../src/backend/app/composition/startup-person-stores.js";
+import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
+import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
+import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { createProfileVerifiers } from "../../../../../src/backend/storage/configuration/verifier-store.js";
+import * as settingsMaintenance from "../../../../../src/backend/storage/maintenance/protected-settings-upgrade.js";
+import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { manualClock } from "../../../../../src/rules/time/clock.js";
+import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
+import { createBoundProfileFixture, finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
+import { publicProfileShellFixture } from "../../../../support/helpers/backend/public-profile-shell.js";
+
+const at = "2026-11-04T12:00:00.000Z";
+const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
+const statePath = "/api/v1/profile/state";
+
+type HeaderValues = Record<string, string>;
+
+async function installation() {
+  const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date(at));
+  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
+  let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, port = 0;
+  const origin = () => `http://127.0.0.1:${String(port)}`;
+  const get = (path: string, headers: HeaderValues = {}) => fetch(origin() + path, { headers });
+  const post = (path: string, body: unknown, headers: HeaderValues = {}) => fetch(`${origin()}/api/v1/profile/${path}`, { method: "POST",
+    headers: { origin: origin(), "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  return {
+    f, clock, get, post, origin,
+    machine: () => machine,
+    async read(headers: HeaderValues = {}) {
+      const response = await get(statePath, headers);
+      return { status: response.status, headers: response.headers, state: PublicProfileStateSchema.parse(await response.json()) };
+    },
+    async start() {
+      app = await composeDashboardApplication({ admission: machine, lifetimeLock: f.lifetime, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,
+        backendPortOverride: port, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners, shutdownBackup: async () => {},
+        workerProcess: { spawn() { throw new Error("opening must not spawn a worker"); } } });
+      port = app.port;
+    },
+    async quit() { await app?.stop(); app = undefined; },
+    async prepare() {
+      await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
+      machine = acquireEntrypointAdmission(f.workspace, "shared", f.lifetime);
+    },
+    async close() { await app?.stop(); await f.close(); },
+  };
+}
+
+async function addPerson(world: Awaited<ReturnType<typeof installation>>, email: string) {
+  const { f, clock } = world, registry = createProfileRegistry(f.machine);
+  registry.advanceSession(null);
+  const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine, clock, onboardingDuo: syntheticOnboardingDuo() });
+  const draft = session.signUp(withFixtureUcpath({ email, password: login.password, firstName: "Other", lastName: "Fixture", createdAt: at }));
+  await finishProfileOnboarding(session, draft);
+  session.close();
+  registry.advanceSession(null);
+}
+
+it("opens the one ready person for a page without a credential, and again after a clean quit and restart", async () => {
+  const world = await installation();
+  try {
+    const registry = () => world.machine().readProfileRegistry();
+    const profileId = world.f.admission.profileBinding.profileId;
+    for (let launch = 0; launch < 2; launch++) {
+      const before = registry().sessionGeneration;
+      await world.start();
+      const [first, second] = await Promise.all([world.read(), world.read()]);
+      assert.equal(first.status, 200);
+      assert.ok(first.state.state === "active", JSON.stringify(first.state));
+      assert.equal(first.state.profileId, profileId);
+      assert.equal(first.state.epoch, before + 1);
+      assert.deepEqual(second.state, first.state);
+      assert.equal(registry().sessionGeneration, before + 1);
+      assert.equal((await world.get("/api/v1/bootstrap")).status, 200);
+      const session = first.headers.get("x-relay-session");
+      assert.ok(session && first.headers.has("x-relay-resume"));
+      assert.equal((await world.get("/api/v1/bootstrap", { "x-relay-session": session })).status, 200);
+      for (const headers of [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }]) {
+        assert.equal((await world.get("/api/v1/bootstrap", headers)).status, 401);
+        assert.deepEqual((await world.read(headers)).state, { state: "signed-out", signUpRequired: false });
+      }
+      await world.quit();
+      await world.prepare();
+    }
+  } finally { await world.close(); }
+});
+
+it("does not open the person for a cross-site read", async () => {
+  const world = await installation();
+  try {
+    await world.start();
+    const before = world.machine().readProfileRegistry();
+    assert.deepEqual((await world.read({ "sec-fetch-site": "cross-site" })).state, { state: "signed-out", signUpRequired: false });
+    assert.deepEqual(world.machine().readProfileRegistry(), before);
+    assert.equal((await world.read()).state.state, "active");
+  } finally { await world.close(); }
+});
+
+it("answers a sign-in for the person who is already open without a new generation", async () => {
+  const world = await installation();
+  try {
+    await world.start();
+    const opened = (await world.read()).state;
+    assert.ok(opened.state === "active");
+    const response = await world.post("sign-in", login);
+    assert.equal(response.status, 200);
+    const signedIn = PublicProfileStateSchema.parse(await response.json());
+    assert.ok(signedIn.state === "active" && signedIn.epoch === opened.epoch && signedIn.profileId === opened.profileId);
+    assert.ok(response.headers.has("x-relay-session") && response.headers.has("x-relay-resume"));
+    assert.deepEqual(await (await world.post("sign-in", { ...login, password: "incorrect-fixture-password" })).json(),
+      { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
+  } finally { await world.close(); }
+});
+
+it("keeps a resume proof from before the opening usable for an enrolled page", async () => {
+  const world = await installation();
+  try {
+    await world.start();
+    const { installationId, activeProfileId, sessionGeneration } = world.machine().readProfileRegistry();
+    assert.ok(activeProfileId);
+    const proof = createProfileVerifiers(world.machine().stateRoot).issueResumeProof({ installationId, profileId: activeProfileId,
+      epoch: sessionGeneration, origin: world.origin() });
+    const opened = (await world.read()).state;
+    assert.ok(opened.state === "active" && opened.epoch === sessionGeneration + 1);
+    assert.deepEqual((await world.read({ "x-relay-resume": proof })).state, { state: "signed-out", signUpRequired: false, resumable: true });
+    const resumed = await world.post("resume", {}, { "x-relay-resume": proof });
+    const state = PublicProfileStateSchema.parse(await resumed.json());
+    assert.ok(state.state === "active" && state.epoch === opened.epoch);
+    const session = resumed.headers.get("x-relay-session");
+    assert.ok(session);
+    assert.equal((await world.read({ "x-relay-session": session })).state.state, "active");
+  } finally { await world.close(); }
+});
+
+it("stays signed out after a log out until the next start", async () => {
+  const world = await installation();
+  try {
+    await world.start();
+    assert.equal((await world.read()).state.state, "active");
+    assert.deepEqual(await (await world.post("logout", {})).json(), { state: "signed-out", signUpRequired: false });
+    assert.deepEqual((await world.read()).state, { state: "signed-out", signUpRequired: false });
+    assert.equal(world.machine().readProfileRegistry().activeProfileId, null);
+    await world.quit();
+    await world.prepare();
+    await world.start();
+    assert.equal((await world.read()).state.state, "active");
+  } finally { await world.close(); }
+});
+
+it("still asks for sign-up when nobody is registered", async () => {
+  const f = await publicProfileShellFixture();
+  const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
+    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  try {
+    for (let read = 0; read < 2; read++) {
+      const response = await fetch(`http://127.0.0.1:${String(app.port)}${statePath}`);
+      assert.deepEqual(await response.json(), { state: "signed-out", signUpRequired: true });
+    }
+  } finally { await app.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+it("refuses to open when more than one ready person is registered and names the count", async () => {
+  const world = await installation();
+  const open = vi.spyOn(AuthorityDatabase, "open"), openObserved = vi.spyOn(AuthorityDatabase, "openObserved");
+  try {
+    await addPerson(world, "other@ucsd.edu");
+    await world.start();
+    const before = world.machine().readProfileRegistry();
+    open.mockClear();
+    openObserved.mockClear();
+    for (let read = 0; read < 2; read++) {
+      const refused = await world.read();
+      assert.equal(refused.status, 200);
+      assert.deepEqual(refused.state, { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE",
+        message: "2 people are set up in this installation. Relay opens for only one." });
+      assert.equal(refused.headers.has("x-relay-session"), false);
+    }
+    assert.deepEqual([open.mock.calls.length, openObserved.mock.calls.length], [0, 0]);
+    assert.deepEqual(world.machine().readProfileRegistry(), before);
+    assert.equal((await world.get("/api/v1/bootstrap")).status, 401);
+  } finally { vi.restoreAllMocks(); await world.close(); }
+});
+
+it("keeps the startup refusal of a held person on every read", async () => {
+  const world = await installation();
+  const failure = vi.spyOn(settingsMaintenance, "upgradeProtectedSettings").mockRejectedValueOnce(new Error("synthetic conversion failure"));
+  try {
+    world.f.machine.release();
+    await world.prepare();
+    await world.start();
+    const before = world.machine().readProfileRegistry();
+    for (let read = 0; read < 2; read++) {
+      const held = await world.read();
+      assert.deepEqual([held.status, held.state], [409, { state: "refused", code: "PROFILE_STARTUP_CONVERSION_REFUSED" }]);
+    }
+    assert.deepEqual(world.machine().readProfileRegistry(), before);
+    const signIn = await world.post("sign-in", login);
+    assert.deepEqual([signIn.status, await signIn.json()], [409, { state: "refused", code: "PROFILE_STARTUP_CONVERSION_REFUSED" }]);
+  } finally { failure.mockRestore(); await world.close(); }
+});
