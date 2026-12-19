@@ -1,6 +1,5 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import { Suspense, useContext, useEffect, useLayoutEffect, useState } from "react";
-import { Button, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { ChatHistory, EditChatDialog } from "./hub-chat-history.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
 import type { HubChatsPort } from "./hub-shell-model.js";
@@ -17,7 +16,7 @@ import type { AssistantDataTarget } from '../../../models/dashboard/assistant.js
 const EMPTY_CHAT = { id: 'empty-chat', title: 'New chat', minutes: 0, group: 'Today' } as const;
 export type HubShellProps = {
   authority?: unknown; subjectRef?: string; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
-  settingsOpen: boolean; onLogout: () => void; logoutOpen: boolean; onLogoutOpenChange: (open: boolean) => void; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding;
+  settingsOpen: boolean; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding;
 };
 
 export function HubShell(props: HubShellProps) {
@@ -35,22 +34,6 @@ export function HubShell(props: HubShellProps) {
 }
 const assistantPanel = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));
 const AssistantPanel = assistantPanel.Component;
-
-function logoutDialog(open: boolean, onOpenChange: (open: boolean) => void, onLogout: () => void) {
-  const restoreFocus = (event: Event) => {
-    event.preventDefault();
-    document.querySelector<HTMLButtonElement>(".hub-logout")?.focus();
-  };
-  const logout = () => {
-    onOpenChange(false);
-    onLogout();
-  };
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent size="sm" title="Log out?" description="End your current Relay session?" onCloseAutoFocus={restoreFocus}>
-      <DialogFooter><Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" onClick={logout}>Log out</Button></DialogFooter>
-    </DialogContent>
-  </Dialog>;
-}
 
 function HubShellBody({ shell, history, everOpened }: { shell: HubShellProps; history: ShellHistory; everOpened: boolean }) {
   const { onOpenSettings, onOpenTarget, settingsOpen } = shell;
@@ -99,7 +82,6 @@ function HubShellBody({ shell, history, everOpened }: { shell: HubShellProps; hi
         </div>
       </section>
     <span role="status" className="sr-only">{announcement}</span>
-    {logoutDialog(shell.logoutOpen, shell.onLogoutOpenChange, shell.onLogout)}
     <EditChatDialog editor={editor} model={model} onSaved={onSaved} />
   </>;
 }

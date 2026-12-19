@@ -47,7 +47,7 @@ function servedShell(reads: { history: unknown; conversation?: unknown }, gate?:
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const render = () => act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, {
-    settingsOpen: false, logoutOpen: false, onLogoutOpenChange() {}, onLogout() {},
+    settingsOpen: false,
   }))) })));
   return { host, render, close: async () => { await act(async () => root.unmount()); host.remove(); } };
 }

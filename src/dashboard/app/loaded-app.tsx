@@ -27,10 +27,10 @@ function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: Wor
     >
       <WorkspaceSkipLinks workspace={workspace} />
       <div className="dashboard-workspace relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <WorkspaceNavigationRail workspace={workspace} accountPage={input.profile.accountPage} />
+        <WorkspaceNavigationRail workspace={workspace} />
         <WorkspaceMain workspace={workspace} input={input} />
       </div>
-      <WorkspaceAssistant workspace={workspace} onProfileLogout={input.profile.onLogout} />
+      <WorkspaceAssistant workspace={workspace} />
       {Host && <Host />}
       <WorkspaceDialogs workspace={workspace} />
     </div>
