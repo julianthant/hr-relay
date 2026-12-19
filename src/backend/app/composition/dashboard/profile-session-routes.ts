@@ -1,8 +1,7 @@
 import { Hono, type Context } from "hono";
 import { join } from "node:path";
 import { DashboardEnvironmentSchema } from "../../../../models/dashboard/environment.js";
-import { PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
-import { readyPeople } from "../../../../models/profiles/profile.js";
+import { multiplePeopleRefusal, PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { startDashboardHttpServer, type DashboardHttpListener } from "../../../transports/http/http-server.js";
@@ -55,19 +54,21 @@ function signedOut(ctx: ProfileContext, request: Request) {
   const resumable = verifiedResumeBinding(request, registry) !== undefined;
   const logoutIncomplete = registry.profiles.some(row => row.lifecycle === "cancelling")
     || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete");
-  return { opens: !signUpRequired && (readyPeople(registry.profiles).length > 1 || uncredentialed(request) && !resumable && !logoutIncomplete),
+  return { opens: !signUpRequired && uncredentialed(request) && !resumable && !logoutIncomplete,
     state: PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired, ...(resumable && { resumable }), ...(logoutIncomplete && { logoutIncomplete }) }) };
 }
 
 async function unmountedReply(ctx: ProfileContext, c: Context, openAtStart: ReturnType<typeof startupOpening>): Promise<Response | "opened"> {
-  const { sessions, profileRuntime, carries, admits } = ctx, { onboardingSelection: draft, pending } = sessions, request = c.req.raw;
+  const { machine, sessions, profileRuntime, carries } = ctx, { onboardingSelection: draft, pending } = sessions, request = c.req.raw;
   if (draft !== undefined && carries(request, draft.sessionId, "draft")) {
     return c.json(profileRuntime.storage.session.readOnboarding(draft.token, draft.operationId));
   }
-  if (pending !== undefined && admits(request, pending.sessionId)) {
+  if (pending !== undefined && carries(request, pending.sessionId)) {
     const busyCounts = profileRuntime.logout.busyCounts(pending.profileId);
     return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts }));
   }
+  const severalPeople = multiplePeopleRefusal(machine.readProfileRegistry().profiles);
+  if (severalPeople !== undefined) return c.json(PublicProfileStateSchema.parse(severalPeople));
   const { opens, state } = signedOut(ctx, request);
   const opened = opens ? await openAtStart() : "signed-out";
   if (opened === "opened") return opened;
@@ -75,13 +76,15 @@ async function unmountedReply(ctx: ProfileContext, c: Context, openAtStart: Retu
 }
 
 function mountedState(ctx: ProfileContext, request: Request, mounted: Selection): PublicProfileState {
-  const { profileRuntime, carries, uncredentialed, current, activeState, verifiedResumeBinding } = ctx;
+  const { machine, profileRuntime, carries, uncredentialed, current, activeState, verifiedResumeBinding } = ctx;
   if (!carries(request, mounted.sessionId)) {
     const resumable = verifiedResumeBinding(request) !== undefined;
     if (resumable || !uncredentialed(request)) {
       profileRuntime.storage.assertCurrent(mounted.token);
       return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...(resumable && { resumable }) });
     }
+    const severalPeople = multiplePeopleRefusal(machine.readProfileRegistry().profiles);
+    if (severalPeople !== undefined) return PublicProfileStateSchema.parse(severalPeople);
   }
   const active = current(request);
   return PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch));

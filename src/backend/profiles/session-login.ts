@@ -1,5 +1,4 @@
 import type { SessionContext } from "./session-context.js";
-import { readyPeopleSentence } from "../../models/failures/error-catalog-profile.js";
 import { type ProfileRegistryRow, type SignUpOperation, type ProfileDetailsChange, profileDetailsPatch, readyPeople } from "../../models/profiles/profile.js";
 import { type SignIn, storeFor, releaseOrdinary, admittedProfile, readOperations, refusal, deleteOperation, requireSession, checkLoginPassword, openLogout, cancelling, accountOf } from "./session-authority.js";
 import { restoreInterruptedLogin, type RelayLogin, type RelayLoginChange, changeRelayLogin, RelayLoginOutcomeUnknownError } from "./login-change.js";
@@ -11,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { withProfileLock } from "./registry.js";
-import type { ProfileAccount } from "../../models/profiles/public-profile.js";
+import { multiplePeopleRefusal, type ProfileAccount } from "../../models/profiles/public-profile.js";
 
 type LoginChangeResult = { readonly state: "changed"; readonly durability?: "unconfirmed"; readonly failure?: unknown } | { readonly state: "unknown"; readonly failure: unknown } | ProfileRefusal;
 
@@ -158,9 +157,9 @@ export function openInstallationPerson(ctx: SessionContext, fields: { readonly a
   ctx.admission.assertWritable();
   ctx.admission.lifetime.assertRuntimeAvailable();
   return withProfileLock(ctx.machineRoot, () => {
-    const { profiles } = ctx.registry.read(), ready = readyPeople(profiles);
-    if (ready.length > 1) return { ...refusal("PROFILE_MULTIPLE_PEOPLE"), message: readyPeopleSentence(ready.length) };
-    const row = ready.at(0) ?? profiles.at(0);
+    const { profiles } = ctx.registry.read(), severalPeople = multiplePeopleRefusal(profiles);
+    if (severalPeople !== undefined) return severalPeople;
+    const row = readyPeople(profiles).at(0) ?? profiles.at(0);
     return row === undefined ? refusal("PROFILE_AUTHORITY_UNAVAILABLE") : admitWithoutPassword(ctx, row, at);
   });
 }

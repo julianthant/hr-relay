@@ -2,11 +2,17 @@ import { z } from "zod";
 import { ProtectedValueSchemas } from "../config/protected-settings.js";
 import { ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
 import { ErrorCodeSchema } from "../../rules/identity/ids.js";
-import { ProfileIdSchema, ProfileRegistryRowSchema, type ProfileRegistryRow } from "./profile.js";
+import { readyPeopleSentence } from "../failures/error-catalog-profile.js";
+import { ProfileIdSchema, ProfileRegistryRowSchema, readyPeople, type ProfileRegistryRow } from "./profile.js";
 import { PreflightReportWireSchema } from "../preflight/preflight-contract.js";
 import { DuoKeyChangeSchema, DuoKeyIdSchema, DuoKeyNameSchema } from "../config/duo-credential-store.js";
 
 export const PROFILE_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_DUO_REENROL_BUSY", "PROFILE_LOGOUT_BLOCKED", "PROFILE_TRANSITION_BLOCKED"]);
+
+export function multiplePeopleRefusal(profiles: readonly ProfileRegistryRow[]) {
+  const { length } = readyPeople(profiles);
+  return length > 1 ? { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: readyPeopleSentence(length) } as const : undefined;
+}
 
 export type ProfileRequestKind = "logout" | "read" | "sign-in" | "duo";
 export const PROFILE_PENDING_REPLIES = Object.freeze({

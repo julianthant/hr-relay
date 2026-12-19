@@ -18,7 +18,7 @@ const selectedPath = (request: Request): boolean => {
 };
 
 function guardedTransport(ctx: ProfileContext, result: ActiveProfileSession): NonNullable<DashboardComposeInput["applicationTransport"]> {
-  const { sessions, profileRuntime, machine, authenticatedSelection, debugEvents, publicFailure, demo } = ctx;
+  const { sessions, machine, authenticatedSelection, assertAdmitted, debugEvents, publicFailure, demo } = ctx;
   const guarded = new Hono<{ Variables: { requestActorId: ReturnType<ReturnType<typeof createSoloRequestIdentityCheckpoint>["identify"]> } }>();
   guarded.onError((error, c) => {
     const failure = publicFailure(error);
@@ -36,7 +36,7 @@ function guardedTransport(ctx: ProfileContext, result: ActiveProfileSession): No
       }
       await machine.machine.withDashboardRegistryProof(() => {
         if (sessions.transitioning || sessions.selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-        profileRuntime.storage.assertCurrent(selected.token);
+        assertAdmitted(request, selected);
       });
       if (sessions.transitioning || sessions.selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     } catch (error) {
@@ -81,8 +81,8 @@ export function startupOpening(ctx: ProfileContext, mountActive: ReturnType<type
       const { installationId, activeProfileId, sessionGeneration } = machine.readProfileRegistry();
       const result = profileRuntime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
       if (result.state !== "active") {
-        const { code, busyCounts, message } = result;
-        return { status: PROFILE_WAIT_CODES.has(code) ? 409 : 200, body: PublicProfileStateSchema.parse({ state: "refused", code, busyCounts, ...(code === "PROFILE_MULTIPLE_PEOPLE" && { message }) }) };
+        const { code, busyCounts } = result;
+        return { status: PROFILE_WAIT_CODES.has(code) ? 409 : 200, body: PublicProfileStateSchema.parse({ state: "refused", code, busyCounts }) };
       }
       sessions.openedFrom = activeProfileId === null ? undefined : { installationId, profileId: activeProfileId, epoch: sessionGeneration };
       await mountActive(result);

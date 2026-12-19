@@ -7,6 +7,7 @@ import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { runtimeProfiles, DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
 import { assertNoMigratedEnvironmentKeys, hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
+import { readyPeople } from "../../../../models/profiles/profile.js";
 import { PublicProfileStateSchema, PROFILE_WAIT_CODES, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
@@ -138,7 +139,6 @@ function sessionProofs(machine: Environment["machine"], sessions: ProfileSession
   const carries = (request: Request, secret: string, purpose: "active" | "draft" = "active") =>
     request.headers.get(sessionHeader) === credential(request, secret, purpose);
   const uncredentialed = (request: Request) => request.headers.get(sessionHeader) === null && sameSite(request);
-  const admits = (request: Request, secret: string) => carries(request, secret) || uncredentialed(request);
   const bindingFor = (request: Request, registry = machine.readProfileRegistry()) => {
     return registry.activeProfileId === null ? undefined : { installationId: registry.installationId,
       profileId: registry.activeProfileId, epoch: registry.sessionGeneration, origin: originOf(request) };
@@ -159,7 +159,7 @@ function sessionProofs(machine: Environment["machine"], sessions: ProfileSession
     c.header(sessionHeader, credential(c.req.raw, active.sessionId));
     c.header(resumeHeader, proof);
   };
-  return { carries, admits, uncredentialed, verifiedResumeBinding, issue, credential, sessionHeader, resumeHeader };
+  return { carries, uncredentialed, verifiedResumeBinding, issue, credential, sessionHeader, resumeHeader };
 }
 
 function validLoopback(request: Request, host: string, allowedPorts: number[]) {
@@ -174,7 +174,7 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
   const failures = profileFailures(environment);
   const sessions = new ProfileSessions(input.backendPortOverride ?? input.isolation.backendPort);
   const proofs = sessionProofs(machine, sessions);
-  const { carries, admits } = proofs;
+  const { carries, uncredentialed } = proofs;
   const frontendPort = input.frontendPortOverride || input.isolation.frontendPort;
   const loopback = (request: Request): boolean => {
     const host = request.headers.get("host");
@@ -182,12 +182,19 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
     return validLoopback(request, host, frontend === "vite-dev" ? [sessions.registeredPort, frontendPort] : [sessions.registeredPort]);
   };
   const authenticatedSelection = (request: Request): Selection => {
-    if (!loopback(request) || sessions.transitioning || sessions.selection === undefined || !admits(request, sessions.selection.sessionId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    if (!loopback(request) || sessions.transitioning || sessions.selection === undefined
+      || !carries(request, sessions.selection.sessionId) && !uncredentialed(request)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     return sessions.selection;
+  };
+  const assertAdmitted = (request: Request, selected: Selection): void => {
+    profileRuntime.storage.assertCurrent(selected.token);
+    if (carries(request, selected.sessionId)) return;
+    const ready = readyPeople(machine.readProfileRegistry().profiles);
+    if (ready.length !== 1 || ready.at(0)?.profileId !== selected.profileId) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
   };
   const current = (request: Request): Selection => {
     const selected = authenticatedSelection(request);
-    profileRuntime.storage.assertCurrent(selected.token);
+    assertAdmitted(request, selected);
     return selected;
   };
   const currentOnboarding = (request: Request, operationId: string, abort = false) => {
@@ -205,7 +212,7 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
       account: profileRuntime.storage.session.account(row) };
   };
   return { ...environment, ...failures, ...proofs, sessions, profileRuntime, listener, frontendPort, loopback,
-    authenticatedSelection, current, currentOnboarding, activeState };
+    authenticatedSelection, assertAdmitted, current, currentOnboarding, activeState };
 }
 
 export type ProfileContext = ReturnType<typeof profileContext>;

@@ -583,11 +583,14 @@ lockout. Concurrent reads join that opening. A proof from before it stays valid 
 process. Relay opens once per process and keeps the outcome, so a held person or a failed start
 answers with the same refusal on every read. After a log out the process stays signed out until the
 next start. More than one ready person answers `refused` with `PROFILE_MULTIPLE_PEOPLE`, and
-`message` names the count. An unfinished log out still answers `signed-out` with `logoutIncomplete`.
+`message` names the count. A page with no credential gets that answer even while one of them is
+signed in. An unfinished log out still answers `signed-out` with `logoutIncomplete`.
 
-A loopback request with no `x-relay-session` header acts as the mounted person, and an `active`
-state read returns both credential headers to it. A wrong or stale credential is refused, and so is a
-request without one whose `sec-fetch-site` names another site.
+A loopback request with no `x-relay-session` header acts as the mounted person while that person is
+the installation's only ready one, and an `active` state read returns both credential headers to it.
+Log out and account deletion always need the issued credential, to start and to continue. A wrong or
+stale credential is refused, and so is a request without one whose `sec-fetch-site` names another
+site.
 
 When logout or account deletion starts, the initiating tab saves its session credential in session
 storage. After a reload in the same runtime, submitting the login form with the original profile's
