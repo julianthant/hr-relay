@@ -1,7 +1,6 @@
 import { unusedWorkerPool } from "../../backend/unused-worker-pool.js";
 import { createScriptedExecutor } from "../served-fixtures/seeded-scripted-executor.js";
 import { SCRIPTED_WORKFLOWS, scriptedDescriptorOf } from "../served-fixtures/scripted-workflows.js";
-import { taskStoreRegistry } from "../../../../../src/backend/app/registries/task-registry.js";
 import { dataOriginViewsOf, gateNodeViewsOf, writeContractViewsOf } from "../../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import type { WorkerActivity } from "../../../../../src/backend/runtime/workers/worker-messages.js";
 import type { AnyWorkflowDescriptor } from "../../../../../src/workflow-kit/workflow.js";
@@ -68,7 +67,7 @@ export function runDetails(input: ServiceInput) {
   const servedScripted = (workflowId: string) => {
     const descriptor = scriptedDescriptorOf(workflowId);
     return descriptor === undefined ? undefined : { ...descriptor, gateNodes: gateNodeViewsOf(descriptor),
-      writeContracts: writeContractViewsOf(descriptor), dataOrigins: dataOriginViewsOf({ descriptor, stores: taskStoreRegistry.stores }) };
+      writeContracts: writeContractViewsOf(descriptor), dataOrigins: dataOriginViewsOf({ descriptor }) };
   };
   const runDetailDeps = { runReader, timeline,
     itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader, descriptors: {

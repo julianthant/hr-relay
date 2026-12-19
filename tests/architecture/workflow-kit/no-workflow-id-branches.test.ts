@@ -35,7 +35,7 @@ const ALLOWED_SITES: readonly WorkflowIdSite[] = [
     reason: "fixture Activity uses the same Separations-only canonical identity corpus as indexed Activity." },
   { path: "src/backend/runs/queries/activity-summaries.ts", workflowIds: ["separations"],
     reason: "the Activity distinct-person fold reads a done Separations run's terminal identity; other workflows count as foreign." },
-  { path: "src/backend/app/composition/dashboard/queue.ts", workflowIds: ["ocr"], reason: OCR_SERVICE },
+  { path: "src/backend/app/composition/dashboard/operator-projection.ts", workflowIds: ["ocr"], reason: OCR_SERVICE },
   { path: "src/backend/app/composition/runtime-composition.ts", workflowIds: ["ocr"], reason: OCR_SERVICE },
   { path: "src/backend/app/composition/worker/run-resources.ts", workflowIds: ["ocr", "ocr-page"], reason: OCR_SERVICE },
   { path: "src/backend/runs/commands/gate-command.ts", workflowIds: ["ocr"], reason: OCR_SERVICE },

@@ -8,10 +8,8 @@ import {
 import { WorkerPoolMemberSchema, WorkerSlotRecordSchema } from "../../../../models/run/worker-slot.js";
 import { ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
-import { READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { READABLE_WORKFLOW_IDS } from "../../registries/workflow-descriptors.js";
 import type { CopySamples } from "./copy-samples.js";
-
-const WORKFLOW_IDS = Object.freeze(READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id));
 
 const exitBase = { code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: WorkerExitSettlementSchema };
 const WorkerExitFactSchema = z.discriminatedUnion("outcome", [
@@ -63,7 +61,7 @@ export function queueProcessFacts(workerMembers: () => readonly WorkerMemberView
   samples?: Pick<CopySamples, "dayFacts">): () => Readonly<{ revision: number; facts: ProcessFacts }> {
   let revision = 0, held: string | undefined;
   return () => {
-    const current: ProcessFacts = { workers: workerMembers(), startupPending: WORKFLOW_IDS.filter(id => workerStartupPending(id)),
+    const current: ProcessFacts = { workers: workerMembers(), startupPending: READABLE_WORKFLOW_IDS.filter(id => workerStartupPending(id)),
       ...(samples === undefined ? {} : { sampleSessions: samples.dayFacts() }) };
     const key = JSON.stringify(current);
     if (key !== held) { held = key; revision += 1; }

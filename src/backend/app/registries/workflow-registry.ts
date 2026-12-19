@@ -1,5 +1,3 @@
-import { FingerprintSchema, type Fingerprint } from "../../../rules/identity/ids.js";
-import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { readFileSync } from "node:fs";
 import { type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
@@ -13,6 +11,7 @@ import { createWorkflowDescriptorRegistry } from "../../../workflows/registry.js
 import { WORKFLOW_MODULES, CHILD_ONLY_WORKFLOW_MODULES } from "./workflow-bindings.js";
 
 export * from "./workflow-bindings.js";
+export { descriptorSetHash } from "./workflow-descriptors.js";
 
 export function createWorkflowRegistry<PublicModule extends WorkflowModule>(
   publicEntries: readonly PublicModule[],
@@ -64,12 +63,6 @@ export const INTAKE_PROJECTIONS = intakeProjectionRegistry(WORKFLOW_MODULES);
 export const WORKFLOW_ROLES = workflowRoleRegistry(WORKFLOW_MODULES);
 
 export const WORKFLOW_IDS_BY_CODE = workflowCodeRegistry(DESCRIPTORS);
-
-export function descriptorSetHash(fingerprints: readonly string[]): Fingerprint {
-  return FingerprintSchema.parse(
-    sha256Hex(`hrauto:descriptor-set:v1\0${[...fingerprints].sort().join("\n")}`),
-  );
-}
 
 export const PENDING_IMPL_BINDINGS_PATH = "src/backend/app/registries/pending-impl-bindings.json";
 
