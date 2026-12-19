@@ -59,7 +59,8 @@ it("completes authenticated onboarding without sending a host cookie", async () 
     assert.ok(unsigned.state === "active" && unsigned.epoch === epoch);
     assert.deepEqual(await fresh.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
     await fresh.bootstrap();
-    for (const headers of [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }]) {
+    const refusedHeaders: Record<string, string>[] = [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }];
+    for (const headers of refusedHeaders) {
       assert.equal((await fetch(`${origin}/api/v1/bootstrap`, { headers })).status, 401, JSON.stringify(headers));
     }
     const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };

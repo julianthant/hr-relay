@@ -23,6 +23,8 @@ const statePath = "/api/v1/profile/state";
 
 type HeaderValues = Record<string, string>;
 
+const refusedHeaders: HeaderValues[] = [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }];
+
 async function installation() {
   const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date(at));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
@@ -82,7 +84,7 @@ it("opens the one ready person for a page without a credential, and again after 
       const session = first.headers.get("x-relay-session");
       assert.ok(session && first.headers.has("x-relay-resume"));
       assert.equal((await world.get("/api/v1/bootstrap", { "x-relay-session": session })).status, 200);
-      for (const headers of [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }]) {
+      for (const headers of refusedHeaders) {
         assert.equal((await world.get("/api/v1/bootstrap", headers)).status, 401);
         assert.deepEqual((await world.read(headers)).state, { state: "signed-out", signUpRequired: false });
       }
