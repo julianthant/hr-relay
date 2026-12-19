@@ -39,9 +39,10 @@ function releaseCheckout(output: string, status = 0, checkout = temporary()): st
 
 function production(checkout = releaseCheckout("passed\n"), gitOverrides: ReadonlyMap<string, string> = new Map()) {
   const report = vi.fn();
+  const waitForSignedOut = vi.fn(async () => "4321");
   const input = {
-    checkout, origin, target,
-    waitForReady: vi.fn(async () => "4321"),
+    checkout, origin, target, waitForSignedOut,
+    waitForReady: waitForSignedOut,
     assertListener: vi.fn(),
     git: vi.fn((...args: string[]) => {
       const command = args.join(" ");
@@ -58,18 +59,22 @@ function production(checkout = releaseCheckout("passed\n"), gitOverrides: Readon
 
 function browser() {
   const heading = vi.fn(async () => {});
-  const getByRole = vi.fn(() => ({ or: () => ({ waitFor: heading }) }));
+  const workspace = { name: "Workspace locator" };
+  const either = vi.fn((_other: unknown) => ({ waitFor: heading }));
+  const getByRole = vi.fn((_role: string, _options: unknown) => ({ or: either }));
+  const getWorkspace = vi.fn((_role: string, _options: unknown) => workspace);
+  const locate = (role: string, options: unknown) => role === "complementary" ? getWorkspace(role, options) : getByRole(role, options);
   const goto = vi.fn(async (): Promise<{ ok: () => boolean; url: () => string }> => ({ ok: () => true, url: () => signIn }));
   const context = {
     route: vi.fn(async () => {}),
-    newPage: vi.fn(async () => ({ goto, getByRole })),
+    newPage: vi.fn(async () => ({ goto, getByRole: locate })),
   };
   const instance = {
     newContext: vi.fn(async () => context),
     close: vi.fn(async () => {}),
   };
   chromium.launch.mockReset().mockResolvedValue(instance);
-  return { instance, goto, getByRole, heading };
+  return { instance, goto, getByRole, getWorkspace, either, workspace, heading };
 }
 
 describe("production dashboard smoke", () => {
@@ -80,7 +85,7 @@ describe("production dashboard smoke", () => {
     await expect(probeProductionDashboard({ ...input, checkLookupSubject }, report))
       .rejects.toThrow(/^Production dashboard smoke failed at Person Lookup test-data check\.$/u);
     expect(checkLookupSubject).toHaveBeenCalledOnce();
-    expect(input.waitForReady).not.toHaveBeenCalled();
+    expect(input.waitForSignedOut).not.toHaveBeenCalled();
     expect(() => readFileSync(join(input.checkout, "invocation"))).toThrow();
     expect(report).not.toHaveBeenCalled();
   });
@@ -240,15 +245,15 @@ describe("production Person Lookup", () => {
 
 describe("release checkout browser probe", () => {
   it("stages Fast Duo files, then renders the sign-in route in full Chromium", async () => {
-    const { instance, goto, getByRole, heading } = browser();
+    const { instance, goto, getByRole, getWorkspace, either, workspace, heading } = browser();
 
     await probeCheckoutBrowser(tooling, origin);
 
     expect(chromium.launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channel: "chromium", headless: true }));
     expect(goto).toHaveBeenCalledExactlyOnceWith(signIn, expect.anything());
-    expect(getByRole).toHaveBeenCalledWith("heading", { name: "Log in to Relay", exact: true });
-    expect(getByRole).toHaveBeenCalledWith("complementary", { name: "Workspace", exact: true });
-    expect(getByRole).toHaveBeenCalledTimes(2);
+    expect(getByRole).toHaveBeenCalledExactlyOnceWith("heading", { name: "Log in to Relay", exact: true });
+    expect(getWorkspace).toHaveBeenCalledExactlyOnceWith("complementary", { name: "Workspace", exact: true });
+    expect(either).toHaveBeenCalledExactlyOnceWith(workspace);
     expect(heading).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "visible" }));
     expect(instance.close).toHaveBeenCalledOnce();
   });
