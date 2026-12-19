@@ -171,13 +171,17 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     const settlementsBeforeLogin = journalOpen ? 0 : 1;
     assert.equal(settlement.mock.calls.length, settlementsBeforeLogin);
     assert.equal(fixture.machine.readProfileRegistry().activeProfileId, null);
-    const stranger = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
+    const stranger = createDashboardClient({ baseUrl: origin });
+    const foreign = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
       const headers = new Headers(init?.headers);
       headers.set("x-relay-session", "active.foreign");
       return fetch(url, { ...init, headers });
     } });
-    assert.equal((await stranger.readProfileSession()).state, "signed-out");
-    assert.deepEqual(await stranger.logOutProfile(), { state: "refused", code: "PROFILE_SESSION_STALE" });
+    for (const client of [stranger, foreign]) {
+      assert.equal((await client.readProfileSession()).state, "signed-out");
+      assert.deepEqual(await client.logOutProfile(), { state: "refused", code: "PROFILE_SESSION_STALE" });
+      assert.deepEqual(await client.deleteProfileAccount(confirmation), { state: "refused", code: "PROFILE_SESSION_STALE" });
+    }
     const reloaded = load();
     assert.equal((await reloaded.readProfileSession()).state, "cancelling");
     const details = { firstName: "", lastName: "", email: "fixture@ucsd.edu", password: "disposable-fixture-password" };

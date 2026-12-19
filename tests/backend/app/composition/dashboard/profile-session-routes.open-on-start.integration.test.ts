@@ -24,6 +24,9 @@ const statePath = "/api/v1/profile/state";
 type HeaderValues = Record<string, string>;
 
 const refusedHeaders: HeaderValues[] = [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }];
+const strangers: HeaderValues[] = [{}, { "x-relay-session": "active.foreign" }];
+const staleSession = { state: "refused", code: "PROFILE_SESSION_STALE" };
+const twoPeople = { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "2 people are set up in this installation. Relay opens for only one." };
 
 async function installation() {
   const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date(at));
@@ -151,8 +154,16 @@ it("stays signed out after a log out until the next start", async () => {
   const world = await installation();
   try {
     await world.start();
-    assert.equal((await world.read()).state.state, "active");
-    assert.deepEqual(await (await world.post("logout", {})).json(), { state: "signed-out", signUpRequired: false });
+    const { state: opened, headers } = await world.read(), session = headers.get("x-relay-session");
+    assert.ok(opened.state === "active" && session);
+    const confirmation = { confirmed: true, expectedProfileId: opened.profileId, expectedEpoch: opened.epoch };
+    for (const stranger of strangers) {
+      assert.deepEqual(await (await world.post("logout", {}, stranger)).json(), staleSession);
+      assert.deepEqual(await (await world.post("delete-account", confirmation, stranger)).json(), staleSession);
+    }
+    assert.deepEqual((await world.read({ "x-relay-session": session })).state, opened);
+    const ended = await world.post("logout", {}, { "x-relay-session": session });
+    assert.deepEqual(await ended.json(), { state: "signed-out", signUpRequired: false });
     assert.deepEqual((await world.read()).state, { state: "signed-out", signUpRequired: false });
     assert.equal(world.machine().readProfileRegistry().activeProfileId, null);
     await world.quit();
@@ -190,8 +201,7 @@ it("refuses to open when more than one ready person is registered and names the 
     for (let read = 0; read < 2; read++) {
       const refused = await world.read();
       assert.equal(refused.status, 200);
-      assert.deepEqual(refused.state, { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE",
-        message: "2 people are set up in this installation. Relay opens for only one." });
+      assert.deepEqual(refused.state, twoPeople);
       assert.equal(refused.headers.has("x-relay-session"), false);
     }
     assert.deepEqual([open.mock.calls.length, openObserved.mock.calls.length], [0, 0]);
@@ -201,6 +211,31 @@ it("refuses to open when more than one ready person is registered and names the 
     vi.restoreAllMocks();
     await world.close();
   }
+});
+
+it("refuses a fresh page with the count while one of two ready people is signed in and after their log out", async () => {
+  const world = await installation();
+  const refusesFreshPage = async () => {
+    const fresh = await world.read();
+    assert.deepEqual([fresh.status, fresh.state], [200, twoPeople]);
+    assert.equal(fresh.headers.has("x-relay-session") || fresh.headers.has("x-relay-resume"), false);
+    assert.equal((await world.get("/api/v1/bootstrap")).status, 401);
+  };
+  try {
+    await addPerson(world, "other@ucsd.edu");
+    await world.start();
+    await refusesFreshPage();
+    const signedIn = await world.post("sign-in", login), session = signedIn.headers.get("x-relay-session");
+    const active = PublicProfileStateSchema.parse(await signedIn.json());
+    assert.ok(active.state === "active" && session);
+    await refusesFreshPage();
+    assert.deepEqual(await (await world.post("account/details", { initials: "FX" })).json(), staleSession);
+    const credentialed = { "x-relay-session": session };
+    assert.deepEqual((await world.read(credentialed)).state, active);
+    assert.equal((await world.get("/api/v1/bootstrap", credentialed)).status, 200);
+    assert.equal((await world.post("logout", {}, credentialed)).status, 200);
+    await refusesFreshPage();
+  } finally { await world.close(); }
 });
 
 it("keeps the startup refusal of a held person on every read", async () => {
