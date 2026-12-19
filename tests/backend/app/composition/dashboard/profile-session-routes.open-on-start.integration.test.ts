@@ -30,9 +30,9 @@ async function installation() {
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, port = 0;
   const origin = () => `http://127.0.0.1:${String(port)}`;
-  const get = (path: string, headers: HeaderValues = {}) => fetch(origin() + path, { headers });
+  const get = (path: string, headers: HeaderValues = {}) => fetch(origin() + path, { headers: { connection: "close", ...headers } });
   const post = (path: string, body: unknown, headers: HeaderValues = {}) => fetch(`${origin()}/api/v1/profile/${path}`, { method: "POST",
-    headers: { origin: origin(), "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    headers: { origin: origin(), "content-type": "application/json", connection: "close", ...headers }, body: JSON.stringify(body) });
   return {
     f, clock, get, post, origin,
     machine: () => machine,
