@@ -14,7 +14,7 @@ async function signIn(origin: string, profileId: string): Promise<string> {
     return response;
   } });
   const state = await client.readProfileSession();
-  if (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true) throw new Error("read-lanes-g4-admission-session-refused");
+  if (state.state !== "active" && (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true)) throw new Error("read-lanes-g4-admission-session-refused");
   const credentials = operatorCredentials();
   const active = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
   if (active.state !== "active" || active.profileId !== profileId || active.duoState !== "ready") throw new Error("read-lanes-g4-admission-sign-in-refused");

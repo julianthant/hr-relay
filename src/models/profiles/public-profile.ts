@@ -6,37 +6,23 @@ import { ProfileIdSchema, ProfileRegistryRowSchema, type ProfileRegistryRow } fr
 import { PreflightReportWireSchema } from "../preflight/preflight-contract.js";
 import { DuoKeyChangeSchema, DuoKeyIdSchema, DuoKeyNameSchema } from "../config/duo-credential-store.js";
 
-/** Refusals that mean the profile is busy and the caller waits: expected answers, never faults or failure reports. */
 export const PROFILE_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_DUO_REENROL_BUSY", "PROFILE_LOGOUT_BLOCKED", "PROFILE_TRANSITION_BLOCKED"]);
 
 export type ProfileRequestKind = "logout" | "read" | "sign-in" | "duo";
-/**
- * Server side of the log out lifecycle, which an account switch and a Duo call meet too: the reply each request carrying the
- * session's own credential gets in each pending state. A listed cell is a typed 409 with the profile's counts where known; it writes
- * no fault, is not reported and changes no custody. An unlisted cell is served and its own outcome applies.
- */
 export const PROFILE_PENDING_REPLIES = Object.freeze({
-  /** The drain is in flight and the session is not yet revoked. */
   "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
-  /** The drain found counted work and kept its admission hold; the session is not revoked and the next log out proves idle again. */
   "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED" }),
-  /** The session is revoked and its closure is being resumed; a repeated log out joins it and the read reports it as cancelling. */
   "logout-resuming": Object.freeze({ "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
 } as const satisfies Record<string, Partial<Record<ProfileRequestKind, string>>>);
 export type ProfilePendingState = keyof typeof PROFILE_PENDING_REPLIES;
 
 const LOGOUT_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_LOGOUT_BLOCKED", "PROFILE_SESSION_STALE"]);
-/** Dashboard side of the lifecycle: the refusals each pending operation waits through. */
 export const PROFILE_PENDING_WAITS = Object.freeze({
   logout: LOGOUT_WAIT_CODES,
   "duo-switch": PROFILE_WAIT_CODES,
   "duo-cancel": PROFILE_WAIT_CODES,
 });
 export type ProfilePendingOperation = keyof typeof PROFILE_PENDING_WAITS;
-/**
- * One reply to a pending operation. `wait` keeps the operation and its last counts. `beside` is the answer to a sign-in sent during a
- * pending log out: the log out stays and the answer shows on the form. Only `terminal` clears the operation.
- */
 export function profilePendingStep(operation: ProfilePendingOperation, reply: PublicProfileState): "wait" | "beside" | "terminal" {
   if (reply.state === "cancelling") return operation === "logout" ? "wait" : "terminal";
   if (reply.state !== "refused" || reply.code === "BROWSER_CLOSURE_UNPROVED") return "terminal";
@@ -52,10 +38,6 @@ export const ProfileSignUpRequestSchema = ProfileLoginRequestSchema.extend({
 });
 export type ProfileLoginRequest = z.infer<typeof ProfileLoginRequestSchema>;
 export type ProfileSignUpRequest = z.infer<typeof ProfileSignUpRequestSchema>;
-/**
- * Relay login changes for the signed-in profile; the current password proves the caller. A replacement must be enterable in the
- * sign-in form: at most its inputs' 160 characters, and no line break, which its single-line password input removes.
- */
 export const RELAY_SIGN_IN_FIELD_MAX = 160;
 export const ProfilePasswordChangeRequestSchema = z.strictObject({ currentPassword: ProfileLoginRequestSchema.shape.password,
   newPassword: z.string().min(1).max(RELAY_SIGN_IN_FIELD_MAX).regex(/^[^\r\n]*$/u) });
@@ -66,7 +48,6 @@ export const ProfileLoginChangeResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unknown"), code: z.literal("PROFILE_LOGIN_CHANGE_UNKNOWN"), diagnostics: z.literal("unrecorded").optional() }),
   z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema }),
 ]);
-/** The signed-in person's account values; the timekeeper name and timekeeper initials are stored and changed independently. */
 export const ProfileAccountSchema = z.strictObject({ username: ProfileRegistryRowSchema.shape.relayEmail, ucpathUsername: ProtectedValueSchemas.ucpathUserId.optional(), name: z.string(), initials: ProfileRegistryRowSchema.shape.initials,
   timekeeper: ProfileRegistryRowSchema.shape.timekeeperName, timekeeperInitials: ProfileRegistryRowSchema.shape.timekeeperInitials,
   lastSignedInAt: ProfileRegistryRowSchema.shape.lastSignedInAt });
@@ -76,7 +57,6 @@ export function profileAccount(row: ProfileRegistryRow, identify: (email: string
   return ProfileAccountSchema.parse({ ...(owner !== "unknown" && owner.profileId === row.profileId && { username: row.relayEmail }), ...(ucpathUsername !== undefined && { ucpathUsername }), name: `${row.firstName} ${row.lastName}`, initials: row.initials, timekeeper: row.timekeeperName,
     timekeeperInitials: row.timekeeperInitials, lastSignedInAt: row.lastSignedInAt });
 }
-/** A details change names at least one value; each value is checked by `profileDetailsPatch`, whose refusal states the reason. */
 export const ProfileDetailsChangeRequestSchema = z.strictObject({
   name: z.strictObject({ firstName: z.string().max(64), lastName: z.string().max(64) }).optional(),
   initials: z.string().max(64).optional(),
@@ -102,7 +82,6 @@ export const DuoKeyChangeResultSchema = z.discriminatedUnion("state", [
 ]);
 export type DuoKeyChangeResult = z.infer<typeof DuoKeyChangeResultSchema>;
 export const ProfileDuoKeyChangeResponseSchema = ProfileDuoKeysScopeSchema.extend({ commandId: z.uuid(), result: DuoKeyChangeResultSchema });
-/** A Relay username the dashboard sign-in form accepts: one UCSD work email with no surrounding spaces. */
 export function isRelayUsername(value: string): boolean { return /^[^\s@]+@ucsd\.edu$/iu.test(value); }
 export const DeleteProfileAccountRequestSchema = z.strictObject({ confirmed: z.literal(true),
   expectedProfileId: ProfileIdSchema, expectedEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) });
@@ -145,7 +124,6 @@ function refineDuoSetup(value: Readonly<{ step: "duo" | "ready"; methods: Readon
 }
 export const ProfileOnboardingStateSchema = z.strictObject({ state: z.literal(PROFILE_ONBOARDING_STATE), ...DuoSetupFields }).superRefine(refineDuoSetup);
 export type ProfileOnboardingState = z.infer<typeof ProfileOnboardingStateSchema>;
-/** Setting Duo up again is a resource of the active session, so the profile's own state stays active while it is open. */
 export const DuoReenrolStateSchema = z.strictObject({ state: z.literal("duo-reenrol"), ...DuoSetupFields }).superRefine(refineDuoSetup);
 export type DuoReenrolState = z.infer<typeof DuoReenrolStateSchema>;
 export const CompleteProfileOnboardingRequestSchema = z.strictObject({ operationId: z.uuid() });
@@ -190,7 +168,8 @@ export const PublicProfileStateSchema = z.discriminatedUnion("state", [
     account: ProfileAccountSchema.optional() }),
   z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid(), busyCounts: ProfileBusyCountsSchema.optional() }),
   ProfileOnboardingStateSchema,
-  z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
+  z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional(),
+    message: z.string().min(1).optional() }),
 ]).superRefine((value, context) => {
   if (value.state !== "active" || value.firstRunCheck === undefined) return;
   if (value.firstRunCheck.state === "unavailable" || value.firstRunCheck.profileId !== value.profileId || value.firstRunCheck.epoch !== value.epoch) {

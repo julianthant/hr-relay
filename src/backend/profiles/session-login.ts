@@ -1,4 +1,6 @@
 import type { SessionContext } from "./session-context.js";
+import { readyPeopleSentence } from "../../models/failures/error-catalog-profile.js";
+import { readyPeople } from "../../models/profiles/profile-registry.js";
 import { type ProfileRegistryRow, type SignUpOperation, type ProfileDetailsChange, profileDetailsPatch } from "../../models/profiles/profile.js";
 import { type SignIn, storeFor, releaseOrdinary, admittedProfile, readOperations, refusal, deleteOperation, requireSession, checkLoginPassword, openLogout, cancelling, accountOf } from "./session-authority.js";
 import { restoreInterruptedLogin, type RelayLogin, type RelayLoginChange, changeRelayLogin, RelayLoginOutcomeUnknownError } from "./login-change.js";
@@ -145,6 +147,25 @@ export function signIn(ctx: SessionContext, fields: { readonly email: string; re
   });
 }
 
+function admitWithoutPassword(ctx: SessionContext, row: ProfileRegistryRow, at: SignIn["at"]) {
+  if (row.registration.onboardingCompletion === undefined) return refusal("PROFILE_TRANSITION_BLOCKED");
+  const pending = openLogout(ctx, row.profileId);
+  if (row.lifecycle === "cancelling" || pending !== undefined) return cancelling(pending?.operationId);
+  return admitExistingProfile(ctx, row, at);
+}
+
+export function openInstallationPerson(ctx: SessionContext, fields: { readonly at: string }): ActiveProfileSession | ProfileRefusal | ProfileCancelling {
+  const at = IsoInstantSchema.parse(fields.at);
+  ctx.admission.assertWritable();
+  ctx.admission.lifetime.assertRuntimeAvailable();
+  return withProfileLock(ctx.machineRoot, () => {
+    const { profiles } = ctx.registry.read(), ready = readyPeople(profiles);
+    if (ready.length > 1) return { ...refusal("PROFILE_MULTIPLE_PEOPLE"), message: readyPeopleSentence(ready.length) };
+    const row = ready.at(0) ?? profiles.at(0);
+    return row === undefined ? refusal("PROFILE_AUTHORITY_UNAVAILABLE") : admitWithoutPassword(ctx, row, at);
+  });
+}
+
 export function resumeSignedInProfile(ctx: SessionContext, fields: { readonly at: string; readonly expected?: Readonly<{ installationId: string; profileId: string; epoch: number }> }): ActiveProfileSession | ProfileRefusal | ProfileCancelling {
   const at = IsoInstantSchema.parse(fields.at);
   ctx.admission.assertWritable();
@@ -153,11 +174,7 @@ export function resumeSignedInProfile(ctx: SessionContext, fields: { readonly at
     const selection = ctx.registry.read(), row = selection.profiles.find(entry => entry.profileId === selection.activeProfileId);
     if (fields.expected !== undefined && (selection.installationId !== fields.expected.installationId
       || selection.activeProfileId !== fields.expected.profileId || selection.sessionGeneration !== fields.expected.epoch)) return refusal("PROFILE_SIGN_IN_REFUSED");
-    if (row === undefined) return refusal("PROFILE_SIGN_IN_REFUSED");
-    if (row.registration.onboardingCompletion === undefined) return refusal("PROFILE_TRANSITION_BLOCKED");
-    const pending = openLogout(ctx, row.profileId);
-    if (row.lifecycle === "cancelling" || pending !== undefined) return cancelling(pending?.operationId);
-    return admitExistingProfile(ctx, row, at);
+    return row === undefined ? refusal("PROFILE_SIGN_IN_REFUSED") : admitWithoutPassword(ctx, row, at);
   });
 }
 

@@ -1,5 +1,9 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
+export function readyPeopleSentence(readyPeople: number): string {
+  return `${String(readyPeople)} people are set up in this installation. Relay opens for only one.`;
+}
+
 export const PROFILE_ERRORS = Object.freeze({
   PROFILE_BROWSER_CLEANUP_UNPROVED: catalogEntry("Browser profile cleanup could not be confirmed.", EmptyParametersSchema),
   PROFILE_BROWSER_MEMBERSHIP_MISMATCH: catalogEntry("Saved browser profiles do not match the browser list.", EmptyParametersSchema),
@@ -52,6 +56,10 @@ export const PROFILE_ERRORS = Object.freeze({
   ),
   PROFILE_CREDENTIAL_CONVERSION_REQUIRED: catalogEntry(
     "This profile’s credentials must be fully replaced before sign-in can continue.",
+    EmptyParametersSchema,
+  ),
+  PROFILE_MULTIPLE_PEOPLE: catalogEntry(
+    "More than one person is set up in this installation. Relay opens for only one.",
     EmptyParametersSchema,
   ),
   PROFILE_OTHER_EMAIL: catalogEntry(

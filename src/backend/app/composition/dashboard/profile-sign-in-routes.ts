@@ -10,13 +10,13 @@ type App = Hono<{ Variables: { requestActorId: ReturnType<ReturnType<typeof crea
 const waitStatus = (state: PublicProfileState): 200 | 409 => state.state === "refused" && PROFILE_WAIT_CODES.has(state.code) ? 409 : 200;
 
 export function transitionGuard(ctx: ProfileContext) {
-  const { sessions, carries, profileRuntime } = ctx;
+  const { sessions, admits, profileRuntime } = ctx;
   const pendingState = (request: Request): { state: ProfilePendingState; profileId: string } | undefined => {
-    if (sessions.selection !== undefined && carries(request, sessions.selection.sessionId)) {
+    if (sessions.selection !== undefined && admits(request, sessions.selection.sessionId)) {
       const state = sessions.transitioning ? "logout-draining" : profileRuntime.logout.logoutHeld(sessions.selection.profileId) ? "logout-held" : undefined;
       return state === undefined ? undefined : { state, profileId: sessions.selection.profileId };
     }
-    return sessions.pending !== undefined && sessions.transitioning && carries(request, sessions.pending.sessionId) ? { state: "logout-resuming", profileId: sessions.pending.profileId } : undefined;
+    return sessions.pending !== undefined && sessions.transitioning && admits(request, sessions.pending.sessionId) ? { state: "logout-resuming", profileId: sessions.pending.profileId } : undefined;
   };
   const waitThrough = (request: Request, ask: ProfileRequestKind): void => {
     const held = pendingState(request);
@@ -31,10 +31,10 @@ export function transitionGuard(ctx: ProfileContext) {
 type Wait = ReturnType<typeof transitionGuard>;
 
 function checkLogout(ctx: ProfileContext, request: Request, deleting: boolean, waitThrough: Wait) {
-  const { sessions, current, carries } = ctx;
+  const { sessions, current, admits } = ctx;
   if (!deleting) waitThrough(request, "logout");
   const active = sessions.selection === undefined ? undefined : current(request);
-  if (active === undefined && (sessions.pending === undefined || !carries(request, sessions.pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+  if (active === undefined && (sessions.pending === undefined || !admits(request, sessions.pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
   return active;
 }
 

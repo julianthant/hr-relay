@@ -32,6 +32,7 @@ What Relay does, in the operator's words.
 | [One-window dashboard performance](decisions/dashboard-one-window-performance.md) | The window count for performance acceptance and stress tests. |
 | [Desktop release signing](decisions/desktop-release-signing.md) | How Relay signs and verifies Mac releases. |
 | [Fresh-account testing](decisions/profiles-fresh-account-testing.md) | How to test a fresh Relay profile with the existing OS account. |
+| [One person per installation](decisions/profiles-one-person-per-installation.md) | Who Relay opens at start and what guards their data. |
 | [Onboarding in operator requests](decisions/profiles-onboarding-terminology.md) | When onboarding means profile setup or the HR workflow. |
 | [Workflow spreadsheet output](decisions/spreadsheets-workflow-output.md) | Where workflows publish spreadsheets and how operators export them. |
 | [Operation-scoped storage proofs](decisions/storage-operation-scoped-proofs.md) | When storage verification can be shared within an operation. |
