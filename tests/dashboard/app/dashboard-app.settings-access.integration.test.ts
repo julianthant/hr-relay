@@ -99,7 +99,11 @@ async function openSection(section = "Account", target = '[aria-label="Edit name
 
 it("keeps General and Account controls read-only from keyboard navigation in a sample", async () => {
   const { effects, popup } = await openSettings(async () => ({ ...INSTALLED, scenario: "everyday" }));
-  assert.match(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
+  assert.equal(settingsContent().textContent?.match(/Sample dashboard is read-only/gu)?.length, 1);
+  assert.equal(settingsContent().getAttribute("aria-describedby"), "settings-access-notice");
+  const fullAccess = control('[data-settings-path="assistant.fullAccess"] input');
+  assert.ok(fullAccess.matches(":disabled"));
+  assert.match(fullAccess.closest(".ds-switch-row")?.textContent ?? "", /Full access/u);
   const machine = control('[data-settings-path="preferences.preventSleepWhileRunning"] input');
   assert.ok(machine.matches(":disabled"));
   const path = control('[data-settings-path="paths.downloadsDir"] button');
