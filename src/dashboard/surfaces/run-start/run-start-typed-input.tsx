@@ -1,6 +1,6 @@
 import type { RefObject, ReactNode } from "react";
 import { CircleAlert, X } from "lucide-react";
-import { useId } from "react";
+import { startTransition, useId } from "react";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { cn } from "../../lib/class-names.js";
 import { DateInput, IconButton, Textarea } from "../../ds/ui.js";
@@ -100,6 +100,8 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   rows?: Readonly<{ input: ReactNode; ownNotice: boolean }> | undefined;
 }) {
   const errorBase = useId();
+  const inputError = preview.dateProblems === undefined ? preview.problem : null;
+  const inputErrorId = inputError === null ? undefined : `${errorBase}-input`;
   const declaration = surface.typedInput;
   const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
   const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
@@ -111,7 +113,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   const normalize = () => {
     if (editableParser === undefined || preview.problem !== null) return;
     const normalized = entryText(preview.entries);
-    if (normalized !== text) onText(normalized);
+    if (normalized !== text) startTransition(() => onText(normalized));
   };
   const removeEntry = (index: number) => {
     onText(entryText(preview.entries.filter(candidate => candidate.index !== index)));
@@ -127,8 +129,9 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
     {rows === undefined
       ? <RunSection title="Input" description={`${inputLabel}.`}>
         <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
+          aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={inputErrorId}
           placeholder={typedPlaceholder(surface, mode)} onChange={event => onText(event.target.value)} onBlur={normalize} />
-        {preview.problem !== null && preview.dateProblems === undefined && <p role="alert" className="m-0 text-caption text-ui-danger">{preview.problem}</p>}
+        {inputError !== null && <p id={inputErrorId} role="alert" className="m-0 text-caption text-ui-danger">{inputError}</p>}
       </RunSection>
       : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice sentence={preview.problem} />}</>}
     {rows === undefined && <ParsedInput preview={preview} editable={editableParser !== undefined} locked={locked} onRemove={removeEntry} />}

@@ -1,9 +1,8 @@
 import { currentBuildId } from "../../../src/backend/runtime/build-id.js";
-import { sourceBoundReadContract } from "./source-bound-read-fixtures.js";
+import { eligibilityRead, sourceBoundReadContract } from "./source-bound-read-fixtures.js";
 import { z } from "zod";
 import { flow } from "../../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor, descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
-import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
+import { defineWorkflowDescriptor, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { EidSchema, FingerprintSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { defineCanonicalInput } from "../../../src/models/workflow/canonical-input.js";
@@ -11,20 +10,12 @@ import { defineTaskContract } from "../../../src/models/task/task-contract.js";
 import type { RuntimeFlowNode } from "../../../src/models/workflow/graph.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presentation.js";
 import { CONFIG_SNAPSHOT } from "./phase1c-contract-fixtures.js";
-
 import {
   WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID,
-  WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_FINGERPRINT, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit,
-  WriteFixtureSaveCommit, WRITE_FIXTURE_NOW,
+  WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_FINGERPRINT, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit, WriteFixtureSaveCommit, WRITE_FIXTURE_NOW,
 } from "./write-sequencer-contracts.js";
-
 const WriteFixtureInput = z.strictObject({ eid: EidSchema });
-const WriteFixtureCanonicalInput = defineCanonicalInput(
-  WriteFixtureInput,
-  z.strictObject({ eid: EidSchema }),
-  [{ eid: WRITE_FIXTURE_EID }],
-);
-
+const WriteFixtureCanonicalInput = defineCanonicalInput(WriteFixtureInput, z.strictObject({ eid: EidSchema }), [{ eid: WRITE_FIXTURE_EID }]);
 interface FixtureDescriptorOptions {
   readonly contractFingerprint?: string;
   readonly version?: number;
@@ -33,18 +24,15 @@ interface FixtureDescriptorOptions {
   readonly omittable?: boolean;
   readonly enqueue?: "reject-active" | "allow-parallel";
   readonly commitEid?: string;
-
   readonly dryRun?: "stop-after-prepare" | "unsupported";
   readonly traversal?: boolean;
 }
-
 function oneTimeCommit(unprovable: boolean) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
   return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, repeat: "forbidden",
       recoveryAbsence: unprovable ? { kind: "unprovable", reason: "An empty form cannot prove that Save failed." } : writeSafety.idempotency.recoveryAbsence } } });
 }
-
 function buildDescriptor(
   commitVariant: "receipt" | "save-verify" | ReturnType<typeof oneTimeCommit>,
   options: FixtureDescriptorOptions = {},
@@ -91,7 +79,6 @@ function buildDescriptor(
     : options.traversal === true ? defineWorkflowDescriptor({ ...definition, flow: traversalFlow() })
     : defineWorkflowDescriptor({ ...definition, flow: fixtureFlow() });
 }
-
 function descriptorMetadata<Input>(options: FixtureDescriptorOptions, canonicalInput: Input) {
   return {
     id: WRITE_FIXTURE_WORKFLOW_ID,
@@ -115,38 +102,28 @@ function descriptorMetadata<Input>(options: FixtureDescriptorOptions, canonicalI
       manual: { form: { fields: [{ key: "reason", label: "Reason", kind: "text" as const }] }, produces: {}, skips: [WRITE_FIXTURE_NODE_ID], skipsGatesAndTransactions: true as const } }] } : {}),
   } as const;
 }
-
 export const writeFixtureDescriptor = buildDescriptor("receipt");
 export function unprovableWriteFixture() {
   const commit = oneTimeCommit(true);
   return { descriptor: buildDescriptor(commit), commit };
 }
-export const oneTimeWriteDescriptor = () => buildDescriptor(oneTimeCommit(false));
+export const oneTimeWriteDescriptor = (commit = oneTimeCommit(false)) => buildDescriptor(commit);
 export const writeFixtureTraversalDescriptor = buildDescriptor("receipt", { traversal: true });
 export const writeFixtureOmittableDescriptor = buildDescriptor("receipt", { omittable: true });
 export const writeFixtureMemoDescriptor = buildDescriptor("receipt", { memo: true });
 export const writeFixtureDocumentDescriptor = buildDescriptor("receipt", { documentNumber: true });
 export const writeFixtureParallelDescriptor = buildDescriptor("receipt", { enqueue: "allow-parallel" });
-
 export const writeFixtureDescriptorWithoutDryRunArm = buildDescriptor("receipt", {
   contractFingerprint: FingerprintSchema.parse("d".repeat(64)),
   dryRun: "unsupported",
 });
-
 export function defineAuthoredDryRunDescriptor(): AnyWorkflowDescriptor {
   return defineWorkflowDescriptor({
+    ...descriptorMetadata({}, WriteFixtureCanonicalInput),
     id: WorkflowIdSchema.parse("authored-dry-run-fixture"),
-    version: 1,
     contractFingerprint: FingerprintSchema.parse("e".repeat(64)),
     code: "ad",
     label: "Authored Dry Run Fixture",
-    icon: "ShieldCheck",
-    category: "operations",
-    canonicalInput: WriteFixtureCanonicalInput,
-    inputSubject: "eid",
-    surface: { shape: "single" },
-    enqueue: "reject-active",
-    actions: STANDARD_WORKFLOW_ACTIONS,
     surfaces: {
       inputRun: {
         placeholder: "Enter an EID",
@@ -154,14 +131,10 @@ export function defineAuthoredDryRunDescriptor(): AnyWorkflowDescriptor {
           split: { kind: "whole-text" },
           rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "eid" }],
         },
-
         supportsDryRun: true,
       },
     },
-    details: [],
-    identity: { matchKey: (input) => `eid:${input.eid}` },
     presentation: { title: (input) => `Authored dry run ${input.eid}` },
-    scenarios: ["write-fixture/happy"],
     flow: flow(WriteFixtureInput)
       .transaction(WRITE_FIXTURE_NODE_ID, {
         dependsOn: [],
@@ -179,39 +152,18 @@ export function defineAuthoredDryRunDescriptor(): AnyWorkflowDescriptor {
   });
 }
 export const writeFixtureSaveDescriptor = buildDescriptor("save-verify");
-
 export const WRITE_FIXTURE_MOVED_FINGERPRINT = FingerprintSchema.parse("f".repeat(64));
 export const WRITE_FIXTURE_MOVED_EID = "10899999";
-
 export const writeFixtureDescriptorAfterUnrelatedEdit = buildDescriptor("receipt", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
 });
-
 export const writeFixtureDescriptorWithMovedKey = buildDescriptor("receipt", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
   commitEid: WRITE_FIXTURE_MOVED_EID,
 });
-
 export const writeFixtureDescriptorWithMovedKeySameContract = buildDescriptor("receipt", { commitEid: WRITE_FIXTURE_MOVED_EID });
-
 export const writeFixtureDescriptorWithDependencyAfterUnrelatedEdit = defineWorkflowDescriptor({
-  id: WRITE_FIXTURE_WORKFLOW_ID,
-  version: 1,
-  contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
-  code: "wf",
-  label: "Write Fixture",
-  icon: "ShieldCheck",
-  category: "operations",
-  canonicalInput: WriteFixtureCanonicalInput,
-  inputSubject: "eid",
-  surface: { shape: "single" },
-  enqueue: "reject-active",
-  actions: STANDARD_WORKFLOW_ACTIONS,
-  surfaces: {},
-  details: [],
-  identity: { matchKey: (input) => `eid:${input.eid}` },
-  presentation: { title: (input) => `Write fixture ${input.eid}` },
-  scenarios: ["write-fixture/happy"],
+  ...descriptorMetadata({ contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT }, WriteFixtureCanonicalInput),
   flow: flow(WriteFixtureInput)
     .step("probe-evidence", WriteFixtureProbe, {
       dependsOn: [],
@@ -232,7 +184,6 @@ export const writeFixtureDescriptorWithDependencyAfterUnrelatedEdit = defineWork
       derive: ({ outputs }) => ({ transactionId: outputs[WRITE_FIXTURE_NODE_ID].output.transactionId }),
     }),
 });
-
 export const writeFixtureDescriptorAtVersion2 = buildDescriptor("receipt", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
   version: 2,
@@ -289,3 +240,58 @@ export function writeFixtureQueuedRun(options: Readonly<{
     updatedAt: WRITE_FIXTURE_NOW,
   };
 }
+
+export function phasedWriteFixture(review: boolean | "bound" | "unrelated" | "checkpoint" = false, draftEid = () => String(WRITE_FIXTURE_EID), submitEid = () => String(WRITE_FIXTURE_EID)) {
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
+  const commit = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+    writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, key: ({ eid }) => `${eid}|fixture-submit` } } });
+  const prepare = { uses: WriteFixturePrepare, bind: ({ input }: { input: z.output<typeof WriteFixtureInput> }) => ({ eid: input.eid }) };
+  const options = { prepare, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 } as const;
+  const graph = flow(WriteFixtureInput)
+    .branch("select", { dependsOn: [], choose: () => "draft", cases: { draft: ["draft"], skip: ["unused"] } })
+    .step("unused", WriteFixtureProbe, { dependsOn: ["select"], replay: "always-rerun", bind: prepare.bind })
+    .transaction("draft", { ...options, dependsOn: ["select"], commit: { uses: WriteFixtureSaveCommit, bind: () => ({ eid: EidSchema.parse(draftEid()) }) } });
+  const decision = z.strictObject({ approved: z.boolean() });
+  const bindSubmit = () => ({ eid: EidSchema.parse(submitEid()) });
+  const definition = descriptorMetadata({}, WriteFixtureCanonicalInput);
+  const approval = { dependsOn: [], label: "Release", result: decision, resolvedBy: "operator" } as const;
+  const declined = { dependsOn: ["release"], label: "Declined", resolvedBy: "operator", result: decision,
+      when: { kind: "not-equals", of: { from: "input", path: "eid" }, value: WRITE_FIXTURE_EID } } as const;
+  if (review === "bound") return { commit, descriptor: defineWorkflowDescriptor({ ...definition, flow: flow(WriteFixtureInput)
+    .step("eligible", eligibilityRead, { dependsOn: [], replay: "always-rerun", bind: bindSubmit })
+    .transaction("draft", { ...options, dependsOn: ["eligible"],
+      commit: { uses: WriteFixtureSaveCommit, bind: ({ outputs }) => ({ eid: outputs.eligible.eid }) } })
+    .gate("approval", approval)
+    .branch("release", { dependsOn: ["approval", "draft", "eligible"],
+      choose: ({ outputs }) => outputs.approval.approved && outputs.eligible.eid === WRITE_FIXTURE_EID ? "yes" : "no",
+      cases: { yes: [WRITE_FIXTURE_NODE_ID], no: ["declined"] } })
+    .gate("declined", declined)
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["release"], commit: { uses: commit, bind: prepare.bind } })
+    .build({ schema: decision, dependsOn: ["approval"], derive: ({ outputs }) => outputs.approval }) }) };
+  const descriptor = review ? defineWorkflowDescriptor({ ...definition, flow: graph
+    .step("eligible", eligibilityRead, { dependsOn: ["draft"], replay: review === "checkpoint" ? "checkpoint" : "always-rerun", bind: bindSubmit })
+    .gate("approval", approval)
+    .branch("release", { dependsOn: review === "unrelated" ? ["approval"] : ["approval", "draft", "eligible"],
+      choose: ({ outputs }) => outputs.approval.approved && outputs.eligible?.eid === WRITE_FIXTURE_EID ? "yes" : "no",
+      cases: { yes: [WRITE_FIXTURE_NODE_ID], no: ["declined"] } })
+    .gate("declined", declined)
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["release"], commit: { uses: commit, bind: prepare.bind } })
+    .build({ schema: decision, dependsOn: ["approval"], derive: ({ outputs }) => outputs.approval }) })
+    : defineWorkflowDescriptor({ ...definition, flow: graph
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["draft"], commit: { uses: commit, bind: bindSubmit } })
+    .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
+  return { descriptor, commit };
+}
+
+export const approvedWriteDescriptor = (external = false) => defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput),
+  flow: flow(WriteFixtureInput).gate("approval", external ? {
+      dependsOn: [], label: "Release", resolvedBy: "external", result: z.strictObject({ approved: z.boolean() }),
+      subscribes: { kind: "external", sourceId: "release", correlationKey: "eid", event: WriteFixtureInput.extend({ approved: z.boolean() }) },
+      resolve: (event: { approved: boolean }) => ({ approved: event.approved }),
+    } : { dependsOn: [], label: "Release", result: z.strictObject({ approved: z.literal(true) }), resolvedBy: "operator" })
+    .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: ["approval"],
+      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+      commit: { uses: WriteFixtureCommit, bind: ({ input }) => ({ eid: input.eid }) },
+      dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
+    }).build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }),
+});

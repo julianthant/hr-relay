@@ -61,7 +61,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
     },
     submit: (command, verification) => {
       const binding = commandBindingRef.current;
-      if (binding === undefined) return Promise.reject(new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE"));
+      if (binding === undefined || binding.scope.readOnlyReason !== undefined) return Promise.reject(new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE"));
       return launchService.submit(command, binding, verification);
     },
     dismissRecovery: command => dismissLaunchRecovery(window.sessionStorage, command),
@@ -178,7 +178,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const { view, send, sending, sourceError } = machine;
   const authority = (): AuthorityCheck => {
     const binding = form.commandBindingRef.current;
-    return binding !== undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
+    return binding !== undefined && binding.scope.readOnlyReason === undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
   };
   const { selectWorkflow, pickWorkflow } = useWorkflowSelection(form, machine, refs, catalog);
   const { live } = refs;

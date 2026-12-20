@@ -166,12 +166,13 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const { snapshot } = value, { corrections, live } = session;
   const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
   const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
-  const answerable = facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
+  const writable = binding?.scope.readOnlyReason === undefined;
+  const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
   live.current = { session, facts, answerable, command };
   const shown = useShownCommand(session, facts, command);
-  const handlers = { ...useRetries(session, facts, loaded), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };
+  const handlers = { ...useRetries(session, facts, loaded && writable), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
   const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, replay, failure: facts.failure };
+  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, failure: facts.failure };
 }

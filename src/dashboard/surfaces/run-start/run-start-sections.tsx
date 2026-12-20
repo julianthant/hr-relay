@@ -19,9 +19,9 @@ type SectionActions = {
   update: ComponentProps<typeof RunStartInput>["update"];
   setCustomizeSteps: (next: boolean) => void;
   fixCheck: (item: RunCheckRow) => void;
-  recheck: () => void;
+  recheck: (() => void) | null;
   retrySource: (() => void) | null;
-  replay: () => void;
+  replay: (() => void) | null;
 };
 type Fact = { key: string; value: string };
 
@@ -68,7 +68,7 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
     {recovery !== null && !readback && !busy && (
       <Banner tone="warning" title="A previous submission needs readback">
         <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
-        <Button disabled={busy} onClick={replay}>Replay exact submission</Button>
+        <Button disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>
       </Banner>
     )}
     {error !== null && <FailureNotice sentence={error} />}
