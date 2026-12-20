@@ -116,8 +116,8 @@ it("announces an enabled local recovery notice without a destination on Enter", 
       row.click();
     });
     assert.equal(status.textContent, "Couldn't open this notification");
-    assert.equal(status.closest('[inert], [aria-hidden="true"]'), null);
-    assert.equal(document.activeElement, row);
+    assert.equal(status.closest('[inert], [aria-hidden="true"]') === null, true);
+    assert.equal(document.activeElement === row, true);
     assert.equal(row.closest("li")?.dataset.unread, "true");
     assert.equal(location.search, route);
     assert.equal(dispatch.mock.calls.length, 0);

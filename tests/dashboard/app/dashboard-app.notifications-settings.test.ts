@@ -58,15 +58,15 @@ it("retries a notification after browser Back replaces its dirty Settings confir
     window.dispatchEvent(new PopStateEvent("popstate", { state }));
   });
   const button = keep();
-  assert.equal(button, initialKeep);
+  assert.equal(button === initialKeep, true);
   assert(button);
   await act(async () => button.click());
-  await vi.waitFor(() => assert.equal(document.activeElement, targetButton));
-  assert.equal(keep(), undefined);
+  await vi.waitFor(() => assert.equal(document.activeElement === targetButton, true));
+  assert.equal(keep() === undefined, true);
   assert.equal(location.search, settingsRoute);
   assert.equal(draft.input.value, draft.value);
   assert.equal(targetButton.closest("li")?.dataset.unread, "true");
-  assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]'), panel);
+  assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]') === panel, true);
   assert.equal(writes, 0);
   await act(async () => targetButton.click());
   assert(keep());
@@ -74,7 +74,7 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert(discard);
   await act(async () => discard.click());
   assert.equal(new URLSearchParams(location.search).get("run"), runId);
-  assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]'), null);
+  assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]') === null, true);
   assert.equal(writes, 1);
   assert.deepEqual(go.mock.calls, [[1]]);
 });
