@@ -106,11 +106,11 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
 
 const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
 
-function Checks({ client, workflowId, requiresOcr }: { client: DashboardClient; workflowId: string; requiresOcr: boolean }) {
-  const checks = useRunChecks(client, { workflowId, active: true, prepare: true, open: true, requiresOcr });
+function Checks({ client, workflowId, requiresOcr, prepare = true }: { client: DashboardClient; workflowId: string; requiresOcr: boolean; prepare?: boolean }) {
+  const checks = useRunChecks(client, { workflowId, active: true, prepare, open: true, requiresOcr });
   return createElement("div", null,
     createElement(RunChecksStage, { checks: checks.state, onFix: () => undefined, onRecheck: checks.recheck }),
-    createElement("button", { disabled: runChecksBlocked(checks.state), "data-checks-start": true }, "Start dry run"));
+    createElement("button", { disabled: checks.readOnlyReason !== undefined || runChecksBlocked(checks.state), "data-checks-start": true }, "Start dry run"));
 }
 
 async function mount(client: DashboardClient, workflowId: string, requiresOcr = false) {
@@ -173,6 +173,40 @@ it.each(["unavailable", "sample"] as const)("waits for installed access before c
   await render("installed");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
   assert.deepEqual(requests, ["POST /api/v1/settings/chatgpt-account/check"]);
+});
+
+it.each(["unavailable", "sample"] as const)("checks OCR once after deferred readiness recovers from %s", async denied => {
+  const h = checksHarness("emergency-contact", { failingCheck: false });
+  const checkChatGptAccount = vi.fn<DashboardClient["checkChatGptAccount"]>(async (_signal, options) => {
+    assert.equal(options?.fresh, true);
+    return FIXTURE_CHATGPT_OCR_AVAILABLE;
+  });
+  const client = { ...h.client, checkChatGptAccount };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = async (access: "installed" | typeof denied, prepare: boolean) => {
+    await act(async () => root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator",
+        children: createElement(DashboardAccessContext.Provider, { value: access },
+          createElement(Checks, { client, workflowId: "emergency-contact", requiresOcr: true, prepare })) }),
+    })));
+    await settle();
+  };
+  const assertHeld = () => {
+    assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+    assert.deepEqual(checkChatGptAccount.mock.calls, []);
+    assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+  };
+  await render(denied, false);
+  assertHeld();
+  await render(denied, true);
+  assertHeld();
+  await render(denied, false);
+  await render("installed", false);
+  assertHeld();
+  await render("installed", true);
+  assert.equal(checkChatGptAccount.mock.calls.length, 1);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), ["POST /api/v1/preflight/rerun"]);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
 });
 
 it("announces sample readiness through the status region that announced checking", async () => {

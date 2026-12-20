@@ -117,7 +117,7 @@ async function prepareAndReread(input: ReadInput, selection: Selection, failure:
   return client.readPreflight(selection);
 }
 
-async function checkReadiness(input: ReadInput, failure: { message: string }, signal: AbortSignal, wire: PreflightReadinessWire): Promise<PreflightReadinessWire | undefined> {
+function checkReadiness(input: ReadInput, failure: { message: string }, signal: AbortSignal, wire: PreflightReadinessWire) {
   if (!input.posting) {
     if (signal.aborted || wire.state === "present" || wire.code === "PREFLIGHT_READ_FAILED" || input.asked.has(input.workflowId)) return wire;
     if (!input.prepareNow.current) {
@@ -134,11 +134,13 @@ async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<Run
     const initial = await input.client.readPreflight(PreflightSelectionSchema.parse({ workflowId: input.workflowId }));
     if (signal.aborted) return;
     if (!input.writable.current || (initial.state === "unavailable" && initial.code === "PREFLIGHT_SAMPLE_READ_ONLY")) return runCheckRows(initial);
+    const readiness = checkReadiness(input, failure, signal, initial);
+    if (readiness === undefined) return;
     const provider = input.requiresOcr
       ? readWithDeadline(abort => input.client.checkChatGptAccount(abort, { fresh: true }), "PROVIDER_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal)
         .then(status => chatGptOcrAvailable(status) && status.ocrModelAvailable === true, () => false)
       : Promise.resolve(true);
-    const [wire, ready] = await Promise.all([checkReadiness(input, failure, signal, initial), provider]);
+    const [wire, ready] = await Promise.all([readiness, provider]);
     return wire === undefined ? undefined : runCheckRows(wire, ready);
   } catch (error: unknown) {
     return { state: "unavailable", message: runCheckFailure(error, failure.message) };
