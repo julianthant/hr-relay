@@ -21,7 +21,16 @@ function capability(budget = 30_000) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => budget);
 }
 
-async function fixture(options: { fullPage?: boolean; selected?: number; employee?: string; addRow?: boolean; originalDate?: string; changedDate?: string; earlierDate?: string; savedOriginalDate?: string } = {}) {
+async function fixture(options: {
+  fullPage?: boolean;
+  selected?: number;
+  employee?: string;
+  addRow?: boolean;
+  originalDate?: string;
+  changedDate?: string;
+  earlierDate?: string;
+  savedOriginalDate?: string
+} = {}) {
   const page = await browser.newPage({ serviceWorkers: "block" });
   const stop = new AbortController();
   let visits = 0;
