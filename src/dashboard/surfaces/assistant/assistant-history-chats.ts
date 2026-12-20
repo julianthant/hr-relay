@@ -26,7 +26,8 @@ export function historyChats(store: HistoryStore): HubChatsPort {
     read: () => store.view.chats.map(chat => chatOf(chat, systemClock.nowMs())),
     selectedId: () => store.view.selectedId ?? store.view.chats[0]?.id,
     async select(id) {
-      await write(store, { operation: 'select', ...target(id) });
+      if (store.readOnlyReason === undefined) await write(store, { operation: 'select', ...target(id) });
+      else if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');
       await refresh(store, id);
       store.view = { ...store.view, selectedId: id };
       changed(store);

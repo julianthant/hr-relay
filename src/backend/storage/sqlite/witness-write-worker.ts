@@ -25,6 +25,7 @@ async function writeOnce(admission: RuntimeAdmission, write: Write) {
   const request = new Promise<unknown>(resolve => process.once("message", resolve));
   await reply({ kind: "ready", binding: admission.profileBinding });
   const payload = await request;
+  if (z.strictObject({ kind: z.literal("cancel") }).safeParse(payload).success) return;
   return database.withAuthorityTransaction(repos => {
     const generation = database.getMeta().authorityGeneration;
     write(repos, payload);
@@ -35,6 +36,9 @@ async function writeOnce(admission: RuntimeAdmission, write: Write) {
 async function serve(write: Write) {
   const [port, fixture] = z.tuple([z.coerce.number().int().positive(), z.literal("fixture").optional()]).parse(process.argv.slice(2));
   const lifetime = await receiveRuntimeLifetimeLock(port, () => process.exit(1));
+  const permission = new Promise<unknown>(resolve => process.once("message", resolve));
+  await reply({ kind: "request-admission" });
+  z.strictObject({ kind: z.literal("admit") }).parse(await permission);
   if (fixture) useCopySigninFixtureWorkspace(lifetime.workspace);
   const machine = RuntimeAdmission.issue.acquireWorker(lifetime.workspace, lifetime);
   try {
@@ -47,7 +51,7 @@ async function serve(write: Write) {
 }
 
 export function runWitnessWriteWorker(write: Write) {
-  void serve(write).then(generation => reply({ kind: "settled", generation })).then(() => process.exit(0), () => process.exit(1));
+  void serve(write).then(generation => generation === undefined ? undefined : reply({ kind: "settled", generation })).then(() => process.exit(0), () => process.exit(1));
 }
 
 if (isBackendEntrypoint(import.meta.url)) {

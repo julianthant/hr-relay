@@ -8,7 +8,7 @@ import type { DiagnosticBundle } from "../../../models/trust/diagnostic.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
+import { deriveWriteAuthorityReason, isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
 import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 import { buildEntryValidationFailureRecord, deriveFailureFingerprint } from "./run-failure.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
@@ -127,6 +127,36 @@ async function terminalize(base: ExecutionBase, failure: Failure) {
   }
 }
 
+function prerequisiteHold(base: ExecutionBase) {
+  const { deps, runId, initial, nodes, envelope, getRun, requireOriginalClaim, checkCancellation, workerTransition, instant } = base;
+  const node = nodes.find(candidate => candidate.id === envelope.startAt);
+  if (node?.kind !== "transaction") return;
+  const request = deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node));
+  if (request?.command.type !== "recheck-write") return;
+  const { intent } = request;
+  return () => {
+    const outcome = deps.authority.withAuthorityTransaction?.(repositories => {
+      const run = getRun();
+      requireOriginalClaim(run);
+      checkCancellation(run);
+      if (run.lifecycle.state !== "validating" && run.lifecycle.state !== "running") return;
+      const stored = repositories.writeIntents.get(intent.writeIntentId);
+      if (stored?.status === "committed" && stored.resolution?.commandId === request.command.commandId) return;
+      const current = requestedParkedWriteRecheck(repositories, run, node);
+      if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(request)) throw new Error("recheck-hold-owner-changed");
+      const now = instant();
+      const message = "The original evidence could not be verified. Check it before requesting another receipt lookup.";
+      const { writeIntentId, generation } = intent;
+      repositories.writeIntents.parkRecheck({ writeIntentId, generation, expectedVersion: intent.version, commandId: request.command.commandId,
+        code: "unknown", message, now, authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-prerequisite-unproved") });
+      requireLifecycleApplied(workerTransition(run, { state: "parked-write", writeIntentId, intentGeneration: generation,
+        parkedAt: now, code: "unknown", message }));
+      return RunExecutionOutcomeSchema.parse({ state: "parked-write", runId, writeIntentId, intentGeneration: generation, code: "unknown" });
+    });
+    if (outcome !== undefined) return flushSettlementDiagnostics(deps.flushDiagnostics, deps.log).then(() => outcome);
+  };
+}
+
 function readBackFailure(context: RunExecutionContext) {
   const { deps, initial, envelope, runId, nodes, instant, transitionTo, runningLifecycle, terminalizeAsFailure } = context;
   const startNode = nodes.find(node => node.id === envelope.startAt);
@@ -197,7 +227,8 @@ export async function executeClaimedRun(
 ): Promise<RunExecutionOutcome> {
   const base = executionBase(deps, input);
   const { getRun, instant } = base;
-  const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = failure => terminalize(base, failure);
+  const hold = prerequisiteHold(base);
+  const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = failure => hold?.() ?? terminalize(base, failure);
   const context: RunExecutionContext = { ...base, terminalizeAsFailure, boundInputIdentity, labelOf };
   try {
     return await interpret(context, base);
@@ -205,7 +236,11 @@ export async function executeClaimedRun(
     const interrupted = await handleInterruption(base, error);
     if (interrupted.state === "handled") return interrupted.outcome;
     const failure = interrupted.failure;
-    if (!(failure instanceof RunContinuationRefusedError)) throw failure;
+    if (!(failure instanceof RunContinuationRefusedError)) {
+      const restored = hold?.();
+      if (restored !== undefined) return restored;
+      throw failure;
+    }
     try {
       return await terminalizeAsFailure(buildEntryValidationFailureRecord({
         run: getRun(), failureId: deps.ids.uuid(), code: failure.code, problems: [failure.message], occurredAt: instant(),

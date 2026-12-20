@@ -57,13 +57,15 @@ export function createPreviewChatGptAccountPort(): ChatGptAccountPort {
 export const PREVIEW_CHATGPT_ACCOUNT = createPreviewChatGptAccountPort();
 export const ChatGptAccountContext = createContext<ChatGptAccountPort>(PREVIEW_CHATGPT_ACCOUNT);
 
-export function useChatGptAccount(port: ChatGptAccountPort): ChatGptAccountSnapshot {
-  return useSyncExternalStore(port.subscribe, port.getSnapshot, port.getSnapshot);
+const readOnlySubscription = (): (() => void) => () => undefined;
+
+export function useChatGptAccount(port: ChatGptAccountPort, enabled = true): ChatGptAccountSnapshot {
+  return useSyncExternalStore(enabled ? port.subscribe : readOnlySubscription, port.getSnapshot, port.getSnapshot);
 }
 
-export function useAssistantAccess(port: ChatGptAccountPort): AssistantAccessView | undefined {
+export function useAssistantAccess(port: ChatGptAccountPort, enabled = true): AssistantAccessView | undefined {
   const read = port.getAssistantAccess ?? (() => undefined);
-  return useSyncExternalStore(port.subscribe, read, read);
+  return useSyncExternalStore(enabled ? port.subscribe : readOnlySubscription, read, read);
 }
 
 export type ChatGptAccountResource =

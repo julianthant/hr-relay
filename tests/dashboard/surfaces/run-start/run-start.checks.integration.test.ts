@@ -376,7 +376,7 @@ describe("a refused re-check through the real client", () => {
         reports.push(JSON.parse(init.body));
         return Response.json({ state: "recorded" });
       }
-      if (path === "/api/v1/preflight") return Response.json({ state: "unavailable", reason: "Not checked yet." });
+      if (path === "/api/v1/preflight") return Response.json({ state: "unavailable", code: "PREFLIGHT_EVIDENCE_MISSING", reason: "Not checked yet." });
       if (path === "/api/v1/settings/editable") return Response.json(FIXTURE_EDITABLE_SETTINGS);
       if (path === "/api/v1/bootstrap") return Response.json(FIXTURE_BOOTSTRAP);
       if (path === "/api/v1/preflight/rerun") {

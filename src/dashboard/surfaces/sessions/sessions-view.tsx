@@ -61,8 +61,8 @@ function sessionsAnnouncement(
   ].filter(Boolean).join(" ");
 }
 
-function NoWorkers() {
-  return <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3><p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p></div>;
+function NoWorkers({ readOnly }: { readOnly: boolean }) {
+  return <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-center"><UsersRound aria-hidden className="size-5 text-ui-muted" /><h3 className="m-0 text-heading">No workers yet</h3>{!readOnly && <p className="m-0 text-body text-ui-secondary">Add workers to start processing runs.</p>}</div>;
 }
 
 function SessionsUnavailable({ reason }: { reason: string }) {
@@ -77,11 +77,11 @@ function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountd
   const stripRef = useRef<HTMLDivElement>(null);
   const adding = pendingAdd !== undefined;
   useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
-  if (data.workers.length === 0 && !pendingAdd) return <NoWorkers />;
+  if (data.workers.length === 0 && !pendingAdd) return <NoWorkers readOnly={data.readOnlyReason !== undefined} />;
   return <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("flex items-stretch gap-3 overflow-x-auto pb-1", dsFocus)}>
     {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
     {data.workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]}
-      disabled={data.stale === true} onControl={onControl} />)}
+      disabled={data.stale === true || data.readOnlyReason !== undefined} onControl={onControl} />)}
   </div>;
 }
 
@@ -128,6 +128,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
     </header>
     <p role="status" className="sr-only">{announcement}</p>
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
+      {data.state === "ready" && data.readOnlyReason !== undefined && <p className="text-body text-ui-secondary px-3">{data.readOnlyReason}</p>}
       <div className="session-body-cards">
       {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />
         : data.state === "loading" ? <SessionsSkeleton /> : <SessionsUnavailable reason={data.reason} />}

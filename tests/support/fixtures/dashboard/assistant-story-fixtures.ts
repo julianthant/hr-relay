@@ -1,5 +1,3 @@
-/** Assistant fixtures for the state gallery: a client that answers each kind of reply and attachment the panel meets, and the
- * ChatGPT account the panel reads. Browser-safe. */
 import type { AssistantQueries } from "../../../../src/dashboard/client/index.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import type { ChatGptAccountPort, ChatGptAccountSnapshot } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
@@ -9,7 +7,6 @@ import { scriptedEnvelope, type AssistantReplyPartInput as AssistantReplyPart, t
 
 export const ASSISTANT_STORY_PROMPT = "Look up Avery Sample in Person Lookup.";
 
-/** What the next message comes back as. `never` is a reply still being prepared; `lost` is a reply that never arrived. */
 export type AssistantReplyScript = "answer" | "answer-long" | "proposal" | "proposal-many" | "answered-yes" | "spreadsheet-edit" | "settings-edit" | "undo-edit" | "full-access-dry-run" | "never" | "lost" | { readonly refused: AssistantFailureCode };
 export type AssistantStageScript = "staged" | "lost" | { readonly refused: AssistantFailureCode };
 
@@ -26,9 +23,9 @@ const value = (text: string): AssistantInline => ({ kind: "value", value: text }
 const ANSWER: AssistantReplyPart[] = [say(value("Avery Sample"), plain(" is in UCPath as an active employee.")),
   { kind: "bullets", items: [[plain("Employee ID "), value("10101010")], [plain("Department: "), { kind: "bold", text: "Housing" }]] }];
 const LONG: AssistantReplyPart[] = [...ANSWER, say(plain("Each of these records was read from the live UCPath page. ".repeat(6).trim()))];
-const proposal = (rows: AssistantInline[][]): AssistantReplyPart[] => [say(plain("Dry run, saves nothing. "), { kind: "bold", text: "Start Person Lookup" }),
-  { kind: "bullets", items: rows }, say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Stops before the commit.")),
-  say(plain(rows.length === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(rows.length)}, or tell me which to skip or change.`))];
+const proposal = (rows: AssistantInline[][]): AssistantReplyPart[] => [say({ kind: "bold", text: "Start Person Lookup" }),
+  { kind: "bullets", items: rows }, say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")),
+  say(plain(rows.length === 1 ? "Reply yes to start this read-only run, or tell me what to change." : `Reply yes to start all ${String(rows.length)} read-only runs, or tell me which to skip or change.`))];
 const person = (name: string, employeeId: string): AssistantInline[] => [value(name), plain(" · EID "), value(employeeId)];
 const ANSWERED_YES: AssistantReplyPart[] = [say(plain("Started Person Lookup for "), value("Sample, Avery"), plain(".")),
   { kind: "session", runId: ID, label: "Checking UCPath…", meta: "Person Lookup · Sample, Avery" },
@@ -65,19 +62,16 @@ export function assistantStoryClient(options: AssistantStoryClientOptions = {}):
 }
 
 const noop = () => undefined;
-/** A live ChatGPT account port frozen on one snapshot. `retryable` gives it a refresh, which the panel offers as Retry when the account could not be read. */
 export function assistantAccountPort(snapshot: ChatGptAccountSnapshot, retryable = false): ChatGptAccountPort {
   return { mode: "live", getSnapshot: () => snapshot, subscribe: () => noop, signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined),
     ...(retryable ? { refresh: () => Promise.resolve() } : {}) };
 }
 
-/** The chats the history list shows, one in each group. */
 export const ASSISTANT_STORY_CHATS: readonly HubChat[] = [
   { id: "chat-1", title: "Look up Avery Sample", minutes: 12, group: "Today" },
   { id: "chat-2", title: "Rerun the Person Lookup batch", minutes: 1620, group: "Yesterday" },
   { id: "chat-3", title: "Pause the separations run", minutes: 8640, group: "Earlier" },
 ];
-/** A chat list frozen on `chats`; no story edits it. */
 export function assistantChatsPort(chats: readonly HubChat[]): HubChatsPort {
   const refused = (): Promise<never> => Promise.reject(new Error("The story chat list does not change."));
   return { source: "local", read: () => chats, rename: refused, remove: refused, create: refused };

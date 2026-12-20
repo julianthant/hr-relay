@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
+import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useServedView } from "../../state/served-clock.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import { itemClearable, itemSweepable, notificationAge, notificationLead, type NotificationControl, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
@@ -31,6 +32,7 @@ function ToneIcon({ item }: { item: NotificationItem }) {
 
 function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHandlers }) {
   const enabled = handlers.canAct(item.id);
+  const readOnly = useDashboardReadOnlyReason() !== undefined;
   const { lead, parts } = notificationLead(item);
   const text = <>
     <span className="notice-head">
@@ -48,7 +50,7 @@ function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHa
       : <button type="button" className={cn("notice-main", dsFocus)} onClick={() => handlers.onOpen(item)} disabled={!enabled}>{text}</button>}
     {item.readOnlyHistory !== true && <span className="notice-action">
       <RowAction label={item.read ? "Mark as unread" : "Mark as read"} icon={item.read ? <Mail aria-hidden className={dsIcon.md} /> : <MailOpen aria-hidden className={dsIcon.md} />}
-        onClick={() => handlers.onControl(item.id, item.read ? "unread" : "read")} disabled={!enabled} />
+        onClick={() => handlers.onControl(item.id, item.read ? "unread" : "read")} disabled={!enabled || readOnly} />
       {itemClearable(item) && <RowAction label="Clear notification" icon={<X aria-hidden className={dsIcon.md} />} onClick={() => handlers.onClear(item.id)} disabled={!handlers.canClear(item.id)} />}
     </span>}
   </li>;
@@ -108,6 +110,7 @@ type NotificationsActions = RowHandlers & Readonly<{ onReadAll: () => void; onCl
 export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "" }: Readonly<{
   state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string;
 }>) {
+  const reason = useDashboardReadOnlyReason();
   const all = state.state === "ready" ? state.items : [];
   const unread = all.filter(item => !item.read).length;
   const items = show === "unread" ? all.filter(item => !item.read) : all;
@@ -136,13 +139,17 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
         <p className="notice-popover-title">Notifications</p>
         <SegmentedChoice label="Show" hideLabel value={show} options={SHOW_OPTIONS} onChange={onShow} />
         <span className="notice-popover-actions">
-          <HeadAction label="Mark all read" icon={<CheckCheck aria-hidden className={dsIcon.md} />} onClick={onReadAll} disabled={unread === 0} />
-          <HeadAction label="Clear all" icon={<Trash2 aria-hidden className={dsIcon.md} />} onClick={() => { setMoveFocus({ cleared: clearable.map(item => item.id) }); onClearAll(); }} disabled={clearable.length === 0} />
+          <HeadAction label="Mark all read" icon={<CheckCheck aria-hidden className={dsIcon.md} />} onClick={onReadAll} disabled={reason !== undefined || unread === 0} />
+          <HeadAction label="Clear all" icon={<Trash2 aria-hidden className={dsIcon.md} />} onClick={() => {
+            setMoveFocus({ cleared: clearable.map(item => item.id) });
+            onClearAll();
+          }} disabled={reason !== undefined || clearable.length === 0} />
         </span>
       </header>
       <div ref={scrollRef} className="notice-popover-scroll">
         <NoticeList state={state} all={all} items={items} show={show} handlers={rowHandlers} />
       </div>
+      {reason !== undefined && <p role="status" className="notice-status">{reason}</p>}
       {notice !== "" && <p role="status" className="notice-status">{notice}</p>}
     </PopoverContent>
   </Popover>;
