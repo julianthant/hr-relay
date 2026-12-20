@@ -65,6 +65,21 @@ it("refuses a prior absence release when the current contract cannot prove absen
   assert.deepEqual(h.world.events, []);
 });
 
+it("previews an empty form before prepare without settling an unprovable write", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ dryRun: true }));
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+  h.world.probeResults.push(absent);
+  const preview = await h.executeDryRun(contextFor(run, claim, unprovableWriteFixture().descriptor, true));
+  assert.deepEqual(preview.probe, absent);
+  assert.ok(preview.outcome.state === "would-prepare" && preview.outcome.subject.state === "match");
+  assert.ok(preview.outcome.prepare);
+  assert.ok(!("disposition" in preview) && !("output" in preview));
+  assert.deepEqual(h.world.events.slice(0, 2), ["probe", "prepare"]);
+  assert.ok(!h.world.events.some(event => event.startsWith("commit-click:")));
+  assert.equal(intentByKey(h.database), undefined);
+});
+
 it("refuses an enqueued dry run even when the caller requests a real write", async () => {
   const h = await harness();
   const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ dryRun: true }));
