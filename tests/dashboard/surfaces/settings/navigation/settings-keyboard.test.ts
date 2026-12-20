@@ -92,7 +92,12 @@ it('disables sample keyboard changes and emits no saved notice', async () => {
     expect(remove.disabled).toBe(true);
     expect(send.disabled).toBe(true);
     expect(reset?.disabled).toBe(true);
-    await act(async () => { edit.click(); remove.click(); send.click(); reset?.click(); });
+    await act(async () => {
+      edit.click();
+      remove.click();
+      send.click();
+      reset?.click();
+    });
     expect(port.snapshot().value.sendShortcut).toBe('enter');
     expect(saved).toEqual([]);
   } finally { done(); }

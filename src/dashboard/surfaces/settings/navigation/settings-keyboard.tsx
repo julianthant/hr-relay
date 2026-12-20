@@ -64,6 +64,26 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
         {SEND_SHORTCUT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>} />}
       {actions.length === 0 && !sendShown && <p role="status" className="p-5 text-ui-muted">No shortcuts match your search.</p>}
     </FormGroup>
-    <Dialog open={editing !== null} onOpenChange={open => { if (!open) setEditing(null); }}><DialogContent title="Edit shortcut" description="Press the new keys." size="sm"><DialogBody>{error && <FailureNotice className="mb-[var(--ds-space-heading-content)]" sentence={error} />}<Input name="shortcutKeys" autoComplete="off" autoFocus readOnly aria-label="Shortcut keys" value={captured ? shortcutLabel(captured) : ''} placeholder="Press shortcut…" onKeyDown={event => { if (event.key === 'Escape' || event.key === 'Tab') return; event.preventDefault(); const chord = shortcutChord(event.nativeEvent); if (chord) { setCaptured(chord); setError(''); } }} /></DialogBody><DialogFooter><Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button><Button disabled={readOnly || !captured} onClick={save}>Save</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={editing !== null} onOpenChange={open => { if (!open) setEditing(null); }}>
+      <DialogContent title="Edit shortcut" description="Press the new keys." size="sm">
+        <DialogBody>
+          {error && <FailureNotice className="mb-[var(--ds-space-heading-content)]" sentence={error} />}
+          <Input name="shortcutKeys" autoComplete="off" autoFocus readOnly aria-label="Shortcut keys"
+            value={captured ? shortcutLabel(captured) : ''} placeholder="Press shortcut…" onKeyDown={event => {
+              if (event.key === 'Escape' || event.key === 'Tab') return;
+              event.preventDefault();
+              const chord = shortcutChord(event.nativeEvent);
+              if (chord) {
+                setCaptured(chord);
+                setError('');
+              }
+            }} />
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
+          <Button disabled={readOnly || !captured} onClick={save}>Save</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>;
 }
