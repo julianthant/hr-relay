@@ -5,7 +5,7 @@ import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
 import {
-  holdStatusFocus, INTAKE_STATUS_COPY, intakeProblemView, layoutFingerprint, layoutMetaItems, type CommandProblem,
+  holdStatusFocus, INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, layoutFingerprint, layoutMetaItems, type CommandProblem,
 } from "./intake-model.js";
 import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
 import { IdentifierPopover } from "./manifest.js";
@@ -37,8 +37,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
   const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
   const shown: CommandProblem | null = onCheck !== undefined && !awaitingResult
     ? { kind: "unverified", message: "" } : problem;
-  const announcement = pending !== null ? INTAKE_STATUS_COPY.pending
-    : readFailed ? INTAKE_STATUS_COPY.readFailed : reloading ? INTAKE_STATUS_COPY.reloading : undefined;
+  const announcement = intakeStatusAnnouncement(pending, readFailed, reloading);
   return (
     <div
       data-intake-status=""

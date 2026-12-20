@@ -35,6 +35,12 @@ export const INTAKE_STATUS_COPY = Object.freeze({
   details: "Details",
 });
 
+export function intakeStatusAnnouncement(pending: string | null, readFailed: boolean, reloading: boolean): string | undefined {
+  if (pending !== null) return INTAKE_STATUS_COPY.pending;
+  if (readFailed) return INTAKE_STATUS_COPY.readFailed;
+  return reloading ? INTAKE_STATUS_COPY.reloading : undefined;
+}
+
 const CHECK_BODY = "It may or may not have been saved. Check what happened before doing anything else. Checking never repeats the step.";
 
 const PROBLEM_TEXT = {
