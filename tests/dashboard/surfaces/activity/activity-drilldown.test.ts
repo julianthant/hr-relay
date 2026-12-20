@@ -48,7 +48,7 @@ afterEach_m0(_afterEachFixture1);
     ];
     try {
       for (const scenario of cases) {
-        await act_m0(async () => root.render(createElement_m0(ActivityDrilldown_m0, { report: value, selection: scenario.selection, onSelection })));
+        await act_m0(async () => root.render(createElement_m0(ActivityDrilldown_m0, { report: value, selection: scenario.selection, onSelection, children: null })));
         assert_m0.equal(host.querySelector('h2')?.textContent, scenario.title);
         const table = host.querySelector('table'); assert_m0(table);
         assert_m0.equal(table.getAttribute('aria-label'), scenario.title);
