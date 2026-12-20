@@ -53,3 +53,23 @@ it.each(["Finish", "Cancel"] as const)("keeps sign-up unpublished and preserves 
     assert.deepEqual(world.machine.readProfileRegistry().profiles, []);
   }
 });
+
+it("discards an abandoned setup without creating a verifier and allows a fresh setup", async () => {
+  const world = await createProfileSessionWorld();
+  onTestFinished(world.close);
+  const fields = { firstName: "Fixture", lastName: "Operator", createdAt: "2026-11-01T12:00:00.000Z",
+    ucpathUsername: BOUND_FIXTURE_SIGN_IN.email, ucpathPassword: BOUND_FIXTURE_SIGN_IN.password };
+  const original = world.verifierBytes(), first = world.open();
+  const draft = first.signUp(fields);
+  assert.ok(draft.state === "onboarding");
+  await first.close();
+  const next = world.open();
+  await next.recoverOnboarding();
+  assert.deepEqual(world.machine.readProfileRegistry().profiles, []);
+  assert.equal(world.verifierBytes(), original);
+  const replacement = next.signUp(fields);
+  assert.ok(replacement.state === "onboarding");
+  assert.notEqual(replacement.profileId, draft.profileId);
+  await next.cancelOnboarding(replacement.token, replacement.operationId);
+  assert.equal(world.verifierBytes(), original);
+});

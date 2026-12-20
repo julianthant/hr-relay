@@ -202,3 +202,38 @@ it("leaves unfinished Duo setup as an uncompleted refusal without a first-run re
     assert.equal(current.state, "onboarding");
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
 });
+
+it("finishes setup without a Relay login and refuses another setup before and after Finish", async () => {
+  const f = await fixture();
+  const start = () => composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation, repoRoot: f.root,
+    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  let runtime = await start();
+  try {
+    const verifier = () => readFileSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json"), "utf8");
+    const original = verifier();
+    const ready = await readyPublicSignUp(`http://127.0.0.1:${runtime.port}`, "confirmed", null);
+    const duplicate = async () => {
+      const before = f.machine.readProfileRegistry();
+      for (const login of [{}, { email: "other@ucsd.edu", password: "disposable-fixture-password" }]) {
+        const response = await ready.post("/api/v1/profile/sign-up", { firstName: "Other", lastName: "Operator",
+          ucpathUsername: "other@ucsd.edu", ucpathPassword: "disposable-fixture-password", ...login });
+        assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ALREADY_SET_UP" });
+        assert.equal(response.headers.get("x-relay-session"), null);
+      }
+      assert.deepEqual(f.machine.readProfileRegistry(), before);
+      assert.equal(verifier(), original);
+    };
+    await duplicate();
+    const active = PublicProfileStateSchema.parse(await (await ready.finish()).json());
+    assert.ok(active.state === "active");
+    assert.equal(active.profileId, ready.draft.profileId);
+    assert.equal(f.machine.readProfileRegistry().profiles[0]?.relayEmail, undefined);
+    await duplicate();
+    await runtime.stop();
+    runtime = await start();
+    const reopened = PublicProfileStateSchema.parse(await (await fetch(`http://127.0.0.1:${runtime.port}/api/v1/profile/state`)).json());
+    assert.ok(reopened.state === "active");
+    assert.equal(reopened.profileId, active.profileId);
+    assert.equal(verifier(), original);
+  } finally { await runtime.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
+});

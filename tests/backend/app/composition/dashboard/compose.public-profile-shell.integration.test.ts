@@ -466,7 +466,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   }
 });
 
-it("aborts an unpublished pre-enrollment draft through erasure before accepting changed Details", async () => {
+it.each([true, false])("aborts an unpublished draft before accepting changed Details (Relay login %s)", async login => {
   const f = await fixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -475,7 +475,7 @@ it("aborts an unpublished pre-enrollment draft through erasure before accepting 
     const base = `http://127.0.0.1:${String(runtime.port)}`;
     const post = (path: string, body: unknown, credential?: string) => fetch(`${base}${path}`, { method: "POST",
       headers: { origin: base, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
-    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password",
+    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", ...(login ? { email: "fixture@ucsd.edu", password: "disposable-fixture-password" } : {}),
       ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" });
     const draft = PublicProfileStateSchema.parse(await signup.json());
     if (draft.state !== "onboarding") throw new Error("fixture unpublished draft required");
