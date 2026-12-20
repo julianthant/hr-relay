@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { describe, expect, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientError, DashboardReportDeliveryError } from "../../../src/dashboard/client/errors.js";
-import { SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
+import { readWithDeadline, SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { createSettingsRead } from "../../../src/dashboard/state/settings-read-model.js";
 import { FIXTURE_EDITABLE_SETTINGS } from "../../support/fixtures/dashboard/fixture-settings.js";
+import { createClientDayFixtures } from "../../support/helpers/dashboard/client-day-fixtures.js";
 
 const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready" };
 const malformedSettings = (): Response => Response.json({ state: "PRIVATE_PAGE_TEXT" });
@@ -40,7 +41,112 @@ async function expectOneSchemaReport(reports: readonly unknown[]): Promise<void>
   assert.equal(JSON.stringify(reports).includes("PRIVATE_"), false);
 }
 
+function interruptedCompletion(phase: string) {
+  const started = Promise.withResolvers<void>();
+  const setup = settingsClient(async signal => {
+    assert.ok(signal);
+    if (phase === "fetch") {
+      started.resolve();
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          const reason: unknown = signal.reason;
+          reject(reason instanceof Error ? reason : new Error("Expected an error abort reason"));
+        }, { once: true });
+      });
+    }
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{\"state\":"));
+        signal.addEventListener("abort", () => { controller.error(new DOMException("Body aborted", "AbortError")); }, { once: true });
+      },
+      pull() {
+        started.resolve();
+        return new Promise<void>(() => undefined);
+      },
+    }));
+  });
+  return { ...setup, started: started.promise };
+}
+
 describe("handled dashboard failure reports", () => {
+  it.each(["fetch", "partial body"])("reports an unbounded completion deadline during %s exactly once", async phase => {
+    const { client, reports, reads, started } = interruptedCompletion(phase);
+    const attempt = crypto.randomUUID();
+    const visit = new AbortController();
+    const complete = vi.fn((signal: AbortSignal) => client.completeChatGptSignIn(attempt, signal));
+    await client.readProfileSession();
+    vi.useFakeTimers();
+    try {
+      const outerFailure = readWithDeadline(complete, "CHATGPT_AUTH_UNAVAILABLE", SETTINGS_READ_DEADLINE_MS, visit.signal)
+        .catch((error: unknown) => error);
+      const request = complete.mock.results[0];
+      assert.ok(request?.type === "return");
+      const requestFailure = request.value.catch((error: unknown) => error);
+      await started;
+      await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS);
+      const deadline = await outerFailure;
+      assert.ok(deadline instanceof DashboardClientError && deadline.code === "CHATGPT_AUTH_UNAVAILABLE");
+      assert.equal(await requestFailure, deadline);
+      assert.equal(visit.signal.aborted, false);
+      assert.equal(reads(), 1);
+      expect(reports).toEqual([expect.objectContaining({
+        route: "/api/v1/settings", surface: "settings", code: "DASHBOARD_READ_FAILED", reason: "read-deadline",
+      })]);
+      assert.equal(JSON.stringify(reports).includes(attempt), false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["fetch", "partial body"])("preserves manual completion cancellation during %s without reporting it", async phase => {
+    const { client, reports, reads, started } = interruptedCompletion(phase);
+    const visit = new AbortController();
+    const reason = new Error("PRIVATE_CLOSE");
+    await client.readProfileSession();
+    const pending = client.completeChatGptSignIn(crypto.randomUUID(), visit.signal);
+    await started;
+    visit.abort(reason);
+    await assert.rejects(pending, (error: unknown) => error instanceof DashboardClientError && error.cause === reason);
+    assert.equal(reads(), 1);
+    assert.deepEqual(reports, []);
+  });
+
+  it.each([
+    ["server", "http", "operation-failed", "/api/v1/settings"],
+    ["protocol", "protocol", "response-protocol-invalid", "client:dashboardDay"],
+    ["parse", "http", "response-json-invalid", "/api/v1/settings"],
+    ["network", "network", "network-failed", "/api/v1/settings"],
+  ])("reports a settled unbounded %s failure once after late cancellation", async (failure, kind, reason, route) => {
+    const visit = new AbortController();
+    const cancel = (): void => { visit.abort(new Error("PRIVATE_CLOSE")); };
+    const networkFailure = new TypeError("PRIVATE_NETWORK");
+    const { dayOf } = createClientDayFixtures("2026-08-03", "d".repeat(64));
+    const { client, reports, reads } = settingsClient(async () => {
+      if (failure === "network") {
+        queueMicrotask(cancel);
+        throw networkFailure;
+      }
+      const response = failure === "protocol" ? Response.json(dayOf([], "pc:1"))
+        : failure === "parse" ? new Response("PRIVATE_INVALID_JSON")
+        : Response.json({ state: "error", code: "CHATGPT_AUTH_UNAVAILABLE", message: "PRIVATE_SERVER", retryable: false }, { status: 500 });
+      const json = response.json.bind(response);
+      vi.spyOn(response, "json").mockImplementation(() => json().finally(cancel));
+      return response;
+    });
+    await client.readProfileSession();
+    const pending = failure === "protocol" ? client.dashboardDay("2026-08-04", visit.signal)
+      : client.completeChatGptSignIn(crypto.randomUUID(), visit.signal);
+    await assert.rejects(pending, (error: unknown) => {
+      assert.ok(error instanceof DashboardClientError && error.kind === kind);
+      if (failure === "server") assert.equal(error.status, 500);
+      if (failure === "parse") assert.equal(error.status, 200);
+      if (failure === "network") assert.equal(error.cause, networkFailure);
+      return true;
+    });
+    assert.equal(visit.signal.aborted, true);
+    assert.equal(reads(), 1);
+    expect(reports).toEqual([expect.objectContaining({ route, reason, surface: "settings" })]);
+    assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_/u);
+  });
+
   it("reports the stream topic kinds and HTTP status without reporting topic values", async () => {
     const reports: unknown[] = [];
     const run = "00000000-0000-4000-8000-000000000002", day = "2026-11-25";
