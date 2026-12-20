@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { usePersonPreferences } from "../lib/person-preferences.js";
-import { useDashboardCommandExecutor } from "../state/client-context-model.js";
+import { useDashboardCommandExecutor, useDashboardReadOnlyReason } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import { settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
 import type { CommandExecutionScope, CommandExecutor, CommandOutcome, RetainedCommandRequest } from "./commands/command-executor.js";
@@ -51,7 +51,8 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   const authority: DashboardAuthority = useMemo(() => Object.freeze({ epoch, profileTarget, catalog, now: clock.now, today, day, dayState: state,
     selection: Object.freeze({ route, workflowId }) }), [epoch, profileTarget, catalog, clock, today, day, state, route, workflowId]);
   const executor = useDashboardCommandExecutor();
-  const scope = useMemo(() => Object.freeze({ actorId, client, authority: epoch, dayRequest: state.request }), [actorId, client, epoch, state.request]);
+  const readOnlyReason = useDashboardReadOnlyReason();
+  const scope = useMemo(() => Object.freeze({ actorId, client, authority: epoch, dayRequest: state.request, readOnlyReason }), [actorId, client, epoch, state.request, readOnlyReason]);
   const currentScope = useCurrentScope(scope);
   const feedback = useCommandFeedback(executor, toast);
   const binding: DashboardCommandBinding = useMemo(() => Object.freeze({ authority, executor, scope, feedback }), [authority, executor, scope, feedback]);

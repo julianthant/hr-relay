@@ -49,6 +49,7 @@ it("draws every inline kind in one message with its bullets", async () => {
   assert.equal(link.textContent, "Show in Queue");
   await act(async () => link.click());
   assert.deepEqual(view.opened, [TARGET]);
+  assert.deepEqual(view.stopped, []);
 });
 
 it("renders a Separations dry-run confirmation and its stopping point", async () => {

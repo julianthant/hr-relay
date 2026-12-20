@@ -15,6 +15,7 @@ export interface HistoryStore {
   readonly client: HistoryClient;
   readonly profileId: string;
   readonly signal: AbortSignal;
+  readonly readOnlyReason?: string;
   readonly conversations: Map<string, AssistantM1ConversationWire>;
   readonly drafts: Map<string, DraftEntry>;
   readonly listeners: Set<() => void>;
@@ -24,9 +25,9 @@ export interface HistoryStore {
   blocked: boolean;
 }
 
-export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal): HistoryStore {
+export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
-    client, profileId, signal, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId),
+    client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId),
     view: { chats: [], selectedId: null }, notice: '', blocked: false,
   };
 }
@@ -54,6 +55,7 @@ function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantH
 }
 
 export async function write(store: HistoryStore, operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> {
+  if (store.readOnlyReason !== undefined) throw Error(store.readOnlyReason);
   const result = await store.client.assistantHistoryWrite(operation, store.signal);
   if (result.state === 'refused') {
     if (result.code === 'ASSISTANT_CONVERSATION_STALE') await reload(store);
@@ -76,7 +78,8 @@ function observe(store: HistoryStore, conversation: AssistantM1ConversationWire)
 export async function reload(store: HistoryStore, all = false): Promise<void> {
   const { client, signal, conversations } = store;
   const list = await client.assistantHistory(signal);
-  store.view = list;
+  const selected = store.view.selectedId;
+  store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
   reportServed(store, list);
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
   const wanted = store.view.chats.filter(({ id }) => all || id === open || conversations.has(id));
@@ -116,7 +119,7 @@ async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): P
 function saveDraft(store: HistoryStore, id: string, draft: string, composer: string): void {
   const { blocked, conversations, drafts } = store;
   const conversation = conversations.get(id);
-  if (blocked || conversation === undefined || conversation.draft === draft && conversation.composer === composer) return;
+  if (store.readOnlyReason !== undefined || blocked || conversation === undefined || conversation.draft === draft && conversation.composer === composer) return;
   conversations.set(id, { ...conversation, draft, composer });
   const entry = drafts.get(id) ?? { inFlight: false };
   entry.next = { draft, composer };

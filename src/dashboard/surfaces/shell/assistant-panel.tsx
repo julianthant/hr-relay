@@ -56,10 +56,10 @@ function turnNotices(served: Served, historyNotice: string | false | undefined, 
   </>;
 }
 
-function accountNotice({ accountAvailable, accountAction, accountRetry, accountNotice: sentence }: Served, onOpenSettings: ((section?: string, target?: string) => void) | undefined) {
+function accountNotice({ accountAvailable, accountAction, accountRetry, accountNotice: sentence, readOnlyReason }: Served, onOpenSettings: ((section?: string, target?: string) => void) | undefined) {
   if (accountAvailable || accountAction === undefined) return null;
   const action = accountAction === 'retry' ? { label: 'Retry', onClick: accountRetry }
-    : onOpenSettings && { label: accountAction === 'sign-in' ? 'Sign in' : 'Open Settings', onClick: () => onOpenSettings('general', 'chatgpt.account') };
+    : onOpenSettings && { label: readOnlyReason !== undefined ? 'View connection settings' : accountAction === 'sign-in' ? 'Sign in' : 'Open Settings', onClick: () => onOpenSettings('general', 'chatgpt.account') };
   return <FailureNotice className="mx-3 mb-2" sentence={sentence} action={action} />;
 }
 
@@ -103,7 +103,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const phase = waiting ? 'waiting' : turn.state === 'failed' || turn.state === 'unknown' ? 'failed' : 'settled';
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
   const onSend = async (value: ComposerValue) => {
-    if (model.refuseAttachments(value)) return false;
+    if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return false;
     onSendMessage?.();
     return await model.send(value) && queue !== undefined && assistantSetupCommand(value.text) === undefined;
   };
@@ -134,7 +134,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     <button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>
       {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></div>
     <div className="hub-header-actions">{headerAction("History", <History aria-hidden />, onChats)}
-      {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy)}
+      {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy || served.readOnlyReason !== undefined)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
   const composer = () => <ComposerInput key={conversation.id} preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
