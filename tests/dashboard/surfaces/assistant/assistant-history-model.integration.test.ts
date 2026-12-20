@@ -66,14 +66,14 @@ it('holds an event that arrives before the toast is bound and hands it over once
 
 it('keeps History pending through rapid access recovery and rejects stale store actions', async () => {
   const server = assistantHistoryServer();
-  const writes = vi.fn(server.client.assistantHistoryWrite);
+  const writes = vi.fn(server.client.assistantHistoryWrite.bind(server.client));
   try {
     await server.client.assistantHistoryWrite({ operation: 'create', conversationId: randomUUID(), title: 'Synthetic saved chat' });
     const list = await server.client.assistantHistory();
     const revoked = Promise.withResolvers<typeof list>(), recovered = Promise.withResolvers<typeof list>();
     const historyReads = [Promise.resolve(list), revoked.promise, recovered.promise];
     const signals: (AbortSignal | undefined)[] = [];
-    const conversation = vi.fn(server.client.assistantConversation);
+    const conversation = vi.fn(server.client.assistantConversation.bind(server.client));
     const client = { ...server.client, assistantHistoryWrite: writes, assistantConversation: conversation,
       assistantModelPreference: async () => AssistantModelPreferenceViewSchema.parse({ profileId: server.profileId, epoch: 1, revision: 0,
         preference: { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } }),
@@ -93,11 +93,14 @@ it('keeps History pending through rapid access recovery and rejects stale store 
       root?.render(createElement(DashboardAccessContext.Provider, { value }, createElement(Probe)));
     });
     await render('installed');
+    await vi.waitFor(() => assert.ok(snapshot()?.store));
     const installed = snapshot()?.store;
     assert.ok(installed);
     await render('unavailable');
+    await vi.waitFor(() => assert.equal(signals.length, 2));
     assert.equal(signals[0]?.aborted, true);
     await render('installed');
+    await vi.waitFor(() => assert.equal(signals.length, 3));
     assert.equal(signals[1]?.aborted, true);
     assert.equal(snapshot()?.pending, true);
     assert.equal(snapshot()?.store, undefined);
@@ -109,6 +112,7 @@ it('keeps History pending through rapid access recovery and rejects stale store 
     assert.equal(snapshot()?.pending, true);
     assert.equal(snapshot()?.store, undefined);
     await act(async () => recovered.resolve(list));
+    await vi.waitFor(() => assert.ok(snapshot()?.store));
     const fresh = snapshot()?.store;
     assert.ok(fresh);
     assert.notEqual(fresh, installed);

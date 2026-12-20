@@ -11,6 +11,7 @@ import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import type { DashboardEnvironment } from "../../../src/models/dashboard/environment.js";
 import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { AssistantHistoryResultSchema } from "../../../src/models/dashboard/assistant.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
@@ -36,6 +37,14 @@ async function mount(
   accessWrapper?: (dashboard: ReactNode) => ReactNode,
 ) {
   const { app } = createFixtureBff();
+  if (history === undefined) {
+    const seeded = await app.request("/api/v1/assistant/history", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ operation: "create", conversationId: "33333333-3333-4333-8333-333333333333", title: "Synthetic saved chat" }),
+    });
+    assert.equal(seeded.ok, true);
+    assert.equal(AssistantHistoryResultSchema.parse(await seeded.json()).state, "saved");
+  }
   const writes: string[] = [];
   const fixture = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     if (["POST", "DELETE", "PATCH", "PUT"].includes(init?.method ?? "GET")) {
@@ -45,7 +54,7 @@ async function mount(
     return app.request(url, init);
   } });
   const client = { ...fixture, ...(history === undefined ? {} : {
-    assistantHistory: history.client.assistantHistory, assistantConversation: history.client.assistantConversation,
+    assistantHistory: history.client.assistantHistory.bind(history.client), assistantConversation: history.client.assistantConversation.bind(history.client),
     assistantHistoryWrite: async () => {
       writes.push("/api/v1/assistant/history");
       throw new Error("unexpected sample history write");
@@ -55,7 +64,7 @@ async function mount(
     input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : {
       ...row,
       ...(accessWrapper === undefined ? {} : { runNumber: { state: "absent", reason: "Unnumbered synthetic run" } }),
-      actions: [...row.actions, { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision,
+      actions: [...row.actions.filter(action => action.key !== "pause" && (accessWrapper === undefined || action.key !== "rename")), { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision,
         intent: "neutral", placement: ["footer"], icon: "pause",
         ...(accessWrapper === undefined ? {} : { confirm: { title: "Pause this run", confirmLabel: "Confirm pause", tone: "neutral" } }),
       }, ...(accessWrapper === undefined ? [] : [{
@@ -143,23 +152,28 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
 });
 
 it("keeps existing Assistant history navigable without creating, selecting or editing durable history", async () => {
-  const history = assistantHistoryServer();
+  let now = Date.parse("2026-08-03T17:00:00Z");
+  const history = assistantHistoryServer(undefined, () => new Date(now).toISOString());
   try {
     const first = "11111111-1111-4111-8111-111111111111";
     const second = "22222222-2222-4222-8222-222222222222";
     await history.client.assistantHistoryWrite({ operation: "create", conversationId: first, title: "Synthetic first chat" });
+    now += 1;
     await history.client.assistantHistoryWrite({ operation: "create", conversationId: second, title: "Synthetic second chat" });
     const before = await history.client.assistantHistory();
     const writes = await mount(async () => ({ ...INSTALLED, scenario: "everyday" }), history);
     const launcher = document.querySelector<HTMLButtonElement>("[data-assistant-launcher]");
     assert.ok(launcher);
     await click(launcher);
-    await vi.waitFor(() => assert.ok(document.querySelector("#hub-panel-assistant textarea")));
+    await vi.waitFor(() => {
+      assert.ok(document.querySelector("#hub-panel-assistant textarea"));
+      assert.equal(document.querySelector(".hub-chat-title")?.textContent, "Synthetic second chat");
+    });
     assert.ok(button("New chat").disabled);
     const composer = document.querySelector<HTMLTextAreaElement>("#hub-panel-assistant textarea");
     assert.ok(composer?.disabled);
     assert.match(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /Sample dashboard is read-only/u);
-    assert.ok(button("View connection settings"));
+    await vi.waitFor(() => assert.ok(button("View connection settings")));
     await click(button("History"));
     const row = [...document.querySelectorAll<HTMLButtonElement>(".hub-chat-open")].find(node => node.textContent?.includes("Synthetic first chat"));
     assert.ok(row);
@@ -169,9 +183,11 @@ it("keeps existing Assistant history navigable without creating, selecting or ed
     assert.ok(document.querySelector('[role="dialog"]') === null);
     await click(row);
     await vi.waitFor(() => assert.equal(document.querySelector(".hub-chat-title")?.textContent, "Synthetic first chat"));
+    assert.equal(before.selectedId, second);
     assert.deepEqual(await history.client.assistantHistory(), before);
     assert.deepEqual(writes, []);
   } finally {
+    await mounted.dispose();
     history.close();
   }
 });
@@ -183,10 +199,10 @@ function renameField(dialog: HTMLElement): HTMLInputElement {
 }
 
 async function fillName(field: HTMLInputElement, name: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.bind(field);
   assert.ok(setter);
   await act(async () => {
-    setter.call(field, name);
+    setter(name);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
@@ -249,20 +265,23 @@ it.each([
   assert.ok(revoke);
   await act(async () => revoke?.());
   assert.ok(runActionButton(trigger).disabled);
-  assert.equal(document.querySelector('[role="dialog"]'), null);
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
   await click(staleSubmit);
-  await vi.waitFor(() => assert.equal(document.activeElement, document.getElementById(DASHBOARD_MAIN_REGION_ID)));
+  await vi.waitFor(() => assert.equal(document.activeElement === document.getElementById(DASHBOARD_MAIN_REGION_ID), true));
 
-  await act(async () => recovery.resolve("installed"));
-  assert.equal(document.querySelector('[role="dialog"]'), null);
+  await act(async () => {
+    recovery.resolve("installed");
+    await recovery.promise;
+  });
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
   await click(staleSubmit);
-  assert.deepEqual(writes, []);
+  assert.deepEqual([...writes], []);
   const fresh = await openRunDialog(trigger);
   if (rename) {
     assert.equal(renameField(fresh).value, original);
     await fillName(renameField(fresh), "Fresh rename");
   }
-  assert.deepEqual(writes, []);
+  assert.deepEqual([...writes], []);
   await click(button(submit));
   await vi.waitFor(() => assert.equal(writes.filter(path => path.includes("command")).length, 1));
 });
