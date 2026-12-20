@@ -1,6 +1,6 @@
 import type { SessionContext } from "./session-context.js";
 import { createProfileOnboarding, type DuoDraft } from "./profile-onboarding.js";
-import { readOperations, writeOperation, admittedProfile, releaseOrdinary, deleteOperation, requireSession } from "./session-authority.js";
+import { readOperations, writeOperation, admittedProfile, releaseOrdinary, deleteOperation, requireSession, storeFor } from "./session-authority.js";
 import { type ProfileRegistryRow, type SignUpOperation, type DuoReenrolOperation, assertFinishedProfileOnboarding } from "../../models/profiles/profile.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { withProfileLock } from "./registry.js";
@@ -118,6 +118,7 @@ export function reenrolState(ctx: SessionContext, operation: DuoReenrolOperation
 export function registeredReenrol(ctx: SessionContext, operationId: string): DuoReenrolOperation {
   const operation = readOperations(ctx).find((entry): entry is DuoReenrolOperation => entry.kind === "duo-reenrol" && entry.operationId === operationId);
   if (operation === undefined || !ctx.registry.read().profiles.some(row => row.profileId === operation.profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+  if (operation.first && reenrolmentFor(ctx, operation.profileId)?.operationId !== operationId) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
   return operation;
 }
 
@@ -127,12 +128,25 @@ export function reenrolmentFor(ctx: SessionContext, profileId: string): DuoReenr
   return open[0];
 }
 
+export function universityRevision(ctx: SessionContext, profileId: string): number {
+  const { entries, revision } = storeFor(ctx, profileId).read();
+  if (!entries.ucpathUserId?.value.trim() || !entries.ucpathPassword?.value) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+  return revision;
+}
+
 export function requireReenrol(ctx: SessionContext, token: string, operationId: string, allowAbort = false): { session: { profileId: string; epoch: number; admission: RuntimeAdmission }; operation: DuoReenrolOperation } {
   const session = requireSession(ctx, token);
   if ("state" in session) throw new ProfileSessionRefusedError(session.code);
   const operation = registeredReenrol(ctx, operationId);
   if (operation.profileId !== session.profileId) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-  if (ctx.registry.read().profiles.find(row => row.profileId === session.profileId)?.duoState !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+  const row = ctx.registry.read().profiles.find(entry => entry.profileId === session.profileId);
+  if (operation.first === undefined ? row?.duoState !== "ready" : !row?.registration.workspace || row.duoState !== "not-set-up") {
+    throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+  }
+  if (operation.first !== undefined) {
+    if (operation.first.epoch !== session.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    if (!allowAbort && operation.first.protectedRevision !== universityRevision(ctx, session.profileId)) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_CHANGED");
+  }
   if (!allowAbort && operation.abort !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
   return { session, operation };
 }

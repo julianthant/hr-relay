@@ -27,7 +27,7 @@ function committedRecord(record: DuoCredentialRecord, intent: CommitBody): DuoCr
 function commitMac(key: Buffer, intent: CommitBody, record: DuoCredentialRecord): string {
   const { commitId, accountId, duoRevision, stagedIds, retireIds } = intent;
   return createHmac("sha256", key).update("relay:duo-reenrol-commit:v1\0")
-    .update(encode({ intent: { commitId, accountId, duoRevision, stagedIds, retireIds }, record })).digest("hex");
+    .update(encode({ intent: { commitId, accountId, duoRevision, stagedIds, retireIds, ...(intent.first && { first: intent.first }) }, record })).digest("hex");
 }
 function macMatches(expected: string, actual: string): boolean { return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(actual, "hex")); }
 function classifyHead(head: Head, intent: DuoReenrolCommitIntent): Classification {
@@ -39,6 +39,10 @@ function commitClassifier({ admission, readHead, read }: DuoRecords) {
   function retainClosure(error: unknown): void {
     if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
   }
+  function readBoundRecord(intent: DuoReenrolCommitIntent) {
+    if (intent.first && read("protected")?.revision !== intent.first.protectedRevision) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+    return read("duo");
+  }
   function classifyCommit(intent: DuoReenrolCommitIntent): Readonly<{ head: Classification; record: Classification;
     source?: Readonly<{ head: Head; key: Buffer; next?: DuoCredentialRecord }>; cause?: unknown }> {
     let head: Head, key: Buffer;
@@ -46,11 +50,11 @@ function commitClassifier({ admission, readHead, read }: DuoRecords) {
     catch (cause) { retainClosure(cause); return { head: "unprovable", record: "unprovable", cause }; }
     const headState = classifyHead(head, intent);
     let frame: CanonicalCredentialRecord | undefined;
-    try { frame = read("duo"); }
+    try { frame = readBoundRecord(intent); }
     catch (cause) { retainClosure(cause); return { head: headState, record: "unprovable", source: { head, key }, cause }; }
     const record = frame === undefined ? undefined : DuoCredentialRecordSchema.safeParse(frame.value);
     if (frame === undefined || record?.success !== true) return { head: headState, record: "unprovable", source: { head, key } };
-    if (frame.revision === increment(intent.duoRevision) && macMatches(intent.mac, commitMac(key, intent, record.data))) {
+    if (frame.revision === increment(intent.duoRevision) && publishable(head, record.data) && macMatches(intent.mac, commitMac(key, intent, record.data))) {
       return { head: intent.retireIds.length === 0 ? "applied" : headState, record: "applied", source: { head, key } };
     }
     const next = frame.revision === intent.duoRevision ? committedRecord(record.data, intent) : undefined;
@@ -70,8 +74,8 @@ function prepareCommit({ readHead, readDuo, locked, assertReenrolAccount, transl
         const owner = z.uuid().parse(accountId);
         return locked(() => {
           const { revision, record } = readDuo(), { head, key } = readHead();
-          assertReenrolAccount(record, owner);
-          const intent = { commitId: randomUUID(), accountId: owner, duoRevision: revision,
+          const first = assertReenrolAccount(record, owner);
+          const intent = { ...(first && { first }), commitId: randomUUID(), accountId: owner, duoRevision: revision,
             stagedIds: record.credentials.filter(row => row.scope.accountId === owner).map(row => row.credentialId),
             retireIds: record.credentials.filter(row => row.state === "ready").map(row => row.credentialId) };
           const next = intent.stagedIds.length === 0 || record.credentials.some(row => head.retired.includes(row.credentialId))

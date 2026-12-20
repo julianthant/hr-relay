@@ -3,8 +3,7 @@ import { FileIdentitySchema } from "../storage/file-identity.js";
 import { z } from "zod";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { ProfileDisplayNameSchema, profileInitials } from "./profile-identity.js";
-import { DuoReenrolCommitIntentSchema } from "../config/duo-credential-store.js";
-
+import { DuoReenrolCommitIntentSchema, FirstDuoBindingSchema } from "../config/duo-credential-store.js";
 import { NameSchema, ProfileRegistryRowSchema, type ProfileRegistryRow } from "./profile-registry.js";
 import { SignUpOnboardingSchema, SignUpDuoAttemptSchema, type SignUpDuoAttempt } from "./profile-duo.js";
 export {
@@ -167,13 +166,17 @@ export const LogoutOperationSchema = z.strictObject({
 export const DuoReenrolOperationSchema = z.strictObject({
   schemaVersion: z.literal(1),
   kind: z.literal("duo-reenrol"),
+  first: FirstDuoBindingSchema.optional(),
   operationId: z.uuid(),
   profileId: z.uuid(),
   createdAt: IsoInstantSchema,
   draft: z.strictObject({ accountId: z.uuid(), generation: z.number().int().safe().positive(), attempts: z.array(SignUpDuoAttemptSchema) }),
   commit: DuoReenrolCommitIntentSchema.optional(),
   abort: z.strictObject({ abortedAt: IsoInstantSchema }).optional(),
-}).refine(value => value.commit === undefined || value.abort === undefined && value.commit.accountId === value.draft.accountId, "duo-reenrol-operation-invalid");
+}).refine(value => value.first === undefined || value.first.operationId === value.operationId, "first-duo-operation-mismatch")
+.refine(value => value.commit === undefined || value.commit.first?.operationId === value.first?.operationId
+  && value.commit.first?.epoch === value.first?.epoch && value.commit.first?.protectedRevision === value.first?.protectedRevision, "first-duo-binding-mismatch")
+.refine(value => value.commit === undefined || value.abort === undefined && value.commit.accountId === value.draft.accountId, "duo-reenrol-operation-invalid");
 export type DuoReenrolOperation = z.infer<typeof DuoReenrolOperationSchema>;
 
 export type SignUpOperation = z.infer<typeof SignUpOperationSchema>;

@@ -2,12 +2,12 @@ import type { SessionContext } from "./session-context.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../storage/configuration/duo-credential-store.js";
 import { admittedProfile, retainOnboardingBrowserFailure, writeOperation, deleteOperation, readOperations } from "./session-authority.js";
 import { systemClock } from "../../rules/time/clock.js";
-import type { DuoReenrolOperation } from "../../models/profiles/profile.js";
+import { assertProvedDuoMethods, type DuoReenrolOperation } from "../../models/profiles/profile.js";
 import { withProfileLock } from "./registry.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import type { DuoReenrolCommitIntent } from "../../models/config/duo-credential-store.js";
-import { reenrolDraft, registeredReenrol } from "./session-drafts.js";
+import { reenrolDraft, registeredReenrol, universityRevision } from "./session-drafts.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 
@@ -60,6 +60,20 @@ export function prepareDuoReenrolCommit(ctx: SessionContext, operation: DuoReenr
   return intent;
 }
 
+export function publishDuoCommit(ctx: SessionContext, operation: DuoReenrolOperation, intent: DuoReenrolCommitIntent): void {
+  const { profileId, operationId, first } = operation;
+  if (first) {
+    assertProvedDuoMethods(operation.draft);
+    const registry = ctx.registry.read(), row = registry.profiles.find(entry => entry.profileId === profileId);
+    if (!row?.registration.workspace || registry.activeProfileId !== profileId || registry.sessionGeneration !== first.epoch
+      || first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length || intent.stagedIds.length !== 1
+      || intent.stagedIds[0] !== operation.draft.attempts.at(-1)?.ceremony?.credentialId) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
+    duoStore(ctx, profileId).commitReenrol(intent);
+    if (row.duoState === "not-set-up") ctx.registry.update(profileId, { duoState: "ready" });
+  } else duoStore(ctx, profileId).commitReenrol(intent);
+  deleteOperation(ctx, operationId);
+}
+
 export function reconcileDuoReenrolCommit(ctx: SessionContext, { profileId, operationId, intent, failure }: {
   profileId: string;
   operationId: string;
@@ -89,8 +103,7 @@ export function reconcileDuoReenrolCommits(ctx: SessionContext): readonly Readon
       withProfileLock(ctx.machineRoot, () => {
         const store = duoStore(ctx, registeredReenrol(ctx, operation.operationId).profileId), state = store.inspectReenrolCommit(intent);
         if (state.head === "unprovable" || state.record === "unprovable") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
-        store.commitReenrol(intent);
-        deleteOperation(ctx, operation.operationId);
+        publishDuoCommit(ctx, operation, intent);
       });
     } catch (cause) {
       if (hasUnprovedSourceClosure(cause)) throw cause;
@@ -101,15 +114,20 @@ export function reconcileDuoReenrolCommits(ctx: SessionContext): readonly Readon
   return unproved;
 }
 
+function registrationPublished(ctx: SessionContext, profileId: string, intent: DuoReenrolCommitIntent) {
+  return !intent.first || ctx.registry.read().profiles.some(row => row.profileId === profileId && row.registration.workspace && row.duoState === "ready");
+}
+
 function reconcilePublication(ctx: SessionContext, profileId: string, operationId: string, intent: DuoReenrolCommitIntent): boolean {
   const recorded = readOperations(ctx).find(entry => entry.operationId === operationId);
   const store = duoStore(ctx, profileId), state = store.inspectReenrolCommit(intent);
   const published = recorded?.kind === "duo-reenrol" && recorded.commit !== undefined && canonicalJsonStringify(recorded.commit) === canonicalJsonStringify(intent);
   if (recorded?.kind === "duo-reenrol" && recorded.commit === undefined && state.head === "not-applied" && state.record === "not-applied") return true;
   else if (published && state.record !== "unprovable" && state.head !== "unprovable") {
-    store.commitReenrol(intent);
-    deleteOperation(ctx, operationId);
+    publishDuoCommit(ctx, recorded, intent);
     return true;
-  } else if (recorded === undefined && state.head === "applied" && state.record === "applied") return true;
+  } else if (recorded === undefined && state.head === "applied" && state.record === "applied") {
+    return registrationPublished(ctx, profileId, intent);
+  }
   return false;
 }

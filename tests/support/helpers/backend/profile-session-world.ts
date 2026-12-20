@@ -161,10 +161,10 @@ function profileCredentials(machine: ReturnType<typeof acquireEntrypointAdmissio
   return { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes };
 }
 
-export async function createProfileSessionWorld() {
+export async function createProfileSessionWorld(mode: "shared" | "exclusive" = "shared") {
   const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), "hr-profiles-")));
   const lifetime = await runtimeLifetimeLock();
-  const machine = acquireEntrypointAdmission(root, "shared", lifetime);
+  const machine = acquireEntrypointAdmission(root, mode, lifetime);
   mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   const machineRoot = machine.stateRoot;
   const { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes } = profileCredentials(machine);
@@ -174,5 +174,17 @@ export async function createProfileSessionWorld() {
     finally { sessions.clear(); machine.release(); rmSync(root, { recursive: true, force: true }); }
   }
 
-  return { machine, machineRoot, open, logOut, signUp: signUp.bind(null, machine), savedLogin, saveInSettings, credentialBytes, verifierBytes, close };
+  function firstDuoDraft(session: ReturnType<typeof open>, fields: { createdAt: string; email: string; password: string }) {
+    const active = session.openInstallationPerson({ at: fields.createdAt, createWorkspace: true });
+    assert.ok(active.state === "active");
+    const { token, profileId } = active;
+    assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    saveInSettings(profileId, { ucpathUserId: { set: fields.email } });
+    assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    saveInSettings(profileId, { ucpathPassword: { set: fields.password } });
+    const { operationId } = session.beginDuoReenrol(token);
+    return { session, profileId, token, operationId };
+  }
+
+  return { machine, machineRoot, open, firstDuoDraft, logOut, signUp: signUp.bind(null, machine), savedLogin, saveInSettings, credentialBytes, verifierBytes, close };
 }
