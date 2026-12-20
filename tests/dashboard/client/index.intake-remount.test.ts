@@ -146,7 +146,10 @@ it.each(["confirmed", "rejected", "lost"] as const)(
     let lose!: (error: Error) => void;
     let finishRefresh!: (response: Response) => void;
     const h = await mountIntakeWorkspace(before, {
-      post: () => new Promise((resolve, reject) => { finish = resolve; lose = reject; }),
+      post: () => new Promise((resolve, reject) => {
+        finish = resolve;
+        lose = reject;
+      }),
       read: async (count, url) => {
         if (url.includes("/commands/")) return Response.json({ state: "unavailable" });
         if (count <= 2) return Response.json(before);
