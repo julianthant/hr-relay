@@ -8,6 +8,7 @@ import { noSymlinkAncestry, readPrivateFile, withPrivateFileLock } from "../conf
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { readIntPragma, readMetaRow } from "../sqlite/authority-connection.js";
+import { signedDigests, provesCheckpointMismatch, type ReadDescriptors } from "../sqlite/checkpoint-witness.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { advanceRestoreFenceDigest, captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
@@ -17,7 +18,7 @@ const digest = z.string().regex(/^[0-9a-f]{64}$/u);
 const StoreWitnessSchema = z.strictObject({
   version: z.literal(1), installationId: z.uuid(), profileId: z.uuid(), sourceDatabaseIdentity: digest,
   schemaVersion: z.number().int().positive(), generation: z.number().int().nonnegative(),
-  epoch: z.uuid(), publication: z.uuid(), fences: digest,
+  epoch: z.uuid(), publication: z.uuid(), fences: digest, checkpoints: digest.optional(),
 });
 export const LostStoreSchema = z.strictObject({
   witness: StoreWitnessSchema,
@@ -116,18 +117,13 @@ export function requireStoreWitness(store: Store, livePath?: string): StoreWitne
   });
 }
 
-function fenceDigest(database: Source) {
-  using proof = captureRestoreWriteFenceProof(readSource => readSource(database));
-  return proof.digest;
-}
-
-function imageOf(store: Store, database: Source, epoch: string, fences?: string): StoreWitness {
+function imageOf(store: Store, database: Source, epoch: string, digests: Pick<StoreWitness, "fences" | "checkpoints">): StoreWitness {
   const meta = readMetaRow(database);
   if (meta.installation_id !== store.binding.installationId || meta.profile_id !== store.binding.profileId) throw new StoreWitnessRefused("binding");
   return StoreWitnessSchema.parse({ version: 1, ...store.binding,
     sourceDatabaseIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding: store.binding }),
     epoch, publication: randomUUID(), schemaVersion: meta.schema_version, generation: meta.authority_generation,
-    fences: fences ?? fenceDigest(database) });
+    ...digests });
 }
 
 function assertUnenrolled(paths: Files) {
@@ -140,7 +136,7 @@ export function assertReadableStore(store: Store, source?: { database: Source; f
   const paths = files(store);
   if (!read(paths, "pin", Pin)) return assertUnenrolled(paths);
   const prior = current(store, paths);
-  if (source && !matches(prior, imageOf(store, source.database, prior.epoch, source.fences))) {
+  if (source && !matches(prior, imageOf(store, source.database, prior.epoch, { fences: source.fences }))) {
     throw new StoreWitnessRefused("generation");
   }
 }
@@ -166,7 +162,9 @@ function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null) 
 }
 
 function matches(image: StoreWitness, observed: StoreWitness) {
-  return same({ ...observed, publication: image.publication, epoch: image.epoch }, image);
+  const { checkpoints: _prior, ...expected } = image;
+  const { checkpoints: _current, ...actual } = observed;
+  return same({ ...actual, publication: image.publication, epoch: image.epoch }, expected);
 }
 
 function reconcile(store: Store, paths: Files, observed: StoreWitness, pin: Head) {
@@ -178,10 +176,34 @@ function reconcile(store: Store, paths: Files, observed: StoreWitness, pin: Head
   throw new StoreWitnessRefused("unproved");
 }
 
-export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "restore", operationId?: string) {
+function provesStartupMismatch(db: Source, prior: StoreWitness, image: StoreWitness, descriptors: ReadDescriptors) {
+  if (prior.fences === image.fences || prior.schemaVersion !== image.schemaVersion || prior.generation !== image.generation) return false;
+  try { return provesCheckpointMismatch(db, prior, descriptors); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    throw new StoreWitnessRefused("generation", error);
+  }
+}
+
+function observeStore(db: Source, store: Store, pin: Head | undefined, input: {
+  mode: "enroll" | "stop" | "restore"; operationId: string | undefined; descriptors: ReadDescriptors | undefined;
+}) {
+  const epoch = input.operationId ?? pin?.current?.epoch ?? randomUUID();
+  if (!pin || (!pin.pending && input.mode !== "enroll")) return imageOf(store, db, epoch, signedDigests(db));
+  using proof = captureRestoreWriteFenceProof(readSource => readSource(db));
+  const image = imageOf(store, db, epoch, { fences: proof.digest });
+  if (!pin.pending && pin.current && input.descriptors && provesStartupMismatch(db, pin.current, image, input.descriptors)) return undefined;
+  return image;
+}
+
+export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "restore", operationId?: string, descriptors?: ReadDescriptors) {
   const paths = files(store), path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db");
   const pin = read(paths, "pin", Pin);
-  const observed = withReadonlyAuthoritySnapshot(path, db => imageOf(store, db, operationId ?? pin?.current?.epoch ?? randomUUID()));
+  const observed = withReadonlyAuthoritySnapshot(path, db => observeStore(db, store, pin, { mode, operationId, descriptors }));
+  if (!observed) {
+    if (!same(current(store, paths), pin?.current)) throw new StoreWitnessRefused("stale");
+    return;
+  }
   if (pin?.pending) return reconcile(store, paths, observed, pin);
   if (pin) {
     const prior = current(store, paths);
@@ -213,10 +235,10 @@ function upgradePrior(store: Store, paths: Files, source: UpgradeSource) {
 }
 
 export function inspectStartupStore(machine: RuntimeAdmission, profileId: string,
-  inspection: { schemaVersion: number; authorityGeneration: number; authorityContentFingerprint: string }) {
+  inspection: { schemaVersion: number; authorityGeneration: number; authorityContentFingerprint: string }, descriptors?: ReadDescriptors) {
   machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
   const store = storeOwner(machine, profileId);
-  if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll");
+  if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll", undefined, descriptors);
   upgradePrior(store, files(store), { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration,
     fingerprint: inspection.authorityContentFingerprint });
 }
@@ -238,7 +260,9 @@ function commitDigest({ database, delta, upgrade }: Commit, prior: StoreWitness 
   const previous = reusable ? cache.proof : undefined;
   const unchanged = [...delta.tables].every(name => unrelated.has(name));
   const proof = unchanged ? previous : advanceRestoreFenceDigest(database, delta.tables, previous);
-  return { digest: proof?.digest ?? prior.fences, cache: proof && { proof, schema, high: delta.high, dataVersion: delta.dataVersion } };
+  const digests = unchanged ? { fences: prior.fences, ...(prior.checkpoints && { checkpoints: prior.checkpoints }) }
+    : signedDigests(database, proof);
+  return { digests, cache: proof && { proof, schema, high: delta.high, dataVersion: delta.dataVersion } };
 }
 
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
@@ -249,7 +273,7 @@ export function commitWithStoreWitness(input: Commit, commit: () => void) {
   withPrivateFileLock(store.control, paths.lock, held => {
     const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
     const fences = commitDigest(input, prior);
-    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), fences?.digest);
+    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), fences?.digests ?? signedDigests(database));
     const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
     if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
     held.assertHeld();

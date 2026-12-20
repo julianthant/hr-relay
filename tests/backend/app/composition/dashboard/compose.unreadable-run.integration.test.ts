@@ -13,6 +13,9 @@ import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/r
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { profileBrowserClosure } from "../../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { requireStoreWitness, storeOwner } from "../../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { provesCheckpointMismatch } from "../../../../../src/backend/storage/sqlite/checkpoint-witness.js";
+import { withReadonlyAuthoritySnapshot } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { isStartupProfileHeld, startupStandingForProfile } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
@@ -320,6 +323,8 @@ async function seedFinishedConfinedRun(fixture: Fixture, clock: ReturnType<typeo
     expect(writer.authority.runs.get(damaged)?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
     writer.authority.runs.enqueue(healthy);
   }
+  const store = storeOwner(fixture.admission, fixture.admission.profileBinding.profileId);
+  const { fences } = requireStoreWitness(store, fixture.path);
   fixture.admission.release();
   fixture.machine.release();
   const reader = new DatabaseSync(fixture.path, { readOnly: true });
@@ -329,6 +334,8 @@ async function seedFinishedConfinedRun(fixture: Fixture, clock: ReturnType<typeo
       .get(damaged, TERMINAL_CHAIN_NODE)).payload_json;
   } finally { reader.close(); }
   damageTerminalChainCheckpoint(fixture.path, payload);
+  expect(withReadonlyAuthoritySnapshot(fixture.path, database =>
+    provesCheckpointMismatch(database, { fences }, () => [personLookupDescriptor]))).toBe(true);
   return { configFingerprint: snapshot.fingerprint, damaged, healthy: healthy.envelope.runId };
 }
 

@@ -918,6 +918,16 @@ its snapshots.
 It repeats the proof on reopen and after changes. Backup verification stays strict. A second damaged owner or any unproved dependency
 holds the person.
 
+When write evidence brings checkpoints into the stopped-store witness, startup requires the
+authenticated pin and witness to agree on the owner, schema and generation. If the fence digest
+differs, startup repeats confinement on the same read-only snapshot. It can reconstruct the
+declared task output schema hash in memory and compare the entire original fence digest.
+Ordinary publication also signs a second digest of the same rows with canonical checkpoint
+outputs represented by their exact hashes. Only the proved damaged checkpoints may supply their
+stored output digests in that comparison. Every other output is hashed from its contents.
+If neither comparison succeeds, the person stays held. The comparison leaves the source, pin
+and witness untouched. Pending transitions, shutdown and restore still require exact fences.
+
 A live writer reuses SHA-256 prefixes and up to 8 MiB of encoded restore rows per connection.
 Reuse requires the authenticated prior publication and digest, the same SQLite data and schema
 versions, and a contiguous change log from the committed cursor. Changed tables are sorted again.
