@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { convertedState, historicalSource } from "../../../../scripts/proof/accounts-upgrade-proof.js";
 import { createCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
@@ -18,7 +19,8 @@ import { healthyRuntimePreflightRunners } from "../../../support/fixtures/prefli
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -53,23 +55,43 @@ function verifyUniversityAccess(machine: RuntimeAdmission, profileId: string) {
   } finally { admission.release(); }
 }
 
+async function seedHistory(machine: RuntimeAdmission, profileId: string) {
+  const admission = machine.profiles.admitProfile(profileId);
+  try {
+    const context = composeSelectedProfileStorage({
+      machineAdmission: machine, admission, credentials: createCredentialStore({ admission, stateRoot: admission.stateRoot }),
+      hostFacts: { primaryDisplay: null }, clock: systemClock,
+    });
+    try {
+      const { authority } = context.database;
+      const config = authority.runtimeConfig.get();
+      assert.ok(config);
+      const snapshot = authority.configSnapshots.get(config.configSnapshotId);
+      assert.ok(snapshot && snapshot.config.paths.browserProfileRoot === join(admission.stateRoot, "browsers"), "unbound profile snapshot");
+      const runId = crypto.randomUUID();
+      const record = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId, itemId: runId,
+        descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
+        configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId } });
+      authority.runs.enqueue(record);
+      return { runId, config, snapshot, record: authority.runs.get(runId) };
+    } finally {
+      context.sessionBackups.requestCancellation();
+      try { await context.account.close(); }
+      finally { context.database.close(); }
+    }
+  } finally { admission.release(); }
+}
+
 async function fixture(history = false, loginFree = false, blank = false) {
   const world = await createProfileSessionWorld(), session = world.open();
-  const active = blank ? session.openInstallationPerson({ createWorkspace: true, at: systemClock.now().toISOString() }) : await world.signUp(session, { firstName: "Test", lastName: "Person", ...BOUND_FIXTURE_SIGN_IN,
-    createdAt: "2026-09-06T12:00:00.000Z" });
+  const active = blank ? session.openInstallationPerson({ createWorkspace: true, at: systemClock.now().toISOString() })
+    : await world.signUp(session, {
+      firstName: "Test", lastName: "Person", ...BOUND_FIXTURE_SIGN_IN, createdAt: "2026-09-06T12:00:00.000Z",
+    });
   assert.ok(active.state === "active");
   const lifetime = world.machine.lifetime, workspace = world.machine.readInstallationContext()?.workspace;
   assert.ok(lifetime instanceof RuntimeLifetimeLock && workspace !== undefined);
-  const run = history ? withDatabase(world.machine, active.profileId, database => {
-    if (!database.authority.runtimeConfig.get()) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    const config = database.authority.runtimeConfig.get(); assert.ok(config);
-    const runId = crypto.randomUUID();
-    const record = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId, itemId: runId,
-      descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
-      configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId } });
-    database.authority.runs.enqueue(record);
-    return { runId, config, record: database.authority.runs.get(runId) };
-  }) : undefined;
+  const run = history ? await seedHistory(world.machine, active.profileId) : undefined;
   await session.close();
   world.machine.release();
   onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
@@ -103,6 +125,7 @@ function verifyRecoveredWorkspace(f: Fixture) {
     withDatabase(live, f.active.profileId, database => {
       assert.deepEqual(database.authority.runs.get(run.runId), run.record);
       assert.deepEqual(database.authority.runtimeConfig.get(), run.config);
+      assert.ok(isDeepStrictEqual(database.authority.configSnapshots.get(run.config.configSnapshotId), run.snapshot), "stored snapshot changed");
     });
   } finally { live.release(); }
 }
@@ -177,8 +200,10 @@ async function openConvertedWorkspace(f: Fixture, checkRetiredRoutes = false) {
   try {
     const origin = `http://127.0.0.1:${app.port}`, base = `${origin}/api/v1/profile`;
     const opened = await fetch(`${base}/state`);
-    assert.equal(opened.status, 200);
-    const active = PublicProfileStateSchema.parse(await opened.json());
+    const responseBody: unknown = await opened.json();
+    const diagnostic = z.looseObject({ code: ErrorCatalogCodeSchema }).safeParse(responseBody);
+    assert.equal(opened.status, 200, diagnostic.success ? diagnostic.data.code : "workspace open failed");
+    const active = PublicProfileStateSchema.parse(responseBody);
     assert.ok(active.state === "active" && active.profileId === f.active.profileId);
     const credential = opened.headers.get("x-relay-session");
     assert.ok(credential);
@@ -204,6 +229,26 @@ async function openConvertedWorkspace(f: Fixture, checkRetiredRoutes = false) {
     assert.deepEqual(PublicProfileStateSchema.parse(await state.json()), active);
   } finally { await app.stop(); }
 }
+
+it.each(["replacement", "mutation"])("rejects authority seal %s in the conversion proof", async change => {
+  const f = await fixture();
+  const source = historicalSource(f);
+  f.start();
+  convertedState(f, source);
+  const path = join(f.machine, "authority-seal-key");
+  const original = readFileSync(path);
+  if (change === "replacement") {
+    const stage = path + ".stage";
+    privatePath.writePrivateStage(stage, original);
+    privatePath.replacePrivateFile(stage, path);
+    assert.ok(readFileSync(path).equals(original));
+  } else {
+    const changed = Buffer.from(original);
+    changed.writeUInt8(original.readUInt8(0) ^ 1, 0);
+    writeFileSync(path, changed);
+  }
+  assert.throws(() => convertedState(f, source), /authority-seal-changed/u);
+});
 
 it.each(["profile-pepper", "profile-verifiers.json"])("refuses a surviving %s after conversion", async name => {
   const f = await fixture(), source = historicalSource(f);
