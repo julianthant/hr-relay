@@ -194,6 +194,10 @@ function inRegion(p: Planning, node: RuntimeFlowNode, index: number, retainedAcc
   return true;
 }
 
+function approvalRead(p: Planning, node: RuntimeFlowNode) {
+  return p.recheck?.active === false && node.kind === "task" && node.replay === "always-rerun";
+}
+
 function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
   const { envelope } = p.context;
   const { accounting } = p.state;
@@ -214,7 +218,7 @@ function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
   }
   const explicit = startIndex !== undefined && envelope.continuation === undefined;
   if (!inRegion(p, node, index, retainedAccounting)) return;
-  const recheckAncestor = recheck !== undefined && index < (startIndex ?? 0);
+  const recheckAncestor = recheck !== undefined && index < (startIndex ?? 0) && !approvalRead(p, node);
   if (node.kind === "task") return prepareTask(p, node, { explicit, retainedAccounting, recheckAncestor });
   if (node.kind === "gate") return planGate(p, node, explicit);
   planControl(p, node, explicit);
@@ -234,7 +238,7 @@ function requireReadOnlyRecheck(p: Planning) {
 function requireRetainedAncestors(p: Planning) {
   for (const node of p.context.nodes.slice(0, p.startIndex)) {
     const entry = p.plan.get(node.id);
-    if (entry === undefined || entry.mode === "execute" && node.kind !== "branch" && node.kind !== "parallel"
+    if (entry === undefined || entry.mode === "execute" && node.kind !== "branch" && node.kind !== "parallel" && !approvalRead(p, node)
       || entry.mode === "asserted" && entry.replay === undefined || entry.mode === "replay-child" && !entry.recheck
       || entry.mode === "replay" && entry.patches !== undefined) {
       throw new RunContinuationRefusedError("recheck-prerequisite-not-retained");

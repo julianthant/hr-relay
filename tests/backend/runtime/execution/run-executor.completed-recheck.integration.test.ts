@@ -211,3 +211,27 @@ it("restores the original draft after target refusal and never reopens it on a l
   assert.deepEqual(database.authority.writeIntents.listByRun(runId), [draft]);
   assert.deepEqual(world.events, before);
 });
+
+it("uses the approved inputs without rereading eligibility when a later submission itself needs a receipt", async () => {
+  const { h, database, world, runId, eligibility } = await confirmedDraft(true, true);
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+  world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });
+  world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost approved submission"); };
+  await h.resume();
+  const run = database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "parked-write", JSON.stringify(run?.lifecycle));
+  assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 2);
+  const { writeIntentId, intentGeneration } = run.lifecycle;
+  assert.equal(h.kernel.execute(resolutionCommand("recheck-write", {
+    runId, expectedVersion: run.version, writeIntentId, intentGeneration }, {})).state, "applied");
+  eligibility.eid = "10899999";
+  h.clock.advanceWall(60000);
+  const offset = world.events.length;
+  world.probeResults.push({ state: "present", proof: world.commitOutput });
+  await h.resume();
+  const done = database.authority.runs.get(runId);
+  assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done?.lifecycle));
+  assert.equal(database.authority.writeIntents.get(writeIntentId)?.status, "committed");
+  assert.deepEqual(world.events.slice(offset).filter(event => /read:|probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
+});

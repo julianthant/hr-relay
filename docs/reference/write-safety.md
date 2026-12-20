@@ -321,8 +321,12 @@ A completed child needs the original manifest, ordered membership and terminal e
 The worker verifies the child plan without admitting children. It never runs an earlier task
 or submission to fill a gap. If a prerequisite fails verification, the same worker releases
 the checked request and parks the original attempt for a fresh operator decision.
+The same rule covers refusal during target admission while the claim, intent and request
+are still unchanged. A committed receipt cannot return to this hold.
 After confirmation, an operator gate may reuse the settled write only when the gate or
-its dependent resume step requires it. Later steps keep their usual admission checks.
+its dependent resume step requires it. On gate resume, `always-rerun` reads run again
+even within their freshness limit. A stale checkpoint still blocks a dependent submission.
+Later steps keep their usual admission checks.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 

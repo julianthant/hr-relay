@@ -139,10 +139,11 @@ function prerequisiteHold(base: ExecutionBase) {
       const run = getRun();
       requireOriginalClaim(run);
       checkCancellation(run);
-      if (run.lifecycle.state !== "validating" && (run.lifecycle.state !== "running" || run.lifecycle.currentNodeId === node.id)) return;
+      if (run.lifecycle.state !== "validating" && run.lifecycle.state !== "running") return;
       const stored = repositories.writeIntents.get(intent.writeIntentId);
       if (stored?.status === "committed" && stored.resolution?.commandId === request.command.commandId) return;
-      if (stored === undefined || canonicalJsonStringify(stored) !== canonicalJsonStringify(intent)) throw new Error("recheck-hold-owner-changed");
+      const current = requestedParkedWriteRecheck(repositories, run, node);
+      if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(request)) throw new Error("recheck-hold-owner-changed");
       const now = instant();
       const message = "The original evidence could not be verified. Check it before requesting another receipt lookup.";
       const { writeIntentId, generation } = intent;
