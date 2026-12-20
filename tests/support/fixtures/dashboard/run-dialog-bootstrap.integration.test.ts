@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import snapshot from "./run-dialog-bootstrap.json" with { type: "json" };
 import workStudy from "./run-dialog-work-study.json" with { type: "json" };
 import separations from "./run-dialog-separations.json" with { type: "json" };
 import onboarding from "./run-dialog-onboarding.json" with { type: "json" };
 import { FIXTURE_BOOTSTRAP } from "./fixture-bootstrap.js";
 import { FIXTURE_CHATGPT_OCR_AVAILABLE, FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "./fixture-chatgpt-account.js";
-import { never, RUN_DIALOG_READY, runDialogClient } from "./run-dialog-story-fixtures.js";
+import { never, RUN_DIALOG_CRM, RUN_DIALOG_READY, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogClient } from "./run-dialog-story-fixtures.js";
 import { REGENERATE_RUN_DIALOG_WORKFLOWS, serializeRunDialogWorkflow } from "./run-dialog-workflow-fixtures.js";
 
 it("the Run dialog's saved bootstrap is the served fixture bootstrap", () => {
@@ -45,4 +46,15 @@ it("the pending story answer remains unsettled through the next event loop turn"
   const pending = Symbol("pending");
   const observed = await Promise.race([never(), new Promise(resolve => setImmediate(() => resolve(pending)))]);
   assert.equal(observed, pending);
+});
+
+it("the CRM worksheet story uses the descriptor's read-only roster reference", async () => {
+  const workflow = RUN_DIALOG_SEVERAL_SHEETS_CATALOG.find(entry => entry.id === RUN_DIALOG_CRM)?.served;
+  assert.ok(workflow);
+  const descriptor = WorkflowBootstrapPrimitiveSchema.parse(JSON.parse(await serializeRunDialogWorkflow(RUN_DIALOG_CRM)));
+  assert.equal(workflow.workflowId, descriptor.id);
+  assert.equal(workflow.label, descriptor.label);
+  assert.deepEqual(workflow.requiredWorkbookFields, descriptor.start.requiredWorkbookFields);
+  assert.deepEqual(workflow.workbookReference, descriptor.start.workbookReference);
+  assert.deepEqual(workflow.workbookReference?.writableFields, []);
 });
