@@ -27,7 +27,6 @@ export function ProtectedPencilRow({ editor, name, label, thing, description }: 
 }) {
   const [open, setOpen] = useState(false);
   const readOnly = useContext(DashboardAccessContext) !== "installed";
-  if (readOnly && open) setOpen(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const { setExplicitSave } = editor.protectedEditor;
   useEffect(() => { setExplicitSave(open); return () => setExplicitSave(false); }, [open, setExplicitSave]);
@@ -35,7 +34,7 @@ export function ProtectedPencilRow({ editor, name, label, thing, description }: 
   const authority = editor.editor.document.protectedSettings;
   const credentials = editor.protectedEditor;
   const stored = authority.state === "available" ? authority.entries[name] : undefined;
-  const disabled = credentials.locked || authority.state !== "available" || editor.readProblem !== undefined;
+  const disabled = readOnly || credentials.locked || authority.state !== "available" || editor.readProblem !== undefined;
   const operation = credentials.draft[name];
   const typed = operation?.kind === "set" ? operation.raw.trim() : "";
   const changed = typed !== "" && !sameUsername(name, stored, typed);

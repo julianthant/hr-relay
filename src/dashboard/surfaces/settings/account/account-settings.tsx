@@ -126,7 +126,6 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
   const { list, setList, currentOwner, refresh } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
   const readOnly = useContext(DashboardAccessContext) !== "installed";
-  if (readOnly && selected !== undefined) select(undefined);
   const setup = useRef<HTMLButtonElement>(null);
   const { toast } = useToasts();
   const [pending, setPending] = useState<readonly PendingKey[]>([]);
