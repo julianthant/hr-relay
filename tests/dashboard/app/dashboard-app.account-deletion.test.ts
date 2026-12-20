@@ -11,7 +11,6 @@ import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { PublicProfileStateSchema } from "../../../src/models/profiles/public-profile.js";
-import { operatorFailureSentence } from "../../../src/models/failures/error-catalog.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
@@ -85,6 +84,7 @@ it("enables the served account control and deletes only after explicit confirmat
   assert.deepEqual(requests, [{ path: "/api/v1/profile/delete-account", body: { confirmed: true,
     expectedProfileId: "00000000-0000-4000-8000-000000000001", expectedEpoch: 1 } }]);
   assert.equal(button("Erasing…").disabled, true);
+  await vi.waitFor(() => assert.equal(document.activeElement?.textContent, "Erasing Relay data…"));
   assert.match(document.querySelector('[aria-label="Account"]')?.textContent ?? "", /Erasing Relay data…/u);
   assert.deepEqual(profileReads, [null]);
   await act(async () => response.resolve(Response.json({ state: "signed-out", signUpRequired: true })));
@@ -101,7 +101,8 @@ it.each(["logoutIncomplete", "resumable"])("holds a signed-out deletion reply wi
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
-  const message = operatorFailureSentence("PROFILE_ACCOUNT_DELETION_REFUSED");
+  const message = flag === "logoutIncomplete" ? "Workspace closure is incomplete. Restart Relay to settle it. Reload Relay to check the workspace."
+    : "Relay couldn’t confirm data erasure. Reload Relay to check the workspace.";
   assert.deepEqual(profileReads, [null]);
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
   for (const name of ["General", "Account"]) {
@@ -113,21 +114,28 @@ it.each(["logoutIncomplete", "resumable"])("holds a signed-out deletion reply wi
   const trigger = button("Erase Relay data");
   assert.equal(trigger.disabled, true);
   await act(async () => trigger.click());
-  assert.equal(document.querySelector('[role="dialog"]'), null);
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
   assert.equal(requests.length, 1);
   assert.deepEqual(profileReads, [null]);
 });
 
-for (const outcome of ["refused", "error", "cancelling", "lost"] as const) it(`keeps ${outcome} deletion locked and visible across Settings navigation`, async () => {
-  const { requests } = await mount(async () => {
+for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as const) it(`keeps ${outcome} deletion locked and visible across Settings navigation`, async () => {
+  const { requests, profileReads } = await mount(async () => {
     if (outcome === "lost") throw new Error("private transport diagnostic");
     return Response.json(outcome === "cancelling" ? { state: "cancelling", operationId: "00000000-0000-4000-8000-000000000002" }
-      : { state: outcome, code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+      : outcome === "busy" ? { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }
+        : { state: outcome, code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
   });
   await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
-  const message = operatorFailureSentence("PROFILE_ACCOUNT_DELETION_REFUSED");
+  const message = outcome === "lost" ? "Relay couldn’t confirm data erasure. Reload Relay to check the workspace."
+    : outcome === "cancelling" ? "Data erasure is still pending. Reload Relay to check the workspace."
+      : outcome === "busy" ? "Wait for Relay to finish the current operation. Reload Relay to check the workspace."
+        : "Data erasure did not finish. Reload Relay to check the workspace.";
+  await vi.waitFor(() => assert.equal(document.activeElement?.textContent, message));
+  assert.equal(button("Reload").disabled, false);
+  assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
   assert.equal(button("Erase Relay data").disabled, true);
   await act(async () => button("Erase Relay data").click());
@@ -139,4 +147,25 @@ for (const outcome of ["refused", "error", "cancelling", "lost"] as const) it(`k
   assert.equal(button("Erase Relay data").disabled, true);
   assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic|Set up Relay/u);
   assert.equal(requests.length, 1);
+  assert.deepEqual(profileReads, [null]);
+  assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
+});
+
+it.each(["stay", "move"])("preserves keyboard focus on %s when an erase reply arrives later", async movement => {
+  const reply = Promise.withResolvers<Response>();
+  const { requests, profileReads } = await mount(() => reply.promise);
+  await act(async () => button("Erase Relay data").click());
+  const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
+  await act(async () => button("Erase Relay data", dialog).click());
+  await vi.waitFor(() => assert.equal(document.activeElement?.textContent, "Erasing Relay data…"));
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
+  assert.ok(search);
+  const status = document.activeElement;
+  if (movement === "move") search.focus();
+  await act(async () => reply.reject(new TypeError("private transport diagnostic")));
+  assert.equal(document.activeElement === (movement === "move" ? search : status), true);
+  assert.match(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent ?? "", /couldn’t confirm data erasure/u);
+  assert.equal(button("Erase Relay data").disabled, true);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(profileReads, [null]);
 });

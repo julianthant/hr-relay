@@ -65,7 +65,7 @@ for (const outcome of ["refused", "error", "cancelling", "active", "lost"] as co
   await act(async () => h.session().deleteAccount());
   assert.deepEqual(h.session().state, active());
   assert.deepEqual(h.session().accountDeletion, outcome === "refused" || outcome === "error"
-    ? { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" } : { state: "uncertain" });
+    ? { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" } : outcome === "cancelling" ? { state: "uncertain", reason: "pending" } : { state: "uncertain" });
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); await h.session().deleteAccount(); });
   assert.equal(f.calls.length, 2);
   assert.equal(f.deletes().length, 1);
@@ -82,7 +82,7 @@ it.each(["logoutIncomplete", "resumable"])("keeps %s deletion unresolved without
     await h.session().deleteAccount(erased);
   });
   assert.deepEqual(h.session().state, active());
-  assert.deepEqual(h.session().accountDeletion, { state: "uncertain" });
+  assert.deepEqual(h.session().accountDeletion, flag === "logoutIncomplete" ? { state: "uncertain", reason: "incomplete" } : { state: "uncertain" });
   assert.equal(erased.mock.calls.length, 0);
   assert.equal(f.calls.filter(call => call.path.endsWith("/state")).length, 1);
   assert.equal(f.deletes().length, 1);
@@ -105,9 +105,10 @@ for (const replacement of ["client", "epoch", "unmount"] as const) it(`ignores a
   await act(async () => { response.resolve(Response.json({ state: "signed-out", signUpRequired: true })); await pending; await oldDelete(); });
   assert.equal(f.deletes().length, 1);
   if (replacement !== "unmount") {
-    assert.deepEqual(h.session().state, active(2));
+    assert.deepEqual(h.session().state, replacement === "epoch" ? { state: "refused", code: "PROFILE_SESSION_STALE" } : active(2));
     assert.equal(h.session().accountDeletion.state, "idle");
   }
+  if (replacement === "epoch") assert.equal(f.calls.filter(call => call.path.endsWith("/state")).length, 1);
 });
 
 for (const enabled of [true, false]) it(`refuses deletion without active ready authority, enabled=${enabled}`, async () => {

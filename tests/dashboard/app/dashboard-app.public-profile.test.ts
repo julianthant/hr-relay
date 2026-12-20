@@ -254,7 +254,7 @@ describe("served workspace startup", () => {
     assert.deepEqual(await client.readProfileSession(), { ...active, epoch: 2 });
   });
 
-  it.each(["login", "signup"] as const)("a retired %s URL opens the active workspace", async onboarding => {
+  it.each(["login", "signup", "setup"] as const)("a retired %s URL opens the active workspace", async onboarding => {
     window.history.replaceState(null, "", "/?onboarding=" + onboarding);
     await mountSurface(appClient(), createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
     await vi.waitFor(() => assert.ok(document.querySelector(".dashboard-shell")));

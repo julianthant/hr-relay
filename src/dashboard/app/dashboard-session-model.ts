@@ -57,7 +57,7 @@ export function useDashboardSession(client: DashboardClient) {
   const publicProfile = usePublicProfileSession(client, true);
   const profile = publicProfile.state;
   const active = profile?.state === "active" ? profile : undefined;
-  const duoReenrol = useDuoReenrol(client, active !== undefined, active, publicProfile.settleProfile);
+  const duoReenrol = useDuoReenrol(client, active !== undefined && publicProfile.accountDeletion.state === "idle", active, publicProfile.settleProfile);
   const startupFailure = startupFailureSentence(profile, publicProfile.failure, publicProfile.refusal);
   const bootstrap = useBootstrap(profile, active !== undefined);
   const { target, owner } = useAccountOwner(client, active);
@@ -114,10 +114,11 @@ export function dashboardScreen(session: DashboardSession, route: AppRouteState)
   return bootstrap.state === "failed" ? "boot-failure" : "workspace";
 }
 
-export function accountPageOf({ client, active, owner, duoReenrol }: DashboardSession): AccountPage | undefined {
+export function accountPageOf({ client, active, owner, duoReenrol, publicProfile }: DashboardSession): AccountPage | undefined {
   if (active?.account === undefined) return undefined;
+  const available = publicProfile.accountDeletion.state === "idle";
   const readAccount = async (signal?: AbortSignal) => sameSessionAccount(await client.readProfileSession(signal), active);
-  return { values: active.account, returnFocus: duoReenrol.returnFocus, duoKeys: owner?.duoKeys, duoNotSetUp: active.duoState === "not-set-up",
-    onDuoSetup: active.duoState === "pending" ? undefined : duoReenrol.begin,
-    details: request => client.changeProfileDetails(request), readAccount };
+  return { values: active.account, returnFocus: duoReenrol.returnFocus, duoKeys: available ? owner?.duoKeys : undefined, duoNotSetUp: active.duoState === "not-set-up",
+    onDuoSetup: !available || active.duoState === "pending" ? undefined : duoReenrol.begin,
+    details: request => client.changeProfileDetails(request), readAccount: available ? readAccount : undefined };
 }

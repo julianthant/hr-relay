@@ -307,10 +307,11 @@ for (const code of ["PROFILE_LOGOUT_BLOCKED", "PROFILE_ALREADY_SET_UP", "BROWSER
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     if (code === "PROFILE_ALREADY_SET_UP") {
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      assert.equal(paths.filter(path => path.endsWith("/state")).length, 4);
-      assert.deepEqual(session.state, { state: "refused", code }, "an ordinary refusal survives signed-out and foreign draft reads");
+      assert.equal(paths.filter(path => path.endsWith("/state")).length, 1);
+      assert.deepEqual(session.state, { state: "refused", code }, "an ordinary refusal requires reload");
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-      assert.deepEqual(session.state, active);
+      assert.equal(paths.length, 1);
+      assert.deepEqual(session.state, { state: "refused", code });
     } else {
       assert.deepEqual(session.state, { state: "signed-out", signUpRequired: false });
       assert.equal(session.port.unavailable, false);

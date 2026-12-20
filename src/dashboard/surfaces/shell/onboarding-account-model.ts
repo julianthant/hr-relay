@@ -4,7 +4,7 @@ import { isFinalSignedOut } from "../../client/profile-wire.js";
 import { failedState } from "./onboarding-profile-state.js";
 import type { SessionCore } from "./onboarding-session-model.js";
 
-type ProfileAccountDeletion = { state: "idle" } | { state: "deleting" } | { state: "uncertain" }
+type ProfileAccountDeletion = { state: "idle" } | { state: "deleting" } | { state: "uncertain"; reason?: "pending" | "incomplete" }
   | { state: "refused"; code: Extract<PublicProfileState, { state: "refused" | "error" }>["code"] };
 type ActiveProfile = Extract<PublicProfileState, { state: "active" }>;
 
@@ -47,6 +47,8 @@ export function useProfileAccountActions(core: SessionCore, active: ActiveProfil
             }, () => { if (watched()) core.fail(); });
           }
           else if (failedState(value)) publish({ state: "refused", code: value.code });
+          else if (value.state === "cancelling") publish({ state: "uncertain", reason: "pending" });
+          else if (value.state === "signed-out" && value.logoutIncomplete) publish({ state: "uncertain", reason: "incomplete" });
           else publish({ state: "uncertain" });
         } catch { if (current()) publish({ state: "uncertain" }); }
       });

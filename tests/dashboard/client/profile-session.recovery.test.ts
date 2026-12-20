@@ -31,25 +31,45 @@ function tab(answer: (count: number) => Response, baseUrl = location.origin) {
   return { calls, read: () => client.readProfileSession() };
 }
 
-it.each(["lost", "busy"])("recovers a %s deletion reply on same-tab reload without another mutation", async outcome => {
-  let mutations = 0;
+it.each(["lost", "busy", "refused"])("recovers a %s deletion reply on same-tab reload without another mutation", async outcome => {
+  let mutations = 0, reads = 0;
   const client = createDashboardClient({ baseUrl: location.origin, fetchImpl: async url => {
-    if (url.endsWith("/state")) return Response.json(active, { headers });
+    if (url.endsWith("/state")) { reads++; return Response.json(active, { headers }); }
     assert.ok(url.endsWith("/delete-account"));
     mutations++;
     if (outcome === "lost") throw new TypeError("lost");
-    return Response.json({ state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }, { status: 409 });
+    return Response.json({ state: "refused", code: outcome === "busy" ? "PROFILE_TRANSITION_BLOCKED" : "PROFILE_ACCOUNT_DELETION_REFUSED" }, { status: 409 });
   } });
   await client.readProfileSession();
   const deletion = client.deleteProfileAccount({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch });
   if (outcome === "lost") await assert.rejects(deletion);
   else assert.equal((await deletion).state, "refused");
   assert.equal(sessionStorage.getItem(ending), "new-session");
-  const fresh = { ...active, epoch: 3, profileId: outcome === "lost" ? operationId : active.profileId };
-  const reload = tab(count => count === 1 ? Response.json({ ...signedOut, signUpRequired: outcome === "lost" })
-    : Response.json(fresh, { headers }));
-  assert.deepEqual(await reload.read(), fresh);
-  assert.deepEqual(reload.calls, ["new-session", null]);
+  assert.deepEqual(await client.readProfileSession(), { state: "refused", code: "PROFILE_SESSION_STALE" });
+  await assert.rejects(client.readProfileDuoKeys({ profileId: active.profileId, epoch: active.epoch }), /Duo key session changed/u);
+  assert.equal(reads, 1);
+  const fresh = outcome === "refused" ? active : { ...active, epoch: 3, profileId: outcome === "lost" ? operationId : active.profileId };
+  const reloadCalls: (string | null)[] = [];
+  let keyReads = 0;
+  const snapshot = { revision: 1, keys: [] };
+  const reload = createDashboardClient({ baseUrl: location.origin, fetchImpl: async (url, init) => {
+    const sent = new Headers(init?.headers);
+    assert.equal(sent.has("x-relay-resume"), false);
+    assert.equal(init?.method ?? "GET", "GET");
+    if (url.endsWith("/state")) {
+      reloadCalls.push(sent.get("x-relay-session"));
+      return reloadCalls.length === 1 && outcome !== "refused" ? Response.json({ ...signedOut, signUpRequired: outcome === "lost" })
+        : Response.json(fresh, { headers });
+    }
+    assert.ok(url.endsWith("/duo-keys"));
+    assert.equal(sent.get("x-relay-session"), headers["x-relay-session"]);
+    keyReads++;
+    return Response.json({ profileId: fresh.profileId, epoch: fresh.epoch, snapshot });
+  } });
+  assert.deepEqual(await reload.readProfileSession(), fresh);
+  assert.deepEqual(reloadCalls, outcome === "refused" ? ["new-session"] : ["new-session", null]);
+  assert.deepEqual(await reload.readProfileDuoKeys({ profileId: fresh.profileId, epoch: fresh.epoch }), snapshot);
+  assert.equal(keyReads, 1);
   assert.equal(mutations, 1);
   assert.equal(sessionStorage.getItem(ending), null);
   assert.equal(localStorage.getItem(resume), null);

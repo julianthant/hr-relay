@@ -565,7 +565,10 @@ is keyed to the profile and session epoch, and the request carries both as expec
 atomically compares them with the authenticated selection before stopping work, detaching or erasing data. Rendering, navigation and Cancel dispatch nothing; confirmation
 dispatches once and disables deletion. Only the delete endpoint's final signed-out acknowledgment clears
 the session and triggers one fresh workspace read. Refused, nonfinal and lost replies stay visible and locked across Settings navigation,
-without automatic retry or an erasure claim. A missing served profile keeps the control unavailable.
+without automatic retry or an erasure claim. While held, the same client cannot reopen workspace authority
+or read protected Duo keys. Reload checks the workspace through the ordinary startup read.
+The confirmation returns focus to the status or refusal when the erase button is disabled.
+A missing served profile keeps the control unavailable.
 
 Shared date controls display `MM/DD/YYYY` and preserve partial input during unrelated renders. The display settings edit `display.screenWidth` and `display.screenHeight`.
 

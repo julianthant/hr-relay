@@ -19,7 +19,8 @@ type DashboardScreenProps = Omit<WorkspaceInput, "profile" | "boot"> & Readonly<
 function BootFailure({ session }: { session: DashboardSession }) {
   const { startupFailure, bootstrap, profile } = session;
   const code = bootstrap.state === "failed" ? bootstrap.error.code : undefined;
-  const reason = startupFailure ?? signInProblems(profile, false).problem ?? (code === undefined ? UNSERVED_START_FAILURE : startupProblem(code));
+  const reason = startupFailure ?? signInProblems(profile, false).problem
+    ?? (profile?.state === "refused" ? startupProblem(profile.code, profile.message) : code === undefined ? UNSERVED_START_FAILURE : startupProblem(code));
   return <BootFailureNotice reason={reason} />;
 }
 
@@ -41,8 +42,12 @@ export function BootFailureNotice({ reason }: { reason: string }) {
 function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onErased }: { publicProfile: DashboardSession["publicProfile"]; onErased: () => void }) {
   if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
   if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
-  const code = accountDeletion.state === "uncertain" ? "PROFILE_ACCOUNT_DELETION_REFUSED" : accountDeletion.code;
-  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: operatorFailureSentence(code) }} />;
+  const message = accountDeletion.state === "refused"
+    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? "Data erasure did not finish." : operatorFailureSentence(accountDeletion.code)
+    : accountDeletion.reason === "pending" ? "Data erasure is still pending."
+      : accountDeletion.reason === "incomplete" ? "Workspace closure is incomplete. Restart Relay to settle it."
+        : "Relay couldn’t confirm data erasure.";
+  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `${message} Reload Relay to check the workspace.` }} />;
 }
 
 function profileOf(session: DashboardSession, onErased: () => void): WorkspaceInput["profile"] {
