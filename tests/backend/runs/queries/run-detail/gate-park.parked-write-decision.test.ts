@@ -32,6 +32,13 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(decision.options.map(({ confirm }) => confirm), [confirmOf("recheck-write"), confirmOf("resolve-write-absent")]);
   });
 
+  it("names the parked HR inquiry without serving an absence answer", () => {
+    const decision = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the HR inquiry save in ServiceNow?");
+    assert.equal(decision.context, "Submit did not confirm. Check the saved inquiry and its attached PDF in ServiceNow.");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+  });
+
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {
     const decision = parkedWriteDecision(KUALI, [RECHECK, ABSENT]);
     assert.equal(decision.type, "write-unknown");
