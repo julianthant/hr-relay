@@ -332,7 +332,10 @@ it("keeps the unknown intake result through a failed session read and its retry"
   assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
   assert.equal(check.isConnected && check.disabled, true);
   assert.equal(h.button("Re-validate").disabled, true);
-  await flush(() => { check.click(); h.button("Re-validate").click(); });
+  await flush(() => {
+    check.click();
+    h.button("Re-validate").click();
+  });
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 0);
   await flush(() => finish(Response.json(before)));
