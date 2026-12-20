@@ -10,23 +10,18 @@ import type * as FixtureQueueTypes from "../../../fixtures/dashboard/fixture-que
 
 const PROFILE_SCOPE = { profileId: "00000000-0000-4000-8000-000000000001", epoch: 1 };
 
-/** The signed-in, Duo-ready session every fixture BFF serves at `/api/v1/profile/state`. */
 export const FIXTURE_ACTIVE_PROFILE_STATE = PublicProfileStateSchema.parse({
   state: "active", ...PROFILE_SCOPE, duoState: "ready",
-  account: { name: "Smoke Test", initials: "ST", timekeeper: "Smoke Test", timekeeperInitials: "ST", lastSignedInAt: "2026-11-10T08:30:00-08:00" },
+  account: { name: "Smoke Test", initials: "ST", timekeeper: "Smoke Test", timekeeperInitials: "ST" },
 });
 export const FIXTURE_DUO_KEYS = ProfileDuoKeysReadSchema.parse({ ...PROFILE_SCOPE, snapshot: { revision: 1,
   keys: [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Smoke security key", addedAt: "2026-11-10T16:30:00.000Z" }] } });
 
 export interface FixtureDashboardProfile {
-  /** Every bootstrap fact the browser reads before it selects a route. */
   readonly bootstrap: FrontendBootstrapWire;
-  /** The corresponding day snapshot, including the same descriptor-set hash. */
   readonly day: DashboardDayWire;
   readonly descriptorHash: string;
-  /** An optional exact plan for an interaction-specific fixture profile. */
   readonly startPlan?: StartPlanResponse;
-  /** An optional exact command receipt for an interaction-specific profile. */
   readonly commandResult?: CommandResult;
 }
 

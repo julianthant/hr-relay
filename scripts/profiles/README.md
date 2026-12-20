@@ -11,7 +11,7 @@ Run the profile command from a Relay checkout other than the copy you are updati
    a detached worktree, installs dependencies, records the branch in that worktree, and prints the
    profile, ref, SHA, ports, and the start command. The branch must contain the branch-reading launcher.
    Run `npm run dashboard` in the refreshed staging or development copy.
-2. [Sign in to the copy](#sign-in), then quit the dashboard without signing out.
+2. Wait for the dashboard to open its own workspace, then stop it before importing.
 3. Run the same profile command with `--source-person <production profile UUID>` to import the
    workbook library and run history into the selected isolated person. Use that same argument on subsequent
    refreshes. For example, the staging command is
@@ -51,7 +51,7 @@ The first command copies the stopped development data and prints the branch, fol
 ports. Repeat it to see the same values without refreshing the copy. The command leaves Git
 worktrees alone. In the matching checkout, run `npm run dashboard` or start `npm run backend`
 and then `npm run web`. Each dashboard uses its registered folder and ports, so other branches
-and the development copy can stay open. To resume the copied session, run
+and the development copy can stay open. To open a browser for verification, run
 `npx tsx scripts/profiles/copy-signin.ts` instead. Use the printed attach command, whose
 session name is `relay-` followed by the registered branch folder. Approve any Duo prompt
 on your phone. The clone cannot sign it.
@@ -73,35 +73,33 @@ Inspect the schema and boot logs in the printed copy. Press Ctrl+C to stop the b
 the copy until its quit-time backup finishes. The copy can read the source keychain entries and
 refuses keychain changes and Duo signing.
 
-## Sign in
+## Open a copy for verification
 
-Stop any running copy dashboard before signing in. From a staging, development or registered
+Stop the matching dashboard first. From a staging, development or registered
 branch checkout, run `npx tsx scripts/profiles/copy-signin.ts`. The checkout selects its own
 copy and refuses a different name. From an unregistered branch, name the installed copy
 with `npx tsx scripts/profiles/copy-signin.ts development` or substitute `staging`.
 Omitting the name on an unregistered branch returns `copy-signin-checkout-refused`.
 
 The command opens a dashboard window and keeps the copy running until you close the window
-or press Ctrl+C. Use the same command to resume that window's session when you haven't
-signed out.
+or press Ctrl+C. It checks for an active installed workspace and a session header before
+printing the loopback attach command. A refusal stops the launch. Opening a new or existing
+copy needs no private file and never starts enrollment.
 
-Create `~/.config/relay/operator-signin.env` with mode `600` and the four entries
-`RELAY_EMAIL`, `RELAY_PASSWORD`, `UCPATH_USERNAME`, and `UCPATH_PASSWORD`.
-The copy uses the normal encrypted Relay settings for its own sign-up and keeps the
-UCPath values in memory for Duo setup. If Duo requires confirmation on an existing
-device, the launcher prints `approve the Duo request on your phone`. A result line
-reports whether the copy signed in or resumed and how many phone approvals it needed.
-It then prints `attach: playwright-cli attach relay-<profile>`: the signed-in window is bound on
-127.0.0.1 for `playwright-cli attach relay-<profile>` until the window closes. The endpoint
-and the resume proof never appear in the output.
+The operator saves UCSD credentials in **Settings → Account → University access** and
+sets up Duo there. Only the university setup callback reads the operator’s private
+`~/.config/relay/operator-signin.env`. That file must have mode `600` and contain only
+`UCPATH_USERNAME` and `UCPATH_PASSWORD`. Extra keys, unsafe permissions or an unreadable
+file block that step. Leave any file changes and phone approvals to the operator.
+The launcher reports the approval count and keeps the browser endpoint private.
 
 For an approved dry run on a prepared disposable Development clone, set
 `RELAY_RUNTIME_PROFILE=development` and `RELAY_DISPOSABLE_PROFILE_WORKSPACE` to the clone's
 absolute workspace path. From the development copy checkout, run
 `npx tsx scripts/profiles/copy-signin.ts --skip-queued-restore`.
 The launcher pauses copied queued jobs and keeps shutdown-paused runs parked before startup completes. Use **Start dry run**
-to queue the approved run. If sign-in requires Duo, disable Fast Duo in the clone's settings and
-have the operator approve the prompt.
+to queue the approved run. If university sign-in requires Duo, have the operator disable Fast Duo in the
+clone’s settings and approve the prompt.
 
 ## Seeded dashboards for documentation
 

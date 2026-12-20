@@ -41,7 +41,7 @@ async function admitCopy(workspace: string, retainClone: () => void, outside: re
       const registry = machine.readProfileRegistry();
       const row = registry.profiles.find(person => person.profileId === registry.activeProfileId);
       if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready"
-        || row.registration.onboardingCompletion === undefined) throw new Error("footprint-development-sign-in-required");
+        || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) throw new Error("footprint-development-workspace-required");
       const person = machine.profiles.admitProfile(row.profileId);
       return inspectPerson(person, row.profileId);
     } finally { machine.release(); }

@@ -33,7 +33,7 @@ const Pin = z.strictObject({
   upgrade: UpgradeSource.optional(),
 });
 type Head = z.infer<typeof Pin>;
-type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding }>;
+type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding; assertRestoreHeld?(): void }>;
 type Source = Parameters<typeof readMetaRow>[0];
 
 export class StoreWitnessRefused extends Error {
@@ -47,15 +47,24 @@ export class StoreWitnessRefused extends Error {
 export function storeOwner(machine: RuntimeAdmission, profileId: string): Store {
   const context = machine.readInstallationContext();
   if (context === undefined) throw new StoreWitnessRefused("owner-required");
+  const captured = machine.restore.hasCapturedAuthorityRestore() && machine.profileBinding.profileId === profileId;
   return { control: join(context.workspace, ".tracker", "control"), stateRoot: context.locator.stateRoot,
-    binding: { installationId: context.locator.installationId, profileId: z.uuid().parse(profileId) } };
+    binding: { installationId: context.locator.installationId, profileId: z.uuid().parse(profileId) }, ...(captured ? { assertRestoreHeld: () => machine.assertLive() } : {}) };
 }
 
 function files(store: Store) {
   const { control, stateRoot, binding } = store;
   const machine = join(stateRoot, "machine"), name = `stopped-store-${binding.profileId}`;
   if (!noSymlinkAncestry(control, new Map()) || !noSymlinkAncestry(machine, new Map())) throw new StoreWitnessRefused("root");
-  const key = readPrivateFile(join(machine, "profile-pepper"), { label: "lock", maxBytes: 32 });
+  let keyName = "authority-seal-key";
+  if (store.assertRestoreHeld) {
+    store.assertRestoreHeld();
+    const file = readPrivateFile(join(machine, "profile-registry-version.json"), { label: "lock", maxBytes: 1_048_576 });
+    if (!file) throw new StoreWitnessRefused("restore-control");
+    const marker = z.strictObject({ schemaVersion: z.union([z.literal(10), z.literal(11)]) }).parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
+    if (marker.schemaVersion === 10) keyName = "profile-pepper";
+  }
+  const key = readPrivateFile(join(machine, keyName), { label: "lock", maxBytes: 32 });
   if (key?.bytes.length !== 32) throw new StoreWitnessRefused("key");
   return { enrolled: join(control, name + ".enrolled"), pin: join(control, name + ".pin"), witness: join(machine, name + ".json"), lock: name + ".lock", key: key.bytes };
 }

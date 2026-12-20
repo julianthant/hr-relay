@@ -1,7 +1,7 @@
 # Dashboard surfaces
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
-stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks the startup, sign-in or workspace screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
 and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
@@ -15,7 +15,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-session-model.ts` uses `useStartupGate` | `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal | Public profile state and `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
@@ -330,6 +330,13 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start.
+When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
+once at review for confirmed missing setup. The first missing username, password or Duo control
+receives focus. Closing Settings keeps the draft in the mounted workspace and reads readiness
+again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
+the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
+confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
+
 Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
@@ -545,7 +552,7 @@ are retained within the mounted page. Unsaved and uncertain settings drafts part
 
 | Group | Pages |
 | --- | --- |
-| Personal | `general` General, `account` Account |
+| Workspace | `general` General, `account` Account |
 | Data | `spreadsheets` Spreadsheets, `explorer` Explorer, `activity` Analytics |
 | Help | `keyboard` Keyboard |
 
@@ -558,15 +565,17 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates, with Delete account last. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
-Delete account uses the active ready profile's session owner and the typed delete client. Its confirmation
+**Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
-atomically compares them with the authenticated selection before logout, detach or erasure, including
-pending deletion's original epoch. Rendering, navigation and Cancel dispatch nothing; confirmation
-dispatches once and disables deletion. Only the delete endpoint's final signed-out acknowledgment exits
-the profile. Refused, nonfinal and lost replies stay visible and locked across Settings navigation,
-without automatic retry or an erasure claim. A missing served profile keeps the control unavailable.
+atomically compares them with the authenticated selection before stopping work, detaching or erasing data. Rendering, navigation and Cancel dispatch nothing; confirmation
+dispatches once and disables deletion. Only the delete endpoint's final signed-out acknowledgment clears
+the session and triggers one fresh workspace read. Refused, nonfinal and lost replies stay visible and locked across Settings navigation,
+without automatic retry or an erasure claim. While held, the same client cannot reopen workspace authority
+or read protected Duo keys. Reload checks the workspace through the ordinary startup read.
+The confirmation returns focus to the status or refusal when the erase button is disabled.
+A missing served profile keeps the control unavailable.
 
 Shared date controls display `MM/DD/YYYY` and preserve partial input during unrelated renders. The display settings edit `display.screenWidth` and `display.screenHeight`.
 
@@ -899,20 +908,34 @@ Folders groups the document, download, and report pickers. Backup and Restore co
 backup picker are absent. The `fixed-backup` fixture demonstrates fixed paths, folder read failures,
 clipboard failures, and ordinary folder controls without file effects.
 
-### Duo sign-up presentation
+### Workspace startup and Duo
 
-Sign-up presents the Security key as the one required verified enrollment via the institutional sign-in page. Finish stays unavailable until it is verified. Finishing and cancellation stay pending until their owners settle.
+A clean installation opens the workspace directly. University credentials and Duo status live in
+**Settings → Account**. Old setup links open the current workspace when the server confirms access. Startup refusals keep their reason and Reload action.
+
+For an interrupted legacy setup, Finish remains unavailable until the security key is verified.
+Finishing and cancellation stay pending until their owners settle. After a confirmed cancellation,
+the dashboard reads workspace state again before mounting the shell. In Account, Set up Duo
+requires a confirmed protected read of both UCSD fields. The operator commits the first key
+with Use this key. After verified completion or cancellation, the return to Account waits for
+reveal and focuses the Duo row if focus is still free or on the Settings frame. A link to the
+Duo row, including from a workflow check, follows the same rule on return.
+
+If Set up Duo finds a first-key draft from an earlier session, the Interrupted Duo setup screen
+focuses its heading and offers Cancel setup.
+The operator chooses Set up Duo again to start a fresh attempt. If cancellation cannot be verified,
+the recovery notice receives focus and directs the operator to reload and check Account.
+
 The Duo footer shows live setup-window status immediately above its actions. Show window
 focuses the existing owned normal Chromium window. Closed or failed status offers Reopen, including after the
 key is confirmed. Reopen stops only the browser Relay started, proves exit and native
 profile release, then opens one fresh normal window without retrying enrollment or changing Unknown
-readiness. Stop or file-proof failure stays specific and leaves Reopen offered. No whole-sign-up
+readiness. Stop or file-proof failure stays specific and leaves Reopen offered. No whole-setup
 hold or Relay-restart instruction is used. The compact normal Chromium window keeps native
 tab/address chrome visible and contains exactly the owned setup and portal tabs, with no extra window;
 its method cards keep icon, title, one-line subtitle and status chip, without progress tracks.
 Unknown enrollment is labelled Unknown, not failed or completed. Method chips stay on one line.
-The Duo footer confirms Cancel sign-up before calling the existing cancellation owner; returning to
-Details uses the same confirmation. Lost cancellation responses prevent another attempt for that
+The Duo footer confirms Cancel setup before closing the saved draft. Lost cancellation responses prevent another attempt for that
 draft.
 Live enrollment, closure and account publication need
 their runtime acceptance checks.

@@ -7,6 +7,7 @@ import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -22,16 +23,15 @@ import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixt
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { restoreSchema20CompletionFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
 
-const fields = (email: string, clock: TestClock) => ({ email, password: "disposable-fixture-password", at: clock.now().toISOString() });
 
-function signIn(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock, email: string) {
+function openWorkspace(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock) {
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  return { attempt: () => runtime.storage.session.signIn(fields(email, clock)), async close() { await runtime.logout.close("shutdown"); machine.release(); } };
+  return { attempt: () => runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() }), async close() { await runtime.logout.close("shutdown"); machine.release(); } };
 }
 
-async function assertHeld({ workspace, lifetime }: { workspace: string; lifetime: RuntimeLifetimeLock }, clock: TestClock, email: string, code: string): Promise<void> {
-  const session = signIn(workspace, lifetime, clock, email);
+async function assertHeld({ workspace, lifetime }: { workspace: string; lifetime: RuntimeLifetimeLock }, clock: TestClock, code: string): Promise<void> {
+  const session = openWorkspace(workspace, lifetime, clock);
   try { assert.throws(session.attempt, { code }); } finally { await session.close(); }
 }
 
@@ -192,7 +192,7 @@ for (const state of repairStates) it(`restores only SQLite-damaged startup autho
       assert.equal(restore.mock.calls.length, state === "damaged" ? 1 : 0);
     } else {
       if (state !== "recovery-refusal") assert.deepEqual(readFileSync(f.path), startBytes);
-      await assertHeld(f, clock, "fixture@ucsd.edu", held[state]);
+      await assertHeld(f, clock, held[state]);
       const boot = readLocalDebugLog(join(f.workspace, rebuildRuntimeIsolation.stateRoot));
       assert.equal(boot.state, "present");
       const areas = boot.records.flatMap(record => record.payload.kind === "debug" ? [record.payload.event.area] : []);
@@ -218,7 +218,7 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
   } finally { await f.close(); }
 });
 
-for (const selected of ["held", "none", "healthy"] as const) it(`holds one person's version-skewed database while the other person upgrades, recovers and signs in (selected: ${selected})`, async () => {
+for (const selected of ["held", "none", "healthy"] as const) it(`holds one person's version-skewed database while the other upgrades and ambiguous opening refuses (selected: ${selected})`, async () => {
   const first = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const firstProfileId = first.admission.profileBinding.profileId;
   createProfileRegistry(first.machine).advanceSession(null);
@@ -242,14 +242,16 @@ for (const selected of ["held", "none", "healthy"] as const) it(`holds one perso
     const after = JSON.parse(readFileSync(registryPath, "utf8")) as { activeProfileId: string | null; sessionGeneration: number };
     assert.equal(after.activeProfileId, selected === "healthy" ? firstProfileId : null);
     assert.equal(after.sessionGeneration, before.sessionGeneration + (selected === "held" ? 1 : 0));
-    if (selected === "healthy") {
-      const other = signIn(first.workspace, first.lifetime, clock, "second@ucsd.edu");
-      try { const result = other.attempt(); assert.ok(result.state === "refused" && result.code === "PROFILE_TRANSITION_BLOCKED", JSON.stringify(result)); }
-      finally { await other.close(); }
+    assert.equal(startupStandingForProfile(first.lifetime, secondProfileId)?.standing, "held");
+    assert.equal(startupStandingForProfile(first.lifetime, firstProfileId)?.standing, "open");
+    assert.equal(userVersion(first.path), CURRENT_AUTHORITY_SCHEMA_VERSION);
+    const session = openWorkspace(first.workspace, first.lifetime, clock);
+    try {
+      const result = session.attempt();
+      assert.ok(result.state === "refused" && result.code === "PROFILE_MULTIPLE_PEOPLE");
       assert.deepEqual(JSON.parse(readFileSync(registryPath, "utf8")), after);
-    } else await assertHeld(first, clock, "second@ucsd.edu", "STORAGE_PROFILE_FORMAT_UNSUPPORTED");
-    const session = signIn(first.workspace, first.lifetime, clock, "fixture@ucsd.edu");
-    try { const result = session.attempt(); assert.equal(result.state, "active", JSON.stringify(result)); } finally { await session.close(); }
+      assert.deepEqual(readFileSync(second.path), skewed);
+    } finally { await session.close(); }
   } finally { await first.close(); }
 });
 
@@ -269,7 +271,7 @@ it("starts and signs in to a populated schema-20 profile", async () => {
     f.admission.release(); f.machine.release(); clock.advanceWall(1000);
     await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
     assert.equal(restore.mock.calls.length, 0);
-    const session = signIn(f.workspace, f.lifetime, clock, "fixture@ucsd.edu");
+    const session = openWorkspace(f.workspace, f.lifetime, clock);
     try { const result = session.attempt(); assert.equal(result.state, "active", JSON.stringify(result)); } finally { await session.close(); }
     assert.equal(userVersion(f.path), CURRENT_AUTHORITY_SCHEMA_VERSION);
   } finally { restore.mockRestore(); await f.close(); }

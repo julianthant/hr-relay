@@ -1,7 +1,8 @@
+import { z } from "zod";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { checkRestoreInput, JournalSchema } from "./installation/authority-restore-evidence.js";
+import { checkRestoreInput, JournalSchema, restoreJournalFormat } from "./installation/authority-restore-evidence.js";
 import { fail, readStrict } from "./installation/control-files.js";
 import { epochsOf, equalLocator, rawLocator, type InstallationLocator } from "./installation/locator-records.js";
 import {
@@ -26,7 +27,8 @@ export function readLocator(control: string, workspace: string,
   assertKnownDefaults(workspace, locator);
   if (locator.generation !== 0) fail("fixed-layout-generation-unsupported");
   if (existsSync(join(control, "journal.json"))) {
-    const journal = readStrict(join(control, "journal.json"), JournalSchema);
+    const path = join(control, "journal.json");
+    const journal = restoreRecovery ? restoreJournalFormat(locator).parse(readStrict(path, z.unknown())) : readStrict(path, JournalSchema);
     if (journal.phase !== "restoring" || restoreRecovery === undefined
       || journal.restore.operationId !== restoreRecovery.operationId || journal.installationId !== locator.installationId
       || canonicalJsonStringify(journal.source) !== canonicalJsonStringify(locator)) fail(`unfinished ${journal.phase} operation; exact offline restore recovery required`);

@@ -28,7 +28,6 @@ const children = createDashboardChildTestWorld(() => { releaseAdmissionFixtures(
 afterEach(children.cleanup, 30_000);
 
 const hostFacts = { primaryDisplay: null };
-const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
 const START = { workflowId: "person-lookup", submissions: [{ emplId: "10873698" }], dryRun: false };
 
 function startCommand(plan: ReturnType<typeof StartPlanWireSchema.parse>, requestedAt = systemClock.now().toISOString()) {
@@ -116,7 +115,7 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
   const machine = acquireSharedRuntimeAdmission(workspace, lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts });
   children.cleanups.push(async () => { await runtime.logout.close(); machine.release(); });
-  const active = runtime.storage.session.signIn({ ...login, at: systemClock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
   assert.equal(active.state, "active", JSON.stringify(active));
   if (active.state !== "active") throw new Error("restored profile sign-in refused");
   const context = runtime.storage.selectedContext(active.token);

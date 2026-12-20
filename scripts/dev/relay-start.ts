@@ -153,15 +153,32 @@ function requireProductionRelease(): void {
 }
 
 async function startOwner(args: readonly string[], start: ReturnType<typeof startOptions>, lock: Server, publish: (id: string | undefined) => void) {
-  const { outdir, entry, lockPort, write, writeError, launcher, launcherOptions } = start;
-  if (args[0] === "stop") { publish(undefined); lock.close(); writeError("Relay is not running."); return 1; }
+  const { outdir, entry, write, writeError, launcher, launcherOptions } = start;
+  if (args[0] === "stop") {
+    publish(undefined);
+    lock.close();
+    writeError("Relay is not running.");
+    return 1;
+  }
+  const address = lock.address();
+  if (address === null || typeof address === "string") {
+    publish(undefined);
+    lock.close();
+    writeError(BUILD_FAILED);
+    return 1;
+  }
   let generation: string;
-  try { generation = await compile(lock, lockPort, outdir, write); }
-  catch { publish(undefined); lock.close(); writeError(BUILD_FAILED); return 1; }
+  try { generation = await compile(lock, address.port, outdir, write); }
+  catch {
+    publish(undefined);
+    lock.close();
+    writeError(BUILD_FAILED);
+    return 1;
+  }
   const bundled = await launcher(join(outdir, generation));
   publish(generation);
   const backendArguments = launcherOptions.backendArguments ?? [entry(generation)];
-  return await bundled.runRelayCommand(args, { ...launcherOptions, backendArguments, bind: lock });
+  return await bundled.runRelayCommand(args, { ...launcherOptions, backendArguments, bind: lock, lockPort: address.port });
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

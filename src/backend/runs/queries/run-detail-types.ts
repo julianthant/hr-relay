@@ -88,7 +88,7 @@ export type CanonicalRunReader = Pick<RunRecordService, "read" | "list" | "withR
 export interface RunDetailQueryDeps {
   readonly authorityIdentity?: Readonly<{ installationId: string; profileId: string }>;
   readonly workerMembers?: () => readonly import("../../runtime/workers/worker-pool.js").WorkerMemberView[];
-  readonly operatorName?: () => string;
+  readonly operatorName?: () => string | undefined;
   readonly itemAttemptHistory?: Readonly<{
     read(runId: string, request: ItemAttemptHistoryRequest): ServedRunProjection<ItemAttemptHistoryResponse>;
   }>;

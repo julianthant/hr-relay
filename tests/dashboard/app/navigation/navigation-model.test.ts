@@ -18,7 +18,7 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 it("accepts browser Back from Settings while Duo setup is open", async () => {
   const profileId = "00000000-0000-4000-8000-000000000001";
   const session = PublicProfileStateSchema.parse({ state: "active", profileId, epoch: 1, duoState: "ready",
-    account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL", lastSignedInAt: "2026-11-10T08:30:00-08:00" } });
+    account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL" } });
   const setup: DuoReenrolState = { state: "duo-reenrol", profileId, operationId: "00000000-0000-4000-8000-000000000002",
     step: "duo", browser: { state: "open", generation: 1 }, methods: { key: { state: "idle",
       ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false } } };

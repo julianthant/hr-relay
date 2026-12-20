@@ -40,16 +40,23 @@ export interface DashboardClient extends DashboardQueries, DashboardCommands, Pr
   ): DashboardDaySubscription;
 }
 
-export function createDashboardClient(input: Readonly<{
+type DashboardClientInput = Readonly<{
   baseUrl: string;
   fetchImpl?: FetchLike;
   surface?: () => string;
   runId?: () => DashboardErrorReport["runId"];
   prestartDay?: () => string | undefined;
-}>): DashboardClient {
-  const { surface } = input;
+}>;
+
+export function createDashboardClient(input: DashboardClientInput): DashboardClient {
   const origin = new URL(input.baseUrl).origin;
   const session = new ProfileSession(typeof window !== "undefined" && window.location?.origin === origin ? window : undefined);
+  return createDashboardConnection(input, session).client;
+}
+
+export function createDashboardConnection(input: DashboardClientInput, session: ProfileSession) {
+  const { surface } = input;
+  const origin = new URL(input.baseUrl).origin;
   const reportFailure = surface === undefined ? undefined
     : createFailureReporter(session, surface, report => client.reportError(report));
   const transportInput = { ...input, profileHeaders: (path: string) => session.headers(path), captureProfileSessionStale: () => session.captureStale(),
@@ -74,5 +81,5 @@ export function createDashboardClient(input: Readonly<{
     subscribeDay: subscription => subscribeDashboardDay({ ...subscription, transport }),
   };
   if (reportFailure !== undefined) reportMethodFailures(client, reportFailure);
-  return withUnslottedReads(Object.freeze(client), transportInput);
+  return { client: withUnslottedReads(Object.freeze(client), transportInput), transport };
 }

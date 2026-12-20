@@ -15,8 +15,8 @@ import { lstatMaybe } from "../process-root.js";
 import { atomicJson, fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
 import type { InstallationMode, InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
-import { ProfileContinuitySchema } from "./profile-control-formats.js";
-import { ProfilePublicationSchema, profileOperationInventory } from "./profile-registry-evidence.js";
+import { ProfileContinuitySchema, StoppedOperationV5Schema } from "./profile-control-formats.js";
+import { ProfilePublicationSchema, profileOperationInventory, readProfileOperations } from "./profile-registry-evidence.js";
 import { profileObservation } from "./registry-file-witness.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 
@@ -28,6 +28,7 @@ type UpgradePorts = Readonly<{
   mode: InstallationMode;
   assertHeld(): void;
   locatorCurrent(): boolean;
+  readStartupRegistry(): ProfileRegistryDocument | undefined;
   readRegistry(recoverPublication: false): ProfileRegistryDocument;
   mutate: InstallationMutation;
 }>;
@@ -101,9 +102,10 @@ export function createStoppedProfileUpgrade(ports: UpgradePorts) {
     readStartupProfileIds() {
       if (mode !== "exclusive") fail("profile-stopped-upgrade-exclusive-required");
       assertHeld();
-      const document = readRegistry(false);
-      const pending = profileOperationInventory(locator.stateRoot).map(entry =>
-        readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${entry.operationId}.json`), ProfileOperationSchema));
+      const prior = ports.readStartupRegistry();
+      const document = prior ?? readRegistry(false);
+      const pending = prior ? readProfileOperations(locator.stateRoot, StoppedOperationV5Schema)
+        : readProfileOperations(locator.stateRoot, ProfileOperationSchema);
       return [...new Set([...document.profiles.map(row => row.profileId), ...pending.filter(operation => operation.kind === "sign-up"
         && (operation.credentials.phase !== "planned" || lstatMaybe(join(locator.stateRoot, "profiles", operation.profileId, "state.db")) !== undefined
           || lstatMaybe(join(locator.stateRoot, "machine", "credential-keys", `${operation.profileId}.json`)) !== undefined)).map(operation => operation.profileId)])];

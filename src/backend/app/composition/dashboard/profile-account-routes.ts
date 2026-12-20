@@ -10,9 +10,6 @@ import {
   ProfileDuoKeyChangeRequestSchema,
   ProfileDuoKeyChangeResponseSchema,
   ProfileDuoKeysReadSchema,
-  ProfileLoginChangeResultSchema,
-  ProfilePasswordChangeRequestSchema,
-  ProfileUsernameChangeRequestSchema,
   PublicProfileStateSchema,
   ReopenProfileOnboardingBrowserRequestSchema,
   StartProfileOnboardingDuoRequestSchema,
@@ -24,7 +21,7 @@ import type { ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js
 import type { DashboardApp } from "../../../transports/http/routes/api-types.js";
 
 type Session = Pick<ProfileRuntimeStorage["session"],
-  "changePassword" | "changeUsername" | "changeDetails" | "readDuoKeys" | "changeDuoKey"
+  "changeDetails" | "readDuoKeys" | "changeDuoKey"
   | "beginDuoReenrol" | "readDuoReenrol" | "showDuoReenrolBrowser" | "reopenDuoReenrolBrowser" | "openDuoReenrolPortal"
   | "startDuoReenrol" | "confirmDuoReenrol" | "cancelDuoReenrolAttempt" | "cancelDuoReenrol" | "commitDuoReenrol">;
 
@@ -37,18 +34,6 @@ interface ProfileAccountRouteDeps {
   readonly activeState: (profileId: string, epoch: number) => Extract<PublicProfileState, { state: "active" }>;
 }
 
-function changeLogin(c: Context, change: (token: string, at: string) => ReturnType<Session["changePassword"]>,
-  { current, clock, publicFailure }: ProfileAccountRouteDeps) {
-  const result = change(current(c.req.raw).token, clock.now().toISOString());
-  if (result.state === "refused") return c.json(ProfileLoginChangeResultSchema.parse({ state: "refused", code: result.code }));
-  let diagnostics: { diagnostics: "unrecorded" } | undefined;
-  if (result.failure instanceof Error) {
-    try { publicFailure(result.failure); }
-    catch { diagnostics = { diagnostics: "unrecorded" }; }
-  }
-  if (result.state === "unknown") return c.json(ProfileLoginChangeResultSchema.parse({ state: "unknown", code: "PROFILE_LOGIN_CHANGE_UNKNOWN", ...diagnostics }));
-  return c.json(ProfileLoginChangeResultSchema.parse({ state: "changed", ...(result.durability === undefined ? {} : { durability: result.durability }), ...diagnostics }));
-}
 
 type DuoReenrolResponse = (token: string, body: unknown, deps: ProfileAccountRouteDeps) => unknown;
 
@@ -108,14 +93,6 @@ const duoReenrolResponses = {
 
 export function registerProfileAccountRoutes(app: DashboardApp, deps: ProfileAccountRouteDeps): void {
   const { current, session } = deps;
-  app.post("/api/v1/profile/account/password", async c => {
-    const request = ProfilePasswordChangeRequestSchema.parse(await c.req.json());
-    return changeLogin(c, (token, at) => session.changePassword(token, { ...request, at }), deps);
-  });
-  app.post("/api/v1/profile/account/username", async c => {
-    const request = ProfileUsernameChangeRequestSchema.parse(await c.req.json());
-    return changeLogin(c, (token, at) => session.changeUsername(token, { ...request, at }), deps);
-  });
   app.post("/api/v1/profile/account/details", async c => {
     const request = ProfileDetailsChangeRequestSchema.parse(await c.req.json());
     const result = session.changeDetails(current(c.req.raw).token, request);
