@@ -1293,6 +1293,9 @@ discard leaves the person signed out for the next sign-in to retry. An uncommitt
 its profile; a recorded commit intent does.
 
 Draft Duo publication resumes only its authenticated prior/next intent, including stopped recovery.
+Under the registry mutation lock, setup refuses a new operation if a registered person or a
+sign-up operation already exists. Finish and restart check the same boundary before publishing
+a new person. They can continue the original operation for that person.
 The native onboarding Finish intent binds the registry change to database, key, protected credential
 and Duo evidence. A null `emailKey` identifies setup without a Relay login. Finish checks that no
 verifier exists for that person and leaves the verifier document unchanged. A string `emailKey`

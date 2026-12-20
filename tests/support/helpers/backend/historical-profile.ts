@@ -1,56 +1,51 @@
 import assert from "node:assert/strict";
-import { admittedProfile, storeFor, writeOperation } from "../../../../src/backend/profiles/session-authority.js";
-import { close, closeOnboarding, createSessionContext, type SessionContext } from "../../../../src/backend/profiles/session-context.js";
-import { issueOnboardingSession } from "../../../../src/backend/profiles/session-drafts.js";
-import { completeOnboarding, confirmOnboardingDuo, readOnboarding, startOnboardingDuo } from "../../../../src/backend/profiles/session-sign-up.js";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
 import type { createProfileSession } from "../../../../src/backend/profiles/profile-session.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { initializeCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
-import { initialDocument } from "../../../../src/backend/storage/configuration/credential-store.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema } from "../../../../src/models/config/protected-settings.js";
-import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../fixture-onboarding.js";
+import { ProfileRegistryDocumentSchema, type ProfileRegistryDocument } from "../../../../src/models/profiles/profile.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { createSyntheticProfileSession, finishProfileOnboarding, readyProfileOnboarding, withFixtureUcpath } from "../fixture-onboarding.js";
 
 type Fields = { firstName: string; lastName: string; email: string; password: string; createdAt: string };
 
-function historicalDraft(ctx: SessionContext, fields: Fields) {
-  const { firstName, lastName, email, password } = fields;
-  const { emailKey, salt, passwordVerifier } = ctx.verifiers.derive(email, password);
-  const operation = ctx.admission.machine.beginProfileSignUp({ firstName, lastName, emailKey, relay: { email, salt, passwordVerifier },
-    createdAt: IsoInstantSchema.parse(fields.createdAt), commandFingerprint: "a".repeat(64) });
-  ctx.registry.ensureRoot(operation.profileId);
-  const profile = admittedProfile(ctx, operation.profileId), initial = initialDocument();
-  const revision = initial.record.revision;
-  initializeCanonicalCredentials(ctx.admission, profile, operation, { revision, value: initial });
-  const ready = { ...operation, credentials: { ...operation.credentials, phase: "ready" as const, protectedRevision: revision } };
-  writeOperation(ctx, ready);
-  const store = storeFor(ctx, operation.profileId, profile);
-  const draft = { ...ready, expectedRevision: store.read().revision };
-  writeOperation(ctx, draft);
-  const { commandId, commandFingerprint, expectedRevision, writeId, createdAt } = draft;
-  const applied = store.apply(ProtectedSettingsApplyInputSchema.parse({ commandId, commandFingerprint, expectedRevision, writeId,
-    updatedAt: createdAt, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
-    entries: { ucpathUserId: { set: email }, ucpathPassword: { set: password } } }));
-  assert.equal(applied.state, "applied");
-  return issueOnboardingSession(ctx, draft);
+function persistRegistry(machine: RuntimeAdmission, document: ProfileRegistryDocument) {
+  const path = join(machine.stateRoot, "machine", "profiles.json");
+  const control = join(dirname(machine.stateRoot), "control", "profile-registry.json");
+  const witness = z.looseObject({ digest: z.string() }).parse(JSON.parse(readFileSync(control, "utf8")));
+  const bytes = canonicalJsonStringify(ProfileRegistryDocumentSchema.parse(document));
+  writeFileSync(path, bytes);
+  writeFileSync(control, canonicalJsonStringify({ ...witness, digest: createHash("sha256").update(bytes).digest("hex") }));
 }
 
-export async function seedHistoricalProfile(machine: RuntimeAdmission, fields: Fields, stage: "pending" | "ready") {
-  const ctx = createSessionContext({ admission: machine, machineRoot: machine.stateRoot, onboardingDuo: syntheticOnboardingDuo() });
+export async function seedHistoricalProfile(machine: RuntimeAdmission, fields: Fields, stage: "pending" | "ready" | "publishing") {
+  const prior = machine.readProfileRegistry();
+  assert.equal(prior.activeProfileId, null);
+  const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot });
+  persistRegistry(machine, { ...prior, profiles: [] });
   try {
-    const draft = historicalDraft(ctx, fields);
+    const draft = session.signUp(withFixtureUcpath(fields));
     assert.equal(draft.state, "onboarding");
-    if (stage === "ready") {
-      const active = await finishProfileOnboarding({ startOnboardingDuo: startOnboardingDuo.bind(null, ctx),
-        confirmOnboardingDuo: confirmOnboardingDuo.bind(null, ctx), readOnboarding: readOnboarding.bind(null, ctx),
-        completeOnboarding: completeOnboarding.bind(null, ctx) }, draft);
+    if (stage === "publishing") {
+      const ready = await readyProfileOnboarding(session, draft);
+      assert.ok(ready.state === "onboarding" && ready.step === "ready");
+      await session.closeOnboarding();
+      const pending = machine.machine.readProfileOperations().find(row => row.operationId === draft.operationId);
+      assert.ok(pending?.kind === "sign-up" && pending.onboarding);
+      machine.machine.publishProfileOperation({ ...pending, phase: "publishing", onboarding: { ...pending.onboarding,
+        finish: { finishId: randomUUID(), finishedAt: pending.createdAt } } });
+    } else if (stage === "ready") {
+      const active = await finishProfileOnboarding(session, draft);
       assert.equal(active.state, "active");
       assert.equal(active.profileId, draft.profileId);
     }
     return draft;
   } finally {
-    await closeOnboarding(ctx);
-    close(ctx);
+    await session.close();
+    const current = machine.readProfileRegistry();
+    persistRegistry(machine, { ...current, profiles: [...prior.profiles, ...current.profiles] });
   }
 }
 

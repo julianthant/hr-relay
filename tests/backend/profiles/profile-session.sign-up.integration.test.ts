@@ -1,3 +1,10 @@
+import { createProfileRegistry } from "../../../src/backend/profiles/registry.js";
+import { rmSync } from "node:fs";
+import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
+import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
+import { publicProfileShellFixture } from "../../support/helpers/backend/public-profile-shell.js";
+import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
+import { createSyntheticProfileSession } from "../../support/helpers/fixture-onboarding.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it, onTestFinished } from "vitest";
@@ -105,4 +112,59 @@ it.each(["paired", "without login"])("refuses duplicate and second paired reques
   refuse();
   assert.equal((await world.logOut(session, active.token, fields.createdAt)).state, "signed-out");
   refuse();
+});
+
+it.each(["pending", "ready"])("refuses direct machine registration before and after restart with a %s person", async stage => {
+  const f = await publicProfileShellFixture();
+  let machine = f.machine;
+  const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot });
+  const fields = { ...BOUND_FIXTURE_SIGN_IN, firstName: "Fixture", lastName: "Operator", createdAt: IsoInstantSchema.parse("2026-11-01T12:00:00.000Z") };
+  try {
+    const draft = session.signUp(withFixtureUcpath(fields));
+    assert.equal(draft.state, "onboarding");
+    const [operation] = machine.machine.readProfileOperations();
+    assert.ok(operation?.kind === "sign-up" && operation.relay);
+    if (stage === "ready") assert.equal((await finishProfileOnboarding(session, draft)).state, "active");
+    await session.close();
+    const refuse = () => {
+      const before = storageTree(f.root);
+      const { firstName, lastName, createdAt, commandFingerprint, emailKey, relay } = operation;
+      for (const login of [{ emailKey, relay }, { emailKey: null }]) {
+        assert.throws(() => machine.machine.beginProfileSignUp({ firstName, lastName, createdAt, commandFingerprint, ...login }), /profile-already-set-up/u);
+        assert.deepEqual(storageTree(f.root), before);
+      }
+    };
+    refuse();
+    machine.release();
+    machine = acquireEntrypointAdmission(f.root, "exclusive", f.lifetime);
+    refuse();
+  } finally {
+    machine.release();
+    await f.lifetime.close();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("holds a recorded second Finish on restart without publishing its verifier or consuming its operation", async () => {
+  const { seedHistoricalProfile } = await import("../../support/helpers/backend/historical-profile.js");
+  const f = await publicProfileShellFixture();
+  let machine = f.machine;
+  const fields = { ...BOUND_FIXTURE_SIGN_IN, firstName: "Fixture", lastName: "Operator", createdAt: "2026-11-01T12:00:00.000Z" };
+  try {
+    await seedHistoricalProfile(machine, fields, "ready");
+    createProfileRegistry(machine).advanceSession(null);
+    await seedHistoricalProfile(machine, { ...fields, email: `second-${BOUND_FIXTURE_SIGN_IN.email}` }, "publishing");
+    machine.release();
+    machine = acquireEntrypointAdmission(f.root, "exclusive", f.lifetime);
+    const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot });
+    try {
+      const before = storageTree(machine.stateRoot);
+      await assert.rejects(session.recoverOnboarding(), /profile-already-set-up/u);
+      assert.deepEqual(storageTree(machine.stateRoot), before);
+    } finally { await session.close(); }
+  } finally {
+    machine.release();
+    await f.lifetime.close();
+    rmSync(f.root, { recursive: true, force: true });
+  }
 });
