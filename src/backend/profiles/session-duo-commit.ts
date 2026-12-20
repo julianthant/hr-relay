@@ -71,7 +71,7 @@ function firstPublicationUncertain(ctx: SessionContext, operation: DuoReenrolOpe
 }): boolean {
   const { registry, stopped, retired, first, proof, profileId } = witness;
   return !firstDuoSelectionMatches(registry, operation, stopped)
-    || !retired && first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length || intent.stagedIds.length !== 1
+    || !retired && first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length !== 0 || intent.stagedIds.length !== 1
     || intent.first?.proofDigest !== proof.proofDigest || intent.stagedIds[0] !== proof.credentialId;
 }
 
