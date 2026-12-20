@@ -21,6 +21,7 @@ import { workflowUnavailableText } from "./workspace-workflow-model.js";
 
 type Opened = () => void;
 type Refused = (message: string) => void;
+type OpenIntent = Readonly<{ opened: Opened; refused: Refused; current: () => boolean }>;
 type BulkDestination = Extract<NotificationDestination, { kind: "bulk-result" }>;
 type RunDestination = Exclude<NotificationDestination, BulkDestination | { kind: "command-result" | "local-command-result" | "local-bulk-result" | "settings" | "none" | "preview-run" }>;
 type NotificationInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; catalog: WorkspaceCatalog; dayView: WorkspaceDay; rows: WorkspaceRows;
@@ -73,9 +74,7 @@ function useNavigationContext({ catalog: { dataSources, workflows }, dayView: { 
 function useRunDestination(input: NotificationInput, context: ReturnType<typeof useNavigationContext>) {
   const { onFilter, routeRef, setRoute, launch: { controller: { setOpen: setLaunchOpen } }, navigation: { leaveSettings } } = input;
   const { client, scope, currentScope } = input.commandScope, resolveRun = input.catalog.harness?.resolveRun;
-  const requests = useRef(0);
-  const supersede = useCallback(() => ++requests.current, []);
-  const openRun = useCallback((destination: RunDestination, request: number, opened: Opened, refused: Refused): void => {
+  return useCallback((destination: RunDestination, { opened, refused, current }: OpenIntent): void => {
     const { day, rows, canOpenRegisteredWorkflow } = context.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === day
       ? rows.find(item => item.runId === destination.runId) : undefined;
@@ -87,7 +86,7 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
     openResolvedRun({
       resolve: () => resolveRun === undefined ? resolveRunNavigation(client, destination, origin, context.current.canOpenRegisteredWorkflow)
         : resolveRun(destination, origin, { client, ...context.current }),
-      current: () => requests.current === request && currentScope.current === scope && routeRef.current === origin,
+      current: () => current() && currentScope.current === scope,
       open: result => {
         if (result.state === "refused") { refused(result.message); return; }
         setLaunchOpen(false);
@@ -99,25 +98,26 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
       leaveSettings, settingsOpen: origin.settings !== undefined,
     });
   }, [client, scope, currentScope, context, resolveRun, leaveSettings, routeRef, setRoute, setLaunchOpen, onFilter]);
-  return { supersede, openRun };
 }
 
 export function useNotificationOpening(input: NotificationInput, review: ReturnType<typeof useBulkResults>["review"]) {
   const { commands: { commandResults, consumeResult }, navigation: { leaveSettings }, routeRef, setRoute } = input;
   const context = useNavigationContext(input);
-  const { supersede, openRun } = useRunDestination(input, context);
-  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused): void => {
-    const request = supersede();
+  const openRun = useRunDestination(input, context);
+  const requests = useRef(0);
+  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, active = () => true): void => {
+    const request = ++requests.current, origin = routeRef.current;
+    const current = () => active() && requests.current === request && routeRef.current === origin;
     const destination = commandResultRun(requested);
     if (destination === undefined) { refused(notificationTargetUnavailable()); return; }
     switch (destination.kind) {
       case "local-command-result": {
         const entry = commandResults.find(result => result.id === destination.id);
         if (entry === undefined) { opened(); return; }
-        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, request, () => {
+        openRun({ kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay }, { current, refused, opened: () => {
           consumeResult(entry.id);
           opened();
-        }, refused);
+        } });
         return;
       }
       case "local-bulk-result":
@@ -125,7 +125,11 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
         opened();
         return;
       case "settings":
-        leaveSettings(() => { setRoute({ ...routeWithoutTakeovers(routeRef.current), settings: destination.section, settingsTarget: destination.target }); opened(); });
+        leaveSettings(() => {
+          if (!current()) return;
+          setRoute({ ...routeWithoutTakeovers(routeRef.current), settings: destination.section, settingsTarget: destination.target });
+          opened();
+        });
         return;
       case "none": return;
       case "preview-run": refused("This sample run is not available."); return;
@@ -138,7 +142,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
         }
         return;
       }
-      default: openRun(destination, request, opened, refused);
+      default: openRun(destination, { opened, refused, current });
     }
-  }, [supersede, openRun, context, commandResults, consumeResult, review, leaveSettings, routeRef, setRoute]);
+  }, [openRun, context, commandResults, consumeResult, review, leaveSettings, routeRef, setRoute]);
 }

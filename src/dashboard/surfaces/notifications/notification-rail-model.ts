@@ -1,5 +1,5 @@
-import type { InboxWiring } from "../../state/inbox-wiring-adapter.js";
-import { useCallback, useEffect, useRef } from "react";
+import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter.js";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
 import type { NotificationControl, NotificationDestination, NotificationItem, NotificationsState } from "./notifications-view-model.js";
@@ -10,13 +10,14 @@ type NotificationRailInput = Readonly<{
   open?: boolean;
   setOpen: (open: boolean) => void;
   onAlert?: (item: NotificationItem, sound: boolean) => void;
-  onRefused: (item: NotificationItem, message: string) => void;
-  onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
+  scope?: object;
+  onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void, current: () => boolean) => void;
 }>;
 
 export type NotificationRailModel = Readonly<{
   state: NotificationsState;
   unread: number | undefined;
+  openError: string;
   changeOpen: (next: boolean) => void;
   onControl: (id: string, control: NotificationControl) => Promise<boolean>;
   canAct: (id: string) => boolean;
@@ -36,24 +37,66 @@ export function alertSwitch(item: NotificationItem, preferences: PersonPreferenc
 
 const unreadCount = (state: NotificationsState) => state.state === "ready" ? state.items.filter(item => !item.read).length : undefined;
 
-export function useNotificationRailModel({ open = false, setOpen, onAlert, onRefused, onOpenNotification, served }: NotificationRailInput): NotificationRailModel {
+function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: NotificationRailInput, mounted: RefObject<boolean>) {
+  const latestScope = useRef(scope);
+  latestScope.current = scope;
+  const pending = useRef<{ id: string; scope: object | undefined } | undefined>(undefined);
+  const [failure, setFailure] = useState<{ scope: object | undefined; id: string; message: string }>();
+  const changeOpen = (next: boolean): void => {
+    pending.current = undefined;
+    setFailure(undefined);
+    setOpen(next);
+  };
+  const onOpenItem = (item: NotificationItem): void => {
+    if ((pending.current?.id === item.id && pending.current.scope === scope) || !served.canAct(item.id)) return;
+    const intent = { id: item.id, scope };
+    pending.current = intent;
+    setFailure(undefined);
+    const current = () => mounted.current && latestScope.current === scope && pending.current === intent;
+    const ignored = () => { if (current()) pending.current = undefined; };
+    served.open(item, {
+      navigate: onOpenNotification, current, ignored,
+      opened: () => { if (current()) changeOpen(false); },
+      refused: message => {
+        if (!current()) return;
+        ignored();
+        const title = item.kind === "run" ? "Couldn't open this run" : "Couldn't open this notification";
+        setFailure({ scope, id: item.id, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
+      },
+    });
+  };
+  const openError = failure !== undefined && failure.scope === scope && served.state.state === "ready"
+    && served.state.items.some(item => item.id === failure.id && !item.gone) ? failure.message : "";
+  return { changeOpen, onOpenItem, openError };
+}
+
+export function useNotificationRailModel(input: NotificationRailInput): NotificationRailModel {
+  const { open = false, onAlert, served } = input;
   const { notifications: switches } = usePersonPreferences().value;
   const alert = useRef(onAlert); alert.current = onAlert;
   const live = useRef({ open, switches }); live.current = { open, switches };
-  useEffect(() => served.onPublication(({ item }) => {
-    if (live.current.open || !alertSwitch(item, live.current.switches)) return;
-    alert.current?.(item, live.current.switches.sound !== "none");
-  }), [served]);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const unsubscribe = served.onPublication(({ item }) => {
+      if (live.current.open || !alertSwitch(item, live.current.switches)) return;
+      alert.current?.(item, live.current.switches.sound !== "none");
+    });
+    return () => {
+      mounted.current = false;
+      unsubscribe();
+    };
+  }, [served]);
+  const intent = useNotificationIntent(input, mounted);
   return {
     state: served.state, unread: unreadCount(served.state),
-    changeOpen: setOpen,
+    ...intent,
     onControl: (id, action) => served.control(id, action),
     canAct: id => served.canAct(id),
     canClear: id => served.canClear(id),
     onReadAll: () => { void served.readAll(); },
     onClear: id => { void served.clear(id); },
     onClearAll: show => { void served.clearAll(show); },
-    onOpenItem: item => served.open(item, onOpenNotification, () => setOpen(false), message => onRefused(item, message)),
   };
 }
 function playNotificationSound(): void {

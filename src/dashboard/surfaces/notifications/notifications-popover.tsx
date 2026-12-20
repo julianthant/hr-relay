@@ -105,8 +105,8 @@ function rowAfterClear(move: FocusMove, scroll: HTMLDivElement | null): HTMLElem
 type NotificationsView = Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; show: NotificationsShow; onShow: (show: NotificationsShow) => void }>;
 type NotificationsActions = RowHandlers & Readonly<{ onReadAll: () => void; onClearAll: () => void }>;
 
-export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "" }: Readonly<{
-  state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string;
+export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "", openError = "" }: Readonly<{
+  state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string; openError?: string;
 }>) {
   const all = state.state === "ready" ? state.items : [];
   const unread = all.filter(item => !item.read).length;
@@ -144,6 +144,7 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
         <NoticeList state={state} all={all} items={items} show={show} handlers={rowHandlers} />
       </div>
       {notice !== "" && <p role="status" className="notice-status">{notice}</p>}
+      <p role="status" className={openError === "" ? "sr-only" : "notice-status"}>{openError}</p>
     </PopoverContent>
   </Popover>;
 }

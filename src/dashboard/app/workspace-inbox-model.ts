@@ -41,7 +41,11 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
   const mark = (id: string, isRead: boolean): void => setRead(previous => isRead ? withId(previous, id) : new Set([...previous].filter(entry => entry !== id)));
   return { ...inbox,
     state: withCommandNotices(inbox.state, notices.map(notice => read.has(notice.id) ? { ...notice, read: true } : notice)),
-    open: (item, navigate, opened, refused) => ids.has(item.id) ? navigate(item.destination, opened, refused) : inbox.open(item, navigate, opened, refused),
+    open: (item, navigation) => {
+      if (!ids.has(item.id)) inbox.open(item, navigation);
+      else if (item.destination.kind === "none") navigation.ignored();
+      else navigation.navigate(item.destination, navigation.opened, navigation.refused, navigation.current);
+    },
     canAct: id => ids.has(id) || inbox.canAct(id),
     canClear: id => ids.has(id) || inbox.canClear(id),
     control: async (id, action) => {

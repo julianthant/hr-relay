@@ -90,16 +90,19 @@ export async function readAllNotices(session: InboxSession): Promise<void> {
 }
 
 export interface NoticeNavigation {
-  readonly navigate: (target: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
+  readonly navigate: (target: NotificationDestination, opened: () => void, refused: (message: string) => void, current: () => boolean) => void;
+  readonly current: () => boolean;
+  readonly ignored: () => void;
   readonly opened: () => void;
   readonly refused: (message: string) => void;
 }
 
-function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, { navigate, opened, refused }: NoticeNavigation): void {
-  if (!usableInbox(session)) return;
+function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, { navigate, opened, refused, current, ignored }: NoticeNavigation): void {
+  if (!current() || !usableInbox(session)) { ignored(); return; }
   const row = session.live.current.rows?.find(row => row.notificationId === item.id);
   if (row !== undefined && target.kind === "refused" && (target.reason === "run-unavailable" || target.reason === "failure-unavailable")) {
     session.markGone(item.id);
+    ignored();
     return;
   }
   if (row === undefined || target.kind !== "refused" && target.kind !== "archive" && !notificationTargetMatches(row, target)) {
@@ -108,14 +111,17 @@ function openTarget(session: InboxSession, item: NotificationItem, target: Notif
   }
 
   navigate(target, () => {
-    if (!ownsInbox(session)) return;
+    if (!current() || !ownsInbox(session)) { ignored(); return; }
     opened();
     if (row.kind === "notification" && !item.read) void controlNotice(session, item.id, "read");
-  }, refused);
+  }, refused, current);
 }
 
 export function openNotice(session: InboxSession, item: NotificationItem, navigation: NoticeNavigation): void {
-  if (!usableInbox(session)) return;
+  if (!usableInbox(session)) { navigation.ignored(); return; }
   void session.request.client.notificationTarget(item.id).then(target => openTarget(session, item, target, navigation))
-    .catch(() => { if (ownsInbox(session)) navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE")); });
+    .catch(() => {
+      if (ownsInbox(session)) navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+      else navigation.ignored();
+    });
 }

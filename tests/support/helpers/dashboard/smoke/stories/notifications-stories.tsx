@@ -29,7 +29,7 @@ const TOAST = {
   info: toast(NOTICE_BY_TONE.info, 'text=/^Relay repaired a saved file/'),
 } satisfies Record<NotificationItem["tone"], Story>;
 
-function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, collapsed = false }: { state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; collapsed?: boolean }) {
+function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, openError, collapsed = false }: { state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; openError?: string; collapsed?: boolean }) {
   const [show, setShow] = useState(initial);
   const [state, setState] = useState(initialState);
   const keep = (kept: (item: NotificationItem) => boolean) => setState(current => current.state === "ready" ? { ...current, items: current.items.filter(kept) } : current);
@@ -37,7 +37,7 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
   return <StoryFrame>
     <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-collapsed={collapsed || undefined}><header className="workspace-rail-header"><h2>Relay</h2><div className="workspace-rail-actions">
       <IconButton variant="ghost" size="sm" label="Collapse sidebar" title="" icon={<PanelLeft aria-hidden className="size-4" />} />
-      <NotificationsPopover state={state} view={{ open, onOpenChange: noop, show, onShow: setShow }} {...(notice === undefined ? {} : { notice })}
+      <NotificationsPopover state={state} view={{ open, onOpenChange: noop, show, onShow: setShow }} {...(notice === undefined ? {} : { notice })} {...(openError === undefined ? {} : { openError })}
         actions={{ onReadAll: noop, onOpen: noop, onControl: noop, canAct: () => true, canClear: () => true,
           onClear: id => keep(item => item.id !== id), onClearAll: () => keep(item => !itemClearable(item) || (show === "unread" && item.read)) }} />
       <IconButton variant="ghost" size="sm" label="Search" title="" icon={<Search aria-hidden className="size-4" />} />
@@ -47,7 +47,7 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
   </StoryFrame>;
 }
 const POPOVER_SURFACE = '[aria-label="Notifications"][role="dialog"]';
-const popover = (title: string, state: NotificationsState, extra: Partial<Story> = {}, scene: { show?: NotificationsShow; notice?: string } = {}): Story => ({ title, ready: POPOVER_SURFACE, render: () => <PopoverScene state={state} {...scene} />, ...extra });
+const popover = (title: string, state: NotificationsState, extra: Partial<Story> = {}, scene: { show?: NotificationsShow; notice?: string; openError?: string } = {}): Story => ({ title, ready: POPOVER_SURFACE, render: () => <PopoverScene state={state} {...scene} />, ...extra });
 const POPOVER_STATE = {
   ready: popover("The popover with a few notifications", POPOVER_FEW),
   loading: popover("The popover while notifications load", { state: "loading" }, { slowFetch: { region: '[aria-label="Loading notifications"]' } }),
@@ -101,6 +101,7 @@ const COMBINATION = {
   unread: popover("Only unread notifications", POPOVER_MANY, {}, { show: "unread" }),
   "all-read": popover("Unread chosen with everything read", notificationsReady(NOTICE_BY_TONE.positive), {}, { show: "unread" }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
+  "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Couldn't open this run" }),
   "history-gap": popover("Notification history is incomplete", POPOVER_FEW, {}, { notice: "Some earlier notifications could not be loaded." }),
 } satisfies Record<string, Story>;
 

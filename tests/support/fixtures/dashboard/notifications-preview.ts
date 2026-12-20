@@ -81,10 +81,14 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
     async readAll() { if (base.state === "ready") setReads(current => ({ ...current, ...Object.fromEntries(base.items.map(item => [item.id, true])) })); },
     async clear() { return false; },
     async clearAll() {},
-    open(item, navigate, opened, refused) {
+    open(item, { navigate, opened, refused, current, ignored }) {
       const markRead = () => setReads(current => ({ ...current, [item.id]: true }));
-      if (item.destination.kind === "none") markRead();
-      else navigate(item.destination, () => { markRead(); opened(); }, refused);
+      if (item.destination.kind === "none") { markRead(); ignored(); }
+      else navigate(item.destination, () => {
+        if (!current()) return;
+        markRead();
+        opened();
+      }, refused, current);
     },
   };
 }

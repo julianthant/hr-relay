@@ -451,8 +451,9 @@ still waiting on the operator. An unsettled recovery-command notice and read-onl
 No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
-closes the popover; a target that cannot open raises a toast without navigating to an approximate workflow, and a deleted run says so
-on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
+closes the popover. An open failure appears in the panel's status region, with focus and unread state
+preserved for another attempt. Closing the panel discards the failure and invalidates a pending open.
+A deleted run says so on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
 health observation. During that interval the server refuses Clear and any Clear all selection that includes the warning.
 If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it
 without opening Settings. Clear all skips the warning while the condition is still active.

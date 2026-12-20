@@ -23,7 +23,7 @@ export interface InboxWiring {
   clear(id: string): Promise<boolean>;
   clearAll(show: "all" | "unread"): Promise<void>;
   onPublication(listener: (arrival: InboxArrival) => void): () => void;
-  open(item: NotificationItem, navigate: NoticeNavigation["navigate"], opened: () => void, refused: (message: string) => void): void;
+  open(item: NotificationItem, navigation: NoticeNavigation): void;
 }
 
 const NO_UPSERTS: readonly NotificationWire[] = Object.freeze([]);
@@ -135,6 +135,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
     clearAll: show => clearAllNotices(session, show),
     onPublication: arrivals.onPublication,
     readAll: () => readAllNotices(session),
-    open: (item, navigate, opened, refused) => openNotice(session, item, { navigate, opened, refused }),
+    open: (item, navigation) => openNotice(session, item, navigation),
   };
 }
