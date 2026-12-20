@@ -3,7 +3,7 @@ import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validati
 import type { GateResultRecord } from "../../../models/workflow/gates.js";
 import { REFERENCE_CHECK_ID, REFERENCE_LOOKUP_NODE, referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
-import { auditCheckpointFreshness, CheckpointExpectationSchema, loadCheckpoint, RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
+import { auditCheckpointFreshness, CheckpointExpectationSchema, loadCheckpoint, type RunCheckpointRecord, RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { projectTransactionOutcome, type RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -121,6 +121,25 @@ function planBranch(p: Planning, node: RuntimeFlowNode) {
   plan.set(String(node.id), { mode: "execute" });
 }
 
+function priorWriteScope(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, write: RunCheckpointRecord) {
+  const scope = p.postWriteReview === undefined ? p.state.scopeFor(node.dependsOn)
+    : p.sourceScopeFor(write.runId, node.dependsOn, p.boundAt(write), { reader: node.id });
+  if (p.recheck?.active !== false) return { scope };
+  const outputs = { ...scope.outputs };
+  let attemptId: string | undefined;
+  for (const id of node.dependsOn) {
+    const read = p.context.nodes.find(candidate => candidate.id === id);
+    if (read?.kind !== "task" || !approvalRead(p, read) || p.plan.get(id)?.mode !== "execute") continue;
+    const record = p.recheck.checkpoints.get(id);
+    if (record === undefined || !loadCheckpoint(record, p.checkpointExpectation(read), read.uses.output).found) {
+      throw new RunContinuationRefusedError("recheck-write-read-unavailable");
+    }
+    attemptId = p.recheck.verifyRead(node.id, record);
+    outputs[id] = record.output.value;
+  }
+  return { scope: { ...scope, outputs: Object.freeze(outputs) }, ...(attemptId === undefined ? {} : { attemptId }) };
+}
+
 function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
   const { deps, descriptor } = p.context;
   const { outputs, checkpointRecords } = p.state;
@@ -136,11 +155,11 @@ function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transact
   }
   if (checkpoint === undefined) throw new Error(`node "${node.id}" checkpoint load reported found, but the repository returned no stored row`);
   const record = checkpoint;
-  if (p.recheck !== undefined) authenticatePriorWrite(p.context, node, record, p.state.scopeFor(node.dependsOn));
+  const prior = priorWriteScope(p, node, record);
+  if (p.recheck !== undefined) authenticatePriorWrite(p.context, node, record, prior);
   const run = record.runId === p.context.runId ? p.context.initial : p.continuationSources.find(source => source.envelope.runId === record.runId);
   if (run === undefined || deps.authority.withAuthorityTransaction === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
-  const scope = p.postWriteReview === undefined ? p.state.scopeFor(node.dependsOn)
-    : p.sourceScopeFor(record.runId, node.dependsOn, p.boundAt(record), { reader: node.id });
+  const { scope } = prior;
   for (const id of node.dependsOn) {
     if (p.context.nodes.some(candidate => candidate.id === id && candidate.kind === "branch")
       && canonicalJsonStringify(scope.outputs[id]) !== canonicalJsonStringify(outputs[id])) {

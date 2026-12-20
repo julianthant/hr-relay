@@ -19,7 +19,7 @@ import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
 export function authenticatePriorWrite(context: RunExecutionContext, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
-  record: RunCheckpointRecord, scope: RuntimeScope) {
+  record: RunCheckpointRecord, { scope, attemptId }: { scope: RuntimeScope; attemptId?: string }) {
   const { deps, runId, envelope } = context;
   const commit = node.commit.uses;
   const input = commit.input.parse(node.commit.bind(scope));
@@ -30,7 +30,8 @@ export function authenticatePriorWrite(context: RunExecutionContext, node: Extra
     && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${node.id}/prepare`
     && matchesFencedKey(key, node, intent) && outcome.disposition === "committed"
     && intent.confirmedAt === outcome.confirmedAt && canonicalJsonStringify(intent.completionProof) === canonicalJsonStringify(outcome.proof)));
-  if (record.runId !== runId || record.attempt !== envelope.attempt || matches?.length !== 1) {
+  if (record.runId !== runId || record.attempt !== envelope.attempt || matches?.length !== 1
+    || attemptId !== undefined && !matches.some(intent => intent.status === "committed" && intent.currentAttemptId === attemptId)) {
     throw new RunContinuationRefusedError("recheck-prior-write-unproved");
   }
 }
@@ -86,7 +87,8 @@ export function authenticateRecheckGate(
   authenticateSource(deps.authority, source, gate, binding);
 }
 
-type Boundary = { confirmedNodes?: readonly string[]; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
+type ConfirmedWrite = { nodeId: string; writeIntentId: string; attemptId: string; generation: number; fencedAt: number; parkCursor?: number };
+type Boundary = { confirmed?: readonly ConfirmedWrite[]; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
 
 function approvalBoundary(context: RunExecutionContext, repositories: AuthorityRepositories, gate: GateResultRecord,
   startNode: RuntimeFlowNode): Boundary | undefined {
@@ -97,17 +99,19 @@ function approvalBoundary(context: RunExecutionContext, repositories: AuthorityR
   for (const node of nodes.toReversed()) {
     if (required.has(node.id)) node.dependsOn.forEach(id => required.add(id));
   }
-  const confirmedNodes = repositories.writeIntents.listByRun(runId).flatMap(intent => {
+  const confirmed = repositories.writeIntents.listByRun(runId).flatMap(intent => {
     if (intent.status !== "committed" || intent.resolution?.decision !== "present" || intent.runAttempt !== envelope.attempt
       || intent.resolution.expectedRunVersion >= gate.expectedVersion || Date.parse(intent.confirmedAt) > Date.parse(gate.resolvedAt)) return [];
     const { audit } = authenticateStoredParkedWriteRecheck(repositories, intent, intent.resolution);
     const nodeId = audit.writeResolution?.status === "parked" ? audit.writeResolution.recheck?.nodeId : undefined;
     return nodeId !== undefined && required.has(nodeId)
-      && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${nodeId}/prepare` ? [nodeId] : [];
+      && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${nodeId}/prepare` ? [{
+          nodeId, writeIntentId: intent.writeIntentId, attemptId: intent.currentAttemptId, generation: intent.generation, fencedAt: Date.parse(intent.fencedAt),
+        }] : [];
   });
-  if (confirmedNodes.length === 0) return;
+  if (confirmed.length === 0) return;
   const resolved = lifecycleCommandId("timeline-gate-resolved", gate.commandId);
-  return { confirmedNodes, fencedAt: Date.parse(gate.resolvedAt), stop: (id, event) => id === resolved && event.kind === "span"
+  return { confirmed, fencedAt: Date.parse(gate.resolvedAt), stop: (id, event) => id === resolved && event.kind === "span"
     && event.event.t === "gate.resolved" && event.event.gate === gate.gateId && event.event.attempt === envelope.attempt };
 }
 
@@ -125,6 +129,29 @@ function checkBoundary(context: RunExecutionContext, repositories: AuthorityRepo
     && payload.traceId === envelope.traceId && payload.runId === runId && payload.attempt === envelope.attempt && payload.workflow === descriptor.id };
 }
 
+function approvalHistory(context: RunExecutionContext, boundary: Boundary) {
+  const { envelope, runId } = context;
+  const recorded = new Map<string, { cursor: number; reference: string }>();
+  function observePark({ payload, cursor }: TimelineEventRecord) {
+    if (boundary.confirmed === undefined || payload.kind !== "write-parked" || payload.runId !== runId
+      || payload.workflow !== envelope.workflow || payload.traceId !== envelope.traceId || payload.attempt !== envelope.attempt) return;
+    const write = boundary.confirmed.find(row => row.nodeId === payload.nodeId && row.writeIntentId === payload.writeIntentId
+      && row.generation === payload.generation);
+    if (write !== undefined) write.parkCursor ??= cursor;
+  }
+  function verifyRead(nodeId: string, record: RunCheckpointRecord) {
+    const writes = boundary.confirmed?.filter(row => row.nodeId === nodeId);
+    const write = writes?.length === 1 ? writes[0] : undefined;
+    const read = recorded.get(record.nodeId);
+    if (write?.parkCursor === undefined || read === undefined || read.cursor >= write.parkCursor
+      || read.reference !== canonicalJsonStringify(timelineCheckpointReference(record))
+      || record.runId !== runId || record.attempt !== envelope.attempt || record.assertion !== undefined
+      || Date.parse(record.writtenAt) > write.fencedAt) throw new RunContinuationRefusedError("recheck-write-read-unproved");
+    return write.attemptId;
+  }
+  return { observePark, recorded, verifyRead };
+}
+
 export function recheckInputs(context: RunExecutionContext, startIndex: number | undefined, startNode: RuntimeFlowNode | undefined, gate?: GateResultRecord) {
   const { deps, initial, claim, descriptor, envelope, runId, nodes } = context;
   if (startNode === undefined || startNode.kind !== "transaction" && gate === undefined) return;
@@ -134,13 +161,16 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
     const ancestors = new Set(nodes.slice(0, startIndex).filter(node => node.kind === "task" || node.kind === "transaction").map(node => node.id));
     const checkpoints = new Map<string, RunCheckpointRecord>();
     const { fencedAt } = boundary;
+    const { observePark, recorded, verifyRead } = approvalHistory(context, boundary);
     const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, occurredAt: string) =>
       payload.runId === runId && payload.workflow === descriptor.id && payload.attempt === envelope.attempt
         && !(Date.parse(occurredAt) > fencedAt || Date.parse(writtenAt) > fencedAt);
     const collect = (page: ReturnType<typeof repositories.timelineEvents.page>) => {
-      for (const { eventId, source, payload, occurredAt } of page) {
+      for (const event of page) {
+        const { eventId, source, payload, occurredAt } = event;
         if (source.kind !== "native") continue;
         if (boundary.stop(eventId, payload)) return true;
+        observePark(event);
         if (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") continue;
         const reference = payload.checkpoint;
         if (!matches(payload, reference.writtenAt, occurredAt)
@@ -152,12 +182,15 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
         const record = repositories.runCheckpoints.get({ workflowId: descriptor.id, itemId: envelope.itemId,
           nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
         checkpoints.set(reference.nodeId, retainedRecord(record, initial, reference));
+        if (boundary.confirmed !== undefined && payload.kind === "checkpoint-recorded") {
+          recorded.set(reference.nodeId, { cursor: event.cursor, reference: canonicalJsonStringify(reference) });
+        }
       }
       return false;
     };
     for (let after = 0; ;) {
       const page = repositories.timelineEvents.page({ runId, after, limit: 1000 });
-      if (collect(page)) return { checkpoints, fencedAt, confirmedNodes: boundary.confirmedNodes, active: boundary.confirmedNodes === undefined };
+      if (collect(page)) return { checkpoints, fencedAt, verifyRead, confirmedNodes: boundary.confirmed?.map(row => row.nodeId), active: boundary.confirmed === undefined };
       const last = page.at(-1);
       if (last === undefined || page.length < 1000) throw new RunContinuationRefusedError("recheck-park-unavailable");
       after = last.cursor;
