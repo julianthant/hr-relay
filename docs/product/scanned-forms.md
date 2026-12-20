@@ -25,4 +25,8 @@ time:
   [`src/backend/accounts/`](../../src/backend/accounts). Tokens stay in the local credential store.
 - Emergency Contact can also run with reading turned off, and I type the records in Review.
 
+For reading without filing, choose **Standalone OCR** in Run. Attach PDFs, pick a saved roster
+and select Oath, Emergency Contact or I-9. Each PDF gets its own run. Open Records to correct the
+reading and compare the original pages. These runs have no approval action.
+
 The [data intake reference](../reference/data-intake-and-edit-data.md) has the review contract.

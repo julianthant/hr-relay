@@ -1,3 +1,4 @@
+import { StandaloneOcrCanonicalInput, StandaloneOcrInput, standaloneOcrChild } from "../../models/workflows/standalone-ocr/input.js";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
@@ -40,6 +41,14 @@ const ocrInputBinding = Object.freeze({
     return { ...input, roster, rosterChoice: conflicts.size === 0 ? "not-required" : "required" };
   },
 });
+const standaloneOcrInputBinding = Object.freeze({
+  ...ocrInputBinding,
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string) {
+    const parsed = StandaloneOcrInput.parse(input);
+    if (parsed.rosterMode === "none" && references === undefined) return parsed;
+    return ocrInputBinding.bind(parsed, references, capturedAt);
+  },
+});
 interface WorkbookInputBinding {
   sourceToIngress?(this: void, source: unknown): unknown;
   assertSubmission(input: unknown): void;
@@ -47,6 +56,7 @@ interface WorkbookInputBinding {
 }
 const workbookInputBindings: ReadonlyMap<object, WorkbookInputBinding> = new Map<object, WorkbookInputBinding>([
   [OnboardingCanonicalInput, onboardingInputBinding], [OcrCanonicalInput, ocrInputBinding], [EmergencyContactCanonicalInput, ocrInputBinding],
+  [StandaloneOcrCanonicalInput, standaloneOcrInputBinding],
 ]);
 
 export function workbookInputBinding(canonicalInput: object) {
@@ -54,6 +64,8 @@ export function workbookInputBinding(canonicalInput: object) {
 }
 
 export function workbookStartChildInput(parent: object, child: object, input: unknown) {
-  if (parent !== EmergencyContactCanonicalInput || child !== OcrInputSchema) return undefined;
+  if (child !== OcrInputSchema) return undefined;
+  if (parent === StandaloneOcrCanonicalInput) return standaloneOcrChild(StandaloneOcrInput.parse(input));
+  if (parent !== EmergencyContactCanonicalInput) return undefined;
   return { ...emergencyContactOcrInput(EmergencyContactInputSchema.parse(input)), roster: null };
 }

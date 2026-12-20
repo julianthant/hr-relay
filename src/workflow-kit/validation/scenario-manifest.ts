@@ -11,7 +11,10 @@ export const INTEGRATION_WALK_FILE_PATTERN = /^tests\/scenario\/[a-z0-9-]+\.walk
 export const DASHBOARD_SCENARIO_FILE_PATTERN =
   /^tests\/scenario\/dashboard\/[a-z0-9-]+\/[a-z0-9-]+\.scenario\.test\.ts$/u;
 
+const STANDALONE_OCR_SCENARIO_FILE = "tests/workflows/standalone-ocr/workflow.integration.test.ts";
+
 export const INTEGRATION_SCENARIO_FILES = [
+  STANDALONE_OCR_SCENARIO_FILE,
   "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts",
   "tests/workflows/emergency-contact-member/workflow.integration.test.ts",
   "tests/workflows/emergency-contact-member/workflow.save.integration.test.ts",
@@ -58,6 +61,12 @@ const I9_LOOKUP_FILE = workflowStructuralScenarioPath("i9-lookup", defineWorkflo
 
 export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchema.array().parse([
   { scenarioId: "ocr/approved-snapshot", file: "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts" },
+  { scenarioId: "standalone-ocr/no-roster-review", file: STANDALONE_OCR_SCENARIO_FILE },
+  { scenarioId: "standalone-ocr/saved-roster-match", file: STANDALONE_OCR_SCENARIO_FILE },
+  { scenarioId: "standalone-ocr/roster-admission", file: STANDALONE_OCR_SCENARIO_FILE },
+  { scenarioId: "standalone-ocr/blank-document", file: STANDALONE_OCR_SCENARIO_FILE },
+  { scenarioId: "standalone-ocr/page-recovery", file: STANDALONE_OCR_SCENARIO_FILE },
+  { scenarioId: "standalone-ocr/cancel", file: STANDALONE_OCR_SCENARIO_FILE },
   { scenarioId: "emergency-contact/unambiguous-addition", file: "tests/workflows/emergency-contact-member/workflow.integration.test.ts" },
   { scenarioId: "emergency-contact/exact-existing-effect", file: "tests/workflows/emergency-contact-member/workflow.integration.test.ts" },
   { scenarioId: "emergency-contact/conflict-refused", file: "tests/workflows/emergency-contact-member/workflow.integration.test.ts" },

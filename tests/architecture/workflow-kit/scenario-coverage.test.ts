@@ -3,7 +3,7 @@ import ts from "typescript";
 
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
+import { DESCRIPTORS, workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { STEP_PROOF_DESCRIPTORS } from "../../../src/backend/app/registries/step-proof-modules.js";
 import { workflowProjections } from "../../../src/workflow-kit/workflow.js";
 import { ScenarioIdSchema } from "../../../src/rules/identity/ids.js";
@@ -81,12 +81,10 @@ function nonSyntheticScenarioEidLocations(
   );
 }
 
-/** The fixture side: paths claimed for descriptors with no production reference. */
 function graphClaimedScenarioIds(): readonly string[] {
   return syntheticObservedScenarioIds();
 }
 
-/** The synthetic manifest corpus with one deliberate mutation. */
 function corpusWith(
   mutate: (files: ScenarioCorpusFile[]) => ScenarioCorpusFile[],
 ): readonly ScenarioCorpusFile[] {
@@ -98,10 +96,11 @@ function corpusViolations(files: readonly ScenarioCorpusFile[]): string {
 }
 
 describe("scenario coverage", () => {
-  it("claims the seven registered OCR/contact scenarios from their actual integration source titles", () => {
+  it("aligns registered OCR and contact scenarios with their actual integration source titles", () => {
+    const standaloneFile = "tests/workflows/standalone-ocr/workflow.integration.test.ts";
     const files = ["tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts",
       "tests/workflows/emergency-contact-member/workflow.integration.test.ts",
-      "tests/workflows/emergency-contact-member/workflow.save.integration.test.ts"];
+      "tests/workflows/emergency-contact-member/workflow.save.integration.test.ts", standaloneFile];
     const actual = files.flatMap(file => {
       const source = ts.createSourceFile(file, readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
       const claims: { file: string; scenarioId: string }[] = [];
@@ -119,7 +118,10 @@ describe("scenario coverage", () => {
       return claims;
     });
     const expected = DECLARED_SCENARIO_MANIFEST.filter(row => files.includes(row.file)).map(({ file, scenarioId }) => ({ file, scenarioId: String(scenarioId) }));
-    assert.equal(expected.length, 7);
+    assert.equal(expected.filter(row => row.file !== standaloneFile).length, 7);
+    const standaloneIds = expected.filter(row => row.file === standaloneFile).map(row => row.scenarioId).sort();
+    assert.equal(standaloneIds.length, 6);
+    assert.deepEqual(workflowModuleOf("standalone-ocr").descriptor.scenarios.map(String).sort(), standaloneIds);
     const order = (rows: readonly { file: string; scenarioId: string }[]) => [...rows].sort((a, b) => a.scenarioId.localeCompare(b.scenarioId));
     assert.deepEqual(order(actual), order(expected));
   });
@@ -235,7 +237,6 @@ describe("scenario coverage", () => {
   });
 
   it("reads an `it` title as a scenario CLAIM only when its head is a scenario id", () => {
-    // The separator distinguishes an unregistered id from prose explaining one.
     assert.equal(claimedScenarioId("person-lookup/not-found — the other arm"), "person-lookup/not-found");
     assert.equal(claimedScenarioId("person-lookup/typo — x"), "person-lookup/typo");
     assert.equal(claimedScenarioId("covers every point the graph derives"), undefined);
@@ -351,8 +352,6 @@ describe("scenario coverage", () => {
       ])),
       new RegExp(`operator-lifecycle\\.walk\\.test\\.ts is an integration walk and may not claim scenario ${claimed}`),
     );
-    // A manifest row can only name a `.scenario.test.ts` — the schema regex
-    // refuses a walk path outright, which is the same rule from the other side.
     assert.throws(
       () => ExecutableScenarioSpecSchema.parse({
         scenarioId: claimed,
@@ -368,8 +367,8 @@ describe("scenario coverage", () => {
   });
 
   it("counts an un-awaited fan-out's join policies as no path at all", () => {
-    // A `join:"none"` edge has no join to exercise, so claiming a policy point
-    // for it would be coverage theatre. The derivation omits them.
+
+
     const points = deriveGraphCoveragePoints(descriptorRuntimeNodes(fixtureDescriptor));
     const awaited = points.filter((point) => point.id.startsWith("delegation:notify/on-child-failed"));
     assert.equal(awaited.length, 1, "an awaited edge contributes exactly its declared failure policy");

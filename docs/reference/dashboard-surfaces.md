@@ -409,9 +409,9 @@ warning, but manual provenance remains distinct from verified lookup evidence. I
 bind their section pages. Relationship and boolean controls retain their closed choices.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
-before downstream outcomes. Approved inputs become read-only and immutable. Standalone OCR has no
-downstream approval; its existing Records remain editable after completion when current authority
-permits corrections. Discarded review can restore with Ctrl+Z/Cmd+Z while
+before downstream outcomes. Approved inputs become read-only and immutable. Use **Standalone OCR** in Run to attach PDFs, select a saved roster and choose Oath, Emergency
+Contact or I-9. Each PDF has its own run. Open Records from Queue or Logs to review the original
+pages and correct records after completion. Standalone runs have no approval action. Discarded review can restore with Ctrl+Z/Cmd+Z while
 focus remains in Records; typing fields keep native undo. Approval cannot be undone this way.
 
 Roster and document-type choices share one row. Direct document choices exclude Verify. Field

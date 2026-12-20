@@ -1,3 +1,4 @@
+import { StandaloneOcrCanonicalValue } from "../../models/workflows/standalone-ocr/input.js";
 import { HISTORICAL_WORKBOOK_SCHEMA_HASHES, projectHistoricalWorkbookRead } from "../../models/dashboard/workbooks-historical.js";
 import { z } from "zod";
 import type { WorkbookReferenceRowCandidateWireSchema } from "../../models/dashboard/run-detail.js";
@@ -25,7 +26,7 @@ import { references, referencesFor, worksheetCandidate, type Reference } from ".
 
 const crmReferenceWorkflows = new Set(["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"]);
 const i9ReferenceWorkflows = new Set(["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention"]);
-const ocrReferenceWorkflows = new Set(["ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"]);
+const ocrReferenceWorkflows = new Set(["ocr", "ocr-source-pages", "standalone-ocr", "standalone-ocr-read-document", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"]);
 const batchReferenceWorkflows = new Set([...crmReferenceWorkflows, ...i9ReferenceWorkflows, ...ocrReferenceWorkflows]);
 
 export function isBatchReferenceWorkflow(workflow: string): boolean {
@@ -123,7 +124,9 @@ export function batchReferenceRows(repositories: AuthorityRepositories, run: Run
   if (i9ReferenceWorkflows.has(workflow)) return i9ReferenceRows(repositories, run, retained);
   const canonical = run.input.parsed.value;
   if (!ocrReferenceWorkflows.has(workflow) || canonical === null || typeof canonical !== "object" || !Object.hasOwn(canonical, "rosterChoice")) return undefined;
-  const input = (workflow.startsWith("emergency-contact") ? EmergencyContactInputSchema : OcrCanonicalInputSchema).parse(canonical);
+  const schema = workflow.startsWith("emergency-contact") ? EmergencyContactInputSchema
+    : workflow.startsWith("standalone-ocr") ? StandaloneOcrCanonicalValue : OcrCanonicalInputSchema;
+  const input = schema.parse(canonical);
   if (input.rosterChoice === "not-required") return undefined;
   if (input.roster === null) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   const sources = references(run).filter(reference => reference.value.request.typeId === OCR_ROSTER_TYPE_ID);

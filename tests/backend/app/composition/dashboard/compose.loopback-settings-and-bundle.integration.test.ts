@@ -265,6 +265,9 @@ settingsSchemaHash: SETTINGS_SCHEMA_HASH,
         .map(({ descriptor }) => String(descriptor.id));
       assert.deepEqual(workflows.filter(({ id }) => nonReviewChildren.includes(id)), []);
       assert.equal(nonReviewChildren.includes("ocr-page"), true);
+      const standalone = workflows.find(({ id }) => id === "standalone-ocr");
+      assert.ok(standalone?.start.uploadRun?.pdfInput);
+      assert.equal(standalone.start.inputRun, undefined);
       const ocr = workflows.find(({ id }) => id === "ocr"); assert.ok(ocr);
       assert.equal(CHILD_ONLY_WORKFLOW_MODULES.some(({ descriptor }) => descriptor.id === ocr.id), true);
       assert.equal(publicIds.includes(ocr.id), false);

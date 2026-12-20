@@ -210,8 +210,17 @@ together; later schema additions do not rewrite that evidence or substitute toda
 The retained value must still parse through the current review schema. Workflow replay and snapshot
 release keep their separate current-build and freshness checks.
 
-OCR defaults to review-only completion. Explicit release mode parks on its registered operator
-gate. `resolve-gate` verifies the exact current revision, digest and selected record IDs, freezes
+**Standalone OCR** uses the PDF launcher for Oath, Emergency Contact and I-9. Each attached PDF
+starts one public run and one private OCR child. Relay fixes the child to review-only. Open Records
+on the public run to correct current records and compare the original pages. A PDF with zero
+reviewable records fails. When some pages fail, successful records and failed-page retry evidence
+remain available. Cancelling the owner cascades to its active OCR work.
+
+The standalone Start contract requires a named saved roster version or an explicit no-roster mode.
+The generic dashboard PDF launcher currently offers the saved roster path. Direct form choices
+exclude mixed Verify and OnBase filing. Standalone OCR uses no SharePoint download or Old Kronos.
+
+Explicit release mode on the private reader parks on its registered operator gate. `resolve-gate` verifies the exact current revision, digest and selected record IDs, freezes
 the snapshot and settles the gate in one authority transaction. Approval rechecks the registered
 lookup dependencies and current page/lookup outcomes; pending replacements and an older review
 after replacement completion refuse until a rebuilt revision is published. Parent completion returns that

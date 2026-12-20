@@ -391,6 +391,8 @@ lists every registration by hand; no dashboard entry imports it.
 `src/dashboard/surfaces/run-detail/review/review.tsx` owns served OCR review and the mock review adapter, with the shared record cards in `review-record-card.tsx`;
 `state/review-wiring-adapter.ts` owns its lazy exact-run reads and saves, its private `state/review-draft.ts`, `state/review-edit.ts` and `state/review-effect.ts` build review commands, apply edits and verify a saved result, `state/review-read.ts` fetches the run detail and review in parallel and remembers the last page per run revision so a reopen paints it at once while the read refreshes, `review/review-progressive.ts` renders long card lists in chunks, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. The command binding provider hands every new binding to the reviews held for its client, epoch, actor and day, and a retired day request releases their row watches. Workflow mocks supply their own data and editing rules to the same cards.
 
+`src/workflows/standalone-ocr/` owns the public PDF entry and delegates one review-only document to
+the private reader. `src/models/workflows/standalone-ocr/input.ts` owns form and roster-mode ingress.
 The child-only `src/workflows/ocr/` and `src/workflows/ocr-page/` folders use the same layout.
 Their indexes generate production child modules and task stores; OCR delegates page readings to
 OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only declared parent edges admit these children;

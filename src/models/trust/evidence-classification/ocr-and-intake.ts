@@ -5,16 +5,13 @@ import { contactInputLeaves, contactPlannedOutputLeaves, contactSetLeaves, conta
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
-
 function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrArtifactLeaves(scope, `${prefix}document.`), ...open(scope, `${prefix}pageCount`),
     ...ocrPrivateLeaves(scope, `${prefix}fingerprint`)];
 }
-
 function ocrManifestLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrManifestHeadLeaves(scope, prefix), ...ocrPrivateLeaves(scope, `${prefix}pages`)];
 }
-
 function ocrPageInputLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [
     ...ocrArtifactLeaves(scope, `${prefix}document.`),
@@ -23,7 +20,6 @@ function ocrPageInputLeaves(scope: EvidenceValueScope, prefix: string): unknown[
     ...ocrPrivateLeaves(scope, `${prefix}manifestFingerprint`, `${prefix}readingId`),
   ];
 }
-
 function ocrExtractionLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [
     ...open(scope, ...["formType", "sourcePage", "pageKind", "readAt", "source.kind"].map(path => `${prefix}${path}`)),
@@ -32,7 +28,6 @@ function ocrExtractionLeaves(scope: EvidenceValueScope, prefix: string): unknown
     ...population(scope, `${prefix}record.blockingPaths`),
   ];
 }
-
 function ocrPageReadingLeaves(scope: EvidenceValueScope): unknown[] {
   return [
     ...ocrPageInputLeaves(scope, "input."),
@@ -40,11 +35,9 @@ function ocrPageReadingLeaves(scope: EvidenceValueScope): unknown[] {
     ...ocrExtractionLeaves(scope, "extraction."),
   ];
 }
-
 function ocrRosterLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrRosterReferenceLeaves(scope, prefix), ...ocrPrivateLeaves(scope, `${prefix}rows`)];
 }
-
 function ocrRosterReferenceLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [
     ...ocrPrivateLeaves(scope, prefix.slice(0, -1), `${prefix}workbookId`, `${prefix}referenceDigest`),
@@ -88,6 +81,12 @@ function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
 }
 
 export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
+  ...open(taskOutput("workflow:standalone-ocr/read-review"), "state"),
+  ...["standalone-ocr", "standalone-ocr-read-document"].flatMap(id => [
+    ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
+    ...open(workflowInput(id), "formType", "rosterMode", "rosterChoice", "reading.kind"),
+    ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId"), ...open(workflowResult(id), "state"),
+  ]),
   ...approvedOcrRecordLeaves(taskOutput("ocr/read-approved-record"), "record."),
   ...approvedOcrSnapshotLeaves(taskOutput("ocr/read-approved-snapshot")),
   ...approvedOcrSnapshotLeaves(workflowResult("emergency-contact-read-document")),
@@ -120,7 +119,7 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people"),
   ...open(taskOutput("workflow:i9-check-start/read-reference-conflicts"), "needsChoice"),
-  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
+  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "standalone-ocr", "standalone-ocr-read-document", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
     ...open(gateResult(id, "worksheet-row-choice"), "decision"), ...ocrPrivateLeaves(gateResult(id, "worksheet-row-choice"), "referenceDigest", "rows"),
   ]),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-requests"), "people", "children"),
