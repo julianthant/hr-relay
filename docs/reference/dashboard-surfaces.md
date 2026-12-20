@@ -716,6 +716,8 @@ focus in the report results during recovery and returns to Retry on a repeated r
 report read. The named results section accepts scripted focus and stays outside the Tab order.
 A selected Runs drilldown keeps its heading mounted during a browse retry. When a population retry
 first reveals a retained Runs selection, focus stays where the operator placed it.
+A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
+fails. The dependent browse waits for a population snapshot and the selection remains in the route.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.

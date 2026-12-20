@@ -110,7 +110,8 @@ function retainedBrowse(settled: SettledBrowse | undefined, selection: ActivityP
 
 function browsePending(range: ActivityRange, view: ActivityBrowseState, current: boolean, browse: ActivityBrowse | null): boolean {
   if (browse === null || view.browseInput?.success === false) return false;
-  return range.base.state === "loading" || view.cachedBrowse.state === "loading" || !current && view.cachedBrowse.state !== "failed";
+  if (range.base.state === "loading") return true;
+  return range.selection !== undefined && (view.cachedBrowse.state === "loading" || !current && view.cachedBrowse.state !== "failed");
 }
 
 function useBrowseView(range: ActivityRange, view: ActivityBrowseState, browse: ActivityBrowse | null) {
