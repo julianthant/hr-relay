@@ -8,14 +8,14 @@ import { RunSpreadsheets } from "../../../../src/dashboard/surfaces/run-start/ru
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-async function openFound(worksheets: string[]) {
+async function openFound(worksheets: string[], requiredFields = ["Email"]) {
   const onPick = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => {
     root.render(createElement(RunSpreadsheets, { busy: false, catalogError: null, onRefresh: () => undefined, reference: {
-      requiredLabel: "Email", sheets: [{ libraryId: "roster", name: "Roster", worksheets }], chosenSheetIds: [], several: false,
+      requiredFields, sheets: [{ libraryId: "roster", name: "Roster", worksheets }], chosenSheetIds: [], several: false,
       worksheets: [], onPick, onWorksheets: () => undefined, onRemove: () => undefined } }));
   });
   const trigger = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Add spreadsheet"));
@@ -44,6 +44,18 @@ it("disables a spreadsheet with no compatible worksheet", async () => {
   const { item, onPick, close } = await openFound([]);
   expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
   expect(item.textContent).toContain("No worksheet has Email");
+  await act(async () => { item.click(); });
+  expect(onPick).not.toHaveBeenCalled();
+  await close();
+});
+
+it("names required fields once and keeps the unavailable spreadsheet out of selection", async () => {
+  const { item, onPick, close } = await openFound([], ["Employee ID", "Legal name", "Union code"]);
+  const section = document.querySelector('[role="region"][aria-label="References"]');
+  expect(section?.textContent).toContain("Choose a worksheet with Employee ID, Legal name and Union code.");
+  expect(item.textContent).toContain("No worksheet has all required fields");
+  expect(item.textContent).not.toContain("Union code");
+  expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
   await act(async () => { item.click(); });
   expect(onPick).not.toHaveBeenCalled();
   await close();
