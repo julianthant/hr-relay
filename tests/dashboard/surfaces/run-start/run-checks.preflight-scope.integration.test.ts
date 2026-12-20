@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -106,11 +106,13 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
 
 const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
 
-function Checks({ client, workflowId, requiresOcr, prepare = true }: { client: DashboardClient; workflowId: string; requiresOcr: boolean; prepare?: boolean }) {
+function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: { client: DashboardClient; workflowId: string; requiresOcr: boolean; prepare?: boolean; onCommit?: (blocked: boolean) => void }) {
   const checks = useRunChecks(client, { workflowId, active: true, prepare, open: true, requiresOcr });
+  const blocked = checks.readOnlyReason !== undefined || runChecksBlocked(checks.state);
+  useLayoutEffect(() => { onCommit?.(blocked); });
   return createElement("div", null,
     createElement(RunChecksStage, { checks: checks.state, onFix: () => undefined, onRecheck: checks.recheck }),
-    createElement("button", { disabled: checks.readOnlyReason !== undefined || runChecksBlocked(checks.state), "data-checks-start": true }, "Start dry run"));
+    createElement("button", { disabled: blocked, "data-checks-start": true }, "Start dry run"));
 }
 
 async function mount(client: DashboardClient, workflowId: string, requiresOcr = false) {
@@ -207,6 +209,69 @@ it.each(["unavailable", "sample"] as const)("checks OCR once after deferred read
   assert.equal(checkChatGptAccount.mock.calls.length, 1);
   assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), ["POST /api/v1/preflight/rerun"]);
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+});
+
+function heldProviderChecks(h: ReturnType<typeof checksHarness>) {
+  const answers: PromiseWithResolvers<Awaited<ReturnType<DashboardClient["checkChatGptAccount"]>>>[] = [];
+  const client: DashboardClient = { ...h.client, readPreflight: async () => RUN_DIALOG_READY, checkChatGptAccount: (_signal, options) => {
+    assert.equal(options?.fresh, true);
+    const answer = Promise.withResolvers<Awaited<ReturnType<DashboardClient["checkChatGptAccount"]>>>();
+    answers.push(answer);
+    return answer.promise;
+  } };
+  const commits: boolean[] = [];
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const blockedCommits = async (access: "installed" | "unavailable" | "sample") => {
+    commits.length = 0;
+    await act(async () => root?.render(createElement(DashboardClientProvider, { client,
+      children: createElement(FixtureCommandBinding, { actorId: "local-operator",
+        children: createElement(DashboardAccessContext.Provider, { value: access },
+          createElement(Checks, { client, workflowId: "emergency-contact", requiresOcr: true, onCommit: blocked => commits.push(blocked) })) }),
+    })));
+    await settle();
+    assert.ok(commits.length > 0);
+    assert.deepEqual(commits.filter(blocked => !blocked), [], `launch stayed blocked in every ${access} commit`);
+  };
+  const answer = async (index: number, status: typeof FIXTURE_CHATGPT_OCR_AVAILABLE) => {
+    const held = answers[index];
+    assert.ok(held, `provider check ${String(index)}`);
+    await act(async () => held.resolve(status));
+    await settle();
+  };
+  return { answers, answer, blockedCommits };
+}
+
+it.each(["unavailable", "sample"] as const)("never reuses readiness read while %s before a held provider check answers", async denied => {
+  const h = checksHarness("emergency-contact", { failingCheck: false });
+  const { answers, answer, blockedCommits } = heldProviderChecks(h);
+  await blockedCommits(denied);
+  assert.equal(answers.length, 0);
+  await blockedCommits("installed");
+  assert.equal(answers.length, 1);
+  await answer(0, FIXTURE_CHATGPT_OCR_AVAILABLE);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+  assert.equal(answers.length, 1);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+});
+
+it("discards a provider answer from before a revocation and asks once more on each recovery", async () => {
+  const h = checksHarness("emergency-contact", { failingCheck: false });
+  const { answers, answer, blockedCommits } = heldProviderChecks(h);
+  await blockedCommits("installed");
+  assert.equal(answers.length, 1);
+  await blockedCommits("unavailable");
+  await answer(0, FIXTURE_CHATGPT_OCR_AVAILABLE);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+  await blockedCommits("installed");
+  assert.equal(answers.length, 2);
+  await answer(1, FIXTURE_CHATGPT_OCR_AVAILABLE);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+  await blockedCommits("unavailable");
+  await blockedCommits("installed");
+  assert.equal(answers.length, 3);
+  await answer(2, { ...FIXTURE_CHATGPT_OCR_AVAILABLE, ocrModelAvailable: false });
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+  assert.equal(answers.length, 3);
 });
 
 it("announces sample readiness through the status region that announced checking", async () => {
