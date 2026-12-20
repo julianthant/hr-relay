@@ -16,11 +16,13 @@ it("captures one Compensation Update employee ID and leaves the protected rate a
     steps: projectStartSteps(descriptor), inputRun: { state: "present" as const, surface: descriptor.surfaces.inputRun } };
   let request: unknown;
   const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async input => {
-    request = input; return h.planResponse("5a000000-0000-4000-8000-000000000001");
+    request = input;
+    return h.planResponse("5a000000-0000-4000-8000-000000000001");
   } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
   await dialog.type("10000001");
   assert.equal(dialog.disabled("Next"), false);
-  await dialog.press("Next"); await dialog.press("Start live run");
+  await dialog.press("Next");
+  await dialog.press("Start live run");
   const submissions = StartPlanRequestSchema.parse(request).submissions;
   assert.deepEqual(submissions, [{ emplId: "10000001" }]);
   for (const input of submissions) assert.deepEqual(CompensationInput.parse(input), input);

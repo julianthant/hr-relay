@@ -221,7 +221,10 @@ it("reads the exact compensation subject and worked date before capturing", asyn
     }, { trace });
     const driver = createNewKronosTimecardDriver(() => undefined, page, manualClock(new Date("2026-08-27T18:00:00.000Z")));
     const input = { emplId: EMPLOYEE_ID, expectedName: DISPLAY_NAME, rangeStart: "06/01/2026", rangeEnd: "06/01/2026" };
-    const read = await driver.readCompensationWorkHistory(input, () => { trace.push("capture"); return Promise.resolve(); });
+    const read = await driver.readCompensationWorkHistory(input, () => {
+      trace.push("capture");
+      return Promise.resolve();
+    });
     assert.deepEqual(trace, ["open timecard", "close search", "read employee", "apply range", "read employee", "capture"]);
     assert.equal(read.lastDateWorked, input.rangeStart);
     assert.equal(read.lastClockInDate, input.rangeStart);

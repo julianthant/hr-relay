@@ -7,24 +7,46 @@ import { COMPENSATION_UI as ui } from "./compensation-ui-registry.js";
 
 export function compensationControls(assertCurrent: () => void, page: Page) {
   const shown = async (locator: Locator) => {
-    assertCurrent(); await locator.waitFor({ state: "visible", timeout: 30_000 }); assertCurrent();
+    assertCurrent();
+    await locator.waitFor({ state: "visible", timeout: 30_000 });
+    assertCurrent();
     if (await locator.count() !== 1) throw new Error("Compensation control is ambiguous");
   };
-  const value = async (locator: Locator) => { await shown(locator); const result = await locator.inputValue(); assertCurrent(); return result.trim(); };
-  const text = async (locator: Locator) => { await shown(locator); const result = await locator.innerText(); assertCurrent(); return result.trim(); };
+  const value = async (locator: Locator) => {
+    await shown(locator);
+    const result = await locator.inputValue();
+    assertCurrent();
+    return result.trim();
+  };
+  const text = async (locator: Locator) => {
+    await shown(locator);
+    const result = await locator.innerText();
+    assertCurrent();
+    return result.trim();
+  };
   const settle = async (frame: FrameLocator) => {
     await ui.busy(frame).waitFor({ state: "hidden", timeout: 30_000 });
     assertCurrent();
     if (await ui.alertOk(page).isVisible()) throw new Error("Compensation PayPath displayed an alert");
   };
   const click = async (locator: Locator, id: string) => {
-    await shown(locator); await locator.click({ timeout: 30_000 }); assertCurrent(); recordBrowserAction("clicked", id);
+    await shown(locator);
+    await locator.click({ timeout: 30_000 });
+    assertCurrent();
+    recordBrowserAction("clicked", id);
   };
   const fill = async (frame: FrameLocator, locator: Locator, entry: string, id: string) => {
-    await shown(locator); await locator.fill(entry, { timeout: 30_000 }); assertCurrent();
-    recordBrowserAction("typed", id, entry); await locator.press("Tab", { timeout: 30_000 }); await settle(frame);
+    await shown(locator);
+    await locator.fill(entry, { timeout: 30_000 });
+    assertCurrent();
+    recordBrowserAction("typed", id, entry);
+    await locator.press("Tab", { timeout: 30_000 });
+    await settle(frame);
   };
-  const tab = async (frame: FrameLocator, locator: Locator, id: string) => { await click(locator, id); await settle(frame); };
+  const tab = async (frame: FrameLocator, locator: Locator, id: string) => {
+    await click(locator, id);
+    await settle(frame);
+  };
   return { assertCurrent, page, shown, value, text, settle, click, fill, tab };
 }
 export type CompensationControls = ReturnType<typeof compensationControls>;
@@ -41,7 +63,9 @@ export async function assertCompensationIdentity(controls: CompensationControls,
 
 export async function openCompensationRecord(controls: CompensationControls, target: CompensationTarget) {
   const { assertCurrent, page, click, shown, fill, settle } = controls;
-  assertCurrent(); await page.goto(ui.hrTasksUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }); assertCurrent();
+  assertCurrent();
+  await page.goto(ui.hrTasksUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  assertCurrent();
   await click(ui.payPathCategory(page), "ucpath.paypath.category");
   await shown(ui.payPathActions(page));
   await waitForUcpathContentFrameDocument(assertCurrent, page, 30_000);
@@ -51,7 +75,8 @@ export async function openCompensationRecord(controls: CompensationControls, tar
   await fill(frame, ui.emplIdInput(frame), target.emplId, "ucpath.paypath.empl-id");
   await fill(frame, ui.emplRecordInput(frame), target.emplRecord, "ucpath.paypath.empl-record");
   await click(ui.searchButton(frame), "ucpath.paypath.search");
-  await settle(frame); await shown(ui.jobDataTab(frame));
+  await settle(frame);
+  await shown(ui.jobDataTab(frame));
   await assertCompensationIdentity(controls, target);
   return frame;
 }

@@ -45,7 +45,8 @@ export function createCompensationOperations(assertCurrent: () => void, page: Pa
       return CompensationStagedSchema.parse({ pageStateId: COMPENSATION_STAGED, target: actual, displayedName, observedAt: clock.now().toISOString() });
     },
     async submitCompensation(target, capability) {
-      assertMintedMutationCapability(capability); assertCurrent();
+      assertMintedMutationCapability(capability);
+      assertCurrent();
       if (state.kind !== "staged" || !same(target)) throw new Error("Compensation prepared page is not retained");
       await readCompensationValues(controls, target);
       const frame = ui.frame(page), save = ui.saveAndSubmit(frame);
@@ -54,7 +55,8 @@ export function createCompensationOperations(assertCurrent: () => void, page: Pa
       await assertCompensationIdentity(controls, target);
       state = { kind: "submitted", target };
       await clickWithMutationCapability(capability, save, 30_000);
-      assertCurrent(); recordBrowserAction("clicked", "ucpath.paypath.compensation-save-and-submit");
+      assertCurrent();
+      recordBrowserAction("clicked", "ucpath.paypath.compensation-save-and-submit");
       await ui.body(frame).filter({ hasText: /\bTransaction:\s*P\d{6,},\s*ID:/iu }).waitFor({ state: "visible", timeout: 30_000 });
       assertCurrent();
     },

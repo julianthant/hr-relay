@@ -8,7 +8,9 @@ import { defineTask } from "../../../workflow-kit/task.js";
 export const readCompensationTransactionPlanTask = defineTask(ReadCompensationTransactionPlan, { sessions: [], async run({ input, ctx }) {
   ctx.signal.throwIfAborted();
   const { eligibility: job, history } = input;
-  if (job.emplId !== history.emplId || job.expectedName !== history.expectedName || history.rangeStart !== job.effectiveDate || history.rangeEnd !== job.throughDate || !history.complete) return ctx.fail("INCONSISTENT_INPUTS", ERROR_CATALOG.INCONSISTENT_INPUTS.text);
+  if (job.emplId !== history.emplId || job.expectedName !== history.expectedName
+    || history.rangeStart !== job.effectiveDate || history.rangeEnd !== job.throughDate || !history.complete)
+    return ctx.fail("INCONSISTENT_INPUTS", ERROR_CATALOG.INCONSISTENT_INPUTS.text);
   const review = { effectiveDate: job.effectiveDate, throughDate: job.throughDate, lastDateWorked: history.lastDateWorked, lastClockInDate: history.lastClockInDate };
   const result = history.lastDateWorked === null ? { ...review, state: "needs-review" as const, reason: "no-worked-hours" as const }
     : !hasCurrentPacificMonthClockIn(history.lastClockInDate, job.throughDate) ? { ...review, state: "needs-review" as const, reason: "no-current-month-clock-in" as const }

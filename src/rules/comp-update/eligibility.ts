@@ -30,7 +30,8 @@ export function evaluateCompensationHistory(job: CompensationJob, rows: readonly
   if (startIndex < 0) return { state: "ineligible", reason: "no-stdt3-start" };
   const start = history[startIndex];
   if (start.hourlyRate === null) throw new Error("Compensation history has no verified starting hourly rate");
-  const date = new Date(start.date); date.setDate(date.getDate() + 71);
+  const date = new Date(start.date);
+  date.setDate(date.getDate() + 71);
   const effectiveDate = formatRangeBound(date);
   const changed = changedHistory(start, history.slice(startIndex + 1));
   if (changed !== undefined) return { ...changed, effectiveDate };

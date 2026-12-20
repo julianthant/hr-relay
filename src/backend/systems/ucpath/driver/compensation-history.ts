@@ -73,7 +73,10 @@ export async function readCompensationHistory(assertCurrent: () => void, page: P
   const tabs = [[page.getByRole("tab", { name: "General", exact: true }), "Action"], [ui.jobInformationTab(page), "Job Code"],
     [ui.workLocationTab(page), "Position Number"], [page.getByRole("tab", { name: "Compensation", exact: true }), "Hourly Rate"]] as const;
   const grids: Grid[] = [];
-  for (const [tab, column] of tabs) { grids.push(await readTab(assertCurrent, page, tab, column)); await capture(); }
+  for (const [tab, column] of tabs) {
+    grids.push(await readTab(assertCurrent, page, tab, column));
+    await capture();
+  }
   assertCurrent();
   return joinCompensationHistory(grids, job.emplRecord);
 }

@@ -26,7 +26,10 @@ it.each([
       return route.fulfill({ contentType: "text/html", body });
     });
     const driver = createCompensationOperations(() => undefined, page, manualClock(new Date("2026-08-03T18:00:00.000Z")));
-    if (refused) { await assert.rejects(driver.stageCompensation(compensationTargetExample, async () => undefined)); return; }
+    if (refused) {
+      await assert.rejects(driver.stageCompensation(compensationTargetExample, async () => undefined));
+      return;
+    }
     const staged = await driver.stageCompensation(compensationTargetExample, async () => undefined);
     assert.deepEqual(staged.target, compensationTargetExample);
     assert.equal((await driver.readCompensationReceipt(compensationTargetExample)).state, "unknown");

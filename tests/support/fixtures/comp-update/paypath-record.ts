@@ -19,7 +19,8 @@ export function installCompensationRecord(state: { rate: string; transaction: st
     additional.addEventListener("click", () => {
       const date = document.getElementById("effective");
       if (!state.readonlyDate || !(date instanceof HTMLInputElement) || date.value === "") return;
-      const readonly = document.createElement("p"); readonly.textContent = `Effective Date: ${date.value}`;
+      const readonly = document.createElement("p");
+      readonly.textContent = `Effective Date: ${date.value}`;
       date.closest("label")?.replaceWith(readonly);
     });
     save.addEventListener("click", () => {

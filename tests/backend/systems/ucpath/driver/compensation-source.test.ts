@@ -26,9 +26,12 @@ it("selects exactly one active HDH record while allowing a concurrent non-HDH jo
 
 it("joins all four complete history tabs by record, date and sequence", () => {
   assert.deepEqual(joinCompensationHistory(grids(), "0"), [{ effectiveDate: "04/01/2026", sequence: 0, action: "Hire", actionReason: "HIR", jobCode: "004920", positionNumber: "40012345", hourlyRate: 18 }]);
-  const changed = grids(); changed[3].grid.left = [["EMP", "0", "04/02/2026", "0"]];
+  const changed = grids();
+  changed[3].grid.left = [["EMP", "0", "04/02/2026", "0"]];
   assert.throws(() => joinCompensationHistory(changed, "0"), /different effective rows/u);
-  const duplicate = grids(); duplicate[0].grid.left = [...left, ...left]; duplicate[0].grid.right = [...duplicate[0].grid.right, ...duplicate[0].grid.right];
+  const duplicate = grids();
+  duplicate[0].grid.left = [...left, ...left];
+  duplicate[0].grid.right = [...duplicate[0].grid.right, ...duplicate[0].grid.right];
   assert.throws(() => joinCompensationHistory(duplicate, "0"), /duplicate/u);
   assert.throws(() => joinCompensationHistory(grids().slice(1), "0"), /four tabs/u);
 });

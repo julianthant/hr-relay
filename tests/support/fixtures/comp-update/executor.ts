@@ -14,12 +14,20 @@ export function compensationExecutorFixture(options: { noJob?: boolean; noHours?
       return CompensationSourceSchema.parse(options.noJob ? { state: "no-active-job", observedAt: now }
         : { state: "read", job: { ...COMP_JOB, positionNumber }, history: [{ ...COMP_HISTORY[0], positionNumber, effectiveDate: historyStart }], observedAt: now });
     },
-    async probeCompensation() { events.push("probe"); return { state: "new" as const, observedAt: now }; },
-    async stageCompensation(target: CompensationTarget) { events.push("prepare"); return CompensationStagedSchema.parse({ pageStateId: COMPENSATION_STAGED, target, displayedName: COMP_JOB.expectedName, observedAt: now }); },
+    async probeCompensation() {
+      events.push("probe");
+      return { state: "new" as const, observedAt: now };
+    },
+    async stageCompensation(target: CompensationTarget) {
+      events.push("prepare");
+      return CompensationStagedSchema.parse({ pageStateId: COMPENSATION_STAGED, target, displayedName: COMP_JOB.expectedName, observedAt: now });
+    },
     async readPayPathSubject() { return COMP_JOB.expectedName; },
     async read() { return COMP_JOB.expectedName; },
     async submitCompensation(target: CompensationTarget, capability: Parameters<typeof assertMintedMutationCapability>[0]) {
-      assertMintedMutationCapability(capability); events.push("submit"); saved = target;
+      assertMintedMutationCapability(capability);
+      events.push("submit");
+      saved = target;
       if (options.afterSubmit === "lost") throw new Error("Synthetic response loss");
     },
     async readCompensationReceipt() {
@@ -29,8 +37,12 @@ export function compensationExecutorFixture(options: { noJob?: boolean; noHours?
     },
   };
   const unavailable = async (): Promise<never> => { throw new Error("This fixture only reads compensation work history"); };
-  const kronos = { system: "new-kronos" as const, searchEmployee: unavailable, readSeparationTimecard: unavailable, async readCompensationWorkHistory(input: Readonly<{ emplId: string; expectedName: string; rangeStart: string; rangeEnd: string }>) {
-    events.push("timecard"); return { ...input, lastDateWorked: options.noHours ? null : "08/03/2026", lastClockInDate: options.oldClockIn ? "07/31/2026" : "08/03/2026", complete: true as const, observedAt: now };
-  } };
+  const kronos = {
+    system: "new-kronos" as const, searchEmployee: unavailable, readSeparationTimecard: unavailable,
+    async readCompensationWorkHistory(input: Readonly<{ emplId: string; expectedName: string; rangeStart: string; rangeEnd: string }>) {
+      events.push("timecard");
+      return { ...input, lastDateWorked: options.noHours ? null : "08/03/2026", lastClockInDate: options.oldClockIn ? "07/31/2026" : "08/03/2026", complete: true as const, observedAt: now };
+    },
+  };
   return { ucpath, kronos, events, changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; } };
 }

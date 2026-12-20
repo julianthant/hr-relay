@@ -37,14 +37,21 @@ export async function revealCompensationWorkedDate(visit: KronosVisit, date: str
         - dateViewport.getBoundingClientRect().top - Math.max(0, (dateViewport.clientHeight - row.getBoundingClientRect().height) / 2);
       for (const viewport of viewports) {
         if (!(viewport instanceof HTMLElement)) throw new Error("Compensation timecard viewport is unreadable");
-        viewport.scrollTop = Math.max(0, position); viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+        viewport.scrollTop = Math.max(0, position);
+        viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
       }
       return { found: row !== undefined, scrollTop: dataViewport.scrollTop, end: dataViewport.scrollHeight - dataViewport.clientHeight, height: dataViewport.clientHeight };
     }, { top, month, day });
     visit.assertCurrent();
     await tick(POLL_INTERVAL_MS);
-    if (read.found && await workedDateVisible(visit, month, day)) { visit.assertCurrent(); return; }
-    if (read.found) { top = read.scrollTop; continue; }
+    if (read.found && await workedDateVisible(visit, month, day)) {
+      visit.assertCurrent();
+      return;
+    }
+    if (read.found) {
+      top = read.scrollTop;
+      continue;
+    }
     if (read.height <= 0 || read.scrollTop >= read.end) throw new NewKronosDriverError("The verified compensation worked date could not be shown for capture");
     top = Math.min(read.end, read.scrollTop + Math.max(1, read.height * 0.6));
   }

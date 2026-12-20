@@ -37,7 +37,8 @@ async function setup(options: Parameters<typeof compensationExecutorFixture>[0] 
 it("comp-update/transaction — files one independently verified compensation transaction and reuses its exact receipt", async () => {
   const f = await setup(), first = await f.run();
   assert.deepEqual(first.failures, []);
-  const result = CompensationResultSchema.parse(first.result?.result.value); assert.equal(result.state, "saved");
+  const result = CompensationResultSchema.parse(first.result?.result.value);
+  assert.equal(result.state, "saved");
   assert.equal(first.intents[0]?.idempotencyKey, "ucpath:paypath-compensation|10000001|0");
   const again = await f.run();
   assert.deepEqual(again.failures, []);
@@ -63,8 +64,10 @@ it.each([{ noHours: true }, { oldClockIn: true }])("comp-update/work-history —
 
 it("prepares both tabs in dry run without any reservation or submit", async () => {
   const f = await setup(), run = await f.run(true);
-  assert.deepEqual(run.failures, []); assert.equal(run.intents.length, 0);
-  assert.equal(f.events.includes("prepare"), true); assert.equal(f.events.includes("submit"), false);
+  assert.deepEqual(run.failures, []);
+  assert.equal(run.intents.length, 0);
+  assert.equal(f.events.includes("prepare"), true);
+  assert.equal(f.events.includes("submit"), false);
 });
 
 it.each(["lost", "missing"] as const)("parks an uncertain post-submit %s outcome and refuses another click", async afterSubmit => {
@@ -75,7 +78,11 @@ it.each(["lost", "missing"] as const)("parks an uncertain post-submit %s outcome
 });
 
 it.each(["date", "position"] as const)("refuses a different %s after a settled reservation instead of reporting a reused receipt as success", async change => {
-  const f = await setup(); const first = await f.run(); assert.deepEqual(first.failures, []); if (change === "date") f.changeDate(); else f.changePosition(); const next = await f.run();
+  const f = await setup();
+  const first = await f.run();
+  assert.deepEqual(first.failures, []);
+  if (change === "date") f.changeDate(); else f.changePosition();
+  const next = await f.run();
   assert.equal(next.lifecycle?.state, "terminal");
   assert.ok(next.failures.some(failure => failure.summary.includes("Reconcile")));
   assert.equal(CompensationResultSchema.safeParse(next.result?.result.value).success, false);
