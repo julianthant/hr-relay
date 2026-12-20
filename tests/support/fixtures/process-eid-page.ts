@@ -1,10 +1,11 @@
 type PageMode = "adjacent" | "transient" | "found" | "pending" | "not-found" | "grid" | "multiple" | "wrong"
-  | "conflicting" | "stale" | "delayed" | "paged" | "hidden-duplicate" | "incomplete" | "unproven-empty" | "stale-transition";
+  | "conflicting" | "stale" | "delayed" | "paged" | "hidden-duplicate" | "incomplete" | "unproven-empty" | "stale-transition" | "processing-transition";
 
 const empty = "<p>No matching values were found</p>";
 
 function searchResponsePhases(mode: PageMode, detail: string) {
   const processing = '<div id="WAIT_win0">Processing</div>';
+  const emptyForm = '<input id="UC_SS_TBH_DVW_UC_TRANSACT_ID" value="T009000001"><button id="PTS_CFG_CL_WRK_PTS_SRCH_BTN">Search</button>' + empty;
   return `      if (${mode === "unproven-empty"}) {
         document.body.innerHTML = ${JSON.stringify(empty)};
         return;
@@ -12,13 +13,13 @@ function searchResponsePhases(mode: PageMode, detail: string) {
       if (${mode === "not-found"}) {
         document.body.innerHTML = ${JSON.stringify(processing)};
         setTimeout(() => {
-          document.body.innerHTML = ${JSON.stringify(empty)};
+          document.body.innerHTML = ${JSON.stringify(emptyForm)};
         }, 350);
         return;
       }
-      if (${["transient", "stale-transition"].includes(mode)}) {
-        document.body.innerHTML = ${JSON.stringify(processing + empty)};
-        if (${mode === "stale-transition"}) {
+      if (${["transient", "stale-transition", "processing-transition"].includes(mode)}) {
+        document.body.innerHTML = ${JSON.stringify(processing + (mode === "processing-transition" ? "" : empty))};
+        if (${["stale-transition", "processing-transition"].includes(mode)}) {
           setTimeout(() => {
             document.body.innerHTML = ${JSON.stringify(empty)};
           }, 350);

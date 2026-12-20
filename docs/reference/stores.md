@@ -368,11 +368,12 @@ A recovered member produces a fresh publication child and workbook while preserv
 workbook. Retry retains successful upstream reads. Restart reads a changed transaction again.
 
 Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
-It accepts an explicit no-match banner only after observing processing without that banner
-and then a settled empty response. An unproven banner keeps the search pending within its
-45-second response budget. An exact hire detail with a pending ID is a separate result.
-It checks the Smart HR counter against the rows and expands partial results with View All before
-accepting a unique exact transaction. At 300 rows the search may be capped, so Process EID
+It accepts an explicit no-match banner only when processing made the search form unavailable
+and the plain search form returns with the requested transaction number. An unproven banner
+keeps the search pending within its 45-second response budget. An exact hire detail with a
+pending ID is a separate result. It checks the Smart HR counter against the rows and expands
+partial results with View All. It rechecks the complete ordered transaction list and counter
+before opening a unique exact transaction and reads the complete detail binding twice. At 300 rows the search may be capped, so Process EID
 refuses the grid before opening any transaction. Missing or contradictory evidence stops the lookup.
 
 | Task ID | Purpose | Freshness |
