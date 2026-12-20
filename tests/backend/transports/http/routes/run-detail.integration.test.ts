@@ -473,7 +473,7 @@ it("keeps model failures retryable across Queue, Run Detail sections and notific
   const paths = ["/api/v1/dashboard?day=2026-09-09", `/api/v1/runs/${UUID_5}/logs`, "/api/v1/notifications",
     "/api/v1/notifications/collection?operation=read", `/api/v1/notifications/${UUID_5}/target`];
   const { readModel, publish } = createReadModel(() => {});
-  let failure: unknown;
+  let failure: Error;
   const refuse = (): never => { throw failure; };
   const { app, projection } = await harness({ notifications: () => ({
     snapshot: refuse, collection: refuse, target: refuse, status: () => ({ state: "ready", pending: 0 }),
@@ -487,8 +487,9 @@ it("keeps model failures retryable across Queue, Run Detail sections and notific
       const opened = modelBodies.openRunBodies(state === "missing" ? undefined : readModel,
         { kind: "detail", runId: UUID_5, captures: { state: "absent", reason: "no-captures" } }, "{}",
         { signal, unwrap: body => body, panel: refuse });
-      failure = await opened.catch((error: unknown) => error);
-      assert.ok(failure instanceof CatalogedError, state);
+      const rejected = await opened.catch((error: unknown) => error);
+      assert.ok(rejected instanceof CatalogedError, state);
+      failure = rejected;
       for (const path of paths) {
         const response = await app.request(path);
         assert.equal(response.status, 503, path);
