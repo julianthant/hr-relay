@@ -74,7 +74,7 @@ async function bootAndCountRestores(fixture: Awaited<ReturnType<typeof createBou
   } finally { closed.mockRestore(); restore.mockRestore(); }
 }
 
-async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, terminal: boolean, damage: "overflow" | "digest" | "two" | "reference" | "write" | "dependent" = "overflow") {
+async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, terminal: boolean, damage: "overflow" | "digest" | "two" | "reference" | "write" | "dependent" | "fenced" = "overflow") {
   const damaged = runRecordOf({ seed: 891, enqueuedAt: NOW, claimGeneration: 1 });
   const healthy = runRecordOf({ seed: 892, enqueuedAt: NOW });
   {
@@ -102,9 +102,9 @@ async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBo
         nodeId: "crm-dates", checkpoint: { workflowId: workflow, itemId, attempt, runId, claimGeneration: damaged.claimGeneration },
       });
     }
-    if (damage === "write") {
+    if (damage === "write" || damage === "fenced") {
       const { OBSERVED_PRESENT_WRITE_INTENT } = createAuthorityAccountingTestWorld();
-      expect(writer.authority.writeIntents.recordObservedPresent({ ...OBSERVED_PRESENT_WRITE_INTENT,
+      expect(writer.authority.writeIntents.recordObservedPresent(damage === "fenced" ? OBSERVED_PRESENT_WRITE_INTENT : { ...OBSERVED_PRESENT_WRITE_INTENT,
         workflowId: damaged.envelope.workflow, itemId: damaged.envelope.itemId }).state).toBe("recorded-observed-present");
     }
     if (damage === "two") seed(runRecordOf({ seed: 894, enqueuedAt: NOW, claimGeneration: 1 }), "Q".repeat(300_000));
@@ -128,11 +128,26 @@ async function seedDamagedCheckpoint(fixture: Awaited<ReturnType<typeof createBo
   return { damaged, healthy };
 }
 
-it("keeps a damaged run on the live database and still reads a healthy run added after backup", async () => {
+it("refuses a changed write receipt alongside confined checkpoint damage", async () => {
   const fixture = await createBoundProfileFixture();
   const { profileId } = fixture.admission.profileBinding;
   try {
-    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true, "digest");
+    await seedDamagedCheckpoint(fixture, true, "fenced");
+    const bytes = readFileSync(fixture.path);
+    const at = bytes.indexOf("receipt-seen-during-recovery");
+    expect(at).toBeGreaterThan(0);
+    bytes[at] = 82;
+    writeFileSync(fixture.path, bytes);
+    expect(await bootAndCountRestores(fixture)).toBe(0);
+    expect(startupStandingForProfile(fixture.lifetime, profileId)).toMatchObject({ standing: "held", code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED" });
+  } finally { await fixture.close(); }
+});
+
+it.each(["digest", "fenced"] as const)("keeps a damaged run on the live database and still reads a healthy run added after backup (%s)", async damage => {
+  const fixture = await createBoundProfileFixture();
+  const { profileId } = fixture.admission.profileBinding;
+  try {
+    const { damaged, healthy } = await seedDamagedCheckpoint(fixture, true, damage);
     const before = readFileSync(fixture.path);
     await withStoppedMachineStorage(fixture.workspace, fixture.lifetime, async machine => {
       expect(AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId)).toEqual({ kind: "confined-run" });

@@ -30,6 +30,7 @@ import { CONFIG_SNAPSHOT, HASH_A } from "../../../../support/fixtures/phase1c-co
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { createAuthorityAccountingTestWorld } from "../../../../support/helpers/backend/authority-accounting-world.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
@@ -307,6 +308,8 @@ async function seedFinishedConfinedRun(fixture: Fixture, clock: ReturnType<typeo
     writer.authority.runtimeConfig.initialize(snapshot);
     const backups = new AuthorityBackupService(fixture.admission, writer.backup, { directory: join(fixture.stateRoot, "backups", "authority") }, clock);
     expect((await backups.request({ trigger: "schema-migration", requiredGeneration: writer.getMeta().authorityGeneration })).manifests).toHaveLength(1);
+    const { OBSERVED_PRESENT_WRITE_INTENT } = createAuthorityAccountingTestWorld();
+    expect(writer.authority.writeIntents.recordObservedPresent(OBSERVED_PRESENT_WRITE_INTENT).state).toBe("recorded-observed-present");
     damaged = seedFinishedRunTerminalChain(writer, fixture.path).runId;
     writer.withAuthorityTransaction(repositories => {
       const workflow = personLookupDescriptor.id, pool = repositories.workerPools.get(workflow);
