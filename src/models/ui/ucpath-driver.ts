@@ -1,7 +1,7 @@
+import type { UcpathSalaryCostTransferDriver } from "./ucpath-salary-cost-transfer-driver.js";
 import type { UcpathHireDriver } from "./ucpath-hire.js";
 import type { UcpathPayPathDriver, UcpathPayPathObservations } from "./ucpath-paypath.js";
 import type { UcpathExactTransactionInput, UcpathExactTransactionRead } from "../systems/ucpath/read-exact-transaction.js";
-/** The ONE `ucpath` driver surface every task in the store binds; a sibling task family EXTENDS it rather than minting a second declaration. */
 import type { SystemDriver } from "./driver.js";
 import type { UcpathContactObservations, UcpathEmergencyContactDriver } from "./ucpath-emergency-contact.js";
 import type {
@@ -17,14 +17,12 @@ import type {
   UcpathSmartHrStates,
   UcpathSmartHrTerminationDriver,
 } from "./ucpath-smart-hr-termination.js";
-
-/** The joined navigation surface; `read` has to accept BOTH families' observations because the kernel calls it with whichever observation the running contract declared. */
 type UcpathNavigationDriver = SystemDriver<
   "ucpath",
   UcpathPersonOrgScreens | UcpathSmartHrScreens,
   UcpathPersonOrgStates | UcpathSmartHrStates,
   UcpathPersonOrgFields,
-  UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & { "ucpath.hire.displayed-name": string }
+  UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & { "ucpath.salary-cost-transfer.displayed-name": string; "ucpath.hire.displayed-name": string }
 >;
 
 export type UcpathStoreDriver =
@@ -34,4 +32,5 @@ export type UcpathStoreDriver =
   & { readExactTransaction(input: UcpathExactTransactionInput): Promise<UcpathExactTransactionRead> }
   & UcpathEmergencyContactDriver
   & UcpathHireDriver
+  & UcpathSalaryCostTransferDriver
   & UcpathPayPathDriver;

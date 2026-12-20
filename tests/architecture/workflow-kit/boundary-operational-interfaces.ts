@@ -207,6 +207,7 @@ export const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/ui/ucpath-paypath.ts:UcpathPayPathObservations",
   "src/models/ui/ucpath-paypath.ts:UcpathPayPathRefusalCode",
   "src/models/ui/ucpath-paypath.ts:UcpathPayPathDriver",
+  "src/models/ui/ucpath-salary-cost-transfer-driver.ts:UcpathSalaryCostTransferDriver",
   "src/models/workflow/dry-run.ts:DryRunBinding",
   "src/models/workflow/dry-run.ts:DryRunScope",
   "src/models/workflow/graph.ts:ChildRunIdentityContext",

@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createCommandKernel } from "../../../src/backend/runs/commands/command-kernel.js";
+import { createWriteResolutionExecutor } from "../../../src/backend/runtime/writes/write-recovery.js";
+import type { RunRecord } from "../../../src/models/run/record.js";
+import type { Clock } from "../../../src/rules/time/clock.js";
+import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../support/fixtures/intake-kernel-seams.js";
+import { testRunContinuation, testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { unusedWorkerPool } from "../../support/helpers/backend/unused-worker-pool.js";
+import type { AuthorityDatabase } from "../../support/helpers/synthetic-storage-admission.js";
+import { afterEach, expect, it } from "vitest";
+import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { salaryCostTransferWorkflow } from "../../../src/workflows/salary-cost-transfer/workflow.js";
+import { sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
+import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
+
+const world = createReferenceCheckWriteWorld();
+afterEach(world.cleanup);
+const { descriptor } = compileWorkflow(salaryCostTransferWorkflow);
+async function fixture(options?: Parameters<typeof sctDriver>[0]) {
+  const { driver, events } = sctDriver(options);
+  const h = await world.fixture(descriptor, sessionFactoryHarness({ ucpath: () => driver }));
+  const run = async (dryRun = false) => {
+    const settled = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], dryRun));
+    const id = settled.envelope.runId, db = h.database.authority;
+    return { settled, failures: db.failures.listByRun(id).map(f => f.summary), intents: db.writeIntents.listByRun(id), result: db.runResults.get(id)?.result.value };
+  };
+  return { h, run, events };
+}
+it("salary-cost-transfer/preview — selects payroll without probing or creating a draft", async () => {
+  const f = await fixture();
+  const result = await f.run(true);
+  expect(result.failures).toEqual([]);
+  expect(f.events).toEqual(["payroll"]);
+  expect(result.intents).toEqual([]);
+});
+it("salary-cost-transfer/submitted — protects each phase and verifies Pending approval", async () => {
+  const f = await fixture();
+  const result = await f.run();
+  expect(result.failures).toEqual([]);
+  expect(result.result).toEqual({ state: "submitted", transactionId: "SCT900001", approval: "Pending" });
+  expect(result.intents).toHaveLength(4);
+  const again = await f.run();
+  expect(again.result).toEqual(result.result);
+  expect(f.events.filter(e => e.startsWith("commit-"))).toEqual(["commit-draft", "commit-run", "commit-validate", "commit-submit"]);
+});
+it.each(["draft", "run", "validate", "submit"] as const)("parks a lost %s response without a second action", async lost => {
+  const f = await fixture({ lost });
+  const result = await f.run();
+  expect(result.settled.lifecycle.state).toBe("parked-write");
+  expect(f.events.filter(e => e === "commit-" + lost)).toHaveLength(1);
+  expect(result.intents.filter(i => i.status === "parked")).toHaveLength(1);
+  await expect(f.run()).rejects.toThrow(/active-run-exists/u);
+});
+it.each(["wrongPerson", "wrongRecord"] as const)("refuses %s before Save", async key => {
+  const f = await fixture({ [key]: true });
+  const result = await f.run();
+  expect(result.failures.length).toBeGreaterThan(0);
+  expect(f.events).not.toContain("commit-draft");
+});
+it("parks a conflicting verification without starting redistribution", async () => {
+  const f = await fixture({ mismatch: true });
+  const result = await f.run();
+  expect(result.settled.lifecycle.state).toBe("parked-write");
+  expect(f.events).not.toContain("commit-run");
+});
+it("cancels before acquiring the payroll session", async () => {
+  const f = await fixture();
+  const pending = f.h.start(SCT_INPUT_EXAMPLE, []);
+  f.h.cancel(pending);
+  expect(f.h.current(pending).lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
+  expect(f.events).toEqual([]);
+});
+function requestRecheck(database: AuthorityDatabase, clock: Clock, parked: RunRecord) {
+  assert.ok(parked.lifecycle.state === "parked-write");
+  const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
+  const ids = { uuid: randomUUID };
+  const kernel = createCommandKernel({
+    authority: database, lifecycle: testRunService(database, clock), clock, ids, appVersion: "0.1.0",
+    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
+    intakeProjections: NO_INTAKE_PROJECTIONS, workerRuntime: { pool: unusedWorkerPool() },
+    writeResolution: createWriteResolutionExecutor({ ids, descriptors,
+      continuation: testRunContinuation(database, clock) }),
+  });
+  const result = kernel.execute({
+    commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
+    source: "dashboard", family: "run", type: "recheck-write",
+    target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest },
+  });
+  assert.equal(result.state, "applied");
+}
+
+it("rechecks an interrupted Save against the saved draft without repeating it", async () => {
+  const f = await fixture({ lost: "draft" });
+  const { settled } = await f.run();
+  requestRecheck(f.h.database, f.h.clock, settled);
+  const recovered = await f.h.execute(settled);
+  expect(recovered.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+  expect(f.events.filter(e => e.startsWith("commit-"))).toEqual(["commit-draft", "commit-run", "commit-validate", "commit-submit"]);
+});
+
+it("retains an uncertain Submit when recovery cannot replay the earlier writes", async () => {
+  const f = await fixture({ lost: "submit" });
+  const { settled, intents } = await f.run();
+  const parked = intents.find(intent => intent.status === "parked");
+  assert.ok(parked);
+  const before = [...f.events];
+  requestRecheck(f.h.database, f.h.clock, settled);
+  const stopped = await f.h.execute(settled);
+  assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed");
+  expect(stopped.lifecycle.errorSummary).toContain("cannot resume across transaction");
+  expect(f.h.database.authority.writeIntents.get(parked.writeIntentId)?.status).toBe("parked");
+  expect(f.events).toEqual(before);
+});
+
+it.each(["validate", "submit"] as const)("parks the UCPath service error during %s without a second click", async serviceError => {
+  const f = await fixture({ serviceError });
+  const result = await f.run();
+  expect(result.settled.lifecycle.state).toBe("parked-write");
+  expect(f.events.filter(event => event === "commit-" + serviceError)).toHaveLength(1);
+  if (serviceError === "validate") expect(f.events).not.toContain("commit-submit");
+});
+it("stops before staging when no trustworthy draft search exists", async () => {
+  const f = await fixture({ unknown: true });
+  const result = await f.run();
+  expect(result.failures.length).toBeGreaterThan(0);
+  expect(result.intents).toEqual([]);
+  expect(f.events).toEqual(["payroll", "probe-draft"]);
+});

@@ -90,11 +90,11 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_28 registered stores · 111 bound tasks · 0 pending contracts._
+_29 registered stores · 121 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 33 (23 read · 5 prepare · 5 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 41 (26 read · 6 prepare · 9 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
@@ -113,6 +113,14 @@ _28 registered stores · 111 bound tasks · 0 pending contracts._
 | `ucpath/search-person-match` | Search for person | read | search | `ucpath` (read) | — | `lastName`, `firstName`, `dob`, `ssn` | `hits`, `confirmed`, `dropped` | 4h | bound |
 | `ucpath/search-person-org` | Searching | read | search | `ucpath` (read) | — | `kind="by-eid"` + `emplId` / `kind="by-name"` + `name`, `keepNonHdh` | `results`, `selection` | 4h | bound |
 | `ucpath/search-person-org-assignments` | Search employee assignments | read | search | `ucpath` (read) | — | `kind="by-eid"`, `emplId` | `results`, `selection` | 4h | bound |
+| `ucpath/read-sct-payroll` | Select payroll rows | read | read | `ucpath` (read) | — | `emplId`, `effectiveDate`, `positionNumber` | `request`, `fromDate`, `thruDate`, `emplRecord`, `mode`, `pagination`, `rows`, `observedAt` | 0 | bound |
+| `ucpath/stage-sct-phase` | Check transfer before saving | prepare | stage | `ucpath` (transaction) | — | `expectedName`, `target` | `stagedPageState`, `phase`, `targetDigest` | — | bound |
+| `ucpath/save-sct-draft` | Save transfer draft | commit | save | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/create-sct-redistribution` | Run redistribution | commit | create | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/save-sct-validation` | Validate and Save | commit | save | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/submit-sct` | Submit transfer | commit | submit | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/match-sct-phase` | Check for an existing transfer action | read | match | `ucpath` (read) | — | `expectedName`, `target` | `present`, `absent`, `ambiguous` or `unknown` | 0 | bound |
+| `ucpath/verify-sct-phase` | Verify the saved transfer action | read | verify | `ucpath` (read) | — | `expectedName`, `target` | `present`, `absent`, `ambiguous` or `unknown` | 0 | bound |
 | `ucpath/read-job-summary` | Job Summary | read | read | `ucpath` (read) | — | `emplId`, `asOf` | `pageStateId`, `emplId`, `displayedName`, `jobRows`, `rowCount`, `renderContext`, `observedAt` | 4h | bound |
 | `ucpath/read-paypath-position` | Read PayPath position data | read | read | `ucpath` (read) | — | `emplId` | `pageStateId`, `emplId`, `displayedName`, `position`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/match-paypath-work-study` | Probe PayPath work-study transaction | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
@@ -383,6 +391,12 @@ _No tasks registered._
 | `workflow:separations/match-active-employment` | Select Employment | read | match | — (sessionless) | — | `documentNumber`, `jobSummary`, `request` | `rowIndex`, `emplRecord`, `hrStatus`, `businessUnit`, `deptId`, `department`, `payrollTitleCode`, `payrollTitle`, `effectiveDate`, `rowCount` | ∞ | bound |
 | `workflow:separations/read-separation-dates` | Reconcile Separation Dates | read | read | — (sessionless) | — | `plan`, `timekeeperInitials`, `lastPunchDate`, `sickDates`, `holidayDates`, `unclassifiedPayCodes`, `observedWindow` | `lastDayWorked`, `separationDate`, `terminationEffectiveDate`, `kualiLastDayWorked`, `kualiSeparationDate`, `lastDayWorkedChanged`, `separationDateChanged`, `latestSickDate`, `firstHolidayDate`, `latestHolidayDate`, `separationDeterminingLeave`, `unclassifiedPayCodes`, `terminationComments`, `dateChangeComments`, `source` | ∞ | bound |
 | `workflow:separations/verify-termination-receipt` | Verify Termination Receipt | read | verify | — (sessionless) | — | `proof`, `disposition`, `approvedEmplId`, `expectedEffectiveDate` | `transactionNumber`, `approvalStatus`, `effectiveDate`, `emplId`, `displayedName`, `disposition` | ∞ | bound |
+
+### `workflow:salary-cost-transfer`
+
+`workflow:salary-cost-transfer/read-selection` compares the requested employee, date and position
+with Job Summary and the complete selected payroll grid. Dry run stops here. The UCPath write
+contracts are bound for synthetic verification. [Live saving remains blocked](write-safety.md#current-write-keys).
 
 ### `workflow:work-study`
 

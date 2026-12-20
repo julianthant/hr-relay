@@ -101,6 +101,7 @@ describe("workflow descriptor registry", () => {
       "separations",
       "onboarding",
       "work-study",
+      "salary-cost-transfer",
       "i9-check-start",
       "crm-doc-download",
       "emergency-contact",
@@ -111,12 +112,13 @@ describe("workflow descriptor registry", () => {
       "separations",
       "onboarding",
       "work-study",
+      "salary-cost-transfer",
       "i9-check-start",
       "crm-doc-download",
       "emergency-contact",
       "ucpath-check",
     ]);
-    expect(Object.keys(SERVER_REGISTRY)).toEqual(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "ucpath-check"]);
+    expect(Object.keys(SERVER_REGISTRY)).toEqual(["person-lookup", "separations", "onboarding", "work-study", "salary-cost-transfer", "i9-check-start", "crm-doc-download", "emergency-contact", "ucpath-check"]);
     for (const descriptor of STEP_PROOF_DESCRIPTORS) {
       expect(() => workflowModuleOf(descriptor.id)).toThrow(/not registered/u);
     }

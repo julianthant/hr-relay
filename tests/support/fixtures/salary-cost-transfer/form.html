@@ -1,0 +1,25 @@
+<!doctype html>
+<button>Add</button>
+<input type="radio" aria-label="Earns End Date">
+<input aria-label="From Date:"><input aria-label="Thru Date:">
+<input aria-label="Empl ID"><input aria-label="Empl Record" id="record">
+<button onclick="parent.document.querySelector('#ptModFrame_0').hidden = false">Look up Empl Record</button>
+<button onclick="document.querySelector('section').hidden = false">Search</button>
+<section hidden>
+  <img alt="Show all columns">
+  <a href="#" onclick="clearRows()">Deselect All</a>
+  <table><tbody></tbody></table>
+</section>
+<button onclick="document.body.dataset.saved = 'true'">Save</button>
+<script>
+for (const [index, position] of ["00012345","87654321","00012345","00012345"].entries()) {
+  document.querySelector("tbody").insertAdjacentHTML("beforeend",
+    '<tr id="ftrOPRID$' + index + '"><td id="UC_SCT_PRCS_DTL_POSITION_NBR$' + index + '">' + position + '</td>' +
+    '<td id="UC_SCT_PRCS_DTL_PAY_END_DT$' + index + '">09/26/2026</td>' +
+    '<td><input type="checkbox" id="UC_SCT_PRCS_DTL_SELECTED$' + index + '" ' + (index === 1 ? 'checked' : index === 3 ? 'disabled' : '') + '></td></tr>');
+}
+function clearRows() {
+  document.querySelectorAll('[type=checkbox]').forEach(node => node.checked = false);
+  if (parent.document.body.dataset.changed) document.getElementById("UC_SCT_PRCS_DTL_POSITION_NBR$0").textContent = "76543210";
+}
+</script>
