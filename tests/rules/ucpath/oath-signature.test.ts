@@ -46,7 +46,10 @@ describe("Oath Signature evidence", () => {
 
 it("refuses a forged persisted proof for a different employee, date or staged page", () => {
   expect(OathProofSchema.safeParse(oathProofExample).success).toBe(true);
-  for (const change of [{ emplId: "10000002" }, { signatureDate: "2026-11-02" }, { profile: { ...oathProofExample.profile, observation: "staged" } }]) {
+  for (const change of [{ emplId: "10000002" }, { signatureDate: "2026-11-02" }, { profile: { ...oathProofExample.profile, observation: "staged" } },
+    { profile: { ...oathProofExample.profile, date: "2026-11-02" } }, { profile: { ...oathProofExample.profile, dateCount: 0 } },
+    { profile: { ...oathProofExample.profile, dateCount: 2 } }, { profile: { ...oathProofExample.profile, explicitEmpty: true } },
+    { profile: { ...oathProofExample.profile, dates: ["2026-11-01"] } }]) {
     expect(OathProofSchema.safeParse({ ...oathProofExample, ...change }).success).toBe(false);
   }
 });

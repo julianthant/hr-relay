@@ -46,13 +46,13 @@ const workStudyRows: readonly unknown[] = deepFreeze([
 function target(scope: EvidenceValueScope, prefix = ""): unknown[] {
   return [...identifierDigest(scope, `${prefix}emplId`, `${prefix}expectedName`), ...privateHr(scope, `${prefix}signatureDate`)];
 }
-function profile(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...identifierDigest(scope, `${prefix}emplId`, `${prefix}displayedName`), ...privateHr(scope, `${prefix}dates`),
+function profile(scope: EvidenceValueScope, prefix: string, dateField: "dates" | "date"): unknown[] {
+  return [...identifierDigest(scope, `${prefix}emplId`, `${prefix}displayedName`), ...privateHr(scope, prefix + dateField),
     ...open(scope, ...["pageStateId", "observation", "explicitEmpty", "observedAt"].map(field => `${prefix}${field}`))];
 }
 function proof(scope: EvidenceValueScope, prefix = ""): unknown[] {
   return [...identifierDigest(scope, `${prefix}emplId`), ...privateHr(scope, `${prefix}signatureDate`),
-    ...open(scope, `${prefix}kind`, `${prefix}source`), ...profile(scope, `${prefix}profile.`)];
+    ...open(scope, `${prefix}kind`, `${prefix}source`), ...profile(scope, `${prefix}profile.`, "date"), ...open(scope, `${prefix}profile.dateCount`)];
 }
 function plan(scope: EvidenceValueScope): unknown[] {
   return [...open(scope, "state", "reason"), ...identifierDigest(scope, "emplId"), ...target(scope, "target.")];
@@ -67,7 +67,7 @@ const oathSignatureRows: readonly unknown[] = deepFreeze([
   ...target(taskOutput("workflow:oath-signature/read-employment")),
   ...open(taskOutput("workflow:oath-signature/read-skipped-signature"), "disposition", "reason"),
   ...identifierDigest(taskOutput("workflow:oath-signature/read-skipped-signature"), "emplId"),
-  ...["read-oath-profile", "stage-oath-signature"].flatMap(id => profile(taskOutput(`ucpath/${id}`), "profile.")),
+  ...["read-oath-profile", "stage-oath-signature"].flatMap(id => profile(taskOutput(`ucpath/${id}`), "profile.", "dates")),
   ...open(taskOutput("ucpath/stage-oath-signature"), "stagedPageState"),
   ...["match-oath-signature", "verify-oath-signature"].flatMap(id => {
     const scope = taskOutput(`ucpath/${id}`);

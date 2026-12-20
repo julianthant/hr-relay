@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "533a7d15670a02f589045a9a97ab6c09043b735b35e98693673c2159b14389ff";
+const EXPECTED_DIGEST = "d217bccbf720abf142f452ddda7617031c0c88bb54e7cd8b879fcbdfea477b2b";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3928);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3934);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -117,7 +117,14 @@ it("protects signer identities, dates and captured OCR fields", () => {
   for (const path of ["signatureDate", "record.fields.answers", "record.recordId", "approval.digest"]) {
     assert.deepEqual(classification(scope, path), ["sensitive-hr", "drop"]);
   }
-  assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", "profile.dates"), ["sensitive-hr", "drop"]);
+  for (const path of ["signatureDate", "profile.date"]) {
+    assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", path), ["sensitive-hr", "drop"]);
+  }
+  for (const path of ["emplId", "profile.emplId", "profile.displayedName"]) {
+    assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", path), ["direct-identifier", "digest"]);
+  }
+  assert.deepEqual(classification("task-output:ucpath/read-oath-profile", "profile.dates"), ["sensitive-hr", "drop"]);
+  assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", "profile.dateCount"), diagnostic);
 });
 it("drops PeopleSoft alert text for work-study read, stage and commit", () => {
   for (const id of ["read-paypath-position", "stage-paypath-work-study", "submit-paypath-work-study"]) {

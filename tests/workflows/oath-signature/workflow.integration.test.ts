@@ -17,7 +17,7 @@ it("oath-signature/saved — saves one exact date through the protected executio
   expect(f.intents).toHaveLength(1);
   expect(f.intents[0]?.status).toBe("committed");
   expect(OathSignatureResultSchema.parse(f.result?.result.value)).toMatchObject({ disposition: "committed", emplId: OATH_TARGET.emplId,
-    signatureDate: OATH_TARGET.signatureDate, proof: { source: "reopened-person-profile", profile: { observation: "persisted", dates: [OATH_TARGET.signatureDate] } } });
+    signatureDate: OATH_TARGET.signatureDate, proof: { source: "reopened-person-profile", profile: { observation: "persisted", date: OATH_TARGET.signatureDate, dateCount: 1 } } });
   const receipt = createReceiptService({ database: f.database, runReader: f.execution.lifecycle, descriptors: [oathCompiled.descriptor] }).ensureReceipt(f.runId);
   expect(receipt.result).toBe("verified-done");
   expect(receipt.verification.find(row => row.obligation === "node.signature-save")?.verdict).toBe("verified");
