@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { it } from "vitest";
 import { runCloseInterleavings, type HoldDependency } from "../interleaving-harness.js";
+import { notificationFirstPasses } from "../dashboard/notification-first-passes.js";
 import { startServedAssistant, withServedAssistant, type ServedAssistantFixture } from "./served-assistant.js";
 
 const phases = {
@@ -39,5 +40,18 @@ it.each(Object.entries(phases))("finishes the served assistant fixture at every 
       dispose: () => finish?.(),
     };
   });
+  await withServedAssistant(async () => {});
+}, 75_000);
+
+it("completes health on the first pass and releases a failed assistant fixture for its successor", async () => {
+  const firstPass = notificationFirstPasses()();
+  const hold: HoldDependency = (name, dependency) => async (...args) => {
+    if (name === "storage health readiness") assert.equal(await firstPass, "completed");
+    return dependency(...args);
+  };
+  const failure = new Error("assistant body failed");
+  const finish = startServedAssistant({ hold, body: async () => { throw failure; } });
+  await assert.rejects(finish(), (error: unknown) => error instanceof AggregateError
+    && error.cause === failure && error.errors.length === 1);
   await withServedAssistant(async () => {});
 }, 75_000);
