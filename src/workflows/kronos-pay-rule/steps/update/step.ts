@@ -58,7 +58,7 @@ function buildUpdate(author: WorkflowAuthor<typeof PayRuleInput>, election: Retu
     label: "Save the pay rule in People", prepare: NewKronosStagePayRule, commit: NewKronosSavePayRule,
     dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
   }), [election.plan], { prepareBind: target, commitBind: target });
-  return { steps: [[group, [route, skip, save]]] as const,
+  return { steps: [[group, [route, save, skip]]] as const,
     result: author.result(PayRuleResultSchema, [election.plan, skip, save], ({ outputs }) => {
       const plan = outputs["election-plan"];
       if (plan.state === "skipped") return outputs["no-change"];

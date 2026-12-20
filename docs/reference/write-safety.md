@@ -87,7 +87,7 @@ Natural keys remain private authority data. Public projections use digest refere
 
 | Contract | Natural key | Probe | Saved-effect verifier | Negative recovery |
 | --- | --- | --- | --- | --- |
-| `new-kronos/save-pay-rule` | `new-kronos:pay-rule\|<emplId>\|<effectiveDate>` | `new-kronos/match-pay-rule` | `new-kronos/verify-pay-rule` | `operator-only` |
+| `new-kronos/save-pay-rule` | `new-kronos:pay-rule\|<emplId>\|<effectiveDate>` | `new-kronos/match-pay-rule` | `new-kronos/verify-pay-rule` | `unprovable` |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
@@ -108,6 +108,7 @@ Pay rule changes reserve one employee and effective date, independent of the pro
 The People editor must confirm the employee, current rule and proposed row. A receipt requires
 one matching code on that date after reopening People. The verifier opens it again independently.
 A lost response, missing saved row or conflicting verification leaves the write parked for review.
+A missing row after an attempted Save cannot independently prove absence. Only a positive readback can settle that write.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any

@@ -21,7 +21,7 @@ export const NewKronosSavePayRule = defineTaskContract({
     },
     idempotency: {
       probe: { taskId: TaskIdSchema.parse("new-kronos/match-pay-rule"), effect: "read" }, key: payRuleKey,
-      recoveryAbsence: { kind: "operator-only", reason: "The People editor can lag after Save. An absent row after a commit attempt requires operator resolution." },
+      recoveryAbsence: { kind: "unprovable", reason: "The People editor can lag after Save. A missing row cannot prove the earlier Save did not occur." },
     },
   },
   example: { receipt: payRuleProofExample },

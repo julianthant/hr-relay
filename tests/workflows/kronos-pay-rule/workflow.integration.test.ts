@@ -1,9 +1,17 @@
+import { randomUUID } from "node:crypto";
+import { createCommandKernel } from "../../../src/backend/runs/commands/command-kernel.js";
+import { createWriteResolutionExecutor } from "../../../src/backend/runtime/writes/write-recovery.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
+import { testRunService, testRunContinuation } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../support/fixtures/intake-kernel-seams.js";
+import { unusedWorkerPool } from "../../support/helpers/backend/unused-worker-pool.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { ELECTION_FIELDS, ELECTION_ROSTER_ID } from "../../../src/models/workflows/kronos-pay-rule/election.js";
 import { PayRuleResultSchema } from "../../../src/models/workflows/kronos-pay-rule/result.js";
+import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { RunTerminalEvidenceResultSchema } from "../../../src/models/run/result-record.js";
 import { PayRuleReadSchema, PEOPLE_DISPLAYED_EID, type PayRuleTarget } from "../../../src/models/ui/new-kronos-pay-rule.js";
 import { NewKronosTimecardDriverSchema } from "../../../src/models/ui/new-kronos-timecard.js";
@@ -20,7 +28,7 @@ const saved = { code: "SX-8-OT-30", effectiveDate: "2026-07-01" };
 
 type Outcome = "change" | "already-set" | "wrong-person" | "conflict" | "lost" | "absent" | "unverified";
 
-function people(outcome: Outcome, events: string[]) {
+function people(outcome: Outcome, events: string[], recovery: { visible: boolean }) {
   let clicked = false;
   let reads = 0;
   return NewKronosTimecardDriverSchema.parse({
@@ -36,7 +44,7 @@ function people(outcome: Outcome, events: string[]) {
       events.push("probe");
       reads++;
       assert.equal(target.emplId, input.emplId);
-      const confirmed = outcome === "already-set" || (clicked && outcome !== "absent" && !(outcome === "unverified" && reads >= 3));
+      const confirmed = outcome === "already-set" || (clicked && outcome !== "absent" && recovery.visible && !(outcome === "unverified" && reads >= 3));
       const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? [before, saved] : [before];
       return PayRuleReadSchema.parse({ ...input, observedAt: "2026-08-01T12:00:00.000Z", rows });
     },
@@ -58,7 +66,8 @@ function people(outcome: Outcome, events: string[]) {
 
 async function fixture(outcome: Outcome = "change", election = "CASH") {
   const events: string[] = [];
-  const driver = people(outcome, events);
+  const recovery = { visible: outcome !== "lost" };
+  const driver = people(outcome, events, recovery);
   const sessions = sessionFactoryHarness({ "new-kronos": () => driver });
   const f = await world.fixture(descriptor, sessions);
   const sheet = f.spreadsheet("Elections", "Represented", ELECTION_FIELDS, [
@@ -69,19 +78,30 @@ async function fixture(outcome: Outcome = "change", election = "CASH") {
     const settled = await f.execute(started);
     const { runId } = started.envelope;
     const authority = f.database.authority;
-    return { runId, lifecycle: settled.lifecycle.state, failures: authority.failures.listByRun(runId).map(failure => failure.summary),
+    return { runId, started, lifecycle: settled.lifecycle.state, failures: authority.failures.listByRun(runId).map(failure => failure.summary),
       result: authority.runResults.get(runId)?.result.value, intents: authority.writeIntents.listByRun(runId).map(intent => intent.status) };
   };
-  return { events, run, database: f.database, sessions };
+  return { events, run, database: f.database, clock: f.clock, sessions, recovery, resume: f.execute };
 }
 
-it.each(["NONE", "CACH"])("kronos-pay-rule/election skips %s before any Kronos operation", async election => {
+it.each(["NONE", "CACH", "CT"])("kronos-pay-rule/election skips %s before any Kronos operation", async election => {
   const f = await fixture("change", election);
   const result = await f.run();
   assert.deepEqual(result.failures, []);
   assert.equal(PayRuleResultSchema.parse(result.result).state, "skipped");
   assert.deepEqual(f.events, []);
   assert.deepEqual(result.intents, []);
+  const runId = randomUUID();
+  const resumed = RunRecordSchema.parse({
+    ...result.started, runNumber: result.started.runNumber + 1, envelope: { ...result.started.envelope, runId, attempt: 2, retryOf: result.runId,
+      traceId: `${descriptor.code}-090000-${runId.slice(0, 4)}`, startAt: "election-route" },
+  });
+  assert.equal(f.database.authority.runs.enqueue(resumed).state, "inserted");
+  const settled = await f.resume(resumed);
+  assert.ok(settled.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
+  assert.equal(PayRuleResultSchema.parse(f.database.authority.runResults.get(resumed.envelope.runId)?.result.value).state, "skipped");
+  assert.deepEqual(f.events, []);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(resumed.envelope.runId), []);
 });
 
 it("kronos-pay-rule/transaction previews the staged date and code without crossing the write fence", async () => {
@@ -135,5 +155,51 @@ it.each(["lost", "absent", "unverified"] as const)("kronos-pay-rule/uncertain pa
   assert.deepEqual(result.intents, ["parked"]);
   assert.equal(result.result, undefined);
   await assert.rejects(f.run(), /active-run-exists/u);
+  assert.equal(f.events.filter(event => event === "save").length, 1);
+});
+
+it("rejects absence resolution after a lost Save and settles on a positive recheck", async () => {
+  const f = await fixture("lost");
+  const result = await f.run();
+  const parked = f.database.authority.runs.get(result.runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const intent = f.database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
+  const ids = { uuid: randomUUID };
+  const kernel = createCommandKernel({
+    authority: f.database, lifecycle: testRunService(f.database, f.clock), clock: f.clock, ids, appVersion: "0.1.0",
+    descriptors, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
+    intakeProjections: NO_INTAKE_PROJECTIONS, workerRuntime: { pool: unusedWorkerPool() },
+    writeResolution: createWriteResolutionExecutor({ ids, descriptors, continuation: testRunContinuation(f.database, f.clock) }),
+  });
+  const command = (type: "resolve-write-absent" | "recheck-write", current: typeof parked) => kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+    source: "dashboard", family: "run", type,
+    target: { runId: parked.envelope.runId, expectedVersion: current.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest },
+  });
+  const resolution = command("resolve-write-absent", parked);
+  assert.ok(resolution.state === "rejected" && resolution.code === "policy-refused");
+  assert.equal(f.events.filter(event => event === "save").length, 1);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.deepEqual(f.database.authority.runs.get(result.runId), parked);
+  assert.equal(command("recheck-write", parked).state, "applied");
+  const queued = f.database.authority.runs.get(result.runId);
+  assert.ok(queued);
+  const held = await f.resume(queued);
+  assert.equal(held.lifecycle.state, "parked-write");
+  const stillParked = f.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(stillParked?.status === "parked");
+  assert.equal(stillParked.generation, intent.generation);
+  assert.equal(stillParked.currentAttemptId, intent.currentAttemptId);
+  assert.equal(f.events.filter(event => event === "save").length, 1);
+  f.recovery.visible = true;
+  assert.equal(command("recheck-write", held).state, "applied");
+  const ready = f.database.authority.runs.get(result.runId);
+  assert.ok(ready);
+  const settled = await f.resume(ready);
+  assert.equal(settled.lifecycle.state, "terminal");
+  assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.equal(f.events.filter(event => event === "save").length, 1);
 });
