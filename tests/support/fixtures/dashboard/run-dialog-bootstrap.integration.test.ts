@@ -39,7 +39,7 @@ it("the story client serves scripted methods and defaults but refuses an unscrip
   const scripted = runDialogClient({ checkChatGptAccount: async () => FIXTURE_CHATGPT_OCR_SIGNED_OUT });
   assert.deepEqual(await scripted.checkChatGptAccount(), FIXTURE_CHATGPT_OCR_SIGNED_OUT);
   assert.deepEqual(await scripted.readPreflight(), RUN_DIALOG_READY);
-  assert.throws(() => scripted.intakeSession, /client\.intakeSession, which it does not serve/u);
+  assert.throws(() => scripted.intakeSession("fixture-session"), /client\.intakeSession, which it does not serve/u);
 });
 
 it("the pending story answer remains unsettled through the next event loop turn", async () => {
