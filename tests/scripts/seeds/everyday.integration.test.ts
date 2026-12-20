@@ -50,7 +50,7 @@ it("replaces the workbooks and chat an earlier demo seed left", async () => {
   expect(chats.map(({ id }) => id)).not.toContain(oldChat);
   expect(kinds).toEqual(["turn", "answer", "turn", "proposal"]);
   const transcript = JSON.stringify(authority.assistantHistory.conversation(chats[0]?.id ?? "", at));
-  expect(transcript).toContain(current?.libraryId);
+  expect(JSON.stringify(authority.assistantHistory.conversation(chats[0]?.id ?? "", at))).toContain(current?.libraryId);
   expect(transcript).toContain("Stops before the commit: Clear Pending Terminations.");
   expect(transcript).toContain("Reply yes to start this dry run, or tell me what to change.");
   expect(transcript).not.toContain("Reply yes to file it");
