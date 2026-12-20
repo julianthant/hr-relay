@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip, TooltipProvider } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
@@ -16,14 +16,21 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
   label: string; options: readonly PickerOption[]; busy: boolean; onPick: (libraryId: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
   const found = needle === "" ? options.filter(option => option.pinned)
     : options.filter(option => option.name.toLowerCase().includes(needle)).toSorted((a, b) => a.name.localeCompare(b.name));
-  return <DropdownMenu onOpenChange={open => { if (open) setQuery(""); }}>
+  return <DropdownMenu open={open} onOpenChange={open => { setOpen(open); if (open) setQuery(""); }}>
     <DropdownMenuTrigger asChild><Button variant="secondary" disabled={busy} icon={<Plus aria-hidden className={dsIcon.md} />}>{label}</Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="max-h-80 w-80 overflow-y-auto">
+    <DropdownMenuContent align="end" className="max-h-80 w-80 overflow-y-auto" onKeyDownCapture={event => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); }
+      if (event.key === "ArrowUp" && event.target === event.currentTarget.querySelector('[role="menuitem"]:not([aria-disabled="true"])')) {
+        event.preventDefault(); event.stopPropagation(); search.current?.focus();
+      }
+    }}>
       <div className="p-1" onKeyDown={event => { if (!["Escape", "ArrowDown", "ArrowUp"].includes(event.key)) event.stopPropagation(); }}>
-        <SearchInput aria-label="Find a spreadsheet" placeholder="Find a spreadsheet" value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
+        <SearchInput ref={search} aria-label="Find a spreadsheet" placeholder="Find a spreadsheet" value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
       </div>
       {needle === "" && found.length > 0 && <DropdownMenuGroup><DropdownMenuLabel>Pinned</DropdownMenuLabel></DropdownMenuGroup>}
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">{needle === "" ? GUIDANCE : "No spreadsheets match."}</p>}

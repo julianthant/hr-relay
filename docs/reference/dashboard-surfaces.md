@@ -332,6 +332,10 @@ until the operator selects one. Fresh Onboarding uses saved rows and one common 
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
 owns entry admission, partial refusals and independent run creation.
 
+The Add spreadsheet menu focuses its search field on keyboard opening. ArrowDown moves into results;
+ArrowUp from the first enabled result returns to search. Escape closes the menu and restores focus
+to its trigger while leaving the run dialog open. Enter selects the focused spreadsheet.
+
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
 uses the source run's retained input and workbook references. Ordinary Rerun preselects the source
