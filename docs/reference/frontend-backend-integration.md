@@ -610,11 +610,14 @@ uses the same Duo operations for the first key and replacement. After saving bot
 begin setup against the active workspace. A saved password does not establish a university session.
 The setup step `ready` means the key can be committed. Read profile state and the key list after
 commit or cancellation. A lost reply leaves the outcome uncertain until readback.
-After resume, call Begin without an operation ID. Only the current session for the same workspace
-can rediscover an older first-key draft. When Begin returns `cancelOnly: true`, offer cancellation
-with the returned operation ID. The key method is unavailable. Do not poll Read or open the browser.
-The new session cannot continue or commit that draft. Resume settles an interrupted cancellation when safe.
-Start a new setup after checking the workspace and keys.
+After resume, an explicit Set up Duo action sends Begin with an empty body. Only the current
+session for the same workspace can rediscover an older first-key draft. When Begin returns
+`cancelOnly: true`, the separate screen offers Cancel setup with the returned operation ID as its
+sole action. The dashboard sends no status poll, browser or ceremony request for this draft.
+Account offers a fresh Begin only after successful cancellation and readback of the same active
+workspace and epoch, with `duoState: "not-set-up"` and a verified empty key list. A refusal, lost
+reply or failed readback holds the cancellation screen and directs the operator to reload.
+Resume settles interrupted cancellation when safe. Each new Begin requires an operator action.
 
 Opening advances the session generation by the same rule as resume and ignores the password
 lockout. Concurrent reads join that opening. A proof from before it stays valid for the rest of the

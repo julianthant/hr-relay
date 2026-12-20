@@ -15,6 +15,10 @@ setup window and choose **Use this key**. I check that Account lists my key. If 
 adding my first key, I can start again from Account. If my credentials change during setup,
 I cancel, check the saved fields and start again.
 
+If **Set up Duo** finds an interrupted first-key setup, I choose **Cancel setup** on the
+interrupted setup screen. Relay verifies the cancellation and returns me to the Duo row. I can
+then choose **Set up Duo** again. If Relay cannot verify cancellation, I reload to check Account.
+
 If Relay does not reply to **Finish setup** or **Cancel setup** during legacy recovery, focus moves
 to the recovery instructions. Both actions stay disabled. I reload the page to check what happened.
 

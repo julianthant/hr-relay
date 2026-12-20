@@ -15,7 +15,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-session-model.ts` uses `useStartupGate` | `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal | Public profile state and `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
@@ -905,6 +905,12 @@ Finishing and cancellation stay pending until their owners settle. After a confi
 the dashboard reads workspace state again before mounting the shell. In Account, Set up Duo
 requires a confirmed protected read of both UCSD fields. The operator commits the first key
 with Use this key. A confirmed return to Account focuses the Duo row.
+
+If Set up Duo finds a first-key draft from an earlier session, the Interrupted Duo setup screen
+focuses its heading and offers Cancel setup. Verified cancellation returns focus to the Duo row.
+The operator chooses Set up Duo again to start a fresh attempt. If cancellation cannot be verified,
+the recovery notice receives focus and directs the operator to reload and check Account.
+
 The Duo footer shows live setup-window status immediately above its actions. Show window
 focuses the existing owned normal Chromium window. Closed or failed status offers Reopen, including after the
 key is confirmed. Reopen stops only the browser Relay started, proves exit and native

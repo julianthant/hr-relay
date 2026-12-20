@@ -9,6 +9,8 @@ const operationId = "00000000-0000-4000-8000-000000000003";
 const initial = { ...active, duoState: "not-set-up", account: { lastSignedInAt: active.account.lastSignedInAt } };
 const ready = { state: "duo-reenrol", profileId: initial.profileId, operationId, step: "ready", browser: { state: "open", generation: 1 },
   methods: { key: { state: "complete", operatorConfirmed: true, ceremonyObserved: true, portalAccepted: false, exactCredentialRequestObserved: false } } };
+const interrupted = { ...ready, cancelOnly: true, step: "duo",
+  methods: { key: { ...ready.methods.key, state: "unavailable", operatorConfirmed: false, ceremonyObserved: false } } };
 const button = (label: string) => {
   const control = [...document.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent) === label);
   assert.ok(control, label);
@@ -21,10 +23,13 @@ async function mount(credentials: SettingsCredentials, outcome = "commit") {
   let committed = false, closed = false;
   const calls: unknown[] = [];
   const state = () => {
-    if (closed && outcome === "refused") return Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 });
+    if (closed && (outcome === "refused" || outcome === "interrupted-readback")) {
+      return Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 });
+    }
     return Response.json(committed ? active : initial);
   };
   const late = Promise.withResolvers<Response>();
+  const cancelOnly = outcome.startsWith("interrupted");
   let reads = 0;
   const settings = async () => {
     const response = await story.fetchImpl("http://fixture.test/api/v1/settings/editable");
@@ -40,7 +45,8 @@ async function mount(credentials: SettingsCredentials, outcome = "commit") {
     const path = new URL(url).pathname;
     if (path === "/api/v1/commands") return story.fetchImpl(url, init);
     if (path === "/api/v1/profile/account/duo-keys") return Response.json({ profileId: active.profileId, epoch: active.epoch,
-      snapshot: { revision: 2, keys: !committed ? [] : [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Test key", addedAt: active.account.lastSignedInAt }] } });
+      snapshot: { revision: 2, keys: !committed && !(closed && outcome === "interrupted-key") ? []
+        : [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Test key", addedAt: active.account.lastSignedInAt }] } });
     if (!path.includes("/duo/reenrol/")) return fallback(url, init);
     if (path.endsWith("/read")) return Response.json(ready);
     assert.ok(typeof init?.body === "string");
@@ -48,10 +54,16 @@ async function mount(credentials: SettingsCredentials, outcome = "commit") {
     if (path.endsWith("/begin")) {
       if (outcome === "late") return late.promise;
       if (outcome === "missing") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }, { status: 409 });
+      if (cancelOnly && !closed) return Response.json(interrupted);
+      if (cancelOnly) return Response.json({ ...ready, operationId: "00000000-0000-4000-8000-000000000004", step: "duo",
+        methods: { key: { ...interrupted.methods.key, state: "idle" } } });
       return Response.json(outcome === "foreign" ? { ...ready, profileId: operationId } : ready);
     }
+    if (outcome === "interrupted-busy") return Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 });
+    if (outcome === "interrupted-closure") return Response.json({ state: "refused", code: "BROWSER_CLOSURE_UNPROVED" }, { status: 409 });
     if (outcome === "changed") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_CHANGED" }, { status: 409 });
-    if (outcome === "lost") throw new TypeError("lost");
+    if (outcome === "lost" || outcome === "interrupted-lost") throw new TypeError("lost");
+    if (outcome === "interrupted-epoch") return Response.json({ ...initial, epoch: initial.epoch + 1 });
     if (outcome === "epoch") return Response.json({ ...active, epoch: active.epoch + 1 });
     closed = true;
     committed = path.endsWith("/commit");
@@ -137,3 +149,52 @@ it("ignores a late first Duo operation after leaving Account", async () => {
     assert.deepEqual(app.calls, [["begin", {}]]);
   } finally { await app.stop(); }
 });
+
+it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-lost", "interrupted-epoch", "interrupted-key", "interrupted-readback"])(
+  "offers explicit cancellation only and requires same-workspace empty-key proof (%s)",
+  async outcome => {
+    const app = await mount("saved", outcome);
+    const prefix = "/api/v1/profile/duo/reenrol/";
+    const operations = () => app.paths.filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length));
+    try {
+      await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+      assert.deepEqual(operations(), []);
+      vi.useFakeTimers();
+      await click("Set up Duo");
+      const heading = app.host.querySelector(".hub-duo-setup h1");
+      assert.equal(heading?.textContent, "Interrupted Duo setup");
+      assert.equal(document.activeElement, heading);
+      assert.deepEqual([...app.host.querySelectorAll(".hub-duo-setup button")].map(control => control.textContent), ["Cancel setup"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      assert.deepEqual(operations(), ["begin"]);
+
+      await click("Cancel setup");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      assert.deepEqual(operations(), ["begin", "cancel"]);
+      assert.deepEqual(app.calls, [["begin", {}], ["cancel", { operationId }]]);
+      assert.equal(app.signInFrames(), 0);
+      if (outcome !== "interrupted") {
+        const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
+        assert.match(alert?.textContent ?? "", /Cancellation could not be verified. Reload/u);
+        assert.equal(document.activeElement, alert);
+        assert.equal(button("Cancel setup").disabled, true);
+        await click("Cancel setup");
+        assert.deepEqual(operations(), ["begin", "cancel"]);
+        return;
+      }
+
+      const cancelIndex = app.paths.indexOf(prefix + "cancel");
+      const stateIndex = app.paths.indexOf("/api/v1/profile/state", cancelIndex + 1);
+      assert.ok(stateIndex > cancelIndex);
+      assert.ok(app.paths.indexOf("/api/v1/profile/account/duo-keys", stateIndex + 1) > stateIndex);
+      assert.equal(document.activeElement?.getAttribute("data-settings-path"), "security.duo");
+      assert.equal(button("Set up Duo").disabled, false);
+      await click("Set up Duo");
+      assert.deepEqual(operations(), ["begin", "cancel", "begin"]);
+      assert.equal(app.host.querySelector(".hub-duo-setup h1")?.textContent, "Set up Duo");
+    } finally {
+      vi.useRealTimers();
+      await app.stop();
+    }
+  },
+);

@@ -15,6 +15,7 @@ export interface ServedOnboardingPort {
   readonly unavailable?: boolean;
   readonly reenrol?: true;
   readonly firstSetup?: boolean;
+  readonly cancelOnly?: boolean;
   readonly reenrolSwitch?: { readonly held?: boolean; readonly waiting: boolean; readonly switching: boolean; readonly feedback?: string | undefined };
   readonly authorityScope?: object;
   readonly readRevision?: number;

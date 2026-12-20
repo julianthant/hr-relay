@@ -5,7 +5,7 @@ import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.
 import { duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useServedDuoSetup, useStillWaiting } from "./onboarding-duo-model.js";
 import { methodFailed } from "./onboarding-profile-state.js";
-import { BusyButton } from "./onboarding-steps.js";
+import { BusyButton, CancelInterruptedSetup } from "./onboarding-steps.js";
 import { useCloseReenrol, useConfirmation, useReopen } from "./onboarding-setup-model.js";
 import { AppLockup } from "./app-lockup.js";
 import type { ProfileOnboardingState } from "../../../models/profiles/public-profile.js";
@@ -147,6 +147,10 @@ function addBlocked(setup: Setup, draft: Draft, flags: { statusReadFailed: boole
 }
 
 export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
+  return port.cancelOnly ? <CancelInterruptedSetup port={port} /> : <DuoCeremony page={page} port={port} />;
+}
+
+function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
   const duo = page === "duo";
   const setup = useServedDuoSetup(port);
   const draft = port.onboarding;

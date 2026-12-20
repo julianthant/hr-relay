@@ -10,7 +10,7 @@ import { everySecond } from "./onboarding-session-model.js";
 type Account = Extract<PublicProfileState, { state: "active" }>;
 type ReenrolScope = {
   account: Account | undefined; settle: ((value: Account) => void) | undefined;
-  client: DashboardClient; operationId: string | undefined; profileId: string | undefined; enabled: boolean;
+  client: DashboardClient; operationId: string | undefined; profileId: string | undefined; cancelOnly: boolean;
   pending: "duo-switch" | "duo-cancel" | undefined; closing: boolean; closed: boolean; revision: number; counts: ProfileBusyCounts | undefined;
 };
 type SwitchState = { held?: boolean; scope: ReenrolScope; feedback?: string | undefined; switching: boolean; waiting: boolean };
@@ -31,12 +31,11 @@ async function refreshAccount(scope: ReenrolScope, result: Account, current: () 
 }
 const failureState = (scope: ReenrolScope, message: string, shown: boolean, automatic: boolean) =>
   shown || automatic ? settled(scope, shown ? message : `Duo setup not cancelled. ${message}`) : undefined;
-const canClose = (scope: ReenrolScope, current: () => boolean) => current() && !scope.closing;
 const firstSetup = (scope: ReenrolScope) => scope.account?.duoState === "not-set-up";
 function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraft, setSwitchState }: ReenrolView) {
   return useCallback<Finish>(async (action, automatic = false) => {
     const { client, operationId } = scope;
-    if (operationId === undefined || !canClose(scope, current)) throw scopeReplaced();
+    if (operationId === undefined || !current() || scope.closing || scope.cancelOnly && (action !== "cancel" || automatic)) throw scopeReplaced();
     const complete = action === "complete", operation = complete ? "duo-switch" : "duo-cancel";
     scope.closing = true;
     scope.revision++;
@@ -67,12 +66,12 @@ function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraf
       setDraft(undefined);
       return result;
     };
-    try {
-      return await send();
-    } catch (error) {
-      if (current() && uncertain && firstSetup(scope)) {
+    try { return await send(); }
+    catch (error) {
+      if (current() && (scope.cancelOnly || uncertain && firstSetup(scope))) {
         scope.closed = true;
-        setSwitchState({ scope, switching: false, waiting: false, held: true, feedback: "Duo setup could not be verified. Reload to check Account." });
+        const subject = scope.cancelOnly ? "Cancellation" : "Duo setup";
+        setSwitchState({ ...settled(scope, `${subject} could not be verified. Reload to check Account.`), held: true });
         throw error;
       }
       const message = feedback ?? reenrolFailure(error), shown = scope.pending !== undefined || complete;
@@ -87,7 +86,7 @@ function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraf
 function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Finish, { setDraft, setUnavailable, setSwitchState }: ReenrolView) {
   useEffect(() => {
     const { client, operationId } = scope;
-    if (operationId === undefined) return;
+    if (operationId === undefined || scope.cancelOnly) return;
     const refused = (error: unknown) => {
       if (waitError(error)) {
         const counts = error instanceof DashboardClientError ? error.busyCounts : undefined;
@@ -129,7 +128,7 @@ function useReenrolPoll(scope: ReenrolScope, current: () => boolean, finish: Fin
 }
 
 async function reenrolStep(scope: ReenrolScope, current: () => boolean, setDraft: ReenrolView["setDraft"], action: () => Promise<DuoReenrolState>) {
-  if (!current() || scope.closing) throw scopeReplaced();
+  if (!current() || scope.closing || scope.cancelOnly) throw scopeReplaced();
   const revision = ++scope.revision;
   const next = await action();
   if (!current() || scope.revision !== revision || next.operationId !== scope.operationId || next.profileId !== scope.profileId) throw scopeReplaced();
@@ -141,7 +140,7 @@ async function beginReenrol(scope: ReenrolScope, current: () => boolean, { setUn
   scope.closing = true;
   try {
     const next = await scope.client.beginProfileDuoReenrol();
-    if (scope.account && next.profileId !== scope.account.profileId) throw scopeReplaced();
+    if (scope.account && next.profileId !== scope.account.profileId || next.cancelOnly && !firstSetup(scope)) throw scopeReplaced();
     if (current()) {
       setUnavailable(false);
       setDraft(next);
@@ -165,10 +164,10 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean, account
       returnFocus.current = false;
     };
   }, [client, enabled]);
-  const operationId = state?.operationId, profileId = state?.profileId;
+  const operationId = state?.operationId, profileId = state?.profileId, cancelOnly = state?.cancelOnly === true;
   const scope = useMemo<ReenrolScope>(
-    () => ({ account, settle, client, operationId, profileId, enabled, pending: undefined, closing: false, closed: false, revision: 0, counts: undefined }),
-    [account, settle, client, operationId, profileId, enabled],
+    () => ({ account, settle, client, operationId, profileId, cancelOnly, pending: undefined, closing: false, closed: false, revision: 0, counts: undefined }),
+    [account, settle, client, operationId, profileId, cancelOnly],
   );
   const currentScope = useRef(scope);
   currentScope.current = scope;
@@ -186,7 +185,8 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean, account
     if (state === undefined) return undefined;
     const step = (action: () => Promise<DuoReenrolState>) => reenrolStep(scope, current, setDraft, action);
     const id = { operationId: state.operationId };
-    return Object.freeze<ServedOnboardingPort>({ reenrol: true, firstSetup: account?.duoState === "not-set-up", reenrolSwitch, onboarding: asDraft(state), unavailable, authorityScope: scope,
+    return Object.freeze<ServedOnboardingPort>({ reenrol: true, firstSetup: firstSetup(scope), cancelOnly: scope.cancelOnly, reenrolSwitch,
+      onboarding: asDraft(state), unavailable, authorityScope: scope,
       complete: () => finish("complete"), cancel: () => finish("cancel"),
       cancelDuo: (method, attemptId) => step(() => client.cancelProfileDuoReenrolAttempt({ ...id, method, attemptId })),
       showBrowser: () => step(() => client.showProfileDuoReenrolBrowser(id)),
@@ -195,6 +195,6 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean, account
       start: method => step(() => client.startProfileDuoReenrol({ ...id, method })),
       confirmDuo: confirmation => step(() => client.confirmProfileDuoReenrol(confirmRequest(confirmation))),
     });
-  }, [account, client, current, finish, reenrolSwitch, setDraft, state, unavailable, scope]);
+  }, [client, current, finish, reenrolSwitch, setDraft, state, unavailable, scope]);
   return { port, returnFocus, begin: (present = () => true) => beginReenrol(scope, () => current() && present(), view) };
 }

@@ -4,6 +4,7 @@ import { operatorFailureSentence } from "../../../models/failures/error-catalog.
 import { Button, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { AppLockup } from "./app-lockup.js";
 import { duoMethodLabels, duoSummary, type ServedOnboardingPort } from "./onboarding-model.js";
+import { useCloseReenrol } from "./onboarding-setup-model.js";
 import { sameDraft } from "./onboarding-profile-state.js";
 import type { PageScope } from "./onboarding-actions.js";
 import type { Cancellation, DuoWindow } from "./onboarding-page-model.js";
@@ -13,6 +14,27 @@ const SPINNER = <LoaderCircle aria-hidden className="icon animate-spin motion-re
 
 export function BusyButton({ busy, children, ...button }: ComponentProps<typeof Button> & { busy: boolean }) {
   return <Button variant="primary" size="lg" type="button" aria-busy={busy || undefined} {...button}>{busy && SPINNER}{children}</Button>;
+}
+
+export function CancelInterruptedSetup({ port }: { port: ServedOnboardingPort }) {
+  const close = useCloseReenrol(port);
+  const cancelling = close.closing === "cancel";
+  const feedback = port.reenrolSwitch?.feedback ?? close.closeFailure;
+  return <div className="hub-duo-setup">
+    <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
+    <main id="setup-main"><header className="heading">
+      <h1 tabIndex={-1} ref={heading => { if (heading && document.activeElement === document.body) heading.focus(); }}>Interrupted Duo setup</h1>
+      <p>Cancel this unfinished setup before adding your first Duo key from Account.</p>
+    </header></main>
+    <footer className="setup-footer">
+      {feedback !== undefined && <p role="alert" className="setup-notice" data-tone="failure" tabIndex={-1}
+        ref={notice => notice?.focus()}>{feedback}</p>}
+      <div className="action-row">
+        <BusyButton disabled={cancelling || port.reenrolSwitch?.held} busy={cancelling}
+          onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
+      </div>
+    </footer>
+  </div>;
 }
 
 function FormError({ children, recovery }: { children: ReactNode; recovery?: RefObject<HTMLParagraphElement | null> | undefined }) {

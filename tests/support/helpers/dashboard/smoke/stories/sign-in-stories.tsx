@@ -119,7 +119,8 @@ const ACTION = {
 } satisfies Record<InFlight, Story>;
 
 type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
-  | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling";
+  | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling"
+  | "first-key-interrupted" | "first-key-cancelling" | "first-key-cancellation-unverified";
 const busySwitch = "Relay will switch to the new key when this profile is idle. Busy with 1 run, 2 artifacts.";
 const uncertainSwitch = "The Duo switch may not have finished. If the profile stays closed, restart Relay.";
 const SETUP = {
@@ -136,6 +137,11 @@ const SETUP = {
   "reenrol-uncertain": scene("The Duo switch outcome is uncertain", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
     reenrolSwitch: { waiting: false, switching: false, feedback: uncertainSwitch } }, uncertainSwitch),
   "reenrol-cancelling": scene("Cancelling setting Duo up again", { setup: "fast", reenrol: true, draft: duoDraft("complete"), press: ["Cancel setup"] }, "Cancelling…"),
+  "first-key-interrupted": scene("Interrupted first Duo setup", { setup: "fast", cancelOnly: true }, "Interrupted Duo setup"),
+  "first-key-cancelling": scene("Cancelling interrupted first Duo setup", { setup: "fast", cancelOnly: true, press: ["Cancel setup"] }, "Cancelling…"),
+  "first-key-cancellation-unverified": scene("First Duo cancellation could not be verified", { setup: "fast", cancelOnly: true,
+    reenrolSwitch: { waiting: false, switching: false, held: true, feedback: "Cancellation could not be verified. Reload to check Account." } },
+  "Cancellation could not be verified. Reload to check Account."),
 } satisfies Record<SetupWindow, Story>;
 
 export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });

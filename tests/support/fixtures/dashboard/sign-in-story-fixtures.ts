@@ -23,6 +23,7 @@ export interface SignInScene {
   readonly draft?: ProfileOnboardingState;
 
   readonly reenrol?: boolean;
+  readonly cancelOnly?: boolean;
   readonly reenrolSwitch?: ServedOnboardingPort["reenrolSwitch"];
 
 
@@ -43,6 +44,7 @@ const lost = async (): Promise<never> => { throw new Error("lost response"); };
 export function sceneStubPort(scene: SignInScene): ServedOnboardingPort {
   return Object.freeze<ServedOnboardingPort>({
     onboarding: scene.draft, reenrolSwitch: scene.reenrolSwitch,
+    ...(scene.cancelOnly === true ? { cancelOnly: true } : {}),
     ...(scene.reenrol === true ? { reenrol: true } : {}), ...(scene.unavailable === true ? { unavailable: true } : {}),
     complete: scene.noReply === true ? lost : never, cancel: scene.noReply === true ? lost : never, cancelDuo: never, showBrowser: never, reopenBrowser: never,
     openPortal: never, start: never, confirmDuo: never,
