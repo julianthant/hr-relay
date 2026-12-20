@@ -6,7 +6,7 @@ import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-s
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { repeatEvidenceDigest } from "../../../../src/models/run/rerun.js";
 import { ProtectedInputBindingsSchema } from "../../../../src/models/write-safety/protected-input.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { absentProbeEvidence, WriteFixtureCommit, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { oneTimeWriteDescriptor, unprovableWriteFixture, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
@@ -145,3 +145,44 @@ for (const repeatedReceipt of ["same", "new"] as const) {
     assert.deepEqual(intentByKey(h.database), baseline);
   });
 }
+
+function matchingContext(context: ReturnType<typeof contextFor>, eid: string) {
+  const { commit } = context.node;
+  const { writeSafety, input } = commit.uses;
+  const idempotency = { ...writeSafety.idempotency, key: () => WRITE_FIXTURE_KEY };
+  const matchesRetainedProof = (request: unknown, proof: unknown) =>
+    WriteFixtureCommit.input.parse(request).eid === WriteFixtureCommit.output.parse(proof).documentNumber;
+  const uses = { ...commit.uses, writeSafety: { ...writeSafety, idempotency, matchesRetainedProof } };
+  return { ...context, node: { ...context.node, commit: { uses, bind: () => input.parse({ eid }) } } };
+}
+
+it.each(["committed", "observed-present"] as const)("checks the current request before reusing a %s receipt", async status => {
+  const h = await harness();
+  const descriptor = oneTimeWriteDescriptor();
+  const original = claimRunning(h.database, h.clock);
+  const context = contextFor(original.run, original.claim, descriptor);
+  const proof = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+  h.world.probeResults.push(status === "committed" ? absentProbeEvidence(WRITE_FIXTURE_NOW) : { state: "present", proof });
+  h.world.commitOutput = proof;
+  const first = await h.execute(context);
+  const retained = intentByKey(h.database);
+  assert.equal(retained?.status, status);
+  h.world.events.length = 0;
+  const mismatch = /retained proof does not match/u;
+  await assert.rejects(h.execute(matchingContext(context, "10000002")), mismatch);
+  assert.deepEqual(await h.execute(matchingContext(context, WRITE_FIXTURE_EID)), first);
+  const rehearsal = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: true }));
+  const dry = contextFor(rehearsal.run, rehearsal.claim, descriptor, true);
+  await assert.rejects(h.executeDryRun(matchingContext(dry, "10000002")), mismatch);
+  const preview = await h.executeDryRun(matchingContext(dry, WRITE_FIXTURE_EID));
+  assert.deepEqual(preview.outcome, { state: "already-present", proofSource: "durable-intent" });
+  const fresh = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
+  const next = contextFor(fresh.run, fresh.claim, descriptor);
+  const changed = matchingContext(next, "10000002");
+  await assert.rejects(h.execute(changed), mismatch);
+  assert.deepEqual(h.database.authority.runCheckpoints.listByItem(fresh.run.envelope.workflow, fresh.run.envelope.itemId), []);
+  const matched = matchingContext(next, WRITE_FIXTURE_EID);
+  assert.deepEqual(await h.execute(matched), { disposition: "already-present", proofSource: "durable-intent", proof, output: proof });
+  assert.deepEqual(intentByKey(h.database), retained);
+  assert.deepEqual(h.world.events, []);
+});
