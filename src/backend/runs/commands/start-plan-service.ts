@@ -1,4 +1,4 @@
-import { launchRefusal } from "../start/launch-modes.js";
+import { checkPlanLaunch } from "../start/launch-modes.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { hasProtectedWorkbookReference } from "../start/protected-input.js";
@@ -19,7 +19,7 @@ import { RerunRefusedError } from "../start/rerun-source.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema, type RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import { projectRerunPlanForOperator } from "../../../models/run/rerun.js";
 import { StartPlanRecordSchema, derivePlannedInputFingerprint, type StartPlanRecord } from "../../../models/run/start-plan.js";
-import { dryRunRefusalMessage, planStart, supportsDryRun, type ActiveStartConflict, type StartPlannerDeps } from "../start/plan.js";
+import { planStart, type ActiveStartConflict, type StartPlannerDeps } from "../start/plan.js";
 import { applyStartStepSelection } from "../start/step-selection.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
@@ -62,16 +62,17 @@ export interface StartPlanService {
   plan(input: unknown, onActiveConflict?: (conflict: ActiveStartConflict) => void): StartPlanWire;
 }
 
-function assertLaunchMode(descriptor: AnyWorkflowDescriptor, dryRun: boolean): void {
-  if (dryRun && !supportsDryRun(descriptor)) return;
-  const reason = launchRefusal(descriptor, dryRun);
-  if (reason !== undefined) throw new RerunRefusedError("invalid-value", reason);
+function assertLaunchMode(descriptor: AnyWorkflowDescriptor, ingress: StartPlanIngress, deps?: StartPlanServiceDeps): void {
+  const source = ingress.rerunSource;
+  const inputs = source !== undefined && ingress.submissions.length === 0 && deps !== undefined
+    ? () => [deps.authority.withAuthorityTransaction(repositories => repositories.runs.get(source.runId)?.input.parsed.value)]
+    : ingress.submissions;
+  checkPlanLaunch(descriptor, ingress.dryRun, inputs, ingress.testSubject);
 }
 
 function assertTestSubjectWorkflow(ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor | undefined): void {
   if (descriptor === undefined) throw new TargetNotFoundError("Start workflow is not registered.");
-  if (ingress.dryRun && !supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
-  assertLaunchMode(descriptor, ingress.dryRun);
+  assertLaunchMode(descriptor, ingress);
   if (!ingress.dryRun && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction" || node.kind === "child-run"
     || (node.kind === "task" && node.dryRun === "stop-before-publish"))) {
     throw new RerunRefusedError("invalid-value", "Release Person Lookup requires a transaction-free workflow.");
@@ -87,7 +88,7 @@ function scopeFor(deps: StartPlanServiceDeps, input: unknown) {
   assertAdmission(deps.authorityRead.authority.runs);
   const descriptor = deps.descriptors.resolve(ingress.workflowId);
   if (descriptor === undefined) throw new TargetNotFoundError("Preflight workflow is not registered.");
-  assertLaunchMode(descriptor, ingress.dryRun);
+  assertLaunchMode(descriptor, ingress, deps);
   const identity = deps.authority.withAuthorityTransaction(repositories => {
     assertAdmission(repositories.runs);
     repositories.runtimeConfig.requireSettingsCurrent();
@@ -147,7 +148,7 @@ function build(deps: StartPlanServiceDeps, input: unknown, testBindings?: readon
     throw new TargetNotFoundError(`workflow ${ingress.workflowId} is not registered; nothing to plan`);
   }
 
-  assertLaunchMode(descriptor, ingress.dryRun);
+  assertLaunchMode(descriptor, ingress, deps);
   const { record, source } = planSubmissions(deps, descriptor, ingress, { testBindings, onActiveConflict });
   const canaryRun = source?.canaryRun;
   if (canaryRun !== undefined && source?.interruptedRun === undefined) {

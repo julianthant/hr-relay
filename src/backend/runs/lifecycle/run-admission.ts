@@ -98,7 +98,7 @@ export abstract class RunAdmission extends RunInterrupts {
   #launchAllowed(request: z.infer<typeof CanonicalCreateRunRequestSchema>): boolean {
     if (this.dependencies.resolveDescriptor === undefined) return true;
     const descriptor = this.dependencies.resolveDescriptor(request.workflow);
-    return descriptor !== undefined && launchRefusal(descriptor, request.dryRun, request.parent !== undefined) === undefined;
+    return descriptor !== undefined && launchRefusal(descriptor, request.dryRun, request.parent !== undefined, [request.input.parsed.value]) === undefined;
   }
 
   #creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {

@@ -61,7 +61,7 @@ use existing components. Served Explorer timelines come from registered backend 
 | State | Fields besides `state` | Consumer contract |
 | --- | --- | --- |
 | `live` | `supportsDryRun` (boolean) | Preserve live choice and default. Offer dry run only when supported. |
-| `preview-only` | `supportsDryRun: true`, `reason`, `stopPoint` | Display the explanation and actual stop point. Require an explicit dry run choice, including for a previous live selection or Rerun. |
+| `preview-only` | `supportsDryRun: true`, `reason`, `stopPoint`, optional `liveInputMode` | Allow live only when every input has the declared `mode`. Otherwise display the reason and stop point and require an explicit dry run, including on Rerun. |
 | `unverified` | `supportsDryRun` (boolean), `reason` | Block both modes. The boolean describes graph support only. |
 
 The producer emits the field for every served workflow. The explanation and stop point come from

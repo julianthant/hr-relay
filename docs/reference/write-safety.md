@@ -279,11 +279,19 @@ when probe, note drain or activity-end persistence also fails. It cannot become 
 workflow's runtime graph and its bound child workflows, including descendants. Registry assembly
 binds the exact compiled descriptors before launch checks, including when a composition supplies
 its own worker modules. Recompiling a definition copy creates a distinct descriptor whose
-delegations need their own binding. The decision is independent of selected steps and conditional branches. A missing commit declaration, or a
+delegations need their own binding. Selected steps and review outcomes cannot grant live access. A missing commit declaration, or a
 preview-only commit in a graph without dry-run support, yields `unverified` and blocks both modes.
-Otherwise any preview-only commit limits the entire graph to dry runs; distinct reasons and
-stop points are collected in traversal order. With all commits declared live, or no commits,
-the state is `live`; the existing graph dry-run support still governs the preview option.
+Otherwise a preview-only commit limits the graph to dry runs. Relay collects reasons and
+stop points in traversal order. A workflow may declare an input mode that always skips one
+exact transaction with `modeSkipsTransaction`. Only that root node and sealed commit qualify.
+Every input must match the declared mode. Other preview-only nodes still block live work.
+
+Onboarding permits live Rehire because hire review forbids a new-hire decision in that mode.
+New hire can reach remote I-9 creation, which Relay cannot verify. Dry run stops before saving
+a new profile and never clicks Create I-9. A later review choice cannot make live Start safe.
+Relay checks retained input again at confirmation, retry, recovery and worker Preflight.
+
+With all commits declared live, or no commits, the state is `live`. Graph dry-run support still governs the preview option.
 Standalone transaction-free workflows have no separate dry run. A delegated child whose
 only dry-run limitation is the absence of transaction nodes may inherit its parent's dry run.
 
@@ -295,7 +303,8 @@ for its projection.
 
 `start-plan-service.ts` checks the requested mode during Preflight scope selection, test-subject
 admission and plan construction. The entry planner refuses unavailable capability before planning
-input (unsupported dry runs retain their existing refusal). Start confirmation rechecks the
+input. Only a live-capable workflow gets the unsupported dry-run explanation. Unverified
+workflows are refused before test-subject lookup or plan storage. Start confirmation rechecks the
 current descriptor and the reviewed plan's `dryRun` before enqueue.
 [Intake and Rerun](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out) use the same policy.
 There is no new stored mode field in plans or run envelopes. The requested `dryRun` remains

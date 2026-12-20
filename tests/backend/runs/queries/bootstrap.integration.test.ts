@@ -124,7 +124,11 @@ describe("bootstrap start-surface block", () => {
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
-          launchModes: { state: "live", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" },
+          launchModes: descriptor.id === "onboarding" ? {
+            state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
+            reason: "Relay cannot verify remote I-9 creation for a new hire.",
+            stopPoint: "Dry run stops before saving a new I-9 profile. It never selects Create I-9.",
+          } : { state: "live", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" },
           readiness: descriptor.requiredWorkbookFields.length === 0
             ? { scope: "workbook-sources", state: "ready" }
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",

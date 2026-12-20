@@ -34,8 +34,8 @@ export function resolveDescriptorOrReject(dependencies: CommandKernelDependencie
   return requireWorkflowDescriptor(resolver, request, workflowId);
 }
 
-export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, dryRun: boolean): void {
-  const reason = launchRefusal(descriptor, dryRun);
+export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, dryRun: boolean, inputs: readonly unknown[] = []): void {
+  const reason = launchRefusal(descriptor, dryRun, false, inputs);
   if (reason !== undefined) reject(request, "policy-refused", reason);
 }
 

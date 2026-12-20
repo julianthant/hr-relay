@@ -4,7 +4,7 @@ import { launchModes, launchRefusal } from "../../../../src/backend/runs/start/l
 import { LaunchModesSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
-import { oneTimeWriteDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { oneTimeWriteDescriptor, unverifiedWriteDescriptor, writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { WRITE_FIXTURE_EID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { childWriteRecoveryRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
@@ -13,10 +13,10 @@ import { UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
 const hold = { state: "preview-only", reason: "The saved draft cannot be verified.", stopPoint: "Stops before Save." } as const;
 
-function candidate(launch?: typeof hold) {
+function candidate(launch?: typeof hold, dryRun: "unsupported" | "stop-after-prepare" = "stop-after-prepare") {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
   return oneTimeWriteDescriptor(defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example,
-    ...(launch === undefined ? {} : { launch }) }));
+    ...(launch === undefined ? {} : { launch }) }), { dryRun });
 }
 
 it("blocks both modes when a commit has no capability declaration", () => {
@@ -26,6 +26,37 @@ it("blocks both modes when a commit has no capability declaration", () => {
   assert.equal(modes.supportsDryRun, true);
   assert.match(launchRefusal(descriptor, false) ?? "", /cannot verify/u);
   assert.match(launchRefusal(descriptor, true) ?? "", /cannot verify/u);
+});
+
+it.each(["missing", "preview-only"])("blocks %s metadata before unsupported dry-run advice or plan storage", async state => {
+  const descriptor = state === "missing" ? unverifiedWriteDescriptor() : candidate(hold, "unsupported");
+  const h = await sourceBoundHarness(descriptor, undefined, undefined, { admitTestSubject: async () => assert.fail("unexpected test subject lookup") });
+  try {
+    const message = "Relay cannot verify a supported launch mode for this workflow.";
+    assert.deepEqual(launchModes(descriptor), { state: "unverified", supportsDryRun: false, reason: message });
+    const prepare = h.planner.prepareAndPlan;
+    assert.ok(prepare);
+    for (const dryRun of [false, true]) {
+      assert.throws(() => h.proposal(undefined, undefined, dryRun), { message });
+      await assert.rejects(prepare({ workflowId: descriptor.id, submissions: [], dryRun,
+        rerunSource: { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] } }, new AbortController().signal), { message });
+    }
+    await assert.rejects(prepare({ workflowId: descriptor.id, submissions: [{}], dryRun: true, testSubject: "synthetic" },
+      new AbortController().signal), { message });
+    assert.deepEqual(h.planIds.minted(), []);
+    assert.deepEqual(h.queueRoots, []);
+  } finally { await h.dispose(); }
+});
+
+it("keeps live Start available when only preview is unsupported", async () => {
+  const h = await sourceBoundHarness(writeFixtureDescriptorWithoutDryRunArm);
+  try {
+    assert.deepEqual(launchModes(h.descriptor), { state: "live", supportsDryRun: false });
+    const preview = h.proposal(undefined, undefined, true);
+    assert.equal(preview.refused[0].code, "dry-run-unsupported");
+    assert.match(preview.refused[0].message, /declares dryRun:"unsupported"/u);
+    assert.equal(h.start(h.proposal()).envelope.dryRun, false);
+  } finally { await h.dispose(); }
 });
 
 it("carries a delegated preview boundary to the parent without authorizing live work", () => {

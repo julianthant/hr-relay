@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, it } from "vitest";
+import { UUID_4 } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { launchRefusal } from "../../../src/backend/runs/start/launch-modes.js";
 import { readableWorkflowDescriptor } from "../../../src/backend/app/registries/workflow-descriptors.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { authenticateOnboardingRosterExecution } from "../../../src/backend/runs/workbooks.js";
@@ -69,6 +71,37 @@ async function fixture(workflow: AnyWorkflowDescriptor = descriptor) {
 }
 
 describe("selected saved Onboarding row start authority", () => {
+  it("blocks registered new-hire Start and Rerun before planning and admits explicit preview and live rehire", async () => {
+    const installed = readableWorkflowDescriptor("onboarding");
+    assert.ok(installed);
+    const f = await fixture(installed);
+    const hire = { ...f.submission(), mode: "new-hire" };
+    const request = { ...f.request(), submissions: [hire] };
+    const refusal = { message: "Relay cannot verify remote I-9 creation for a new hire." };
+    assert.throws(() => f.plan(request), refusal);
+    assert.throws(() => f.plan({ ...request, rerunSource: { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] } }), refusal);
+    assert.throws(() => f.plan({ ...request, submissions: [f.submission(), hire] }), refusal);
+    assert.throws(() => f.plan({ ...request, submissions: [{ ...hire, mode: "unknown" }] }), refusal);
+    assert.deepEqual(f.plannerIds.minted(), []);
+    assert.deepEqual(f.database.authority.runs.listByWorkflow(installed.id), []);
+    assert.equal(launchRefusal(installed, false), refusal.message);
+    assert.equal(launchRefusal(installed, false, false, [f.submission()]), undefined);
+    const preview = f.plan({ ...request, dryRun: true });
+    assert.equal(preview.record.planned.length, 1);
+    assert.equal(f.start(preview.record)[0].envelope.dryRun, true);
+    const rehire = f.plan({ ...f.request([second]), workbookReferences: [f.selection(1, "people", "second")] });
+    assert.equal(f.start(rehire.record)[0].envelope.dryRun, false);
+  });
+
+  it("denies live rehire when the declared skip names a different transaction", async () => {
+    const skip = onboardingWorkflow.modeSkipsTransaction;
+    assert.ok(skip);
+    const changed = compileWorkflow({ ...onboardingWorkflow, modeSkipsTransaction: { ...skip, nodeId: "i9-profile-save" } }).descriptor;
+    const f = await fixture(changed);
+    assert.throws(() => f.plan(), { message: "Relay cannot verify remote I-9 creation for a new hire." });
+    assert.deepEqual(f.plannerIds.minted(), []);
+  });
+
   it("binds the current content revision and rejects a duplicate worksheet pick", async () => {
     const f = await fixture();
     const selection = f.selection(1);
@@ -169,7 +202,7 @@ describe("selected saved Onboarding row start authority", () => {
       { ...f.request(), workbookReferences: [f.selection(1, "people", "people-header")] },
       { ...f.request(), workbookReferences: [{ ...f.selection(1), expectedVersion: f.selection(1).expectedVersion + 1 }] },
       { ...f.request(), submissions: [{ ...f.submission(), roster: {} }] },
-      { ...f.request(), submissions: [{ ...f.submission(), mode: "unknown" }] },
+      { ...f.request(), dryRun: true, submissions: [{ ...f.submission(), mode: "unknown" }] },
       { ...f.request(), submissions: [{ ...f.submission(), email: second }] },
     ];
     for (const request of cases) {

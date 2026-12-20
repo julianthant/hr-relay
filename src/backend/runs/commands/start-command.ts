@@ -131,7 +131,7 @@ function readStartPlan(
 ) {
   const { descriptor, plan } = requirePlan(dependencies, repositories, request);
   confirmPlan(request, plan, now);
-  requireLaunchMode(request, descriptor, plan.dryRun);
+  requireLaunchMode(request, descriptor, plan.dryRun, plan.planned.map(entry => entry.input.value));
   if (!reviewedRunSettingsCurrent(repositories, plan)) {
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }
