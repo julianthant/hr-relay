@@ -170,11 +170,10 @@ function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies[
   };
 }
 
-export function canonicalChildExecution(deps: RunExecutorDependencies, database: AuthorityDatabase, path: string,
-  configuration: ChildOptions | ChildOptions["resolve"]) {
-  const input = typeof configuration === "function" ? { resolve: configuration } : configuration;
+function childExecution(deps: RunExecutorDependencies, database: AuthorityDatabase, input: ChildOptions,
+  prepare: ReturnType<typeof workerBinding>) {
   const services = childServices(deps, database, input);
-  const step = childStep(deps, services, workerBinding(deps, database, path, input), input);
+  const step = childStep(deps, services, prepare, input);
   return { ...services, step, ...childPlans(database, deps.clock, services.kernel, input),
     async execute(root: RunRecord, signal: AbortSignal) {
       const outcomes: Awaited<ReturnType<typeof executeClaimedRun>>[] = [];
@@ -188,4 +187,12 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
       }
     },
   };
+}
+
+export function canonicalChildExecution(deps: RunExecutorDependencies, database: AuthorityDatabase, path: string,
+  configuration: ChildOptions | ChildOptions["resolve"]) {
+  const input = typeof configuration === "function" ? { resolve: configuration } : configuration;
+  const prepare = workerBinding(deps, database, path, input);
+  const freshExecutor = () => childExecution(deps, database, input, prepare);
+  return { ...freshExecutor(), freshExecutor };
 }

@@ -93,6 +93,13 @@ it.each(["before", "after"] as const)("rechecks a lost Save response without ano
   const settled = intent === undefined ? undefined : f.database.authority.writeIntents.get(intent.writeIntentId);
   expect(settled?.status).toBe(failSave === "after" ? "committed" : "parked");
   expect(report.outcomes[0]?.state).toBe(failSave === "after" ? "done" : "parked-write");
+  expect(settled).toMatchObject({ generation: intent?.generation, currentAttemptId: intent?.currentAttemptId });
+  expect(f.database.authority.writeIntents.listByRun(f.runId)).toHaveLength(1);
+  if (failSave === "after") {
+    const result = f.database.authority.runResults.get(f.runId);
+    expect(OathSignatureResultSchema.parse(result?.result.value)).toMatchObject({ disposition: "committed",
+      signatureDate: OATH_TARGET.signatureDate, proof: { profile: { observation: "persisted", date: OATH_TARGET.signatureDate, dateCount: 1 } } });
+  }
 });
 
 it("keeps an uncertain employee slot fenced against a competing date", async () => {
