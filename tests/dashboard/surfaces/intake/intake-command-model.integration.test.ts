@@ -11,7 +11,7 @@ import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-b
 import { useIntakeCommands, verifyIntakeCommand, type IntakeRequest, type IntakeCommand } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import { IntakeCommandRequestSchema, CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { CommandIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { deriveMappingSnapshotHash } from "../../../../src/models/intake/mapping.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { FIXTURE_INTAKE_MAPPING, FIXTURE_INTAKE_VALIDATED, FIXTURE_INTAKE_MANIFEST } from "../../../support/fixtures/dashboard/fixture-intake.js";
@@ -24,7 +24,7 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }
 Reflect.set(globalThis, "ResizeObserver", MeasurementFreeResizeObserver);
 const ACTOR = LOCAL_OPERATOR_ACTOR_ID;
-const COMMAND_ID = "738b193e-2d63-463c-9e7f-9f0691b65820";
+const COMMAND_ID = CommandIdSchema.parse("738b193e-2d63-463c-9e7f-9f0691b65820");
 const NOW = "2026-08-03T17:10:00.000Z";
 const FIXTURE_ZONE = FIXTURE_BOOTSTRAP.serverClock.zone;
 function request(before: IntakeSessionWire, command: object): IntakeRequest {
