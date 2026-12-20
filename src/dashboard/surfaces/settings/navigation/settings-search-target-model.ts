@@ -1,3 +1,4 @@
+import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 import { createContext, useEffect, type RefObject } from "react";
 
 export const SettingsSearchTargetContext = createContext<{ target?: string; visit: number }>({ visit: 0 });
@@ -32,7 +33,9 @@ export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | nul
       row.scrollIntoView({ block: "center", inline: "nearest", behavior: reducedMotion ? "instant" : "smooth" });
       row.setAttribute("tabindex", "-1");
       if (label !== undefined) { row.setAttribute("role", "group"); row.setAttribute("aria-label", label); }
-      row.focus({ preventScroll: true });
+      const control = hold && (target.startsWith("protected.") || target === DUO_SECURITY_TARGET)
+        ? row.querySelector<HTMLElement>("button:enabled, input:enabled") : null;
+      (control ?? row).focus({ preventScroll: true });
       row.classList.remove("settings-search-arrival");
       void row.offsetWidth;
       row.classList.add("settings-search-arrival");

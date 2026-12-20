@@ -18,7 +18,7 @@ const button = (label: string) => {
 };
 const click = (label: string) => act(async () => button(label).click());
 
-async function mount(credentials: SettingsCredentials, outcome = "commit") {
+async function mount(credentials: SettingsCredentials, outcome = "commit", at = "/?settings=account") {
   const story = settingsStoryServer({ credentials, save: outcome === "reject" ? "rejected" : "applied" }), fallback = dashboardServer();
   let committed = false, closed = false;
   const calls: unknown[] = [];
@@ -68,9 +68,29 @@ async function mount(credentials: SettingsCredentials, outcome = "commit") {
     closed = true;
     committed = path.endsWith("/commit");
     return Response.json(committed ? active : initial);
-  }, "/?settings=account");
+  }, at);
   return { ...app, calls, story, late };
 }
+
+it.each(["cancel", "commit"])("keeps the launch workspace mounted during first Duo %s", async outcome => {
+  const app = await mount("saved", outcome, "/?start=1&settings=account&settingsFrom=run");
+  try {
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    const workspace = app.host.querySelector(".dashboard-shell");
+    assert.ok(workspace);
+    await click("Set up Duo");
+    assert.ok(app.host.querySelector(".hub-duo-setup"));
+    assert.equal(workspace.isConnected, true);
+    await click(outcome === "cancel" ? "Cancel setup" : "Use this key");
+    await vi.waitFor(() => assert.ok(button(outcome === "cancel" ? "Set up Duo" : "Rename Test key")));
+    assert.equal(app.host.querySelector(".dashboard-shell"), workspace);
+    await click("Close settings");
+    await vi.waitFor(() => assert.ok(document.querySelector(".launch-dialog")));
+    assert.equal(app.calls.length, 2);
+  } finally {
+    await app.stop();
+  }
+});
 
 it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds first Duo setup to the served operation through %s", async outcome => {
   const app = await mount("saved", outcome);

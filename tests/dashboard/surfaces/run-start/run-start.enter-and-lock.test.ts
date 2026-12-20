@@ -75,6 +75,40 @@ async function toLast(dialog: Opened, kind: Case) {
 }
 const startLabel = (kind: Case) => kind === "spreadsheet" ? "Start run" : "Start live run";
 
+it.each(["pdf", "spreadsheet"] as const)("retains the %s selection and options across Account review", async kind => {
+  const pending = Promise.withResolvers<typeof h.READY>();
+  const plans: StartPlanRequest[] = [];
+  let readiness = pending.promise;
+  const dialog = await openFilled(kind, {
+    readPreflight: () => readiness,
+    submitStartPlan: async request => {
+      plans.push(StartPlanRequestSchema.parse(request));
+      return planFor(request);
+    },
+    executeCommand: async () => h.APPLIED,
+  });
+  const fixes: unknown[] = [];
+  const props = { duoNotSetUp: true, onFixCheck: (section: string, target?: string) => fixes.push([section, target]) };
+  await dialog.rerender(props);
+  await toStart(dialog, kind);
+  await dialog.chooseBrowserMode("headless");
+  await act(async () => pending.resolve(h.readiness([{ check: "browser.duo-key", status: "fail" }])));
+  assert.deepEqual(fixes, [["account", "security.duo"]]);
+  await dialog.rerender({ ...props, hidden: true });
+  readiness = Promise.resolve(h.READY);
+  await dialog.rerender({ ...props, duoNotSetUp: false });
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(plans.length, 0);
+  await dialog.press(startLabel(kind));
+  await settleAll();
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].browserMode, "headless");
+  if (kind === "pdf") {
+    assert.match(JSON.stringify(plans[0].submissions), /"fileName":"one\.pdf"/u);
+    assert.match(JSON.stringify(plans[0].submissions), /"form":"w4"/u);
+  } else assert.equal(plans[0].workbookReferences?.[0].sheetId, "first");
+});
+
 const PRIMARY = /^(Next|Start (live |dry )?run( again)?)$/u;
 const FOCUSABLE = 'a[href], button, input:not([type="hidden"]):not([hidden]), textarea, select, [tabindex]';
 function controls(): HTMLElement[] {

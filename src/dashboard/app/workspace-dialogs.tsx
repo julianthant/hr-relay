@@ -9,11 +9,14 @@ import { renameRunDialog, runLaunchHost } from "./workspace-signals-model.js";
 const RunLaunchHost = runLaunchHost.Component;
 const RenameRunDialog = renameRunDialog.Component;
 
-function LaunchDialog({ workspace }: { workspace: Workspace }) {
+type DialogsProps = { workspace: Workspace; duoNotSetUp?: boolean | undefined };
+
+function LaunchDialog({ workspace, duoNotSetUp }: DialogsProps) {
   const { launch: { controller }, route, setRoute, routeRef, revealed, catalog, rows: { activeWorkflowId }, boot, navigation, workflow } = workspace;
   return <PanelBoundary resetKey={`${activeWorkflowId}:${controller.open}`} sentence="Couldn't open Start run." className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
     <Suspense fallback={null}><RunLaunchHost
       controller={controller}
+      duoNotSetUp={duoNotSetUp}
       hidden={route.settings !== undefined || !revealed}
       onFixCheck={(section, settingsTarget) => setRoute(current => ({ ...current, settings: section, settingsTarget, settingsFrom: "run" }))}
       catalog={catalog.workflowCatalog}
@@ -29,10 +32,10 @@ function LaunchDialog({ workspace }: { workspace: Workspace }) {
   </PanelBoundary>;
 }
 
-export function WorkspaceDialogs({ workspace }: { workspace: Workspace }) {
+export function WorkspaceDialogs({ workspace, duoNotSetUp }: DialogsProps) {
   const { application, confirmation } = workspace;
   return <>
-    <LaunchDialog workspace={workspace} />
+    <LaunchDialog workspace={workspace} duoNotSetUp={duoNotSetUp} />
     <QuitDialog requested={application.quitRequested} canQuit={application.canQuit} onDismiss={application.dismissQuit} onQuit={application.quit} />
     <ConfirmCommandDialog pending={confirmation.command} onCancel={() => confirmation.setCommand(null)} onConfirm={confirmation.confirmCommand} />
     <Suspense fallback={null}><RenameRunDialog pending={confirmation.rename} onCancel={() => confirmation.setRename(null)} onConfirm={confirmation.confirmRename} /></Suspense>

@@ -32,6 +32,32 @@ async function openOneClick(served: Partial<DashboardClient>, extra: Readonly<{ 
   return { dialog, plans, commands, drawnAtCommand, applied };
 }
 
+it.each([true, false])("returns from missing Duo to explicit rerun review with one-click eligibility %s", async rerunInOneClick => {
+  const pending = Promise.withResolvers<typeof h.READY>();
+  const refreshed = Promise.withResolvers<typeof h.READY>();
+  let read = pending;
+  const { dialog, plans, commands } = await openOneClick({ readPreflight: () => read.promise }, { rerunInOneClick });
+  const fixes: unknown[] = [];
+  const props = { duoNotSetUp: true, onFixCheck: (section: string, target?: string) => fixes.push([section, target]) };
+  await dialog.rerender(props);
+  if (!rerunInOneClick) await dialog.press("Next");
+  await act(async () => pending.resolve(h.readiness([{ check: "browser.duo-key", status: "fail" }])));
+  await settleAll();
+  assert.deepEqual(fixes, [["account", "security.duo"]]);
+  await dialog.rerender({ ...props, hidden: true });
+  read = refreshed;
+  await dialog.rerender({ ...props, duoNotSetUp: false });
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  await act(async () => refreshed.resolve(h.READY));
+  await settleAll();
+  assert.deepEqual([plans.length, commands.length, h.closed.length], [0, 0, 0]);
+  assert.equal(dialog.disabled("Start live run"), false);
+  await dialog.press("Start live run");
+  await settleLong();
+  assert.deepEqual([plans.length, commands.length], [1, 1]);
+});
+
 describe("a one-click rerun", () => {
   it("queues a finished run once, undrawn, and Enter meanwhile asks for nothing", async () => {
     const ready = Promise.withResolvers<typeof h.READY>();
