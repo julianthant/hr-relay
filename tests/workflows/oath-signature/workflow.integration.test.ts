@@ -4,7 +4,7 @@ import { createOathSignatureWorld, oathCompiled } from "../../support/helpers/ba
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { OathSignatureResultSchema } from "../../../src/models/workflows/oath-signature/result.js";
 import { buildApprovedOathSignerInput } from "../../../src/models/workflows/oath-signature/input.js";
-import { OATH_APPROVAL, OATH_TARGET, approvedOathRecord } from "../../support/fixtures/oath-signature.js";
+import { OATH_APPROVAL, OATH_TARGET, OATH_WITNESS, approvedOathRecord } from "../../support/fixtures/oath-signature.js";
 import { CrmOathWitnessSchema } from "../../../src/models/systems/crm/read-oath-witness.js";
 
 const world = createOathSignatureWorld();
@@ -159,9 +159,16 @@ it("rejects operator absence resolution when a missing row cannot prove a lost S
   expect(f.database.authority.runs.get(parked.envelope.runId)).toEqual(parked);
 });
 
-it.each(["before", "wrong-date"] as const)("keeps the original fence when a stale absence command reaches the current signer executor: %s", async failSave => {
-  const options = { failSave, witness: CrmOathWitnessSchema.parse({ state: "signed", emplId: OATH_TARGET.emplId, displayedName: OATH_TARGET.expectedName,
-    employmentDate: "2026-10-01", signatureDate: OATH_TARGET.signatureDate, signatureTime: "1:27 PM", recordId: "fixture-oath-record" }) };
+it("keeps the original fence when a stale absence command reaches the current signer executor", async () => {
+  await expectOriginalFenceAfterStaleAbsence("before");
+});
+
+it("keeps the original fence on stale absence when the saved date matches the updated CRM witness", async () => {
+  await expectOriginalFenceAfterStaleAbsence("wrong-date");
+});
+
+async function expectOriginalFenceAfterStaleAbsence(failSave: "before" | "wrong-date") {
+  const options = { failSave, witness: OATH_WITNESS };
   const f = await world.run(options);
   options.witness = CrmOathWitnessSchema.parse({ ...options.witness, signatureDate: "2026-11-02" });
   const intent = f.intents[0];
@@ -178,4 +185,4 @@ it.each(["before", "wrong-date"] as const)("keeps the original fence when a stal
     status: "parked", generation: intent.generation, currentAttemptId: intent.currentAttemptId,
   });
   expect(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId)).toEqual(attempts);
-});
+}
