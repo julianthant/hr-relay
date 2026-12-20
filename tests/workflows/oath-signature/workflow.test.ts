@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { registration } from "../../../src/workflows/oath-signature/index.js";
+import { compileRegisteredWorkflow } from "../../../src/backend/app/registries/workflow-descriptors.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../src/workflow-kit/workflow.js";
 import { oathSignatureKey, OathTargetSchema } from "../../../src/models/systems/ucpath/oath-signature.js";
@@ -20,7 +21,7 @@ describe("Oath Signature workflow", () => {
     expect(Object.isFrozen(registration)).toBe(true);
   });
   it("compiles each registered step proof", () => {
-    for (const proof of registration.proofs) expect(() => compileWorkflow(proof.definition)).not.toThrow();
+    for (const proof of registration.proofs) expect(() => compileRegisteredWorkflow(proof.definition)).not.toThrow();
   });
   it("fences competing dates for the same employee's single oath slot", () => {
     const other = OathTargetSchema.parse({ ...OATH_TARGET, signatureDate: "2026-11-02" });

@@ -25,7 +25,7 @@ export function buildEmployment(author: WorkflowAuthor<typeof OathSignatureInput
   const employment = author.task(entries.task("signer-employment", SearchPersonOrg, { replay: "always-rerun" }), [crm.plan], ({ outputs }) => {
     const plan = outputs["signature-plan"];
     if (plan.state !== "ready") throw new Error("A signed CRM witness is required before opening UCPath.");
-    return { kind: "by-eid", emplId: plan.target.emplId };
+    return { kind: "by-eid" as const, emplId: plan.target.emplId };
   });
   const target = author.task(entries.task("employment-plan", ReadOathEmployment, { replay: "always-rerun" }), [crm.plan, employment], ({ outputs }) => {
     const plan = outputs["signature-plan"];
