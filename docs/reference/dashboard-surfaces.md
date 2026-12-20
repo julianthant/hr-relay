@@ -350,6 +350,13 @@ so their explanations can be read. Worksheet menus also return to search from th
 A single Escape from populated spreadsheet or worksheet search closes the menu and restores focus
 to its trigger while leaving the Run or Rerun dialog open. Enter selects the focused spreadsheet.
 
+Compensation Update accepts one employee ID. Eligibility, effective date, old and new rates, and
+comments come from its verified workflow rules. Its three steps expose eligibility, worked hours,
+and protected PayPath preparation and submission. Results require a linked saved-detail receipt.
+A one-time reservation cannot be repeated; a mismatched prior receipt requires reconciliation. The
+current PayPath probe stops real and preview runs before preparation because NEW cannot prove absence.
+Synthetic dry runs prepare both tabs without creating a write intent or clicking Save and Submit.
+
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
 uses the source run's retained input and workbook references. Ordinary Rerun preselects the source

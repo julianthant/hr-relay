@@ -32,6 +32,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
+| Compensation Update | Verifies an eligible STDT 3 job and recent worked hours; PayPath submission awaits receipt proof | In review |
 | More to come | New workflows are on the way | Planned |
 
 "Running" means I use it for real work today. "In review" means it is built and waiting on a full

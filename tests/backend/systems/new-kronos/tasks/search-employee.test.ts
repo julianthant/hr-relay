@@ -24,6 +24,7 @@ it("records the six search observations in order only after matching the request
           assert.deepEqual(points, []);
           return NewKronosSearchReadSchema.parse({ ...example, state: "resolved", observedAt: "2026-08-14T19:00:00.000Z" });
         },
+        readCompensationWorkHistory: async () => { throw new Error("Unexpected compensation visit"); },
         readSeparationTimecard: async () => { throw new Error("Unexpected timecard visit"); },
       },
       recordData(batch) {

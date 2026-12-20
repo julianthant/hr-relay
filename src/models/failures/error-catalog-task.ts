@@ -5,6 +5,7 @@ import { SESSION_ERRORS } from "./error-catalog-session.js";
 import { DASHBOARD_ERRORS } from "./error-catalog-dashboard.js";
 
 export const TASK_ERRORS = Object.freeze({
+  COMPENSATION_RECONCILE_REQUIRED: catalogEntry("An earlier compensation reservation has a different target. Reconcile the employee record in UCPath before continuing.", EmptyParametersSchema),
   ...WORKFLOW_ERRORS,
   ...RUNTIME_ERRORS,
   ...SESSION_ERRORS,

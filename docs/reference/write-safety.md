@@ -89,6 +89,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | --- | --- | --- | --- | --- |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
+| `ucpath/submit-compensation` | `ucpath:paypath-compensation\|<emplId>\|<emplRecord>` | `ucpath/match-compensation` | `ucpath/verify-compensation` | `unprovable` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
@@ -97,10 +98,35 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-compensation,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+
+Compensation Update reserves one employee and employment record for the one-time raise. Its
+`repeat: "forbidden"` policy prevents an acknowledged Rerun from minting another occurrence. The
+proof retains the exact effective date, position, rates, PAY/EQU action and comments. The workflow
+validates every saved or reused receipt against the requested target; a different date or position
+fails with reconciliation guidance and never reports success. Unresolved reservations remain held.
+
+The PayPath probe checks one unambiguous job header with the displayed name, EID, record and
+position. Transaction ID NEW identifies only the current form and is indeterminate evidence of
+saved or pending requests. It cannot authorize an initial fence, dry-run preparation, or a second
+click after a lost reply. The `unprovable` recovery policy rejects absence resolution at admission,
+and even a previously queued absence request cannot settle the original attempt. The real driver
+refuses submission and returns UNKNOWN
+for receipt reads. The pinned legacy `src/systems/ucpath/paypath.ts` verifies the P-number, employee,
+record and status; it contains no independent linked saved-detail read. The existing exact UCPath
+transaction lookup returns status and date alone. Neither proves the saved compensation target.
+
+To enable submission, verify a read-only route that binds the exact transaction number to the
+employee, record, displayed name, position, effective date, old and new hourly rates, PAY/EQU,
+comments and admissible saved status. Verify a complete pending and filed compensation search for
+the employee and record that can positively prove the absence of a prior request. Confirm the
+name-scoped job header structure and control recipes on the live form. Synthetic preparation and
+transaction sequencing exercise the contracts without claiming these live observations. An uncertain
+write stays parked when the current form shows NEW or a negative recovery read cannot prove the
+saved effect. Independently observed matching positive proof can confirm the original attempt.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
@@ -162,6 +188,12 @@ profile dialog leaves the save uncertain and held for review.
 ### Explicit repetition
 
 A source-bound rerun can carry exact server-owned repeat authorization. Ordinary completed-proof reuse remains the behavior when that authorization is absent.
+
+A one-time transaction declares `writeSafety.idempotency.repeat` as `"forbidden"`.
+If the selected operation already has a verified receipt or confirmed presence, Rerun refuses a
+second submission. The sequencer also rejects a matching repeat acknowledgment before it creates
+an occurrence key or opens the browser. Original submissions, unchanged checkpoint replay and
+parked-write recovery keep their existing checks.
 
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
 
@@ -300,7 +332,13 @@ The check retains its actual registered task callback across task deadlines and 
 `createWriteResolutionExecutor` provides two arms:
 
 - `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. Valid present proof settles the intent with `proofSource: "recovery-probe"`, writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
-- `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Valid proof of a saved write settles the original generation. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
+- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Valid proof of a saved write settles the original generation. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
+
+A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
+to start its first attempt. Once a write has been attempted, the same form cannot prove that it failed.
+Relay hides the absence action and rejects the command with the contract's reason. Queued checks and
+repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
+attempt under this policy. A positive recheck can still confirm the original write.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 
