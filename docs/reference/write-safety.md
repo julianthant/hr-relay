@@ -317,7 +317,13 @@ The check retains its actual registered task callback across task deadlines and 
 `createWriteResolutionExecutor` provides two arms:
 
 - `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. Valid present proof settles the intent with `proofSource: "recovery-probe"`, writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
-- `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Valid proof of a saved write settles the original generation. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
+- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Valid proof of a saved write settles the original generation. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
+
+A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
+to start its first attempt. Once a write has been attempted, the same form cannot prove that it failed.
+Relay hides the absence action and rejects the command with the contract's reason. Queued checks and
+repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
+attempt under this policy. A positive recheck can still confirm the original write.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 

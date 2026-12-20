@@ -38,17 +38,19 @@ interface FixtureDescriptorOptions {
   readonly traversal?: boolean;
 }
 
-function oneTimeCommit() {
+function oneTimeCommit(unprovable: boolean) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
   return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
-    writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, repeat: "forbidden" } } });
+    writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, repeat: "forbidden",
+      recoveryAbsence: unprovable ? { kind: "unprovable", reason: "An empty form cannot prove that Save failed." } : writeSafety.idempotency.recoveryAbsence } } });
 }
 
 function buildDescriptor(
-  commitVariant: "receipt" | "save-verify" | "one-time",
+  commitVariant: "receipt" | "save-verify" | ReturnType<typeof oneTimeCommit>,
   options: FixtureDescriptorOptions = {},
 ): AnyWorkflowDescriptor {
-  const commitContract = commitVariant === "one-time" ? oneTimeCommit() : commitVariant === "receipt" ? WriteFixtureCommit : WriteFixtureSaveCommit;
+  const commitContract = commitVariant === "receipt" ? WriteFixtureCommit : commitVariant === "save-verify"
+    ? WriteFixtureSaveCommit : commitVariant;
   const commitEid = options.commitEid;
   const fixtureInput = options.documentNumber === true ? WriteFixtureInput.extend({ documentNumber: z.string().optional() })
     : options.memo === true ? WriteFixtureInput.extend({ memo: z.string().optional() }) : WriteFixtureInput;
@@ -115,7 +117,11 @@ function descriptorMetadata<Input>(options: FixtureDescriptorOptions, canonicalI
 }
 
 export const writeFixtureDescriptor = buildDescriptor("receipt");
-export const oneTimeWriteDescriptor = () => buildDescriptor("one-time");
+export function unprovableWriteFixture() {
+  const commit = oneTimeCommit(true);
+  return { descriptor: buildDescriptor(commit), commit };
+}
+export const oneTimeWriteDescriptor = () => buildDescriptor(oneTimeCommit(false));
 export const writeFixtureTraversalDescriptor = buildDescriptor("receipt", { traversal: true });
 export const writeFixtureOmittableDescriptor = buildDescriptor("receipt", { omittable: true });
 export const writeFixtureMemoDescriptor = buildDescriptor("receipt", { memo: true });
