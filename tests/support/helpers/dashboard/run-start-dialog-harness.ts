@@ -86,7 +86,9 @@ function dialogSession(fixtures: ReturnType<typeof dialogFixtures>) {
     wrap: (dialog: ReactElement) => ReactElement = dialog => dialog,
   ): Promise<OpenDialog> {
     intakeHandoffs.length = 0; closed.length = 0;
-    const catalog = buildWorkflowCatalog(catalogue.workflows, servedFixtureSources(catalogue.workflows));
+    const workflows = catalogue.workflows.map(flow => Object.hasOwn(flow, "launchModes") ? flow : { ...flow, launchModes: { state: "live" as const,
+      supportsDryRun: flow.inputRun.state === "present" && flow.inputRun.surface.supportsDryRun === true || flow.uploadRun?.supportsDryRun === true } });
+    const catalog = buildWorkflowCatalog(workflows, servedFixtureSources(workflows));
     const dialogElement = (extra: Partial<ComponentProps<typeof RunStartDialog>>) => wrap(createElement(ToastProvider, { children: createElement(DashboardClientProvider, {
       client,
       children: createElement(FixtureCommandBinding, { actorId: ACTOR_ID, children: createElement(RunStartDialog, {

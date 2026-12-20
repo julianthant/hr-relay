@@ -331,6 +331,7 @@ The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start.
 Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
+Start and Rerun use the current workflow bootstrap launch modes. Preview-only workflows show the served reason and stop point, and require an explicit Dry run choice before a new launch. Interrupted Rerun retains its original mode. Unverified launch support disables both modes. A changed launch contract invalidates the displayed plan. The sample restriction remains independent of launch support.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a

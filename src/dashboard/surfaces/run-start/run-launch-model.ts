@@ -79,7 +79,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
 export function launchWorkflows(workflows: readonly WorkflowBootstrapPrimitive[]): readonly RunStartWorkflow[] {
   return workflows.map((entry) => ({ workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId,
     role: entry.role, icon: entry.icon, code: entry.code, ...(entry.start.summary === undefined ? {} : { summary: entry.start.summary }),
-    enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
+    launchModes: entry.start.launchModes, enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
     ...(entry.start.rows === undefined ? {} : { rows: entry.start.rows }),
     spreadsheetIntake: entry.start.spreadsheetIntake,
     ...(entry.start.uploadRun === undefined ? {} : { uploadRun: entry.start.uploadRun }),

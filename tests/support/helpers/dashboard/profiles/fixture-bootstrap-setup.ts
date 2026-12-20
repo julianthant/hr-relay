@@ -138,6 +138,7 @@ WORKFLOW_ID: typeof FixtureIdentityTypes.WORKFLOW_ID;
       role: { kind: "standalone" },
 
       start: {
+        launchModes: { state: "live", supportsDryRun: false },
         summary: "Resolves ONE person across UCPath and the CRM: searches Person Org by EID or name, cross-verifies the match against the CRM onboarding record, folds the two into an active / inactive verdict, and reads the CRM onboarding dates when the run asks for them.",
         enqueue: "reject-active",
         version: 7,

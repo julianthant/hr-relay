@@ -1,3 +1,4 @@
+import { LaunchModesSchema } from "../../../models/dashboard/bootstrap.js";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
@@ -34,6 +35,21 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
   form.setDraft(next);
 }
 
+function retainedModeAllowed(form: Draft, workflowId: string, dryRun: boolean | undefined): boolean {
+  const parsed = LaunchModesSchema.safeParse(workflowById(form.workflows, workflowId)?.launchModes);
+  if (!parsed.success || parsed.data.state === "unverified") return false;
+  if (parsed.data.state === "preview-only") return dryRun === true;
+  return parsed.data.supportsDryRun || dryRun === false;
+}
+
+function canReplay(form: Draft, recovery: ReturnType<typeof lifecycleView>["recovery"], actorId: string): boolean {
+  if (recovery === null) return false;
+  try {
+    const plan = readLaunchVerificationPlan(window.sessionStorage, actorId);
+    return retainedModeAllowed(form, recovery.target.workflowId, plan?.dryRun);
+  } catch { return false; }
+}
+
 function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, warningFacts: WarningFacts): Omit<RunDialogEffects, "autoStart"> {
   const { launchService, toast, commandBindingRef } = form;
   const { onOpenChange } = options;
@@ -62,6 +78,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
     submit: (command, verification) => {
       const binding = commandBindingRef.current;
       if (binding === undefined || binding.scope.readOnlyReason !== undefined) return Promise.reject(new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE"));
+      if (!retainedModeAllowed(form, command.target.workflowId, verification?.dryRun)) return Promise.reject(new Error("RUN_LAUNCH_MODE_UNAVAILABLE"));
       return launchService.submit(command, binding, verification);
     },
     dismissRecovery: command => dismissLaunchRecovery(window.sessionStorage, command),
@@ -194,5 +211,5 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     form.launchService, form.routed, form.setCustomizeSteps, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
   const closeAndReset = useCloseAndReset(form, options, send, refs);
   useDraftKeptNotice(open, refs);
-  return { ...form, ...machine, authority, drawn, draftKept: refs.draftKept, closeAndReset, pickWorkflow };
+  return { ...form, ...machine, authority, drawn, replayAllowed: canReplay(form, machine.recovery, options.actorId), draftKept: refs.draftKept, closeAndReset, pickWorkflow };
 }

@@ -4,6 +4,7 @@ import { useViewNavigation, useViewState } from "../../app/navigation/view-route
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { DashboardClient } from "../../client/index.js";
 import { useDashboardCommandBinding, useDashboardClient } from "../../state/client-context-model.js";
+import { LaunchModesSchema } from "../../../models/dashboard/bootstrap.js";
 import type { TypedInputDraft, TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
@@ -131,9 +132,11 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   const inputRun = workflow?.inputRun ?? NO_WORKFLOW_SELECTED;
   const pdfSurface = draft.interruptedRerun || workflow?.uploadRun?.pdfInput === undefined ? undefined : workflow.uploadRun;
   const typedDeclaration = inputRun.state === "present" ? inputRun.surface.typedInput : undefined;
-  const supportsDryRun = (inputRun.state === "present" && inputRun.surface.supportsDryRun === true) || workflow?.uploadRun?.supportsDryRun === true;
-  const dryRunDescription = pdfSurface?.supportsDryRun === true ? "Fill and check every step without submitting or saving." : "Fill and check every step without submitting.";
-  return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun, dryRunDescription };
+  const parsed = LaunchModesSchema.safeParse(workflow?.launchModes);
+  const launchModes = parsed.success ? parsed.data : { state: "unverified" as const, supportsDryRun: false, reason: "Launch support could not be verified." };
+  const supportsDryRun = launchModes.supportsDryRun;
+  const dryRunDescription = launchModes.state === "preview-only" ? launchModes.stopPoint : pdfSurface?.supportsDryRun === true ? "Fill and check every step without submitting or saving." : "Fill and check every step without submitting.";
+  return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun, dryRunDescription, launchModes };
 }
 
 function useStageReconcile(isRerun: boolean, customizeSteps: boolean, setCurrentStage: Dispatch<SetStateAction<RunStartStage>>) {
@@ -175,9 +178,9 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const launchStages = useStageReconcile(isRerun, customizeSteps, setCurrentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
-    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: input.supportsDryRun && draft.dryRunRequested, captureBrowserScreenshots: true,
+    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: draft.dryRunRequested, captureBrowserScreenshots: true,
     workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
     typedValues, defaultStepKeys, launchStages,
   };
-  return { ...form, requestFingerprint: runStartRequestFingerprint(form, rerunSource) };
+  return { ...form, requestFingerprint: JSON.stringify([input.launchModes, runStartRequestFingerprint(form, rerunSource)]) };
 }

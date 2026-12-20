@@ -68,6 +68,7 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
     {recovery !== null && !readback && !busy && (
       <Banner tone="warning" title="A previous submission needs readback">
         <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
+        {replay === null && <p className="text-body">The saved submission cannot be sent with current launch access or support.</p>}
         <Button disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>
       </Banner>
     )}
@@ -124,7 +125,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" description="Choose optional steps." locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" description={dryRunDescription} locked={sending} checked={dryRun}
+      {(supportsDryRun || dryRun) && view.launchModes.state !== "unverified" && (!isRerun || view.launchModes.state === "preview-only" && !view.input.draft.interruptedRerun) && <RunSwitchRow label="Dry run" description={supportsDryRun ? dryRunDescription : "Dry run is no longer available. Turn it off to choose a live run."} locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;

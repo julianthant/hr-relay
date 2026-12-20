@@ -72,7 +72,7 @@ export function openRunStartDialog(context: OpenContext): void {
   resetOpenDraft(context);
   live.suppressStage = rerunSource === undefined;
   try { send({ type: "open", recovery, ...(rerunSource === undefined ? {} : { rerun: rerunSource,
-    unattended: rerunInOneClick && (previous?.source !== rerunSource || live.unattended === "waiting") }) }); }
+    unattended: rerunInOneClick && previous?.source !== rerunSource }) }); }
   finally { live.suppressStage = false; }
   live.openedFor = rerunSource === undefined ? undefined : { source: rerunSource, text: rerunInputText, service: form.launchService };
   live.restoredFor = undefined;

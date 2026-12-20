@@ -66,6 +66,7 @@ export type LaunchGates = Readonly<{
   optionsBlocked: boolean;
   rerunInputBlocked: boolean;
   checksBlocked: boolean;
+  modeBlocked?: boolean;
   referencesUnavailable: boolean;
   omissionMismatch: boolean;
   plannedCount: number;

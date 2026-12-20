@@ -15,6 +15,7 @@ import { RunStartSections } from "./run-start-sections.js";
 import type { StartStep } from "./run-steps-model.js";
 
 export interface RunStartWorkflow {
+  readonly launchModes?: WorkflowStartWire["launchModes"];
   readonly uploadRun?: UploadRunSurface;
   readonly workflowId: string;
   readonly label: string;
@@ -90,13 +91,18 @@ export function RunStartDialog(props: RunStartDialogProps) {
         {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
+            {lifecycle.launchModes.state !== "live" && <div className="shrink-0 border-b border-ui-stroke px-5 py-3 text-body" role="status">
+              <p>{lifecycle.launchModes.reason}</p>
+              {lifecycle.launchModes.state === "preview-only" && <p>{lifecycle.launchModes.stopPoint}{!lifecycle.dryRun ? lifecycle.draft.interruptedRerun ? " Use Start run for a new dry run." : " Turn on Dry run to continue." : ""}</p>}
+            </div>}
             {notice !== null && <div className="shrink-0 border-b border-ui-stroke px-5 py-3"><FailureNotice {...notice} /></div>}
+            {checks.readOnlyReason !== undefined && notice?.sentence !== checks.readOnlyReason && <p role="status" className="px-5 py-2 text-body">{checks.readOnlyReason}</p>}
             {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
             <RunStartSections
               view={dialogView}
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
-                replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null,
+                replay: checks.readOnlyReason === undefined && lifecycle.replayAllowed ? () => send({ type: "replay", authority: authority() }) : null,
               }}
             />
           </div>

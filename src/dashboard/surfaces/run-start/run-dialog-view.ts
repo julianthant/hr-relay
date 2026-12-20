@@ -1,3 +1,4 @@
+import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
@@ -44,6 +45,7 @@ type RunDialogViewInput = Readonly<{
   priority: StartPriority;
   typedOcr: boolean;
   browserMode: BrowserMode;
+  launchModes: LaunchModes;
   supportsDryRun: boolean;
   dryRunDescription: string;
   dryRun: boolean;

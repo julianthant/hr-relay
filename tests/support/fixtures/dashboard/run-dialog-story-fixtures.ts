@@ -41,6 +41,7 @@ const startWorkflows = (workflows: readonly unknown[]): readonly RunStartWorkflo
     workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId, role: entry.role, icon: entry.icon,
     ...(entry.code === undefined ? {} : { code: entry.code }),
     ...(start.summary === undefined ? {} : { summary: start.summary }),
+    launchModes: { state: "live", supportsDryRun: start.inputRun?.supportsDryRun === true || start.uploadRun?.supportsDryRun === true },
     enqueue: start.enqueue, version: start.version, steps: start.steps,
     ...(start.rows === undefined ? {} : { rows: start.rows }),
     inputRun: start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] } : { state: "present", surface: start.inputRun },
@@ -58,7 +59,7 @@ const catalogOf = (patch: (flow: RunStartWorkflow) => RunStartWorkflow) => { con
   return buildWorkflowCatalog(flows, Object.freeze(Object.fromEntries(flows.map(flow => [flow.workflowId, "served" as const])))); };
 const literal = (text: string) => ({ segments: [{ kind: "literal" as const, text }] });
 const typedInput = (flow: RunStartWorkflow, supportsDryRun: boolean): RunStartWorkflow => flow.inputRun.state === "present"
-  ? { ...flow, inputRun: { state: "present", surface: { ...flow.inputRun.surface, supportsDryRun } } } : flow;
+  ? { ...flow, launchModes: { state: "live", supportsDryRun }, inputRun: { state: "present", surface: { ...flow.inputRun.surface, supportsDryRun } } } : flow;
 /** The Person Lookup entry as a workflow that can preview without writing: the Options stage then offers Dry run. */
 export const RUN_DIALOG_DRY_RUN_CATALOG = catalogOf(flow => typedInput(flow, true));
 /** The entry as a workflow that reads its people from a required reference spreadsheet. */
@@ -74,7 +75,7 @@ export const RUN_DIALOG_SAVED_ROWS_CATALOG = catalogOf(flow => ({ ...flow, requi
 /** The entry as a workflow with the optional second check. */
 export const RUN_DIALOG_CHECK_CATALOG = catalogOf(flow => ({ ...flow, workbookCheck: { id: "reference-check", keyFieldId: "eid" } }));
 /** The entry as a PDF workflow: documents in, an OCR switch and a required choice on the Options stage. */
-const pdfFlow = (flow: RunStartWorkflow): RunStartWorkflow => ({ ...flow, inputRun: { state: "absent", reason: "PDF input" }, uploadRun: {
+const pdfFlow = (flow: RunStartWorkflow): RunStartWorkflow => ({ ...flow, launchModes: { state: "live", supportsDryRun: true }, inputRun: { state: "absent", reason: "PDF input" }, uploadRun: {
   pdfInput: { documentField: "document", fileNameField: "fileName", readingIdField: "readingId", fixed: {} }, title: literal("Upload PDFs"),
   fields: [{ kind: "boolean", field: "extractWithOcr", label: "Read with OCR", initial: true, description: "Turn off for text PDFs." },
     { kind: "select", field: "form", label: "Form", required: true, options: [{ value: "i9", label: "I-9" }, { value: "w4", label: "W-4" }] }],

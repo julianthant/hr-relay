@@ -9,7 +9,7 @@ function recoveryBlocksStart(state: RunDialogState, current: Planned | undefined
 }
 
 function startBlocked(state: RunDialogState, gates: LaunchGates, current: Planned | undefined): boolean {
-  if (gates.checksBlocked || recoveryBlocksStart(state, current) || sourceNotReady(state)) return true;
+  if (gates.modeBlocked || gates.checksBlocked || recoveryBlocksStart(state, current) || sourceNotReady(state)) return true;
   if (gates.stepsBlocked || gates.optionsBlocked) return true;
   return (state.source.kind === "start" ? gates.inputBlocked : gates.rerunInputBlocked) || (current !== undefined && (current.plan.refused.length > 0 || gates.omissionMismatch || gates.plannedCount === 0));
 }

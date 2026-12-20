@@ -123,9 +123,12 @@ export function useRunStartDialog(props: RunStartDialogProps) {
     [openRowDrafts, submissions]);
   const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
   const allowed = open && !hidden && checks.eligible;
+  const oneClickAllowed = allowed && (lifecycle.snapshot === null || lifecycle.launchModes.state === "live" && !derived.gates.gates.modeBlocked);
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn);
-  const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
+  const continuing = useOneClickStart(oneClickAllowed, oneClickReady, submitRef, lifecycle);
+  const modeKey = JSON.stringify(lifecycle.launchModes);
+  useEffect(() => { continuing.current = false; }, [modeKey, continuing]);
   const submit = !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);
@@ -134,7 +137,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
     } catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
-  autoStart.current = allowed && continuing.current ? submit : null;
+  autoStart.current = allowed && continuing.current && !derived.gates.gates.modeBlocked ? submit : null;
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
   return { lifecycle, checks, fixCheck, submit, ...derived };
 }
