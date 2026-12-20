@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { vi } from "vitest";
+import { it, vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
 import { readFileSync as readFileSync_m1 } from "node:fs";
 import { resolve as resolve_m1 } from "node:path";
@@ -107,7 +107,7 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
-  it_m0('offers only Stop OnBase filing on the current post-finish retry and keeps Pause and Stop on original and legacy filings', async () => {
+  it('offers only Stop OnBase filing on the current post-finish retry and keeps Pause and Stop on original and legacy filings', async () => {
     const { QUEUE, RUN_2 } = createDashboardModelFixtures();
     const pause = { key: 'pause', label: 'Pause run', intent: 'neutral', icon: 'pause', placement: ['menu'], kind: 'command', command: 'pause', expectedVersion: 1 };
     const row = QueueSurfaceWireSchema.parse({ ...QUEUE, actions: [...QUEUE.actions, pause], parent: queueParentFixture(RUN_2, {
