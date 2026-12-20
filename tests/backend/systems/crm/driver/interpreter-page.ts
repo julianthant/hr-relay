@@ -35,6 +35,9 @@ class FixtureLocator {
     if (node === undefined) throw new Error("fixture locator did not resolve");
     return node.text;
   }
+  async allTextContents(): Promise<string[]> {
+    return this.#nodes.map(node => node.text ?? "");
+  }
 
   async getAttribute(name: string): Promise<string | null> {
     const node = this.#nodes[0];
@@ -121,11 +124,12 @@ function historyNodes(rows: readonly HistoryFixtureRow[]): readonly FixtureNode[
       children: {
         ":scope > td": [],
         ":scope > th": ["Date", "Created By", "Field", "Old Value", "New Value"].map(textNode),
+        ":scope > td, :scope > th": ["Date", "Created By", "Field", "Old Value", "New Value"].map(textNode),
       },
     },
     ...rows.map((row) => ({
       text: row.join(" "),
-      children: { ":scope > td": row.map(textNode), ":scope > th": [] },
+      children: { ":scope > td": row.map(textNode), ":scope > th": [], ":scope > td, :scope > th": row.map(textNode) },
     })),
   ];
 }

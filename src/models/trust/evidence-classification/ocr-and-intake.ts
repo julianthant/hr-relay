@@ -2,6 +2,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { gateResult, open, population, privateHr as ocrPrivateLeaves, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 import { contactInputLeaves, contactPlannedOutputLeaves, contactSetLeaves, contactProofLeaves } from "./support/contact-leaves.js";
+import { approvedOcrRecordLeaves, approvedOcrReferenceLeaves } from "./support/approved-ocr-leaves.js";
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
@@ -68,17 +69,9 @@ function ocrResultLeaves(scope: EvidenceValueScope): unknown[] {
   return [...ocrReviewCheckpointLeaves(scope, "review."), ...ocrPrivateLeaves(scope, "identities")];
 }
 
-function approvedOcrReferenceLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...ocrPrivateLeaves(scope, `${prefix}snapshotId`, `${prefix}sourceRunId`, `${prefix}digest`), ...open(scope, `${prefix}revision`)];
-}
 function approvedOcrSnapshotLeaves(scope: EvidenceValueScope): unknown[] {
   return [...ocrPrivateLeaves(scope, "snapshot.snapshotId", "snapshot.sourceRunId", "snapshot.reviewDigest", "snapshot.selectedRecordIds", "snapshot.records"),
     ...open(scope, "snapshot.revision", "snapshot.approvedBy", "snapshot.approvedAt")];
-}
-function approvedOcrRecordLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...ocrPrivateLeaves(scope, `${prefix}recordId`, `${prefix}assertedEid`, `${prefix}fields.answers`, `${prefix}fields.blockingPaths`, `${prefix}fields.answersFingerprint`,
-    `${prefix}provenance.commandId`, `${prefix}provenance.createdAt`, `${prefix}provenance.pages`),
-    ...open(scope, `${prefix}discarded`, `${prefix}provenance.kind`)];
 }
 function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
   return ocrPrivateLeaves(scope, "referenceSources",

@@ -24,7 +24,7 @@ import { separationsReferenceRows } from "./evidence-classification/separations-
 import { separationsRows } from "./evidence-classification/separations.js";
 import { evidenceScopeKey } from "./evidence-classification/support/row-builders.js";
 import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
-import { workStudyRows } from "./evidence-classification/work-study.js";
+import { ucpathWriteWorkflowRows } from "./evidence-classification/ucpath-write-workflows.js";
 
 export { evidenceScopeKey, maskObservedOcrSsn };
 export { EvidenceLeafPathSchema, EvidenceValueScopeSchema, evidenceLeaves, type EvidenceLeaf, type EvidenceValueScope } from "./evidence-leaf.js";
@@ -46,7 +46,7 @@ export const EvidenceFieldClassificationSchema = z.strictObject({
 export type EvidenceFieldClassification = z.infer<typeof EvidenceFieldClassificationSchema>;
 
 export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassification[] = Object.freeze([
-  ...workStudyRows,
+  ...ucpathWriteWorkflowRows,
   ...separationsReferenceRows,
   ...ocrAndIntakeRows,
   ...onboardingRows,

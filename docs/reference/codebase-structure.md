@@ -129,7 +129,7 @@ src/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
-│              separations,ucpath-check,work-study}/
+│              oath-signature,separations,ucpath-check,work-study}/
 └── cli.ts
 ```
 
@@ -360,6 +360,14 @@ Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the ar
 `worksheet-archives.collection` through the existing blocking documents sink. Shared run-bound
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept
 lookup keys while the native run owner supplies the exact retained library and named version.
+
+`src/workflows/oath-signature/` authenticates direct or approved OCR signers, checks CRM witness
+history and independent UCPath employment, and records one exact Oath Signature date through a
+protected Person Profile Save. The signer input contract and delegated-input builder live in
+`src/models/workflows/oath-signature/input.ts`. Exact identity, dates and witness rules live in
+`src/rules/ucpath/oath-signature.ts`. The browser readers live in
+`src/backend/systems/{crm,ucpath}/driver/oath-operation.ts`; the UCPath profile and selector recipes
+live in the adjacent oath files.
 
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare

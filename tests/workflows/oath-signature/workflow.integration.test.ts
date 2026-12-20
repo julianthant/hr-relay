@@ -1,0 +1,118 @@
+import { afterEach, expect, it } from "vitest";
+import { createOathSignatureWorld, oathCompiled } from "../../support/helpers/backend/oath-signature-world.js";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { OathSignatureResultSchema } from "../../../src/models/workflows/oath-signature/result.js";
+import { buildApprovedOathSignerInput } from "../../../src/models/workflows/oath-signature/input.js";
+import { OATH_APPROVAL, OATH_TARGET, approvedOathRecord } from "../../support/fixtures/oath-signature.js";
+import { CrmOathWitnessSchema } from "../../../src/models/systems/crm/read-oath-witness.js";
+
+const world = createOathSignatureWorld();
+afterEach(world.cleanup);
+
+it("oath-signature/saved — saves one exact date through the protected execution path", async () => {
+  const f = await world.run();
+  expect(f.failures).toEqual([]);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(f.intents).toHaveLength(1);
+  expect(f.intents[0]?.status).toBe("committed");
+  expect(OathSignatureResultSchema.parse(f.result?.result.value)).toMatchObject({ disposition: "committed", emplId: OATH_TARGET.emplId,
+    signatureDate: OATH_TARGET.signatureDate, proof: { source: "reopened-person-profile", profile: { observation: "persisted", dates: [OATH_TARGET.signatureDate] } } });
+  const receipt = createReceiptService({ database: f.database, runReader: f.execution.lifecycle, descriptors: [oathCompiled.descriptor] }).ensureReceipt(f.runId);
+  expect(receipt.result).toBe("verified-done");
+  expect(receipt.verification.find(row => row.obligation === "node.signature-save")?.verdict).toBe("verified");
+});
+it("oath-signature/existing — accepts exactly one saved matching date without Save", async () => {
+  const f = await world.run({ dates: [OATH_TARGET.signatureDate] });
+  expect(f.failures).toEqual([]);
+  expect(f.events).not.toContain("prepare");
+  expect(f.events).not.toContain("save");
+  expect(OathSignatureResultSchema.parse(f.result?.result.value).disposition).toBe("already-present");
+});
+it.each([
+  { label: "different date", dates: ["2026-11-02"] }, { label: "duplicate rows", dates: ["2026-11-01", "2026-11-01"] },
+])("oath-signature/conflict — refuses $label before any Save", async ({ dates }) => {
+  const f = await world.run({ dates });
+  expect(f.events).not.toContain("save");
+  expect(f.events).not.toContain("prepare");
+  expect(f.failures.length).toBeGreaterThan(0);
+  expect(f.result?.result.value).toMatchObject({ kind: "failed-evidence" });
+});
+it("oath-signature/dry-run — prepares and reads back without a write intent or Save", async () => {
+  const f = await world.run({ dryRun: true });
+  expect(f.failures).toEqual([]);
+  expect(f.events).toContain("prepare");
+  expect(f.events).not.toContain("save");
+  expect(f.intents).toEqual([]);
+});
+it.each(["before", "after", "wrong-date"] as const)("oath-signature/unknown — never retries an uncertain Save: %s", async failSave => {
+  const f = await world.run({ failSave });
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(f.intents).toHaveLength(1);
+  expect(f.intents[0]?.status).toBe("parked");
+  expect(f.run?.lifecycle.state).toBe("parked-write");
+  expect(f.result).toBeUndefined();
+  await expect(f.again()).rejects.toThrow(/active-run-exists/u);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+});
+it.each(["no-record", "not-signed"] as const)("oath-signature/crm — skips %s before UCPath opens", async state => {
+  const witness = CrmOathWitnessSchema.parse(state === "no-record" ? { state, emplId: OATH_TARGET.emplId }
+    : { state, emplId: OATH_TARGET.emplId, displayedName: OATH_TARGET.expectedName, employmentDate: "2026-10-01" });
+  const f = await world.run({ witness });
+  expect(f.failures).toEqual([]);
+  expect(f.events).toEqual(["crm"]);
+  expect(OathSignatureResultSchema.parse(f.result?.result.value).disposition).toBe("skipped");
+});
+it("authenticates approved OCR signers before reading CRM or UCPath", async () => {
+  const f = await world.run({ input: buildApprovedOathSignerInput(OATH_APPROVAL, approvedOathRecord()) });
+  expect(f.failures).toEqual([]);
+  expect(f.events.slice(0, 2)).toEqual(["approval", "crm"]);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+});
+it("refuses an unavailable OCR approval without opening HR systems", async () => {
+  const f = await world.run({ input: buildApprovedOathSignerInput(OATH_APPROVAL, approvedOathRecord()), refuseApproval: true });
+  expect(f.events).toEqual(["approval"]);
+  expect(f.intents).toEqual([]);
+  expect(f.failures.length).toBeGreaterThan(0);
+});
+it("cancels after preparation and before fencing without saving", async () => {
+  const f = await world.run({ cancelBeforeSave: true });
+  expect(f.events).toContain("prepare");
+  expect(f.events).not.toContain("save");
+  expect(f.intents).toEqual([]);
+  expect(f.run?.lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
+});
+it.each(["before", "after"] as const)("rechecks a lost Save response without another click: %s persistence", async failSave => {
+  const f = await world.run({ failSave });
+  const intent = f.intents[0];
+  expect(intent?.status).toBe("parked");
+  const before = f.events.length;
+  const report = await f.recheck();
+  expect(f.events.slice(before)).toEqual(["crm", "employment", "profile-read", "profile-read"]);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  const settled = intent === undefined ? undefined : f.database.authority.writeIntents.get(intent.writeIntentId);
+  expect(settled?.status).toBe(failSave === "after" ? "committed" : "parked");
+  expect(report.outcomes[0]?.state).toBe(failSave === "after" ? "done" : "parked-write");
+});
+
+it("keeps an uncertain employee slot fenced against a competing date", async () => {
+  const f = await world.run({ failSave: "before" });
+  const competing = await f.again({ emplId: OATH_TARGET.emplId, signatureDate: "2026-11-02" });
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(competing.run?.lifecycle).not.toMatchObject({ state: "terminal", outcome: "done" });
+  expect(f.intents[0]?.status).toBe("parked");
+});
+
+it("reuses a verified exact persisted date without repeating Save", async () => {
+  const f = await world.run();
+  const rerun = await f.again();
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(rerun.run?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+});
+
+it.each([{ employmentName: "Other, Person" }, { unknownEmployment: true }, { wrongEmployee: true }])("refuses unproved independent UCPath identity or employment: %j", async options => {
+  const f = await world.run(options);
+  expect(f.failures.length).toBeGreaterThan(0);
+  expect(f.events).not.toContain("prepare");
+  expect(f.events).not.toContain("save");
+  expect(f.intents).toEqual([]);
+});

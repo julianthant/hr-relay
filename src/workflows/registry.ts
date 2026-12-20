@@ -13,8 +13,8 @@ import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as workStudy } from "./work-study/index.js";
+import { registration as oathSignature } from "./oath-signature/index.js";
 
-/** Public standalone workflows, in dashboard order. */
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
   separations,
@@ -23,11 +23,11 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   i9CheckStart,
   crmDocDownload,
   emergencyContact,
+  oathSignature,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
-/** Workflows that run only as a parent's delegated children. */
 export const CHILD_ONLY_WORKFLOWS = Object.freeze([
   emergencyContactMember,
   i9Check,

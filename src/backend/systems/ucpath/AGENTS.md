@@ -28,6 +28,14 @@ HR share a system and declaration, not routes, frames, or anchors; scope each gu
 - Keep identity approval independent of name similarity; token similarity does not prove the chosen person.
 - Prove authentication with `PS_TOKEN` and absent sign-in forms; public portal and post-SSO URLs are only navigation signals.
 
+## Oath Signature invariants
+
+- Read the displayed employee ID and name on Person Profile independently of the search controls.
+  Require explicit empty evidence or exactly one requested date. Conflicting or duplicate rows refuse.
+- Prepare the date and read it back before the fenced Save. Reopen the profile for persisted proof.
+- Use one idempotency key per employee's oath slot. Include the date in effect proof. Never repeat
+  an uncertain Save, and hold recovery absence for operator resolution.
+
 Before changing either surface, read `session.ts` and the relevant `driver/` source.
 Before termination/sweep changes, read the assigned workflow brief,
 `docs/reference/write-safety.md`, and the exact task/driver contracts. Use the generated

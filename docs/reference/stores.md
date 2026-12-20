@@ -90,14 +90,19 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_28 registered stores · 111 bound tasks · 0 pending contracts._
+_29 registered stores · 121 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 33 (23 read · 5 prepare · 5 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 38 (26 read · 6 prepare · 6 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
+| `ucpath/read-oath-profile` | Read Oath Signature dates | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `profile` | 0 (re-read every run) | bound |
+| `ucpath/match-oath-signature` | Find exact Oath Signature date | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `signatureDate` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
+| `ucpath/stage-oath-signature` | Prepare Oath Signature date | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `signatureDate` | `profile`, `stagedPageState` | — | bound |
+| `ucpath/save-oath-signature` | Save Oath Signature date | commit | save | `ucpath` (transaction) | — | `emplId`, `expectedName`, `signatureDate` | `proof` | — | bound |
+| `ucpath/verify-oath-signature` | Verify saved Oath Signature date | read | verify | `ucpath` (read) | — | `emplId`, `expectedName`, `signatureDate` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/read-contacts-with-other-phones` | Read Emergency Contacts and Other Phone Numbers | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `contacts` | 0 (re-read every run) | bound |
 | `ucpath/read-emergency-contacts` | Read Emergency Contacts | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `contacts` | 0 (re-read every run) | bound |
 | `ucpath/stage-emergency-contact` | Stage Emergency Contact | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `contact`, `plan` | `contacts`, `stagedPageState` | — | bound |
@@ -138,10 +143,11 @@ have their own outcomes.
 
 ### `crm`
 
-**Kind:** browser store · **Browser system:** `crm` · **Driver declaration:** `semantic-ready` · **Tasks:** 8 (8 read · 0 prepare · 0 commit)
+**Kind:** browser store · **Browser system:** `crm` · **Driver declaration:** `semantic-ready` · **Tasks:** 9 (9 read · 0 prepare · 0 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
+| `crm/read-oath-witness` | Check CRM Oath Signature history | read | read | `crm` (read) | — | `emplId`, `expectedName` | `state="no-record"` + `emplId` / `state="not-signed"` + `emplId`, `displayedName`, `employmentDate` / `state="signed"` + `emplId`, `displayedName`, `employmentDate`, `signatureDate`, `signatureTime`, `recordId` | 0 (re-read every run) | bound |
 | `crm/search-document-records` | Find latest CRM document records | read | search | `crm` (read) | — | `subjects` | `records` | 0 (re-read every run) | bound |
 | `crm/read-idocs` | Download verified CRM PDFs | read | read | `crm` (read) | `content-addressed` | `records`, `docIndices` | `people` | 0 (re-read every run) | bound |
 | `crm/read-hire-data` | Read CRM hire data | read | read | `crm` (read) | — | `email` | `recordId`, `recordUrl`, `requestedEmail`, `personalEmail`, `workEmail`, `recordFirstName`, `recordLastName`, `department`, `recruitmentNumber`, `fields` | 0 (re-read every run) | bound |
@@ -341,6 +347,16 @@ _No tasks registered._
 | `workflow:ocr-page/read-page-reading` | Retain page reading | read | read | — (sessionless) | — | `request`, `extraction` | `input`, `extractionId`, `extraction` | ∞ | bound |
 | `workflow:ocr-page/read-manual-reading` | Read operator assertion | read | read | — (sessionless) | — | `page`, `reading` | `input`, `extractionId`, `extraction` | ∞ | bound |
 
+### `workflow:oath-signature`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 3 (3 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:oath-signature/read-signature-plan` | Plan verified Oath Signature date | read | read | — (sessionless) | — | `signer`, `witness` | `state="ready"` + `target` / `state="skipped"` + `emplId`, `reason` | 0 (re-read every run) | bound |
+| `workflow:oath-signature/read-employment` | Confirm signer employment | read | read | — (sessionless) | — | `target`, `employment` | `emplId`, `expectedName`, `signatureDate` | 0 (re-read every run) | bound |
+| `workflow:oath-signature/read-skipped-signature` | Record skipped Oath Signature signer | read | read | — (sessionless) | — | `emplId`, `reason` | `emplId`, `reason`, `disposition` | 0 (re-read every run) | bound |
+
 ### `workflow:onbase`
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
@@ -413,8 +429,8 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 
 | Store | Current responsibilities |
 | --- | --- |
-| `ucpath` | Person and employment reads, plus protected hire, termination, pending sweep, PayPath work-study, and Emergency Contact operations. |
-| `crm` | Onboarding record and date reads, hire-data reads, identity verification, document search, and verified PDF downloads. |
+| `ucpath` | Person and employment reads, plus protected hire, termination, pending sweep, PayPath work-study, Emergency Contact, and Oath Signature operations. |
+| `crm` | Onboarding record and date reads, oath witness history, hire-data reads, identity verification, document search, and verified PDF downloads. |
 | `kuali` | Separation action search and document read; finalization probe, field staging, Save, and saved-field verification. The driver commits only through the registered Save control. Saving field values does not advance the document workflow. |
 | `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
 | `onbase` | Source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |

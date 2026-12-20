@@ -1,0 +1,58 @@
+<!doctype html>
+<html><body>
+<form method="post" action="/fixture-frame">
+  <div id="search">
+    <label>Empl ID <input name="emplId"></label>
+    <button name="action" value="search">Search</button>
+  </div>
+  <div id="profile" hidden>
+    <span id="JPM_PROFILE_EMPLID$1$"></span>
+    <span id="PERSON_NAME_NAME_DISPLAY"></span>
+    <div id="oath-dates"></div>
+    <a href="#" id="DERIVED_JPM_JP_JPM_JP_ADD_CAT_ITM$41$$0">Add New Oath Signature Date</a>
+    <div id="editor" hidden>
+      <input id="EFFDT$0" value="01/01/2000">
+      <button type="button" id="accept-date">OK</button>
+    </div>
+    <input type="hidden" name="date" id="submitted-date">
+    <button name="action" value="save">Save</button>
+    <button name="action" value="back">Return to Search</button>
+  </div>
+</form>
+<script>
+  const fixture = __FIXTURE__;
+  const profile = document.getElementById("profile");
+  const search = document.getElementById("search");
+  const editor = document.getElementById("editor");
+  const dates = document.getElementById("oath-dates");
+  const render = values => {
+    dates.replaceChildren();
+    if (values.length === 0) {
+      const empty = document.createElement("p");
+      empty.textContent = "There are currently no Oath Signature Date for this profile";
+      dates.append(empty);
+    }
+    values.forEach((value, index) => {
+      const span = document.createElement("span");
+      span.id = `EFFDT$${index}`;
+      span.textContent = value;
+      dates.append(span);
+    });
+  };
+  search.hidden = fixture.profile;
+  profile.hidden = !fixture.profile;
+  document.getElementById("JPM_PROFILE_EMPLID$1$").textContent = fixture.emplId;
+  document.getElementById("PERSON_NAME_NAME_DISPLAY").textContent = "Example, Alex";
+  render(fixture.dates);
+  document.getElementById("DERIVED_JPM_JP_JPM_JP_ADD_CAT_ITM$41$$0").onclick = event => {
+    event.preventDefault();
+    editor.hidden = false;
+  };
+  document.getElementById("accept-date").onclick = () => {
+    const value = document.getElementById("EFFDT$0").value;
+    document.getElementById("submitted-date").value = value;
+    editor.hidden = true;
+    render([value]);
+  };
+</script>
+</body></html>

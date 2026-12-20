@@ -1,6 +1,11 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const WORKFLOW_ERRORS = Object.freeze({
+  OATH_IDENTITY_MISMATCH: catalogEntry("The displayed employee does not match the Oath Signature signer.", EmptyParametersSchema),
+  OATH_DATE_CONFLICT: catalogEntry("The Oath Signature dates conflict. Review the existing and requested dates before saving.", EmptyParametersSchema),
+  OATH_PROFILE_UNREADABLE: catalogEntry("UCPath did not show a complete, unambiguous Oath Signature date set.", EmptyParametersSchema),
+  OATH_HISTORY_UNREADABLE: catalogEntry("CRM did not show one valid Oath Signature witness timestamp.", EmptyParametersSchema),
+  OATH_EMPLOYMENT_UNPROVED: catalogEntry("The signer's employment and Oath Signature date could not be verified.", EmptyParametersSchema),
   DELEGATION_CONFIG_UNAVAILABLE: catalogEntry("Saved settings could not be checked, so the next workflow stopped.", EmptyParametersSchema),
   AMBIGUOUS_ACTION_LIST_MATCH: catalogEntry("More than one Kuali Action List item matches this document.", EmptyParametersSchema),
   BLANK_TERMINATION_TYPE: catalogEntry("The separation document has no termination type.", EmptyParametersSchema),

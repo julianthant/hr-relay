@@ -63,6 +63,7 @@ export function createDeterministicCrmOnboardingDriver(input: Readonly<{
     ? undefined
     : EidSchema.parse(input.datesObservedEid);
   const driver: CrmOnboardingDriver = {
+    async readOathWitness() { throw new Error("CRM fixture requires explicit Oath Signature witness history"); },
     system: "crm" as const,
     ...documentReads(documents),
     async readHireData() {
