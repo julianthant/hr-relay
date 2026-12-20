@@ -1,3 +1,4 @@
+import { seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import { StartupCrashRecoveryRefusedError } from "../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { createProfileRegistry } from "../../../src/backend/profiles/registry.js";
 import { BrowserProfileStillClosingError } from "../../../src/workflow-kit/session.js";
@@ -238,8 +239,8 @@ for (const predecessor of [false, true]) it(`retains pending onboarding alongsid
   const f = await readyFixture();
   const active = await f.profile.storage.session.completeOnboarding(f.draft.token, f.draft.operationId); assert.equal(active.state, "active");
   createProfileRegistry(f.machine).advanceSession(null);
-  const draft = f.profile.storage.session.signUp(withFixtureUcpath({ firstName: "Pending", lastName: "Next", email: "pending-next@ucsd.edu",
-    password: "disposable-pending-next", createdAt: new Date().toISOString() }));
+  const draft = await seedHistoricalProfile(f.machine, { firstName: "Pending", lastName: "Next", email: "pending-next@ucsd.edu",
+    password: "disposable-pending-next", createdAt: new Date().toISOString() }, "pending");
   assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("pending fixture required");
   retainDraftBrowserDirectory(f, draft.operationId);
   if (predecessor) installPredecessorRegistration(f, draft);

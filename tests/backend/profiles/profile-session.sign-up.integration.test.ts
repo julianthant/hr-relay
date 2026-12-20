@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it, onTestFinished } from "vitest";
-import { BOUND_FIXTURE_SIGN_IN, readyProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
+import { BOUND_FIXTURE_SIGN_IN, finishProfileOnboarding, readyProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
 
 it.each(["Finish", "Cancel"] as const)("keeps sign-up unpublished and preserves its draft while %s waits for browser closure", async action => {
@@ -77,4 +77,32 @@ it("recovers an interrupted setup cancellation without creating a verifier and a
   assert.notEqual(replacement.profileId, draft.profileId);
   await next.cancelOnboarding(replacement.token, replacement.operationId);
   assert.equal(world.verifierBytes(), original);
+});
+
+it.each(["paired", "without login"])("refuses duplicate and second paired requests during setup, while active and after logout without writes (%s)", async mode => {
+  const world = await createProfileSessionWorld();
+  onTestFinished(world.close);
+  const session = world.open();
+  const fields = { ...BOUND_FIXTURE_SIGN_IN, firstName: "Fixture", lastName: "Operator", createdAt: "2026-11-01T12:00:00.000Z" };
+  const { firstName, lastName, createdAt, email: ucpathUsername, password: ucpathPassword } = fields;
+  const bare = { firstName, lastName, createdAt, ucpathUsername, ucpathPassword };
+  const draft = session.signUp(mode === "paired" ? withFixtureUcpath(fields) : bare);
+  assert.equal(draft.state, "onboarding");
+  const snapshot = () => [world.machine.readProfileRegistry(), world.machine.machine.readProfileOperations(),
+    world.verifierBytes(), world.credentialBytes(draft.profileId)];
+  const refuse = () => {
+    const before = snapshot();
+    for (const request of [{ ...bare, email: "other@example.org", password: fields.password }, withFixtureUcpath(fields), bare]) {
+      const result = session.signUp(request);
+      assert.equal(result.state, "refused");
+      assert.equal(result.code, "PROFILE_ALREADY_SET_UP");
+      assert.deepEqual(snapshot(), before);
+    }
+  };
+  refuse();
+  const active = await finishProfileOnboarding(session, draft);
+  assert.equal(active.state, "active");
+  refuse();
+  assert.equal((await world.logOut(session, active.token, fields.createdAt)).state, "signed-out");
+  refuse();
 });

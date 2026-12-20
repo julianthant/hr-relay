@@ -1,4 +1,7 @@
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import * as backendEntry from "../../../../../src/backend/app/host/backend-entry.js";
 import { once } from "node:events";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { execFileSync } from "node:child_process";
@@ -46,7 +49,8 @@ it.each(["proved", "unproved"])("stops after an unused prepared worker exits wit
     await vi.advanceTimersByTimeAsync(45_000);
     expect(owned).toHaveBeenCalledOnce();
     const child = owned.mock.calls[0][0];
-    await once(child, "message");
+    expect((await once(child, "message"))[0]).toEqual({ kind: "request-admission" });
+    expect((await once(child, "message"))[0]).toMatchObject({ kind: "ready" });
     const unproved = new Error("runtime-lifetime-child-close-unproved");
     if (proof === "unproved") closed.mockImplementationOnce(() => { throw unproved; });
     expect(child.kill("SIGKILL")).toBe(true);
@@ -63,6 +67,82 @@ it.each(["proved", "unproved"])("stops after an unused prepared worker exits wit
     closed.mockRestore();
     write.mockRestore();
     await observer.stop();
+    await f.close();
+  }
+});
+
+it.each([
+  { phase: "idle", fault: "deadline" },
+  { phase: "active", fault: "exit" },
+  { phase: "active", fault: "deadline" },
+])("refuses clean stop when an $phase worker loses admission proof at $fault", async ({ phase, fault }) => {
+  const f = await fixture();
+  const admission = syntheticStateRoot(f.root);
+  const { observer } = createTrustNotifications({ admission, database: f.db, clock: f.clock,
+    ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
+  const marker = join(f.root, "admitting");
+  const preload = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const unlink = fs.unlinkSync;
+    fs.unlinkSync = path => {
+      if (path.includes("stopped-store-") && path.endsWith(".lock")) {
+        fs.writeFileSync(${JSON.stringify(marker)}, "");
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);
+      }
+      unlink(path);
+    };
+    syncBuiltinESMExports();
+  `;
+  const argv = backendEntry.workerExecArgv();
+  using _loader = vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue([...argv, "--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
+  using owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
+  using closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+  using write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+  const at = f.clock.now().toISOString();
+  if (phase === "idle") f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({
+    concern: "wal-growth", observedAt: at, createdAt: at, active: false, occurrence: 0, samples: [],
+  }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const pass = observer.observe();
+    if (phase === "idle") {
+      await pass;
+      f.clock.advanceWall(45_000);
+      await vi.advanceTimersByTimeAsync(45_000);
+    }
+    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 10_000 });
+    const child = owned.mock.calls[0][0];
+    using send = vi.spyOn(child, "send");
+    const sibling = new Error("runtime-lifetime-child-close-unproved");
+    if (fault === "exit") closed.mockImplementationOnce(() => { throw sibling; });
+    const expired = phase === "active" && fault === "deadline";
+    if (expired) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      await pass;
+      await observer.observe();
+    }
+    const stop = expect(observer.stop()).rejects.toMatchObject({
+      message: "authority-source-closure-unproved",
+      errors: [
+        { message: "witness-write-admission-release-unproved" },
+        { message: fault === "deadline" ? "witness-write-startup-timeout" : "witness-write-admission-exited" },
+        ...(expired ? [] : [{ message: "health-observation-stopped" }]),
+        ...(fault === "exit" ? [sibling] : []),
+      ],
+    });
+    if (fault === "exit") expect(child.kill("SIGKILL")).toBe(true);
+    else if (!expired) await vi.advanceTimersByTimeAsync(60_000);
+    await stop;
+    await pass;
+    await expect(observer.stop()).rejects.toThrow("authority-source-closure-unproved");
+    expect(closed).toHaveBeenCalledWith(child);
+    expect(child.signalCode).toBe("SIGKILL");
+    expect(send).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledOnce();
+    expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
     await f.close();
   }
 });
@@ -105,7 +185,8 @@ it("keeps the failure of an exited prepared worker when publication starts befor
   try {
     await observe("prepare");
     const child = owned.mock.calls[0][0];
-    await once(child, "message");
+    expect((await once(child, "message"))[0]).toEqual({ kind: "request-admission" });
+    expect((await once(child, "message"))[0]).toMatchObject({ kind: "ready" });
     expect(child.kill("SIGKILL")).toBe(true);
     await expect(write.mock.results[0].value).rejects.toThrow("witness-write-outcome-unknown");
     await expect(observe()).rejects.toThrow("witness-write-outcome-unknown");

@@ -120,7 +120,7 @@ function signedIn(ctx: ProfileContext, request: Request, mode: Mode, login: unkn
 async function beginSession(ctx: ProfileContext, request: Request, mode: Mode, auth: { login: unknown; expected: ResumeBinding | undefined }) {
   const { profileRuntime, clock } = ctx;
   const { login, expected } = auth;
-  if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() }, true);
+  if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() });
   if (mode === "resume") {
     if (expected === undefined) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
     return profileRuntime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString(), expected });

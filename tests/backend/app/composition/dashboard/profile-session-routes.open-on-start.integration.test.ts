@@ -1,3 +1,4 @@
+import { fixturePerson } from "../../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
 import { copyFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/aut
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { createBoundProfileFixture, finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { publicProfileShellFixture } from "../../../../support/helpers/backend/public-profile-shell.js";
 
 const at = "2026-11-04T12:00:00.000Z";
@@ -68,8 +69,7 @@ async function addPerson(world: Awaited<ReturnType<typeof installation>>, email:
   const { f, clock } = world, registry = createProfileRegistry(f.machine);
   registry.advanceSession(null);
   const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine, clock, onboardingDuo: syntheticOnboardingDuo() });
-  const draft = session.signUp(withFixtureUcpath({ email, password: login.password, firstName: "Other", lastName: "Fixture", createdAt: at }));
-  await finishProfileOnboarding(session, draft);
+  await fixturePerson(f.machine, session, { email, password: login.password, firstName: "Other", lastName: "Fixture", createdAt: at });
   session.close();
   registry.advanceSession(null);
 }

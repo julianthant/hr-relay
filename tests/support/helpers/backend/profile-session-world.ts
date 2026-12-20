@@ -1,3 +1,4 @@
+import { fixturePerson } from "./historical-profile.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -67,8 +68,8 @@ export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof c
   return row.profileId;
 }
 
-async function signUp(session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
-  const active = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath(fields)));
+async function signUp(machine: RuntimeAdmission, session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
+  const active = await fixturePerson(machine, session, fields);
   if (active.state !== "active") throw new Error(`profile-session-world sign-up ${active.state}`);
   return active;
 }
@@ -173,5 +174,5 @@ export async function createProfileSessionWorld() {
     finally { sessions.clear(); machine.release(); rmSync(root, { recursive: true, force: true }); }
   }
 
-  return { machine, machineRoot, open, logOut, signUp, savedLogin, saveInSettings, credentialBytes, verifierBytes, close };
+  return { machine, machineRoot, open, logOut, signUp: signUp.bind(null, machine), savedLogin, saveInSettings, credentialBytes, verifierBytes, close };
 }
