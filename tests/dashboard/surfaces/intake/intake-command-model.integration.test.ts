@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { LaunchModes } from "../../../../src/models/dashboard/bootstrap.js";
 import assert from "node:assert/strict";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -169,7 +170,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
-        workflowLabel: "Fixture workflow", actorId: "stale-prop-actor", launchModes: () => ({ state: "live", supportsDryRun: true }),
+        workflowLabel: "Fixture workflow", actorId: "stale-prop-actor", launchModes: (): LaunchModes => ({ state: "live", supportsDryRun: true }),
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
       }) }) }) })); });
     const validate = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Validate");
@@ -194,7 +195,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
-        workflowLabel: "Fixture workflow", actorId: ACTOR, launchModes: () => ({ state: "live", supportsDryRun: true }),
+        workflowLabel: "Fixture workflow", actorId: ACTOR, launchModes: (): LaunchModes => ({ state: "live", supportsDryRun: true }),
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
       }) }) }) })); });
     const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { LaunchModes } from "../../../../src/models/dashboard/bootstrap.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -50,7 +51,7 @@ async function mountWorkspace(session: IntakeSessionWire): Promise<HTMLElement> 
       children: createElement(IntakeWorkspace, {
         workflowLabel: "Fixture workflow",
         actorId: "fixture-operator",
-        launchModes: () => ({ state: "live", supportsDryRun: false }),
+        launchModes: (): LaunchModes => ({ state: "live", supportsDryRun: false }),
         sessionId: session.intakeSessionId,
         onClose: () => undefined,
         onEnqueued: () => undefined,

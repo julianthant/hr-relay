@@ -21,9 +21,8 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 describe("run dialog stages", () => {
   it("has no Confirm stage", () => {
-    // @ts-expect-error Confirm is not a Run dialog stage
-    const confirm: RunStartStage = "Confirm";
-    assert.equal(confirm, "Confirm");
+    const hasConfirm: "Confirm" extends RunStartStage ? true : false = false;
+    assert.equal(hasConfirm, false);
   });
 });
 
@@ -232,7 +231,7 @@ describe("runDialogControls", () => {
   it("offers the primary exactly when its transition is admitted, whatever the gates and the state", () => {
     const every = {
       next: [null, "Start"], inputBlocked: [true], stepsBlocked: [true], optionsBlocked: [true], rerunInputBlocked: [true], checksBlocked: [true],
-      referencesUnavailable: [true], omissionMismatch: [true], plannedCount: [0, 2], path: [["Input", "Start"]], dryRun: [true, false],
+      modeBlocked: [false, true], referencesUnavailable: [true], omissionMismatch: [true], plannedCount: [0, 2], path: [["Input", "Start"]], dryRun: [true, false],
     } satisfies { [K in keyof Required<LaunchGates>]: readonly LaunchGates[K][] };
     const variants = Object.entries(every).flatMap(([key, values]) => values.map((value): LaunchGates => ({ ...LAST, [key]: value })));
     const shown = (extra: Record<string, unknown>) => ({ ...shownA, plan: plan(PLAN_A, extra) });
@@ -250,6 +249,7 @@ describe("runDialogControls", () => {
       const controls = runDialogControls(state, gate, FP);
       const step = runDialogTransition(state, controls.primary.event({ gates: gate, authority: { state: "ok" }, planRequest: () => REQUEST, prepare: () => command(PLAN_A) }), FP);
       assert.equal(controls.primary.enabled, !("refused" in step), JSON.stringify({ gate, stage, patch }));
+      if (stage === "Start" && gate.next === null && gate.modeBlocked) assert.equal(controls.primary.enabled, false, "an unavailable mode stops Start");
       if (patch.shown === refusedEntry && gate.next === null) assert.equal(controls.primary.enabled, false, "a refused entry stops the start");
       if (controls.primary.enabled) admitted += 1; else refused += 1;
     }
