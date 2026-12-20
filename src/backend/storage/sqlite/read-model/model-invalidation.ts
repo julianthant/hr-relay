@@ -1,9 +1,9 @@
 import { runClaim } from "../../../../models/run/record.js";
-import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
+import { queueInvalidated } from "./queue-dependencies.js";
 import type { ModelEntities, readModelChanges } from "./model-entities.js";
-import type { NotificationKey, ViewKey } from "./model-protocol.js";
+import type { ModelRequest, NotificationKey, ViewKey } from "./model-protocol.js";
 import type { Replica } from "./model-replica.js";
-import { runChanged, type RunReads } from "./run-views.js";
+import { runChanged } from "./run-views.js";
 
 export function runKey(key: ViewKey): string | undefined {
   return key.startsWith("run-detail:") || key.startsWith("run-panel:") ? key.slice(key.indexOf(":") + 1) : undefined;
@@ -13,18 +13,12 @@ export function notificationKey(key: ViewKey): key is NotificationKey {
   return key === "notifications" || key.startsWith("notification-");
 }
 
-function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities, reads: RunReads | undefined): boolean {
-  const { tables } = changed;
+function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, keys: Set<string>, replica: Replica): boolean {
   if (key === "lifecycle") return changed.lifecycleChanged;
   if (key.startsWith("startup:")) return changed.changed.size > 0;
   const id = runKey(key);
-  if (id !== undefined) return runChanged(reads, changed);
-  const day = key.slice("queue-day:".length);
-  for (const [runId, next] of changed.changed) {
-    const previous = entities.runs.get(runId);
-    if ([previous, next].some(entity => entity !== undefined && searchPartitionDay(new Date(entity.run.envelope.enqueuedAt)) === day)) return true;
-  }
-  return tables.has("worker_slots") || tables.has("worker_pools") || tables.has("run_batches") || tables.has("auth_leases");
+  if (id !== undefined) return runChanged(replica.reads.get(key), changed);
+  return queueInvalidated(key, keys, replica.dependencies.get(key));
 }
 
 export function addActiveViews(dirty: Set<ViewKey>, id: string): void {
@@ -38,6 +32,7 @@ export function invalidateRuns(replica: Replica): void {
 
 export function discardView(replica: Replica, model: ModelEntities, key: ViewKey): boolean {
   if (replica.opened.has(key)) return false;
+  if (replica.releasing.has(key) && !replica.observed.has(key)) return true;
   if (key.startsWith("startup:") || key.startsWith("notification-publication:")) return true;
   const id = runKey(key);
   if (id === undefined || !replica.dirty.has(key)) return false;
@@ -45,15 +40,23 @@ export function discardView(replica: Replica, model: ModelEntities, key: ViewKey
   return run === undefined || runClaim(run) === undefined;
 }
 
-export function trackOpens({ opened, fresh, repin }: Replica, key: ViewKey, change: 1 | -1): void {
-  const count = opened.get(key) ?? 0;
-  if (count === 0 && change === 1 && runKey(key) !== undefined) fresh.add(key);
-  if (count + change > 0) opened.set(key, count + change);
-  else {
-    opened.delete(key);
-    fresh.delete(key);
+export function trackOpens(replica: Replica, message: Extract<ModelRequest, { kind: "model-open" | "model-release" }>) {
+  const { key } = message;
+  const opens = replica.opened.get(key) ?? new Set<number>();
+  if (message.kind === "model-open") {
+    if (opens.size === 0 && runKey(key) !== undefined) replica.fresh.add(key);
+    opens.add(message.reopen ?? message.request);
+    replica.opened.set(key, opens);
+    replica.releasing.delete(key);
+  } else {
+    if (!opens.delete(message.openId)) return;
+    if (opens.size === 0) {
+      replica.opened.delete(key);
+      replica.fresh.delete(key);
+    }
+    if (key.startsWith("queue-day:") && !replica.dirty.has(key)) replica.releasing.add(key);
   }
-  repin.add(key);
+  replica.repin.add(key);
 }
 
 export function nextViews(replica: Replica, model: ModelEntities) {
@@ -65,8 +68,12 @@ export function nextViews(replica: Replica, model: ModelEntities) {
   return { alone, now: [...opened, ...others.filter(key => !alone || !needsRender(key))], later: alone ? others.filter(needsRender) : [] };
 }
 
-export function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>): void {
+export function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>, keys: Set<string>): void {
   const { notifications, observed, dirty } = replica;
   const noticesChanged = notifications?.update(model, changed);
-  for (const key of observed) if (notificationKey(key) ? noticesChanged : invalidated(key, changed, model, replica.reads.get(key))) dirty.add(key);
+  for (const key of observed) {
+    if (!(notificationKey(key) ? noticesChanged === true : invalidated(key, changed, keys, replica))) continue;
+    replica.releasing.delete(key);
+    dirty.add(key);
+  }
 }

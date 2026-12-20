@@ -61,6 +61,7 @@ function stampDashboardDay(dayJson: string, stamp: Readonly<{ day: string; descr
 }
 
 export type DashboardDayReadOptions = Readonly<{
+  minimumSeq?: number;
   slot?: Readonly<{ subscriberId: string; slot: string }>;
   signal?: AbortSignal;
   initialSnapshot?: true;
@@ -68,7 +69,7 @@ export type DashboardDayReadOptions = Readonly<{
   monthCountsFollowup?: true;
 }>;
 export interface DashboardDayLane {
-  read(day: string, request: DashboardDayReadOptions): Promise<Readonly<{ body: string; processRevision: number | null }>>;
+  read(day: string, request: DashboardDayReadOptions): Promise<Readonly<{ body: string; processRevision: number | null; current?(): boolean }>>;
   processRevision(): number;
 }
 
@@ -109,7 +110,7 @@ export class QueueDayReads {
     if (health.state === "degraded") {
       throw new ProjectionDegradedError(`the run/queue projection is degraded and refuses to serve counts: ${health.lastError ?? "unknown"}`);
     }
-    const { generation, cursor: dispatchCursor } = this.projection.baseline();
+    const { generation, cursor: dispatchCursor, position } = this.projection.baseline();
     const lane = this.deps.dayLane;
     const currentGeneration = () => generation === this.projection.baseline().generation;
     if (lane === undefined) {
@@ -118,10 +119,10 @@ export class QueueDayReads {
       return { dayJson, facts, generation, dispatchCursor, foldedHere: true, wire, current: currentGeneration };
     }
     const revision = lane.processRevision();
-    return lane.read(day, request).then(reply => {
+    return lane.read(day, { ...request, minimumSeq: position }).then(reply => {
       const { dayJson, facts } = decodeLaneDay(reply.body);
       return { dayJson, facts, generation, dispatchCursor, foldedHere: false, wire: undefined,
-        current: () => currentGeneration() && reply.processRevision === revision && lane.processRevision() === revision };
+        current: () => currentGeneration() && reply.current?.() !== false && reply.processRevision === revision && lane.processRevision() === revision };
     });
   }
 
