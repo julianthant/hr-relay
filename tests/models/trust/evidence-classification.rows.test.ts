@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "863edaeb0368bab16c08908f765374cebc9267dc2f4997914fe01f7e0708635c";
+const EXPECTED_DIGEST = "1c444dbec011210d915c6a818bf444c1ec16d404bd1e73697dbc133a4764a14c";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>

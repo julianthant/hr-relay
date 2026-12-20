@@ -33,6 +33,20 @@ it("uses the reviewed digest for duplicate prevention and rejects an invalid or 
   expect(InquiryProofSchema.safeParse({ ticketNumber: "HRC0000001" }).success).toBe(false);
   expect(sameInquiry(inquiryExample, inquiryProofExample)).toBe(true);
   expect(sameInquiry({ ...inquiryExample, fileName: "Another.pdf" }, inquiryProofExample)).toBe(false);
+  expect(SubmitInquiry.writeSafety.completion.proofSchema.parse(inquiryProofExample)).toEqual(inquiryProofExample);
+  expect(SubmitInquiry.writeSafety.completion.outputFromProof(inquiryProofExample)).toEqual(inquiryProofExample);
+  expect(InquiryProofSchema.safeParse({ ...inquiryProofExample, attachment: { ...inquiryProofExample.attachment, ticketNumber: "HRC0000002" } }).success).toBe(false);
+  expect(InquiryProofSchema.safeParse({ ...inquiryProofExample, attachment: { ...inquiryProofExample.attachment, mediaType: "text/plain" } }).success).toBe(false);
+});
+
+it.each([
+  ["artifact ID", { id: "00000000-0000-4000-8000-000000000099" }],
+  ["SHA256", { sha256: "f".repeat(64) }],
+  ["byte count", { bytes: inquiryExample.document.bytes + 1 }],
+  ["file name", { fileName: "Another.pdf" }],
+])("rejects independently observed attachment identity change %s", (_field, change) => {
+  const proof = InquiryProofSchema.parse({ ...inquiryProofExample, attachment: { ...inquiryProofExample.attachment, ...change } });
+  expect(sameInquiry(inquiryExample, proof)).toBe(false);
 });
 
 function signerCase() {

@@ -7,7 +7,7 @@ import { prepareReview } from "../../support/helpers/backend/ocr-review-runtime.
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { OCR_INPUT_EXAMPLE } from "../../../src/models/workflows/ocr/input.js";
-import { inquiryExample, inquiryProofExample, type InquiryTarget } from "../../../src/models/systems/servicenow/inquiry.js";
+import { inquiryExample, type InquiryTarget } from "../../../src/models/systems/servicenow/inquiry.js";
 import assert from "node:assert/strict";
 import { afterEach, expect, it } from "vitest";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -159,7 +159,7 @@ it("rejects a prepared live Start command after the receipt reader is withdrawn"
     const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve: f.resolve },
       workbooks, clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: "local-operator", ocrProviderAvailable: () => true,
       configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId,
-      inquiryReceipt: { async readAttachment() { return inquiryProofExample.attachment; } } });
+      inquiryReceipt: { async readAttachment() { return { ...inquiryExample, ticketNumber: "HRC0000001" }; } } });
     const plan = planner.plan({ workflowId: root.descriptor.id, dryRun: false, selectedStepKeys: root.descriptor.timeline.map(step => step.key),
       submissions: [{ ...inquiryExample, readingId: OCR_INPUT_EXAMPLE.readingId, roster: null, reading: { kind: "subscription" } }],
       workbookReferences: [{ entry: 1, libraryId: roster.libraryId, sheetId: "people", expectedVersion: workbooks.read(roster.libraryId).version }] });
