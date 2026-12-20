@@ -205,7 +205,7 @@ it.skipIf(process.platform === "win32").each(crashPoints)("restarts after a hard
     const machine = acquireEntrypointAdmission(profile.workspace, "shared", lifetime);
     const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts });
     try {
-      const session = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: now });
+      const session = runtime.storage.session.openInstallationPerson({ at: now });
       assert.equal(session.state, "active");
     } finally { await runtime.logout.close("shutdown"); machine.release(); }
     for (const path of stages) assert.equal(existsSync(path), false, path);
@@ -266,7 +266,7 @@ it.skipIf(process.platform === "win32")("keeps an unsafe backup stage without ho
     const machine = acquireEntrypointAdmission(first.workspace, "shared", restart);
     const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts });
     try {
-      const signIn = (email: string) => runtime.storage.session.signIn({ email, password: "disposable-fixture-password", at: now });
+      const signIn = (_email: string) => runtime.storage.session.openInstallationPerson({ at: now });
       assert.throws(() => signIn("second@ucsd.edu"), { code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" });
       assert.equal(signIn("fixture@ucsd.edu").state, "active");
     } finally { await runtime.logout.close("shutdown"); machine.release(); }

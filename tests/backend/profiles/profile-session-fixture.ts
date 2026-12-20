@@ -62,12 +62,12 @@ export function useProfileSessionFixture() {
   const machineAdmissions = new Map<string, RuntimeAdmission>();
   const sessionOwners = new Set<TestSession>();
   const settleSessions = new WeakMap<TestSession, (operationId: string) => Promise<void>>();
-  async function settleLogout(session: TestSession, result: ReturnType<TestSession["logOut"]>) {
+  async function settleLogout(session: TestSession, result: ReturnType<TestSession["settlement"]["beginErasure"]>) {
     if (result.state !== "cancelling" || result.operationId === undefined) return result;
     const settle = settleSessions.get(session);
     if (settle === undefined) throw new Error("fixture logout owner missing");
     await settle(result.operationId);
-    return session.resumeLogout(result.operationId);
+    return session.settlement.resumeLogout(result.operationId);
   }
 
   const roots: string[] = [];

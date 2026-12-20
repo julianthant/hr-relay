@@ -43,7 +43,7 @@ function readLogoutReceipt(marker: string) {
     .parse(JSON.parse(fs.readFileSync(marker, "utf8")));
 }
 
-async function replayLogoutSettlement({ scenario, profileId, operations, path, fields, controller, readOperation, operationPath, retainedRegistry, machine, runtime }: LogoutRetentionWorld, receipt: ReturnType<typeof readLogoutReceipt>) {
+async function replayLogoutSettlement({ scenario, profileId, operations, path, controller, readOperation, operationPath, retainedRegistry, machine, runtime }: LogoutRetentionWorld, receipt: ReturnType<typeof readLogoutReceipt>) {
   let settled = receipt.settlement;
   if (fs.readdirSync(operations).some(name => name.endsWith(".json"))) {
     const operation = readOperation(); assert.equal(operation.operationId, receipt.operationId);
@@ -66,10 +66,8 @@ async function replayLogoutSettlement({ scenario, profileId, operations, path, f
       settled = next.settlement;
     };
     syncBuiltinESMExports();
-    const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);
-    assert.equal(authorized.state, "authorized"); if (authorized.state !== "authorized") throw new Error("logout replay verifier refused");
-    assert.equal(authorized.resume().state, "cancelling");
-    assert.equal(authorized.resume().state, "refused");
+    assert.equal(runtime.storage.settlement.resumeLogout(operation.operationId).state, "cancelling");
+    assert.equal(runtime.storage.settlement.resumeLogout(crypto.randomUUID()).state, "refused");
     if (receipt.scenario === "logout-third-image") {
       const before = fs.readFileSync(path), operationBytes = fs.readFileSync(operationPath());
       await assert.rejects(runtime.logout.awaitClosurePreparation(profileId), error => hasUnprovedSourceClosure(error));
@@ -79,7 +77,7 @@ async function replayLogoutSettlement({ scenario, profileId, operations, path, f
       process.send?.({ scenario, assertionsComplete: true }); return;
     }
     await runtime.logout.awaitClosurePreparation(profileId);
-    assert.equal(runtime.storage.session.resumeLogout(operation.operationId).state, "signed-out");
+    assert.equal(runtime.storage.settlement.resumeLogout(operation.operationId).state, "signed-out");
   }
   return settled;
 }
@@ -106,7 +104,7 @@ async function proveLogoutReadback(world: LogoutRetentionWorld, operationId: str
     machine = acquireEntrypointAdmission(workspace, "shared", controller);
     runtime = composeProfileRuntime({ admission: machine, clock: wall, hostFacts: { primaryDisplay: null } });
   }
-  const fresh = runtime.storage.session.signIn(fields);
+  const fresh = runtime.storage.session.openInstallationPerson(fields);
   assert.equal(fresh.state, "active"); if (fresh.state !== "active") throw new Error("completed logout readback sign-in refused");
   assert.equal(fresh.profileId, profileId); assert.equal(fresh.epoch, source.epoch + 2);
   const admission = machine.profiles.admitProfile(fresh.profileId);

@@ -1,3 +1,5 @@
+import { composeHistoricalRuntime } from "../../support/helpers/backend/historical-runtime.js";
+import { seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import { StartupCrashRecoveryRefusedError } from "../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { createProfileRegistry } from "../../../src/backend/profiles/registry.js";
 import { BrowserProfileStillClosingError } from "../../../src/workflow-kit/session.js";
@@ -19,7 +21,7 @@ import { runtimeLifetimeLock } from "../../support/helpers/backend/runtime-lifet
 import { readyProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
 import { credentialKeyCustody } from "../../../src/backend/storage/configuration/credential-key-custody.js";
 import { FakeKeyringEntry, credentialKeychainTestEnvironment } from "../../support/helpers/credential-keychain-fake.js";
-import { ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
+import { SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
 import { observeProcessIdentity, ProcessStartIdentitySchema } from "../../../src/backend/storage/admission/process-identity.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
@@ -35,7 +37,7 @@ import { manualClock, systemClock } from "../../../src/rules/time/clock.js";
 import { createBrowserRoots } from "../../../src/backend/storage/browser-roots.js";
 import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { scaledMs } from "../../support/time-scale.js";
-import { closeOrphanWorker, installPredecessorRegistration, privateDraftFixture, readyFixture, recoverFinishBoundary, requireOwnedBrowserExit, retainDraftBrowserDirectory } from "./onboarding-recovery-fixture.js";
+import { assertSeparateWorkspace, closeOrphanWorker, installPredecessorRegistration, privateDraftFixture, readyFixture, recoverFinishBoundary, requireOwnedBrowserExit, retainDraftBrowserDirectory } from "./onboarding-recovery-fixture.js";
 
 it("refuses a canonical Chromium orphan after owner SIGKILL before erasure, then recovers only after native closure",async()=>{
   await runtimeLifetimeLock();
@@ -183,7 +185,7 @@ for (const boundary of ["abort-intent", "erase-plan", "erase-stage", "head", "pr
     assert.equal(existsSync(protectedPath), false); assert.equal(existsSync(duoPath), false); assert.equal(existsSync(chatgptPath), false);
     assert.equal(existsSync(keyPath), false);
     assert.throws(() => credentialKeyCustody.read(originalHead.key), { code: "CREDENTIAL_KEYCHAIN_MISSING" });
-    assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot, "machine", "profile-verifiers.json"), "utf8"))).profiles.length, 0);
+    assert.equal(existsSync(join(machine.stateRoot, "machine", "profile-verifiers.json")), false);
     await profile.logout.close(); machine.release(); rmSync(f.root, { recursive: true });
   });
 }
@@ -224,22 +226,19 @@ for (const changed of ["registry", "continuity"] as const) {
   });
 }
 
-for (const boundary of ["phase", "intent", "verifier", "registry", "continuity", "unlink", "operation-consume"] as const) {
-  it(`recovers exact explicit Finish across ${boundary} with a coupled verifier and registration`, () => recoverFinishBoundary(boundary));
+for (const boundary of ["phase", "intent", "registry", "continuity", "unlink", "operation-consume"] as const) {
+  it(`recovers exact explicit Finish across ${boundary} with a coupled authority seal and registration`, () => recoverFinishBoundary(boundary));
 }
 for (const predecessor of [false, true]) for (const boundary of ["phase", "continuity"] as const) {
   it(`runs actual startup twice across ${boundary} Finish with predecessor credentials=${predecessor}`, () => recoverFinishBoundary(boundary, { startup: true, predecessor }));
-}
-for (const boundary of ["verifier", "registry"] as const) {
-  it(`replays the recorded legacy Finish across the ${boundary} write`, () => recoverFinishBoundary(boundary, { legacy: true }));
 }
 
 for (const predecessor of [false, true]) it(`retains pending onboarding alongside an existing ready profile, predecessor=${predecessor}`, async () => {
   const f = await readyFixture();
   const active = await f.profile.storage.session.completeOnboarding(f.draft.token, f.draft.operationId); assert.equal(active.state, "active");
   createProfileRegistry(f.machine).advanceSession(null);
-  const draft = f.profile.storage.session.signUp(withFixtureUcpath({ firstName: "Pending", lastName: "Next", email: "pending-next@ucsd.edu",
-    password: "disposable-pending-next", createdAt: new Date().toISOString() }));
+  const draft = await seedHistoricalProfile(f.machine, { firstName: "Pending", lastName: "Next", email: "pending-next@ucsd.edu",
+    password: "disposable-pending-next", createdAt: new Date().toISOString() }, "pending");
   assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("pending fixture required");
   retainDraftBrowserDirectory(f, draft.operationId);
   if (predecessor) installPredecessorRegistration(f, draft);
@@ -399,7 +398,7 @@ for (const change of ["same-length", "replacement"] as const) {
   it(`holds coupled Finish when its pepper has ${change} drift and resumes only the exact original`, async () => {
     const f = await readyFixture(), intentPath = join(f.root, ".tracker", "control", "profile-publication.json");
     const registryPath = join(f.machine.stateRoot, "machine", "profiles.json"), verifierPath = join(f.machine.stateRoot, "machine", "profile-verifiers.json");
-    const registry = readFileSync(registryPath), verifiers = readFileSync(verifierPath), rename = nativeFs.renameSync;
+    const registry = readFileSync(registryPath), verifiers = existsSync(verifierPath), rename = nativeFs.renameSync;
     let fired = false;
     const fault = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, destination) => {
       rename(source, destination);
@@ -411,11 +410,11 @@ for (const change of ["same-length", "replacement"] as const) {
     try { await assert.rejects(f.profile.storage.session.completeOnboarding(f.draft.token, f.draft.operationId)); }
     finally { fault.mockRestore(); syncBuiltinESMExports(); }
     assert.equal(fired, true);
-    const pepperPath = join(f.machine.stateRoot, "machine", "profile-pepper"), original = readFileSync(pepperPath), retained = join(f.root, "fixture-original-pepper");
+    const pepperPath = join(f.machine.stateRoot, "machine", "authority-seal-key"), original = readFileSync(pepperPath), retained = join(f.root, "fixture-original-pepper");
     if (change === "same-length") { const changed = Buffer.from(original); changed[0] = (changed[0] ?? 0) ^ 1; writeFileSync(pepperPath, changed, { mode: 0o600 }); }
     else { nativeFs.renameSync(pepperPath, retained); writeFileSync(pepperPath, original, { mode: 0o600, flag: "wx" }); }
-    assert.throws(() => f.machine.readProfileRegistry(), /profile-onboarding-finish-pepper-changed/u);
-    assert.equal(readFileSync(registryPath).equals(registry), true); assert.equal(readFileSync(verifierPath).equals(verifiers), true); assert.equal(existsSync(intentPath), true);
+    assert.throws(() => f.machine.readProfileRegistry(), /profile-onboarding-finish-seal-changed/u);
+    assert.equal(readFileSync(registryPath).equals(registry), true); assert.equal(existsSync(verifierPath), verifiers); assert.equal(existsSync(intentPath), true);
     if (change === "same-length") writeFileSync(pepperPath, original, { mode: 0o600 });
     else { nativeFs.unlinkSync(pepperPath); nativeFs.renameSync(retained, pepperPath); }
     const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`), "utf8")));
@@ -454,14 +453,15 @@ it("close and reopen recovers an unproved Duo browser hold only after the owning
     assert.equal(existsSync(operationPath), true); assert.equal(existsSync(join(stateRoot, "profiles", ready.profileId)), true);
     child.send("stop"); assert.deepEqual(await closed, [97, null]); assert.equal(stderr, "");
     const lifetime = await RuntimeLifetimeLock.acquire(port), machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
-    const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock });
+    const profile = composeHistoricalRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock });
     try {
       await profile.storage.session.recoverOnboarding();
       assert.equal(existsSync(operationPath), false); assert.equal(existsSync(join(stateRoot, "profiles", ready.profileId)), false);
       assert.deepEqual(machine.readProfileRegistry().profiles, []);
-      const replacement = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Fresh", lastName: "Fixture", email: "fresh-fixture@ucsd.edu", password: "disposable-fresh-fixture", createdAt: systemClock.now().toISOString() }));
+      const replacement = profile.historical.signUp(withFixtureUcpath({ firstName: "Fresh", lastName: "Fixture", email: "fresh-fixture@ucsd.edu", password: "disposable-fresh-fixture", createdAt: systemClock.now().toISOString() }));
       assert.equal(replacement.state, "onboarding"); if (replacement.state !== "onboarding") throw new Error("replacement draft required");
       assert.deepEqual(await profile.storage.session.cancelOnboarding(replacement.token, replacement.operationId), { state: "signed-out" });
+      assertSeparateWorkspace(profile.storage.session, [ready.profileId, replacement.profileId]);
     } finally { await profile.logout.close(); machine.release(); await lifetime.close(); }
   } finally {
     if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await closed; }
@@ -473,7 +473,7 @@ it.each([false, true])("removes an uninitialized sign-up only after native key a
   const f = await privateDraftFixture();
   const original = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`), "utf8")));
   await f.profile.storage.session.cancelOnboarding(f.draft.token, f.draft.operationId);
-  const draft = f.machine.machine.beginProfileSignUp({ emailKey: original.emailKey, firstName: original.firstName, lastName: original.lastName,
+  const draft = f.machine.machine.beginProfileSignUp({ firstName: original.firstName, lastName: original.lastName,
     createdAt: original.createdAt, commandFingerprint: original.commandFingerprint });
   assert.equal(existsSync(join(f.machine.stateRoot, "profiles", draft.profileId)), false);
   retainDraftBrowserDirectory(f, draft.operationId);
@@ -548,7 +548,7 @@ it("completes a recorded Finish at startup without reopening its draft", async (
     assert.equal(reopened, 0);
     const row = machine.readProfileRegistry().profiles.find(row => row.profileId === f.draft.profileId); assert.ok(row?.registration.onboardingCompletion);
     assert.equal(row.registration.onboardingCompletion.finishId, finishId);
-    assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot, "machine", "profile-verifiers.json"), "utf8"))).profiles.length, 1);
+    assert.equal(existsSync(join(machine.stateRoot, "machine", "profile-verifiers.json")), false);
     assert.equal(existsSync(join(machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`)), false);
     assert.equal(existsSync(join(machine.stateRoot, "profiles", f.draft.profileId, "credentials", "protected.json")), true);
   } finally { await profile.logout.close(); machine.release(); rmSync(f.root, { recursive: true }); }
@@ -572,7 +572,7 @@ it("keeps a pending signup key unsigned until exact scoped proof confirms it, th
       assert.equal(attempt.method, "key");
     },
   };
-  const f = await privateDraftFixture(provider, false, clock);
+  const f = await privateDraftFixture(provider, clock);
   const admission = f.machine.profiles.admitProfile(f.draft.profileId);
   try {
     await f.profile.storage.session.startOnboardingDuo(f.draft.token, f.draft.operationId, "key");

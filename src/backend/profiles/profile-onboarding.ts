@@ -351,6 +351,6 @@ function finishOpening(ctx: OnboardingContext, attempt: DraftDuoAttempt, provide
 
 function throwStartFailure(ctx: OnboardingContext, error: unknown): never {
   if (error instanceof Error && ctx.input.failureDiagnostic(error).kind === "unavailable") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE", { cause: error });
-  if (error instanceof Error && ctx.input.failureDiagnostic(error).kind === "refused") throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED", { cause: error });
+  if (error instanceof Error && ctx.input.failureDiagnostic(error).kind === "refused") throw new ProfileSessionRefusedError("PROFILE_SETUP_REFUSED", { cause: error });
   throw error;
 }

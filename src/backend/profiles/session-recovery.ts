@@ -5,7 +5,7 @@ import { type SignUpOperation, type DuoReenrolOperation, assertFinishedProfileOn
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { assertPublishedFinish, settleSignUp, issueOnboardingSession, registeredReenrol } from "./session-drafts.js";
 import { withProfileLock } from "./registry.js";
-import { admitSignedIn } from "./session-login.js";
+import { activatePerson } from "./session-open.js";
 import { cancelOnboarding } from "./session-sign-up.js";
 import { abortDuoReenrol, discardDuoReenrol } from "./session-duo-commit.js";
 import { join, basename } from "node:path";
@@ -93,7 +93,7 @@ function recoverFinishedSignUp(ctx: SessionContext, operation: SignUpOperation, 
   else assertFinishedProfileOnboarding(operation);
   withProfileLock(ctx.machineRoot, () => {
     const profileId = settleSignUp(ctx, operation, options.registrationProofs?.find(proof => proof.operationId === operation.operationId));
-    if (options.deferActivation !== true) admitSignedIn(ctx, profileId);
+    if (options.deferActivation !== true) activatePerson(ctx, profileId);
   });
 }
 

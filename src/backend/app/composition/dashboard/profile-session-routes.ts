@@ -17,8 +17,8 @@ import { registerProfileAccountRoutes } from "./profile-account-routes.js";
 import { docsDemoRefuses, type DashboardComposeInput } from "./runtime-contracts.js";
 import { composeApplicationStop } from "./shutdown-custody.js";
 import { applicationEnvironment, openProfileRuntime, profileContext, type ProfileContext, type Selection } from "./profile-context.js";
-import { activeMount, profileAdmission, startupOpening } from "./profile-activation.js";
-import { registerSignIn, logoutHandler, transitionGuard } from "./profile-sign-in-routes.js";
+import { activeMount, startupOpening } from "./profile-activation.js";
+import { eraseHandler, transitionGuard } from "./profile-setup-routes.js";
 import { registerOnboarding } from "./profile-onboarding-routes.js";
 
 const FRONTEND_PROBE_MS = 2000;
@@ -28,7 +28,7 @@ function profileIngress(ctx: ProfileContext) {
   let frontendOwned = false;
   return async (c: Context, next: () => Promise<void>) => {
     if (!loopback(c.req.raw)) return c.json(PublicProfileStateSchema.parse({ state: "refused", code: "PROFILE_SESSION_STALE" }), 403);
-    if (demo && docsDemoRefuses(c.req.raw, true)) return c.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, 403);
+    if (demo && docsDemoRefuses(c.req.raw)) return c.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, 403);
     if (frontend === "vite-dev" && !frontendOwned && new URL(`http://${c.req.header("host") ?? ""}`).port === String(frontendPort)) {
       const probe = await (input.frontendProbe ?? probeOwnedViteServer)({ port: frontendPort, signal: c.req.raw.signal,
         deadlineMonotonicMs: clock.monotonicMs() + FRONTEND_PROBE_MS, clock, ownerNonce: env[DASHBOARD_LAUNCH_NONCE_ENV] });
@@ -49,13 +49,12 @@ function profileIngress(ctx: ProfileContext) {
 }
 
 function signedOut(ctx: ProfileContext, request: Request) {
-  const { machine, profileRuntime, uncredentialed, verifiedResumeBinding } = ctx;
+  const { machine, profileRuntime, uncredentialed } = ctx;
   const registry = machine.readProfileRegistry(), signUpRequired = registry.profiles.length === 0;
-  const resumable = verifiedResumeBinding(request, registry) !== undefined;
   const logoutIncomplete = registry.profiles.some(row => row.lifecycle === "cancelling")
-    || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete");
-  return { opens: !signUpRequired && uncredentialed(request) && !resumable && !logoutIncomplete,
-    state: PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired, ...(resumable && { resumable }), ...(logoutIncomplete && { logoutIncomplete }) }) };
+    || profileRuntime.storage.settlement.logoutOperations().some(operation => operation.phase !== "complete");
+  return { opens: uncredentialed(request) && !logoutIncomplete,
+    state: PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired, ...(logoutIncomplete && { logoutIncomplete }) }) };
 }
 
 async function unmountedReply(ctx: ProfileContext, c: Context, openAtStart: ReturnType<typeof startupOpening>): Promise<Response | "opened"> {
@@ -76,12 +75,11 @@ async function unmountedReply(ctx: ProfileContext, c: Context, openAtStart: Retu
 }
 
 function mountedState(ctx: ProfileContext, request: Request, mounted: Selection): PublicProfileState {
-  const { machine, profileRuntime, carries, uncredentialed, current, activeState, verifiedResumeBinding } = ctx;
+  const { machine, profileRuntime, carries, uncredentialed, current, activeState } = ctx;
   if (!carries(request, mounted.sessionId)) {
-    const resumable = verifiedResumeBinding(request) !== undefined;
-    if (resumable || !uncredentialed(request)) {
+    if (!uncredentialed(request)) {
       profileRuntime.storage.assertCurrent(mounted.token);
-      return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...(resumable && { resumable }) });
+      return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false });
     }
     const severalPeople = multiplePeopleRefusal(machine.readProfileRegistry().profiles);
     if (severalPeople !== undefined) return PublicProfileStateSchema.parse(severalPeople);
@@ -129,22 +127,17 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const readState = stateReader(ctx, waitThrough, startupOpening(ctx, mountActive));
   app.get("/api/v1/profile/state", c => readState(c));
   app.get("/api/v1/environment", c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
-  app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/resume", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/sign-up", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/logout", operatorMutationIngressGuard);
   app.use("/api/v1/profile/delete-account", operatorMutationIngressGuard);
   app.use("/api/v1/profile/onboarding/*", operatorMutationIngressGuard);
-  app.use("/api/v1/profile/account/*", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/account/details", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/account/duo-keys", operatorMutationIngressGuard);
   app.use("/api/v1/profile/duo/reenrol/*", operatorMutationIngressGuard);
-  const endSession = logoutHandler(ctx, waitThrough);
-  registerSignIn(app, ctx, waitThrough, { admitProfile: profileAdmission(ctx, mountActive), endSession });
+  const erase = eraseHandler(ctx);
   registerOnboarding(app, ctx, mountActive);
   registerProfileAccountRoutes(app, {
     session: profileRuntime.storage.session, current, clock, publicFailure, waitThrough, activeState,
   });
-  app.post("/api/v1/profile/logout", c => endSession(c, false));
-  app.post("/api/v1/profile/delete-account", c => endSession(c, true));
+  app.post("/api/v1/profile/delete-account", erase);
   if (bundle !== undefined) app.use("*", staticBundleHandler(bundle));
   app.notFound(c => c.json(PublicProfileStateSchema.parse({ state: "refused", code: "PROFILE_SESSION_STALE" }), 401));
   const listener = await (async () => {

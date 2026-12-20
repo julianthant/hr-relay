@@ -17,7 +17,6 @@ import { copySigninFixtureBrowser, createProfileOnboardingDuoProvider } from "..
 import { requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
 import { PROFILE_ONBOARDING_BROWSER_DIRECTORY } from "../../../storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../storage/browser-roots.js";
-import { createProfileVerifiers } from "../../../storage/configuration/verifier-store.js";
 import { ensureChildDirectory } from "../../../storage/configuration/credential-safe-file.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
@@ -31,7 +30,6 @@ import { retainPublicFailureCustody } from "./shutdown-custody.js";
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 
 export type Selection = { sessionId: string; token: string; profileId: string; epoch: number; runtime: DashboardRuntime };
-export type ResumeBinding = { installationId: string; profileId: string; epoch: number; origin: string };
 
 export type OpeningRefusal = Readonly<{ status: ReturnType<ReturnType<typeof profileFailures>["publicFailure"]>["status"] | 200; body: PublicProfileState }>;
 
@@ -40,11 +38,9 @@ class ProfileSessions {
   onboardingSelection: { sessionId: string; token: string; operationId: string; profileId: string } | undefined;
   completedDraft: { operationId: string; sessionId: string; profileId: string; epoch: number;
     response: { status: ReturnType<ReturnType<typeof profileFailures>["publicFailure"]>["status"] | 200; body: PublicProfileState }; activeSessionId?: string } | undefined;
-  pending: { sessionId: string; operationId: string; profileId: string; epoch: number; runtime: DashboardRuntime; deleting: boolean } | undefined;
+  pending: { sessionId: string; operationId: string; profileId: string; epoch: number; runtime: DashboardRuntime } | undefined;
   transitioning = false;
   opening: Promise<OpeningRefusal | undefined> | undefined;
-  openedFrom: Omit<ResumeBinding, "origin"> | undefined;
-  resumeInFlight: { predecessor: ResumeBinding; result: Promise<PublicProfileState> } | undefined;
   registeredPort: number;
   constructor(port: number) { this.registeredPort = port; }
 }
@@ -132,8 +128,7 @@ function sameSite(request: Request): boolean {
 }
 
 function sessionProofs(machine: Environment["machine"], sessions: ProfileSessions) {
-  const verifiers = createProfileVerifiers(machine.stateRoot);
-  const sessionHeader = "x-relay-session", resumeHeader = "x-relay-resume";
+  const sessionHeader = "x-relay-session";
   const originOf = (request: Request) => new URL(`http://${request.headers.get("host")}`).origin;
   const credential = (request: Request, secret: string, purpose: "active" | "draft" = "active") =>
     purpose + "." + createHmac("sha256", secret).update(JSON.stringify([purpose, originOf(request)])).digest("hex");
@@ -144,23 +139,13 @@ function sessionProofs(machine: Environment["machine"], sessions: ProfileSession
     return registry.activeProfileId === null ? undefined : { installationId: registry.installationId,
       profileId: registry.activeProfileId, epoch: registry.sessionGeneration, origin: originOf(request) };
   };
-  const verifiedResumeBinding = (request: Request, registry = machine.readProfileRegistry()) => {
-    const current = bindingFor(request, registry);
-    if (current === undefined) return undefined;
-    const proof = request.headers.get(resumeHeader);
-    const bindings = [sessions.resumeInFlight?.predecessor ?? current, ...(sessions.openedFrom === undefined ? [] : [{ ...sessions.openedFrom, origin: current.origin }])];
-    return bindings.find(bound => bound.origin === current.origin && bound.installationId === current.installationId && bound.profileId === current.profileId
-      && (current.epoch === bound.epoch || current.epoch === bound.epoch + 1) && verifiers.verifyResumeProof(bound, proof));
-  };
-  const issue = (c: Context, active: Selection, verifiedPredecessor?: string) => {
+  const issue = (c: Context, active: Selection) => {
     const binding = bindingFor(c.req.raw);
     if (sessions.selection !== active || binding?.profileId !== active.profileId || binding.epoch !== active.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    const proof = verifiers.issueResumeProof(binding, verifiedPredecessor);
     c.header("cache-control", "no-store");
     c.header(sessionHeader, credential(c.req.raw, active.sessionId));
-    c.header(resumeHeader, proof);
   };
-  return { carries, uncredentialed, verifiedResumeBinding, issue, credential, sessionHeader, resumeHeader };
+  return { carries, uncredentialed, issue, credential, sessionHeader };
 }
 
 function validLoopback(request: Request, host: string, allowedPorts: number[]) {
@@ -184,7 +169,7 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
   };
   const authenticatedSelection = (request: Request): Selection => {
     if (!loopback(request) || sessions.transitioning || sessions.selection === undefined
-      || !carries(request, sessions.selection.sessionId) && !uncredentialed(request)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+      || !carries(request, sessions.selection.sessionId) && !(request.method === "GET" && new URL(request.url).pathname === "/api/v1/profile/state" && uncredentialed(request))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     return sessions.selection;
   };
   const assertAdmitted = (request: Request, selected: Selection): void => {

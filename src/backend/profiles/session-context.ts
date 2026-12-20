@@ -11,7 +11,6 @@ import { requireRuntimeAdmission } from "../storage/admission/admission-identity
 import { resolve } from "node:path";
 import { mkdirSync, realpathSync } from "node:fs";
 import { createProfileRegistry } from "./registry.js";
-import { createProfileVerifiers } from "../storage/configuration/verifier-store.js";
 import type { createProfileOnboarding } from "./profile-onboarding.js";
 import { wireOnboarding } from "./session-drafts.js";
 import { releaseOrdinary, releaseSettlement } from "./session-authority.js";
@@ -40,14 +39,13 @@ export function createSessionContext(input: {
   mkdirSync(input.machineRoot, { recursive: true, mode: 0o700 });
   const machineRoot = realpathSync(input.machineRoot);
   const registry = createProfileRegistry(admission);
-  const verifiers = createProfileVerifiers(machineRoot);
   const sessions = new Map<string, { readonly profileId: string; readonly epoch: number; readonly admission: RuntimeAdmission }>();
   const onboardingSessions = new Map<string, { readonly operationId: string; readonly epoch: number }>();
   const completedOnboarding = new Map<string, { operationId: string; session: ActiveProfileSession }>();
   const storageAdmissions = new Map<string, { ordinary?: RuntimeAdmission; settlement?: RuntimeAdmission }>();
   const authoritySnapshots = new WeakSet<ProfileAuthoritySnapshot>();
   const commitHolds = new Set<string>();
-  const ctx = { input, admission, machineRoot, registry, verifiers, sessions, onboardingSessions, completedOnboarding, storageAdmissions, authoritySnapshots, commitHolds, logoutContinuationGeneration: 0, get onboarding(): ReturnType<typeof createProfileOnboarding> { return onboarding; } };
+  const ctx = { input, admission, machineRoot, registry, sessions, onboardingSessions, completedOnboarding, storageAdmissions, authoritySnapshots, commitHolds, get onboarding(): ReturnType<typeof createProfileOnboarding> { return onboarding; } };
   const onboarding = wireOnboarding(ctx);
   return ctx;
 }
@@ -56,7 +54,6 @@ export type SessionContext = ReturnType<typeof createSessionContext>;
 
 export function close(ctx: SessionContext): void {
   ctx.onboarding.assertClosed();
-  ctx.logoutContinuationGeneration++;
   ctx.sessions.clear();
   ctx.onboardingSessions.clear();
   ctx.completedOnboarding.clear();
