@@ -12,11 +12,11 @@ const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("settled"), generation: z.int().positive() }),
 ]);
 
-type WriteOptions = { signal?: AbortSignal; onUnusedClosed?: () => void };
+type WriteOptions = { signal?: AbortSignal; onUnusedClosed?: () => void; onReady?: () => void };
 const tails = new WeakMap<RuntimeAdmission, Promise<void>>();
 const unknown = () => new Error("witness-write-outcome-unknown");
 
-function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: object, signal?: AbortSignal) {
+function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: object, { signal, onReady }: WriteOptions) {
   const ready = Promise.withResolvers<void>();
   let prepared = false;
   let sent = false;
@@ -61,19 +61,20 @@ function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: obj
       clearTimeout(startup);
       prepared = true;
       ready.resolve();
+      onReady?.();
     } catch (error) { fail(error); }
   });
   return { closed, fail, wasSent: () => sent };
 }
 
-async function launch(admission: RuntimeAdmission, payload: object, entry: URL, { signal, onUnusedClosed }: WriteOptions) {
-  signal?.throwIfAborted();
+async function launch(admission: RuntimeAdmission, payload: object, entry: URL, options: WriteOptions) {
+  options.signal?.throwIfAborted();
   admission.assertProfileRuntime();
   const lifetime = admission.lifetime;
   if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("witness-write-root-required");
   const args = [String(lifetime.port), ...(copySigninFixtureWorkspace() === undefined ? [] : ["fixture"])];
   const child = fork(entry, args, { execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"] });
-  const { closed, fail, wasSent } = exchange(child, admission, payload, signal);
+  const { closed, fail, wasSent } = exchange(child, admission, payload, options);
   let owned = false;
   try {
     const transfer = lifetime.share(child);
@@ -85,7 +86,7 @@ async function launch(admission: RuntimeAdmission, payload: object, entry: URL, 
   finally {
     if (owned) {
       lifetime.assertOwnedChildClosed(child);
-      if (!wasSent()) onUnusedClosed?.();
+      if (!wasSent()) options.onUnusedClosed?.();
     }
   }
 }
