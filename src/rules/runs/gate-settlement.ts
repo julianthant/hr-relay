@@ -34,12 +34,33 @@ function resumeCommandId(resolver: GateResolver, runId: RunId, gateId: GateId, e
     : lifecycleCommandId("operator-gate", resolver.commandId);
 }
 
+function resolutionSpan(run: RunRecord, gate: GateResultRecord, pid: number) {
+  const { runId, workflow, attempt, traceId } = run.envelope;
+  return {
+    t: "gate.resolved", ts: gate.resolvedAt, pid, workflow, runId, attempt,
+    traceId, spanPath: traceId, gate: gate.gateId, resolutionKey: "resolved",
+    resultHash: sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(gate.result)}`),
+  } as const;
+}
+
+export function matchesSourceSettlement(timeline: Pick<TimelineRepository, "get">, run: RunRecord, gate: SourceGateResultRecord) {
+  const { runId, gateId, expectedVersion, resolvedAt } = gate;
+  const commandId = resumeCommandId(gate, runId, gateId, expectedVersion);
+  const eventId = lifecycleCommandId("timeline-gate-resolved", commandId);
+  const record = timeline.get(eventId, runId);
+  if (record?.source.kind !== "native" || record.eventId !== eventId || record.workflow !== run.envelope.workflow
+    || record.scope.kind !== "run" || record.scope.runId !== runId || record.occurredAt !== resolvedAt || record.recordedAt !== resolvedAt
+    || record.payload.kind !== "span" || record.payload.event.t !== "gate.resolved") return false;
+  const { event } = record.payload;
+  return canonicalJsonStringify(event) === canonicalJsonStringify(resolutionSpan(run, gate, event.pid));
+}
+
 export function settleGate(
   { run, lifecycle: { gateId } }: GatePark,
   resolution: Readonly<{ resolver: GateResolver; result: SchemaBoundCanonicalValue; now: string; pid: number }>,
   ports: GateSettlementPorts,
 ): RunRecord {
-  const { runId, workflow, attempt, traceId } = run.envelope;
+  const { runId, workflow, attempt } = run.envelope;
   const { resolver, result, pid } = resolution;
   const now = IsoInstantSchema.parse(resolution.now);
   const expectedVersion = run.version;
@@ -67,11 +88,7 @@ export function settleGate(
     recordedAt: now,
     retentionDate: localDatePart(new Date(now)),
     source: { kind: "native" },
-    payload: { kind: "span", event: {
-      t: "gate.resolved", ts: now, pid, workflow, runId, attempt,
-      traceId, spanPath: traceId, gate: gateId, resolutionKey: "resolved",
-      resultHash: sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(result)}`),
-    } },
+    payload: { kind: "span", event: resolutionSpan(run, record, pid) },
   });
   if (publication.state !== "inserted") {
     throw new Error(`gate ${gateId} on run ${runId} already holds a resolution event while the run is still parked`);

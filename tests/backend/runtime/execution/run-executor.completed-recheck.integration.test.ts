@@ -1,3 +1,5 @@
+import { createGateSourceRuntime, type GateSourcePort } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
+import { GateIdSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -323,21 +325,47 @@ it("probes a parked write once after pause and resume without repeating submissi
   assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
 });
 
-async function recoverApprovedRun() {
-  const descriptor = approvedWriteDescriptor;
+function releaseSource(h: Pick<Awaited<ReturnType<typeof roundTrip>>, "database" | "clock">, descriptor: ReturnType<typeof approvedWriteDescriptor>) {
+  const { database, clock } = h;
+  let deliver: Parameters<GateSourcePort["subscribe"]>[0] | undefined;
+  const runtime = createGateSourceRuntime({ database, clock, descriptors: { resolve: () => descriptor },
+    lifecycle: new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} }),
+    ports: [{ kind: "external", sourceId: "release", bindCorrelation: () => WRITE_FIXTURE_EID,
+      subscribe: async dispatch => { deliver = dispatch; return () => {}; } }],
+  });
+  return { runtime, settle: async () => {
+    const stop = await runtime.start(new AbortController().signal);
+    try {
+      const run = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(run?.lifecycle.state === "parked-gate" && deliver);
+      const outcome = await deliver({ eventId: randomUUID(), runId: run.envelope.runId, attempt: run.envelope.attempt,
+        expectedVersion: PositiveIntSchema.parse(run.version), gateId: GateIdSchema.parse("approval"), event: { eid: WRITE_FIXTURE_EID, approved: true } });
+      assert.equal(outcome.state, "settled");
+    } finally {
+      await stop();
+    }
+  } };
+}
+
+async function recoverApprovedRun(external = false) {
+  const descriptor = approvedWriteDescriptor(external);
   const h = await roundTrip(descriptor, undefined, descriptor);
   const { database, kernel, clock } = h;
+  const source = external ? releaseSource(h, descriptor) : undefined;
   h.enqueue();
-  await h.resume();
+  await h.resume(source?.runtime);
   const runId = WRITE_FIXTURE_RUN_ID;
   const parked = database.authority.runs.get(runId);
   const node = descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === "approval");
   assert.ok(parked?.lifecycle.state === "parked-gate" && node?.kind === "gate");
-  const answer = { commandId: randomUUID(), family: "gate", type: "resolve-gate", source: "dashboard",
-    requestedBy: "local-operator", requestedAt: WRITE_FIXTURE_NOW, target: { runId, expectedVersion: parked.version, gateId: node.id },
-    payload: { result: { schemaHash: deriveSchemaHash(node.result, "output"), value: { approved: true } } } };
-  assert.equal(kernel.execute(answer).state, "applied");
-  assert.equal(kernel.execute(answer).state, "already-applied");
+  if (source) await source.settle();
+  else {
+    const answer = { commandId: randomUUID(), family: "gate", type: "resolve-gate", source: "dashboard",
+      requestedBy: "local-operator", requestedAt: WRITE_FIXTURE_NOW, target: { runId, expectedVersion: parked.version, gateId: node.id },
+      payload: { result: { schemaHash: deriveSchemaHash(node.result, "output"), value: { approved: true } } } };
+    assert.equal(kernel.execute(answer).state, "applied");
+    assert.equal(kernel.execute(answer).state, "already-applied");
+  }
   const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
   const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
   const claim = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) });
@@ -356,8 +384,8 @@ async function recoverApprovedRun() {
   return { h, runId: target.runId };
 }
 
-async function restartedApprovedWrite() {
-  const { h, runId } = await recoverApprovedRun();
+async function restartedApprovedWrite(external = false) {
+  const { h, runId } = await recoverApprovedRun(external);
   const { world, database, kernel } = h;
   world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost submission reply"); };
@@ -371,7 +399,7 @@ async function restartedApprovedWrite() {
   assert.equal(kernel.execute(request).state, "applied");
   assert.equal(kernel.execute(request).state, "already-applied");
   const restarted = h.restart();
-  return { restarted, world, writeIntentId, intentGeneration, original, runId };
+  return { restarted, world, writeIntentId, intentGeneration, original, runId, clock: h.clock };
 }
 
 it("probes once after restart using the interrupted run's original approval", async () => {
@@ -411,4 +439,62 @@ it.each(["actor", "foreign run", "lost probe reply"] as const)("keeps a recovere
   const intent = authority.writeIntents.get(writeIntentId);
   assert.ok(intent?.status === "parked" && intent.recheck === undefined && intent.generation === intentGeneration);
   assert.equal(intent.currentAttemptId, original.currentAttemptId);
+});
+
+it("probes once after restart with the original native source settlement", async () => {
+  const { restarted, world, original, writeIntentId, intentGeneration, runId, clock } = await restartedApprovedWrite(true);
+  const { database } = restarted;
+  const source = releaseSource({ database, clock }, approvedWriteDescriptor(true)).runtime;
+  const offset = world.events.length;
+  world.probeResults.push({ state: "present", proof: world.commitOutput });
+  await restarted.resume(source);
+  assert.deepEqual(world.events.slice(offset), ["probe"]);
+  const settled = database.authority.writeIntents.get(writeIntentId);
+  assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  assert.ok(settled?.status === "committed" && settled.currentAttemptId === original.currentAttemptId && settled.generation === intentGeneration);
+  const done = database.authority.runs.get(runId);
+  assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
+});
+
+it.each(["result", "missing event", "wrong trace", "wrong attempt"] as const)("holds a recovered source gate with %s damage before probing", async damage => {
+  const { restarted, runId, world, original, writeIntentId, intentGeneration, clock } = await restartedApprovedWrite(true);
+  const { database } = restarted;
+  const source = releaseSource({ database, clock }, approvedWriteDescriptor(true)).runtime;
+  const [gate] = database.authority.gateResults.listByRun(WRITE_FIXTURE_RUN_ID);
+  assert.ok(gate && "source" in gate);
+  assert.deepEqual(gate.result.value, { approved: true });
+  const result = { ...gate.result, value: { approved: false } };
+  const altered = SourceGateResultRecordSchema.parse({ ...gate, result, checkpointFingerprint: deriveGateResultCheckpointFingerprint(result) });
+  const read = continuation.readContinuationGate;
+  const spy = vi.spyOn(continuation, "readContinuationGate").mockImplementation((repositories, envelope, id) =>
+    damage === "result" && envelope.runId === runId && id === gate.nodeId ? altered : read(repositories, envelope, id));
+  let readSettlement = false;
+  const transaction = database.withAuthorityTransaction.bind(database);
+  database.withAuthorityTransaction = work => transaction(repositories => work({ ...repositories,
+    timelineEvents: { ...repositories.timelineEvents, get: (...args) => {
+      const record = repositories.timelineEvents.get(...args);
+      if (record?.payload.kind !== "span" || record.payload.event.t !== "gate.resolved") return record;
+      assert.equal(args[1], WRITE_FIXTURE_RUN_ID);
+      readSettlement = true;
+      if (damage === "result") return record;
+      if (damage === "missing event") return undefined;
+      const change = damage === "wrong trace" ? { traceId: "wf-090000-3333" } : { attempt: PositiveIntSchema.parse(record.payload.event.attempt + 1) };
+      return { ...record, payload: { ...record.payload, event: { ...record.payload.event, ...change } } };
+    } },
+  }));
+  const before = [...world.events];
+  world.probeResults.push({ state: "present", proof: world.commitOutput });
+  try {
+    await restarted.resume(source);
+  } finally {
+    database.withAuthorityTransaction = transaction;
+    spy.mockRestore();
+  }
+  assert.equal(readSettlement, true);
+  assert.deepEqual(world.events, before);
+  const held = database.authority.runs.get(runId);
+  const intent = database.authority.writeIntents.get(writeIntentId);
+  assert.ok(held?.lifecycle.state === "parked-write" && held.lifecycle.writeIntentId === writeIntentId);
+  assert.ok(intent?.status === "parked" && intent.recheck === undefined && intent.currentAttemptId === original.currentAttemptId);
+  assert.equal(intent.generation, intentGeneration);
 });

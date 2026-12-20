@@ -1,3 +1,4 @@
+import type { GateSourceRuntime } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
 import { eligibilityRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
@@ -38,8 +39,8 @@ interface RoundTrip {
   readonly kernel: CommandKernel;
   readonly enqueue: (runId?: string, attempt?: number) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
-  readonly resume: () => Promise<WorkerLoopReport>;
-  readonly restart: () => { database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> };
+  readonly resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport>;
+  readonly restart: () => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -176,7 +177,8 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
   executionDescriptor: typeof writeFixtureDescriptor) {
-  return () => runWorkerLoop({
+  return (gateSources?: GateSourceRuntime) => runWorkerLoop({
+      ...(gateSources && { gateSources }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
       workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
       workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),

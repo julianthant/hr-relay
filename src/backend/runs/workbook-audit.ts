@@ -1,3 +1,4 @@
+import type { CommandAuditRecord } from "../../rules/commands/commands.js";
 import { readTimelineRecords } from "../storage/events/timeline-reader.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
 import { schemaBoundValueSchema, deriveSchemaHash } from "../../models/validation/schema-bound-value.js";
@@ -8,15 +9,25 @@ import { sha256Hex } from "../../rules/validation/sha256.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { ONBOARDING_ROSTER_GATE_ID, OnboardingRosterChoiceSchema } from "../../models/workflows/onboarding/roster.js";
 import { deriveGateResultCheckpointFingerprint, type GateResultRecord } from "../../models/workflow/gates.js";
-import { readContinuationGate, validateRunContinuation } from "../storage/sqlite/run-continuation.js";
+import { readContinuationGate, RunContinuationRefusedError, validateRunContinuation } from "../storage/sqlite/run-continuation.js";
 import { batchReferenceGateId, batchReferenceRows, isBatchReferenceWorkflow, type BatchRows, type BatchSelection } from "./workbook-references.js";
 import { onboardingReference, referenceNative } from "./workbook-events.js";
 
-export function authenticateOnboardingRosterChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord) {
+function requireGateTransition(gate: GateResultRecord, audit: CommandAuditRecord | undefined) {
+  const change = audit?.versionChanges[0];
+  if (!("commandId" in gate) || audit?.completedAt !== gate.resolvedAt || audit.request.commandId !== gate.commandId
+    || audit.versionChanges.length !== 1 || change?.target.family !== "gate" || change.target.runId !== gate.runId
+    || change.target.gateId !== gate.gateId || Number(change.before) !== gate.expectedVersion || change.after !== gate.expectedVersion + 1) {
+    throw new RunContinuationRefusedError("recheck-gate-approval-unproved");
+  }
+}
+
+export function authenticateOnboardingRosterChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord, purpose?: "recheck") {
   const { roster, reference, group, binding } = onboardingReference(run);
   const row = schemaBoundValueSchema(OnboardingRosterChoiceSchema, deriveSchemaHash(OnboardingRosterChoiceSchema, "output")).parse(gate.result).value.row;
   const command = "commandId" in gate ? repositories.commands.get(gate.commandId) : undefined;
   const audit = "commandId" in gate ? repositories.commandAudits.findByCommand(gate.commandId) : undefined;
+  if (purpose === "recheck") requireGateTransition(gate, audit);
   const eventId = "commandId" in gate ? lifecycleCommandId("timeline-gate-resolved", gate.commandId) : undefined;
   const recorded = eventId === undefined ? undefined : repositories.timelineEvents.get(eventId);
   const native = recorded?.payload.kind === "span" && recorded.payload.event.t === "gate.resolved" ? recorded.payload.event : undefined;
@@ -62,7 +73,7 @@ export function authenticateOnboardingRosterChoice(repositories: AuthorityReposi
   return { row, native: referenceNative(run, recorded) };
 }
 
-export function authenticateOnboardingRosterExecution(repositories: AuthorityRepositories, run: RunRecord) {
+export function authenticateOnboardingRosterExecution(repositories: AuthorityRepositories, run: RunRecord, purpose?: "recheck") {
   if (run.envelope.workflow !== "onboarding") return;
   const { roster } = onboardingReference(run);
   validateRunContinuation(repositories, run.envelope);
@@ -80,14 +91,16 @@ export function authenticateOnboardingRosterExecution(repositories: AuthorityRep
     || canonicalJsonStringify(source.input.workbookReferences) !== canonicalJsonStringify(run.input.workbookReferences)) {
     throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   }
-  return { ...authenticateOnboardingRosterChoice(repositories, source, gate), gate };
+  return { ...authenticateOnboardingRosterChoice(repositories, source, gate, purpose), gate };
 }
 
-function authenticateBatchReferenceChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord, retained = false) {
+function authenticateBatchReferenceChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord,
+  { retained, purpose }: WorkbookAuditOptions = { retained: false }) {
   const data = batchReferenceRows(repositories, run, retained);
   if (data === undefined || !("commandId" in gate)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   const complete = completeBatchChoice(data, batchReferenceSelections(repositories, run, data));
   const command = repositories.commands.get(gate.commandId), audit = repositories.commandAudits.findByCommand(gate.commandId);
+  if (purpose === "recheck") requireGateTransition(gate, audit);
   const recorded = repositories.timelineEvents.get(lifecycleCommandId("timeline-gate-resolved", gate.commandId));
   const event = recorded?.payload.kind === "span" && recorded.payload.event.t === "gate.resolved" ? recorded.payload.event : undefined;
   const checkGate = () => {
@@ -119,13 +132,15 @@ export function authenticateWorkbookReferenceChoice(repositories: AuthorityRepos
     : authenticateOnboardingRosterChoice(repositories, run, gate);
 }
 
-export function authenticateWorkbookReferenceExecution(repositories: AuthorityRepositories, run: RunRecord) {
-  if (!isBatchReferenceWorkflow(run.envelope.workflow)) return authenticateOnboardingRosterExecution(repositories, run);
+export function authenticateWorkbookReferenceExecution(repositories: AuthorityRepositories, run: RunRecord, purpose?: "recheck") {
+  if (!isBatchReferenceWorkflow(run.envelope.workflow)) return authenticateOnboardingRosterExecution(repositories, run, purpose);
   const retained = run.lifecycle.state === "terminal";
-  return authenticateBatchReferenceExecution(repositories, run, batchReferenceRows(repositories, run, retained), retained);
+  return authenticateBatchReferenceExecution(repositories, run, batchReferenceRows(repositories, run, retained), { retained, purpose });
 }
 
-export function authenticateBatchReferenceExecution(repositories: AuthorityRepositories, run: RunRecord, data: BatchRows | undefined, retained: boolean) {
+type WorkbookAuditOptions = { retained: boolean; purpose?: "recheck" | undefined };
+
+export function authenticateBatchReferenceExecution(repositories: AuthorityRepositories, run: RunRecord, data: BatchRows | undefined, options: WorkbookAuditOptions) {
   validateRunContinuation(repositories, run.envelope);
   const gateId = batchReferenceGateId(run.envelope.workflow);
   const gate = readContinuationGate(repositories, run.envelope, gateId);
@@ -136,7 +151,7 @@ export function authenticateBatchReferenceExecution(repositories: AuthorityRepos
   const source = repositories.runs.get(gate.runId);
   if (source === undefined || canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(run.input.parsed)
     || canonicalJsonStringify(source.input.workbookReferences) !== canonicalJsonStringify(run.input.workbookReferences)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return { ...authenticateBatchReferenceChoice(repositories, source, gate, retained), gate };
+  return { ...authenticateBatchReferenceChoice(repositories, source, gate, options), gate };
 }
 
 export function batchReferenceSelections(repositories: AuthorityRepositories, run: RunRecord, data: BatchRows) {
