@@ -92,7 +92,7 @@ function problemFacts(problem: CommandProblem): IntakeProblemView["facts"] {
 export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
   if (problem.kind === "unverified" && problem.checkBlocked) return {
     title: "This dashboard session can’t check the earlier step",
-    body: "The step’s result is still unknown. Check from the dashboard session that sent it, or ask for help verifying it before repeating the step.",
+    body: "The step’s result is still unknown. Check from the dashboard session that sent it, or ask for help verifying the result before repeating the step.",
     action: "check",
     facts: [],
   };
