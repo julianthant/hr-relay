@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { deriveSettingsPatchFingerprint } from "../../../../models/config/settings.js";
 import type { EditableSettingsLeafWire, EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { SettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
@@ -6,7 +6,7 @@ import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import type { DashboardCommandBinding } from "../../../app/dashboard-app-model.js";
 import { readWithDeadline } from "../../../client/read-deadline.js";
 import { settingsRowAt } from "../../../client/subscriptions/row-store.js";
-import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
+import { DashboardAccessContext, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { SettingsReadSuperseded } from "../../../state/settings-read-model.js";
 import { useProtectedSettings } from "../providers/settings-protected-model.js";
 import { routePresentation } from "../routes/settings-routes-model.js";
@@ -161,17 +161,18 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
 
 export function useEditableSettings(input: EditorInput) {
   const binding = useDashboardCommandBinding();
+  const installed = useContext(DashboardAccessContext) === "installed";
   const [editor, readReady, verified, reportedProblem, readProblem, refreshing, ports] = useEditorReads(input, binding);
   const [isLive, accept, refresh] = ports;
   const document = editor.state === "loaded" ? editor.document : undefined;
-  const editable = verified && readProblem === undefined;
+  const editable = installed && verified && readProblem === undefined;
   const drafts = useSettingsDrafts(editable, document);
   const [{ draft, errors, dirtyCount }, saveAtOnce] = drafts;
   const [savingPaths, busy, save] = useOrdinarySave(binding, input, ports, drafts);
-  const protectedEditor = useProtectedSettings({ ...input, readReady: readReady && reportedProblem === undefined, editable: verified && reportedProblem === undefined,
+  const protectedEditor = useProtectedSettings({ ...input, readReady: installed && readReady && reportedProblem === undefined, editable: installed && verified && reportedProblem === undefined,
     document, refresh, readCurrent: signal => refresh(false, signal),
     acceptReadback: readback => { if (isLive()) accept(readback); } });
-  const ready = readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
+  const ready = installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
   const submit = (): void => { if (ready && !busy.current && document !== undefined) save(document); };
   const autosave = useEffectEvent(submit);
   useEffect(() => {
