@@ -97,6 +97,15 @@ describe("parkedWriteDecision", () => {
     }
   });
 
+  it("names the Oath Signature record without offering an absence answer or exposing the employee key", () => {
+    const taskId = "ucpath/save-oath-signature";
+    const decision = parkedWriteDecision({ taskId, parkedCode: "unknown", readBack: false, acceptsTransactionId: false }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the Oath Signature date save in UCPath?");
+    assert.equal(decision.context, "Save did not confirm. Check the employee's Oath Signature in Person Profile in UCPath.");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+    assert.equal(parkedWriteRecordId(taskId, "ucpath:oath-signature|10000001"), undefined);
+  });
+
   it("omits an answer whose command is not served", () => {
     assert.deepEqual(parkedWriteDecision(TERMINATION, [ABSENT]).options.map(({ id }) => id), ["not-saved"]);
   });
