@@ -95,7 +95,7 @@ it.each(["pdf", "spreadsheet"] as const)("retains the %s selection and options a
     executeCommand: async () => h.APPLIED,
   });
   const fixes: unknown[] = [];
-  const props = { duoNotSetUp: true, onFixCheck: (section: string, target?: string) => fixes.push([section, target]) };
+  const props = { settingsFix: { duoNotSetUp: true, open: (section: string, target?: string) => fixes.push([section, target]) } };
   await dialog.rerender(props);
   await toStart(dialog, kind);
   await dialog.chooseBrowserMode("headless");
@@ -104,7 +104,7 @@ it.each(["pdf", "spreadsheet"] as const)("retains the %s selection and options a
   await dialog.rerender({ ...props, hidden: true });
   readiness = Promise.resolve(h.READY);
   provider = refreshed.promise;
-  await dialog.rerender({ ...props, duoNotSetUp: false });
+  await dialog.rerender({ settingsFix: { ...props.settingsFix, duoNotSetUp: false } });
   assert.equal(dialog.stage(), "Start");
   if (kind === "pdf") {
     assert.equal(dialog.disabled(startLabel(kind)), true);

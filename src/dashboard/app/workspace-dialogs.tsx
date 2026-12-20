@@ -17,9 +17,10 @@ function LaunchDialog({ workspace, duoNotSetUp }: DialogsProps) {
   return <PanelBoundary resetKey={`${activeWorkflowId}:${controller.open}`} sentence="Couldn't open Start run." className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
     <Suspense fallback={null}><RunLaunchHost
       controller={controller}
-      duoNotSetUp={duoNotSetUp}
       hidden={route.settings !== undefined || !revealed}
-      onFixCheck={(section, settingsTarget) => setRoute(current => ({ ...current, settings: section, settingsTarget, settingsFrom: "run" }))}
+      settingsFix={{ duoNotSetUp,
+        open: (section, settingsTarget) => setRoute(current => ({ ...current, settings: section, settingsTarget, settingsFrom: "run" })),
+      }}
       catalog={catalog.workflowCatalog}
       panelWorkflowId={activeWorkflowId}
       actorId={boot.actor.id}

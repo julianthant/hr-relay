@@ -51,11 +51,15 @@ function profileOf(session: DashboardSession, onErased: () => void): WorkspaceIn
     deleteAccount: active !== undefined ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} onErased={onErased} /> : undefined };
 }
 
+function keepRunForDuo(session: DashboardSession, route: DashboardScreenProps["navigation"]["route"]): boolean {
+  return session.boot !== undefined && route.start && route.settingsFrom === "run";
+}
+
 export function DashboardScreen({ session, ...workspace }: DashboardScreenProps) {
   const { publicProfile, duoReenrol, boot } = session, { route, setRoute } = workspace.navigation;
   const openDashboard = (): void => setRoute({ start: false });
   const screen = dashboardScreen(session, route);
-  const keepLaunch = screen === "duo-reenrol" && route.start && route.settingsFrom === "run" && boot !== undefined;
+  const keepLaunch = screen === "duo-reenrol" && keepRunForDuo(session, route);
   const duoSetup = keepLaunch ? <OnboardingSetup page="fast" port={duoReenrol.port ?? publicProfile.port} /> : undefined;
   switch (keepLaunch ? "workspace" : screen) {
     case "invalid-link":

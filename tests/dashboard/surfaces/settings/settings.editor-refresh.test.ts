@@ -199,26 +199,26 @@ it.each(["protected.ucpathUserId", "protected.ucpathPassword", "security.duo"])(
     const other = surface.querySelector("input");
     assert.ok(row && other);
     await frame();
-    assert.equal(document.activeElement, row);
+    assert.ok(document.activeElement === row);
     const first = document.createElement("button");
     first.disabled = true;
     row.append(first);
     await frame();
-    assert.equal(document.activeElement, row);
+    assert.ok(document.activeElement === row);
     first.disabled = false;
     await Promise.resolve();
     await frame();
-    assert.equal(document.activeElement, first);
+    assert.ok(document.activeElement === first);
     const second = document.createElement("button");
     first.replaceWith(second);
     await Promise.resolve();
     await frame();
-    assert.equal(document.activeElement, second);
+    assert.ok(document.activeElement === second);
     other.focus();
     second.replaceWith(first);
     await Promise.resolve();
     await frame();
-    assert.equal(document.activeElement, other);
+    assert.ok(document.activeElement === other);
   } finally {
     restore();
   }

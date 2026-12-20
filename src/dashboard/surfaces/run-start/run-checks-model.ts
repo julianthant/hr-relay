@@ -10,7 +10,7 @@ import type { ChatGptAccountQueries } from "../../client/queries/chatgpt-account
 import { useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { CHECK_COPY } from "../settings/preflight/preflight-check-copy.js";
-import { resolveRunAccess } from "./run-access-model.js";
+import { resolveRunAccess, UNIVERSITY_CHECK_DESCRIPTIONS } from "./run-access-model.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
 
 export type RunCheckVerdict = "pass" | "warning" | "fail";
@@ -20,6 +20,7 @@ export interface RunCheckRow {
   readonly description: string;
   readonly verdict: RunCheckVerdict;
   readonly setup?: true;
+  readonly unverified?: true;
   readonly fix?: Readonly<{ section: string; label: string; target?: string }>;
 }
 
@@ -30,16 +31,17 @@ export type RunChecksState =
   | Readonly<{ state: "sample-read-only"; message: string }>;
 
 const RANK: Readonly<Record<RunCheckVerdict, number>> = { fail: 0, warning: 1, pass: 2 };
-
 export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true): RunChecksState {
   if (wire.state !== "present") return { state: wire.code === "PREFLIGHT_SAMPLE_READ_ONLY" ? "sample-read-only" : "unavailable", message: wire.reason };
   const rows = wire.report.results.map((result): RunCheckRow => {
     const copy = CHECK_COPY[result.check];
     if (copy === undefined) throw new Error(`Run check "${result.check}" has no readiness copy`);
-    const fix = result.status === "fail" ? runCheckFix(result.check) : null;
-    const description = result.status === "fail" && fix === null ? copy.description : result.summary;
-    return { check: result.check, title: copy.name, description,
-      verdict: result.status, ...(fix === null ? {} : { fix }) };
+    if (result.status !== "fail") return { check: result.check, title: copy.name, description: result.summary, verdict: result.status };
+    const universityFailure = UNIVERSITY_CHECK_DESCRIPTIONS[result.check];
+    if (universityFailure !== undefined) return { check: result.check, title: copy.name, description: universityFailure, verdict: result.status, unverified: true };
+    const fix = runCheckFix(result.check);
+    const description = fix === null ? copy.description : result.summary;
+    return { check: result.check, title: copy.name, description, verdict: result.status, ...(fix === null ? {} : { fix }) };
   });
   if (!ocrAvailable) rows.unshift({ check: "ocr.extract", title: "OCR page reading", description: ERROR_CATALOG.PROVIDER_UNAVAILABLE.text, verdict: "fail" });
   return { state: "ready", rows: rows.map((row, index) => ({ row, index })).sort((a, b) => RANK[a.row.verdict] - RANK[b.row.verdict] || a.index - b.index).map(({ row }) => row) };
@@ -72,7 +74,6 @@ interface ReadInput {
   readonly writable: { readonly current: boolean };
   readonly hold: (workflowId: string | undefined) => void;
 }
-
 const scopeUnavailable = (): PreflightReadinessWire => ({ state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_SCOPE_UNAVAILABLE.text });
 
 async function prepareAndReread(input: ReadInput, selection: Selection, failure: { message: string }, signal: AbortSignal): Promise<PreflightReadinessWire | undefined> {
@@ -110,6 +111,12 @@ function checkReadiness(input: ReadInput, failure: { message: string }, signal: 
   return prepareAndReread(input, PreflightSelectionSchema.parse({ workflowId: input.workflowId }), failure, signal);
 }
 
+function readOcrAvailability(input: ReadInput, signal: AbortSignal): Promise<boolean> {
+  if (!input.requiresOcr) return Promise.resolve(true);
+  return readWithDeadline(abort => input.client.checkChatGptAccount(abort, { fresh: true }), "PROVIDER_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal)
+    .then(status => chatGptOcrAvailable(status) && status.ocrModelAvailable === true, () => false);
+}
+
 async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<RunChecksState | undefined> {
   const failure: { message: string } = { message: ERROR_CATALOG.PREFLIGHT_READ_FAILED.text };
   try {
@@ -118,11 +125,7 @@ async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<Run
     if (!input.writable.current || (initial.state === "unavailable" && initial.code === "PREFLIGHT_SAMPLE_READ_ONLY")) return runCheckRows(initial);
     const readiness = checkReadiness(input, failure, signal, initial);
     if (readiness === undefined) return;
-    const provider = input.requiresOcr
-      ? readWithDeadline(abort => input.client.checkChatGptAccount(abort, { fresh: true }), "PROVIDER_UNAVAILABLE", CHATGPT_ACCOUNT_READ_DEADLINE_MS, signal)
-        .then(status => chatGptOcrAvailable(status) && status.ocrModelAvailable === true, () => false)
-      : Promise.resolve(true);
-    const [wire, ready] = await Promise.all([readiness, provider]);
+    const [wire, ready] = await Promise.all([readiness, readOcrAvailability(input, signal)]);
     if (wire === undefined || signal.aborted) return;
     return await resolveRunAccess(runCheckRows(wire, ready), input.client, input.duoNotSetUp, signal);
   } catch (error: unknown) {
@@ -140,11 +143,14 @@ function beginRead(input: ReadInput, setState: (state: RunChecksState) => void):
   return () => controller.abort();
 }
 
+const mayPrepare = (active: boolean, binding: ReturnType<typeof useDashboardCommandBinding>, readOnlyReason: ReturnType<typeof useDashboardReadOnlyReason>): boolean =>
+  active && binding !== undefined && binding.scope.readOnlyReason === undefined && readOnlyReason === undefined;
+
 export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr, duoNotSetUp }: RunChecksScope) {
   const binding = useDashboardCommandBinding();
   const readOnlyReason = useDashboardReadOnlyReason() ?? binding?.scope.readOnlyReason;
-  const writable = useRef(false);
-  const eligible = active && readOnlyReason === undefined && binding !== undefined && binding.scope.readOnlyReason === undefined;
+  const eligible = mayPrepare(active, binding, readOnlyReason);
+  const writable = useRef(eligible);
   writable.current = eligible;
   const actorId = binding?.scope.actorId;
   const authority = binding?.authority.epoch;

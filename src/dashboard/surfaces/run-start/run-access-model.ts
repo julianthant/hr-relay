@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { SettingsQueries } from "../../client/queries/settings-queries.js";
 import { readWithDeadline } from "../../client/read-deadline.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
@@ -6,12 +7,21 @@ import type { RunCheckRow, RunChecksState } from "./run-checks-model.js";
 const SSO = "secrets.ucpath-sso";
 const DUO = "browser.duo-key";
 
-function setupRow(row: RunCheckRow, missing: "username" | "password" | "duo" | undefined): RunCheckRow {
-  const { check, title, verdict } = row;
-  if (missing === undefined) return { check, title, verdict, description: row.description };
-  const fix = runCheckFix(check, missing);
+export const UNIVERSITY_CHECK_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
+  [SSO]: "Relay couldn’t verify UCSD sign-in.",
+  [DUO]: "Relay couldn’t verify the Duo security key.",
+});
+
+const MISSING_DESCRIPTION = {
+  username: "This workflow needs your UCSD username.",
+  password: "This workflow needs your UCSD password.",
+  duo: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text,
+};
+
+function setupRow(row: RunCheckRow, missing: keyof typeof MISSING_DESCRIPTION): RunCheckRow {
+  const fix = runCheckFix(row.check, missing);
   if (fix === null) throw new Error("Missing Account destination");
-  return { ...row, fix, setup: true };
+  return { check: row.check, title: row.title, verdict: row.verdict, description: MISSING_DESCRIPTION[missing], fix, setup: true };
 }
 
 export async function resolveRunAccess(
@@ -20,7 +30,7 @@ export async function resolveRunAccess(
   duoNotSetUp: boolean | undefined,
   signal: AbortSignal,
 ): Promise<RunChecksState> {
-  if (state.state !== "ready" || duoNotSetUp === undefined) return state;
+  if (state.state !== "ready") return state;
   let missing: "username" | "password" | undefined;
   if (state.rows.some(row => row.check === SSO && row.verdict === "fail")) {
     const settings = await readWithDeadline(abort => client.editableSettings({ signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", undefined, signal);
@@ -33,8 +43,8 @@ export async function resolveRunAccess(
   }
   const rows = state.rows.map(row => {
     if (row.verdict !== "fail") return row;
-    if (row.check === SSO) return setupRow(row, missing);
-    if (row.check === DUO) return setupRow(row, duoNotSetUp ? "duo" : undefined);
+    if (row.check === SSO && missing !== undefined) return setupRow(row, missing);
+    if (row.check === DUO && duoNotSetUp === true) return setupRow(row, "duo");
     return row;
   });
   return { state: "ready", rows };

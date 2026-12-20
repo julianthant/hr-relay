@@ -334,7 +334,8 @@ When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settin
 once at review for confirmed missing setup. The first missing username, password or Duo control
 receives focus. Closing Settings keeps the draft in the mounted workspace and reads readiness
 again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
-the failed check’s button to return to Account. An unavailable read does not establish missing setup.
+the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
+confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
 
 Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a

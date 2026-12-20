@@ -73,16 +73,16 @@ function focusReview(check: string) {
 }
 
 function useRunCheckNavigation(checks: Checks, props: RunStartDialogProps, lifecycle: Lifecycle) {
-  const { open, hidden, onFixCheck, rerun } = props;
+  const { open, hidden, settingsFix, rerun } = props;
   const { workflowId, installed, view, send } = lifecycle;
   const ready = open && !hidden && installed && checks.readOnlyReason === undefined && checks.state.state !== "checking";
   const visit = useRef<{ workflowId: string; source: RunStartRerun["source"] | undefined; check: string; returning: boolean } | null>(null);
   const fixCheck = (item: RunCheckRow) => {
-    if (!ready || item.fix === undefined || onFixCheck === undefined) return;
+    if (!ready || item.fix === undefined || settingsFix === undefined) return;
     visit.current = { workflowId, source: rerun?.source, check: item.check, returning: false };
     if (view.unattended === "waiting") send({ type: "attend" });
     checks.prepareAfterFix();
-    onFixCheck(item.fix.section, item.fix.target);
+    settingsFix.open(item.fix.section, item.fix.target);
   };
   useEffect(() => {
     const prior = visit.current;
@@ -106,8 +106,7 @@ export type RunStartDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hidden?: boolean;
-  duoNotSetUp?: boolean | undefined;
-  onFixCheck?: (section: string, target?: string) => void;
+  settingsFix?: Readonly<{ duoNotSetUp?: boolean | undefined; open: (section: string, target?: string) => void }>;
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
@@ -139,7 +138,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
-  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp: props.duoNotSetUp,
+  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp: props.settingsFix?.duoNotSetUp,
     prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
   const fixCheck = useRunCheckNavigation(checks, props, lifecycle);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);

@@ -43,7 +43,7 @@ it.each([true, false])("returns from missing Duo to explicit rerun review with o
   let read = pending;
   const { dialog, plans, commands, previews } = await openOneClick({ readPreflight: () => read.promise }, { rerunInOneClick });
   const fixes: unknown[] = [];
-  const props = { duoNotSetUp: true, onFixCheck: (section: string, target?: string) => fixes.push([section, target]) };
+  const props = { settingsFix: { duoNotSetUp: true, open: (section: string, target?: string) => fixes.push([section, target]) } };
   await dialog.rerender(props);
   if (!rerunInOneClick) await dialog.press("Next");
   await act(async () => pending.resolve(h.readiness([{ check: "browser.duo-key", status: "fail" }])));
@@ -52,7 +52,7 @@ it.each([true, false])("returns from missing Duo to explicit rerun review with o
   assert.equal(previews.length, 0);
   await dialog.rerender({ ...props, hidden: true });
   read = refreshed;
-  await dialog.rerender({ ...props, duoNotSetUp: false });
+  await dialog.rerender({ settingsFix: { ...props.settingsFix, duoNotSetUp: false } });
   assert.equal(dialog.stage(), "Start");
   assert.equal(await dialog.enter({ on: document.body }), false);
   await act(async () => refreshed.resolve(h.READY));

@@ -15,13 +15,14 @@ const combined = h.readiness([outage, duo, signIn]);
 
 it("opens the username from keyboard review once and preserves input after cancellation", async () => {
   const onFixCheck = vi.fn();
-  const props = { duoNotSetUp: true, onFixCheck };
+  const props = { settingsFix: { duoNotSetUp: true, open: onFixCheck } };
   const settings = settingsStoryServer({ credentials: "empty" });
   const readPreflight = vi.fn(async () => combined);
   const dialog = await h.openDialog(h.stubClient({
     readPreflight, editableSettings: options => settings.client.editableSettings(options),
   }));
   await dialog.rerender(props);
+  assert.deepEqual(onFixCheck.mock.calls, []);
   await dialog.type(h.TYPED);
   assert.equal(await dialog.enter({ on: document.body }), true);
   assert.deepEqual(onFixCheck.mock.calls, [["account", "protected.ucpathUserId"]]);
@@ -47,7 +48,7 @@ it("opens the password before Duo when only the username is present", async () =
   store.readback.entries.ucpathPassword = { present: false };
   const onFixCheck = vi.fn();
   const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => combined, editableSettings: async () => settings }));
-  await dialog.rerender({ duoNotSetUp: true, onFixCheck });
+  await dialog.rerender({ settingsFix: { duoNotSetUp: true, open: onFixCheck } });
   await dialog.type(h.TYPED);
   await dialog.press("Next");
   assert.deepEqual(onFixCheck.mock.calls, [["account", "protected.ucpathPassword"]]);
@@ -57,7 +58,7 @@ it("discards a delayed credential read when the replacement check reports an out
   const settings = settingsStoryServer({ credentials: "empty" });
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof settings.client.editableSettings>>>();
   const onFixCheck = vi.fn();
-  const props = { duoNotSetUp: true, onFixCheck };
+  const props = { settingsFix: { duoNotSetUp: true, open: onFixCheck } };
   let report = combined;
   const editableSettings = vi.fn(() => pending.promise);
   const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => report, editableSettings }));
@@ -77,7 +78,7 @@ it("discards a delayed credential read when the replacement check reports an out
 
 it("keeps configured access, local checks and sample refusals out of Account", async () => {
   const onFixCheck = vi.fn();
-  const props = { duoNotSetUp: false, onFixCheck };
+  const props = { settingsFix: { duoNotSetUp: false, open: onFixCheck } };
   const settings = settingsStoryServer();
   let report = combined;
   const dialog = await h.openDialog(h.stubClient({
@@ -87,7 +88,7 @@ it("keeps configured access, local checks and sample refusals out of Account", a
   await dialog.type(h.TYPED);
   await dialog.press("Next");
   assert.equal(dialog.disabled("Start run"), true);
-  assert.equal(document.querySelector("[data-run-check-fix]"), null);
+  assert.ok(document.querySelector("[data-run-check-fix]") === null);
   for (const next of [h.READY, h.readiness([{ check: "config.valid", status: "pass" }]),
     { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "Sample dashboard" } as const]) {
     await dialog.rerender({ ...props, hidden: true });
@@ -105,7 +106,7 @@ it("keeps combined failures out of Account when credential presence cannot be re
   const dialog = await h.openDialog(h.stubClient({
     readPreflight: async () => combined, editableSettings: options => settings.client.editableSettings(options),
   }));
-  await dialog.rerender({ duoNotSetUp: true, onFixCheck });
+  await dialog.rerender({ settingsFix: { duoNotSetUp: true, open: onFixCheck } });
   await dialog.type(h.TYPED);
   await dialog.press("Next");
   assert.equal(onFixCheck.mock.calls.length, 0);
@@ -118,7 +119,7 @@ it("leaves passing and local workflows alone without reading protected settings"
   const editableSettings = vi.fn(async () => {
     throw new Error("Unexpected settings read");
   });
-  const props = { duoNotSetUp: true, onFixCheck };
+  const props = { settingsFix: { duoNotSetUp: true, open: onFixCheck } };
   let report = h.readiness([{ check: "config.valid", status: "pass" }]);
   const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => report, editableSettings }));
   await dialog.rerender(props);
@@ -127,7 +128,21 @@ it("leaves passing and local workflows alone without reading protected settings"
   assert.equal(dialog.disabled("Start run"), false);
   await dialog.rerender({ ...props, hidden: true });
   report = h.READY;
-  await dialog.rerender({ ...props, duoNotSetUp: false });
+  await dialog.rerender({ settingsFix: { duoNotSetUp: false, open: onFixCheck } });
   assert.equal(dialog.disabled("Start run"), false);
   assert.deepEqual([onFixCheck.mock.calls.length, editableSettings.mock.calls.length], [0, 0]);
+});
+
+it("does not offer to fix Duo when its setup status is unknown", async () => {
+  const open = vi.fn();
+  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => h.readiness([duo]) }));
+  await dialog.rerender({ settingsFix: { open } });
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  assert.match(dialog.text(), /couldn’t verify the Duo security key/u);
+  assert.ok(h.buttons().some(button => h.buttonName(button) === "Check again: Duo security key"));
+  assert.ok(document.querySelector("[data-run-check-fix]") === null);
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  assert.deepEqual(open.mock.calls, []);
 });
