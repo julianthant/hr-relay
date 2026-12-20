@@ -7,10 +7,10 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { repeatEvidenceDigest } from "../../../../src/models/run/rerun.js";
 import { ProtectedInputBindingsSchema } from "../../../../src/models/write-safety/protected-input.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { oneTimeWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { oneTimeWriteDescriptor, unprovableWriteFixture, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 
-const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
+const { harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);
 
 async function authorizedRepeat() {
@@ -46,6 +46,39 @@ async function authorizedRepeat() {
   h.world.probeResults.push({ state: "present", proof });
   return { h, baseline, repeat, proof };
 }
+
+it("refuses a prior absence release when the current contract cannot prove absence", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock);
+  const initial = attemptingIntentFixture(run.envelope.runId);
+  assert.equal(h.database.authority.writeIntents.fenceAttempt({ ...initial, claim }).state, "fenced");
+  const { writeIntentId } = initial.intent;
+  h.database.authority.writeIntents.settleRetryable({
+    writeIntentId, generation: 1, expectedVersion: 1, now: WRITE_FIXTURE_NOW,
+    settlement: { state: "operator-confirmed-absent", writeIntentId, generation: 1,
+      operator: "local-operator", confirmedAt: WRITE_FIXTURE_NOW },
+  });
+  const before = intentByKey(h.database);
+  assert.equal(before?.status, "retryable");
+  await assert.rejects(h.execute(contextFor(run, claim, unprovableWriteFixture().descriptor)), /empty form/u);
+  assert.deepEqual(intentByKey(h.database), before);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("previews an empty form before prepare without settling an unprovable write", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ dryRun: true }));
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+  h.world.probeResults.push(absent);
+  const preview = await h.executeDryRun(contextFor(run, claim, unprovableWriteFixture().descriptor, true));
+  assert.deepEqual(preview.probe, absent);
+  assert.ok(preview.outcome.state === "would-prepare" && preview.outcome.subject.state === "match");
+  assert.ok(preview.outcome.prepare);
+  assert.ok(!("disposition" in preview) && !("output" in preview));
+  assert.deepEqual(h.world.events.slice(0, 2), ["probe", "prepare"]);
+  assert.ok(!h.world.events.some(event => event.startsWith("commit-click:")));
+  assert.equal(intentByKey(h.database), undefined);
+});
 
 it("refuses an enqueued dry run even when the caller requests a real write", async () => {
   const h = await harness();

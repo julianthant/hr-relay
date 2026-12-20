@@ -97,12 +97,14 @@ export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) 
   const event = parkedEvent(source);
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
   const workflowAvailable = (deps.canonical === undefined ? deps.descriptors.resolve(authority.envelope.workflow) : descriptor) !== undefined;
+  const contracts = descriptor === undefined ? [] : descriptorRuntimeNodes(descriptor).flatMap(node =>
+    node.kind === "transaction" && node.commit.uses.id === intent.taskId ? [node.commit.uses.writeSafety] : []);
   const acceptsTransactionId = descriptor !== undefined
     && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
-    && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction"
-      && node.commit.uses.id === intent.taskId && acceptsRecheckTransactionId(node.commit.uses.writeSafety.completion));
-  return { ...source, ...event, descriptor, workflowAvailable, acceptsTransactionId };
+    && contracts.some(contract => acceptsRecheckTransactionId(contract.completion));
+  const absence = contracts.map(contract => contract.idempotency.recoveryAbsence).find(policy => policy.kind === "unprovable");
+  return { ...source, ...event, descriptor, workflowAvailable, acceptsTransactionId, absence };
 }
 
 export type ParkedWrite = ReturnType<typeof readParkedWrite>;
@@ -141,12 +143,12 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
   return check;
 }
 
-export function parkedPermissions({ readBack, descriptor, repositories, authority, intent }: ParkedWrite) {
+export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent }: ParkedWrite) {
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
-  return { canFileAgain, canMarkFailed, readBack };
+  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack };
 }
 
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,
@@ -173,7 +175,7 @@ export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof park
     parkedCode: intent.parkedCode,
     parkedMessage: `Write intent ${intent.writeIntentId} is parked (${intent.parkedCode}) for `
       + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(authority))}.`
-      + (workflowAvailable ? " Verify the target system, then use one typed resolution." : ""),
+      + (context.absence !== undefined ? ` ${context.absence.reason}` : workflowAvailable ? " Verify the target system, then use one typed resolution." : ""),
     subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
@@ -224,7 +226,7 @@ function parkedWriteProofContract(
     return unavailable(
       `${contract.commitTaskId}'s completion proof cannot be rendered as a form by this build: `
       + `${contract.proof.reason}. Nothing here will guess at a shape the kernel would then refuse — `
-      + "record the absence instead, or extend the proof describer.",
+      + "extend the proof describer.",
     );
   }
   return {

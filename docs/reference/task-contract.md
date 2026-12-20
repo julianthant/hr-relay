@@ -142,7 +142,9 @@ Schemas and functions keep their identities. The factory records the resulting o
 
 For commits, `assertWriteSafety` validates the proof round trip and same-store read references.
 Reconstructed output must equal the example, and present-probe proof must equal output proof.
-`recoveryAbsence` parses as `NegativeSettlementPolicy`.
+`recoveryAbsence` parses as `NegativeSettlementPolicy`. Use `{ kind: "unprovable", reason }` when a
+fresh read cannot prove a previous write failed. Supply a nonblank reason for the operator.
+The [write recovery rules](write-safety.md) still allow a first attempt and a positive receipt check.
 `unverifiableByPage` needs a reviewed task/reason and `operator-attestation` example.
 The reviewed policy has no entries, so that exception is unavailable.
 
