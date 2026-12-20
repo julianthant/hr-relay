@@ -67,6 +67,33 @@ it.each(["proved", "unproved"])("stops after an unused prepared worker exits wit
   }
 });
 
+it("cancels a starting health worker after discovery before committing to publication", async () => {
+  const f = await fixture();
+  const controller = new AbortController();
+  const owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
+  const closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+  const reading = Promise.withResolvers<notificationHealth.NotificationHealthReading>();
+  try {
+    const pass = notificationHealth.createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
+      signal: controller.signal, read: () => reading.promise })();
+    reading.resolve({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false });
+    await Promise.resolve();
+    const child = owned.mock.calls[0][0];
+    controller.abort();
+    const cancelledBeforeReady = child.killed;
+    await pass;
+    expect(cancelledBeforeReady).toBe(true);
+    expect(closed).toHaveBeenCalledWith(child);
+    expect(f.inbox.list("local-operator")).toEqual([]);
+    expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
+  } finally {
+    controller.abort();
+    owned.mockRestore();
+    closed.mockRestore();
+    await f.close();
+  }
+});
+
 it("keeps the failure of an exited prepared worker when publication starts before stop", async () => {
   const f = await fixture();
   const controller = new AbortController();
