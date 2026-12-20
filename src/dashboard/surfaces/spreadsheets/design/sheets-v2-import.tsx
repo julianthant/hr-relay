@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageBreadcrumbs, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
@@ -53,17 +53,13 @@ export function SharePointImport({ onClose, onAdd }: {
   const [link, setLink] = useState('');
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
-  const active = useRef(false);
-  useLayoutEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
+  const active = useRef<HTMLDivElement>(null);
   const close = () => {
-    active.current = false;
+    active.current = null;
     onClose();
   };
   const add = async () => {
-    const current = () => active.current;
+    const current = () => active.current !== null;
     setWorking(true);
     const added = await onAdd({ url: link.trim(), name: name.trim() }, current);
     if (!current()) return;
@@ -71,7 +67,7 @@ export function SharePointImport({ onClose, onAdd }: {
     else setWorking(false);
   };
   return <Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" className="sv2-dialog" title="Add a SharePoint link">
-    <DialogBody><div className="grid gap-3">
+    <DialogBody><div ref={active} className="grid gap-3">
       <FormField label="Workbook link"><Input aria-label="Workbook link" placeholder="https://…sharepoint.com/…" value={link} onChange={event => setLink(event.target.value)} /></FormField>
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
     </div></DialogBody>
