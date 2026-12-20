@@ -158,7 +158,7 @@ export function initializeInstallationWorkspace(recovery: StartupRecovery): void
     const removals: (() => void)[] = [];
     const controlLock = capturePriorPrivateFileLock(control, ".installation-mutation.lock");
     if (controlLock !== undefined) removals.push(controlLock);
-    if (lstatMaybe(join(control, "installation.json")) !== undefined) {
+    if (lstatMaybe(join(control, "installation.json")) !== undefined && !lstatMaybe(join(control, "flat-start-clean.json"))) {
       const locator = rawLocator(control, workspace), machine = join(locator.stateRoot, "machine");
       assertNoSymlinkComponents(machine);
       const files = { control, machine, resolvedLocator: locator, removals };

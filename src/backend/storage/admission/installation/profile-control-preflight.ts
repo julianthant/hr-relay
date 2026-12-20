@@ -182,10 +182,23 @@ function recoverLoginControl(paths: ProfileControlPaths, recovery: Recovery, sto
   return false;
 }
 
+function checkLoginStage(control: string, machine: string) {
+  if (lstatMaybe(join(control, ".login-removal.stage"))) {
+    if (["flat-start-clean.json", "login-removal.json", "journal.json", "account-deletion.json", "profile-publication.json",
+      "device-recertification.json", "profile-control-upgrade.json", "browser-root-upgrade.json", "restore-control-upgrade.json",
+      "registry-initials-upgrade.json", "security-key-only-upgrade.json"].some(name => lstatMaybe(join(control, name)))) {
+      fail("profile-login-upgrade-conflicting-journals");
+    }
+    assertNoSymlinkComponents(machine);
+    readStrict(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.literal(10) }));
+  }
+}
+
 export function preflightProfileFormats(control: string, workspace: string, stoppedForward: boolean, recovery: Recovery): void {
   const { restoreOperationId } = recovery;
   if (!lstatMaybe(join(control, "installation.json"))) return;
   const locator = rawLocator(control, workspace), machine = join(locator.stateRoot, "machine");
+  checkLoginStage(control, machine);
   if (preflightFlatStartClean(control, workspace, locator)) return;
   if (!lstatMaybe(machine)) return;
   assertProfileOperationFormats(machine);
