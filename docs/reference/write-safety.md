@@ -7,6 +7,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Protection | Enforcing module |
 | --- | --- |
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
+| Workflow launch availability | `src/backend/runs/start/launch-modes.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
@@ -109,7 +110,8 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+All nine commit contracts in this table declare `launch: { state: "live" }`. The declaration
+leaves their proof, key and recovery requirements in force. These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
@@ -163,7 +165,7 @@ handling, multi-row expansion, typing postbacks, or preservation of Address 3, C
 as Employee. The synthetic fixture proves adapter behavior, not live selector validity or these page
 behaviors.
 
-I-9 declarations live in `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+The I-9 write-safety and launch declarations live in `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 Profile save and remote-record creation have separate intents and proofs. The profile key protects
 unresolved attempts across email corrections. Fresh reuse of either saved effect requires an
 independent Tracker probe that proves the current target and matches the retained proof. Remote mode
@@ -270,6 +272,43 @@ when probe, note drain or activity-end persistence also fails. It cannot become 
 `captureProof` in `write-sequencer/saved-effect-verification.ts` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
 
 `settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
+
+## Launch availability
+
+`launchModes` in `src/backend/runs/start/launch-modes.ts` visits every transaction in the
+workflow's runtime graph and its bound child workflows, including descendants. The decision is
+independent of selected steps and conditional branches. A missing commit declaration, or a
+preview-only commit in a graph without dry-run support, yields `unverified` and blocks both modes.
+Otherwise any preview-only commit limits the entire graph to dry runs; distinct reasons and
+stop points are collected in traversal order. With all commits declared live, or no commits,
+the state is `live`; the existing graph dry-run support still governs the preview option.
+Standalone transaction-free workflows have no separate dry run. A delegated child whose
+only dry-run limitation is the absence of transaction nodes may inherit its parent's dry run.
+
+Launch availability is an additional admission policy. Installed environment Preflight,
+workbook readiness, approval, subject observation, fencing, read probes, receipts and recovery
+authority retain their own requirements. See [Task contract](task-contract.md#21-core-types)
+for the declaration and [Frontend and backend integration](frontend-backend-integration.md#launch-mode-wire)
+for its projection.
+
+`start-plan-service.ts` checks the requested mode during Preflight scope selection, test-subject
+admission and plan construction. The entry planner refuses unavailable capability before planning
+input (unsupported dry runs retain their existing refusal). Start confirmation rechecks the
+current descriptor and the reviewed plan's `dryRun` before enqueue.
+[Intake and Rerun](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out) use the same policy.
+There is no new stored mode field in plans or run envelopes. The requested `dryRun` remains
+authoritative, and launch metadata is outside the task and workflow contract fingerprint inputs.
+
+`run-admission.ts` checks the resolved descriptor and requested mode before allocating a run
+identity when a descriptor resolver is configured, as it is in dashboard composition.
+Delegated creation inherits the parent's mode and uses the same lifecycle admission.
+`run-recovery.ts` checks the retained mode before enqueueing a successor for Retry or Recover,
+including delegated successors. Existing command replay returns its recorded outcome.
+Same-attempt requeue retains the original mode and lifecycle recovery checks; it has no new
+launch check of its own. The runtime Preflight `runScope` checks the resolved run descriptor and
+envelope mode for top-level queued-run admission, worker claim and run session construction.
+A refusal there is blocked Preflight. This also constrains queued work created before a hold.
+A hold grants no authority to change an interrupted attempt's mode or resolve an uncertain write.
 
 ## Dry runs
 

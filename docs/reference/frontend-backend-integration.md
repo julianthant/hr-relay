@@ -51,6 +51,30 @@ inputs. A changed or new presentation requires operator approval, a UI-only impl
 mock data and references, then wiring. Workflow-varying counts, order, text, branches, and sources
 use existing components. Served Explorer timelines come from registered backend definitions.
 
+## Launch mode wire
+
+`GET /api/v1/bootstrap` serves `workflows[].start.launchModes` from
+`src/backend/runs/queries/bootstrap.ts`, using the shared graph policy in
+[Write safety](write-safety.md#launch-availability). The strict `LaunchModesSchema` and
+`LaunchModes` type live in `src/models/dashboard/bootstrap.ts`.
+
+| State | Fields besides `state` | Consumer contract |
+| --- | --- | --- |
+| `live` | `supportsDryRun` (boolean) | Preserve live choice and default. Offer dry run only when supported. |
+| `preview-only` | `supportsDryRun: true`, `reason`, `stopPoint` | Display the explanation and actual stop point. Require an explicit dry run choice, including for a previous live selection or Rerun. |
+| `unverified` | `supportsDryRun` (boolean), `reason` | Block both modes. The boolean describes graph support only. |
+
+The producer emits the field for every served workflow. The wire schema permits omission in
+older fixtures. Consumers must treat missing availability as unverified and reject malformed wire
+data. Start, Rerun (including one-click Rerun) and Intake must consult the current workflow's
+entry, independently of sample read-only access and environment readiness. They must send the
+existing `dryRun` boolean, preserving an interrupted attempt's mode. Prior runs, upload dry-run
+support and workflow selection grant no live capability.
+
+The wire and backend checks are available independently of presentation. The mounted mode
+choices require the separate Start and Rerun UI work. Port-specific preview holds require the
+corresponding sealed task declarations and verified workflow stop points in the installed ports.
+
 ## Assistant setup and preference transport
 
 `AssistantQueries` exposes the respond, turn queue, history, conversation, attachment and activity routes, plus the model catalog and

@@ -7,7 +7,7 @@ This reference describes spreadsheet preparation, OCR admission, artifact record
 | Canonical fields and cell coercion | `src/models/fields/` |
 | Intake projections, mappings, validation, manifests, and wires | `src/models/intake/` |
 | Upload, readback, and command preparation | `src/backend/runs/commands/intake-service.ts` |
-| Intake mutations | `src/backend/runs/commands/intake-commands.ts` |
+| Intake mutations and enqueue launch-mode admission | `src/backend/runs/commands/intake-commands.ts` |
 | Manifest validation and enqueue | `src/backend/runs/commands/intake-enqueue.ts` |
 | CSV and XLSX parsing | `src/backend/processing/spreadsheet/` |
 | OCR form vocabulary, instructions, and admission | `src/models/ocr/` |
@@ -317,7 +317,7 @@ Current dispositions are `valid`, `rejected`, or `excluded`. Rejection entries a
 
 ### 5.2 Commands and atomic fan-out
 
-The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/commands/families/intake.ts` defines their payloads using the shared envelope fields. `src/rules/commands/commands.ts` exports the request schema. `intake-commands.ts` owns application.
+The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/commands/families/intake.ts` defines their payloads using the shared envelope fields. `src/rules/commands/commands.ts` exports the request schema. `intake-commands.ts` owns application and checks the current launch mode on enqueue.
 
 | Command | Effect |
 | --- | --- |
@@ -330,7 +330,7 @@ The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/
 
 Mapping changes clear validation. Content-identical mapping, correction, and exclusion actions can be no-ops. Preparation commands use current authority rather than applying a general expected-version CAS. Selecting a comparison explicitly checks its observed version. Enqueue always checks `expectedVersion`.
 
-Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
+Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, current [launch availability](write-safety.md#launch-availability), ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 
 The composition's selected config identity must resolve to a stored snapshot with the same fingerprint. Each valid stored input passes protected-input admission and the current transform-free canonical input schema. The kernel refuses an existing reserved manifest rather than adopting it.
 
@@ -357,6 +357,10 @@ The query checks run, workflow/item, attempt, claim generation, descriptor ident
 ### 6.2 Source-bound Rerun
 
 `src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. Eligible sources include terminal `done`, `failed`, `interrupted`, or `cancelled` runs and the supported corrected-gate case. The planner refuses uncertain writes.
+
+The Start plan service checks the requested mode against current launch availability before planning
+a Rerun, and confirmation checks again before enqueue. An interrupted Rerun retains its original
+`dryRun` setting. A fresh Rerun requires an explicitly supported requested mode.
 
 Prior transactions provide repeat-warning evidence, not execution authority. The warning acknowledgment and final start consumption remain separate boundaries. [Write safety](write-safety.md) owns their execution and repeat-consent requirements.
 
