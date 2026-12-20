@@ -348,7 +348,7 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
   empty name restores the default (`surfaces/shared/rename/renameable-title.tsx`).
 - A rail row's running count is its accessible description ("2 running"), not a visible pill
   (`surfaces/shell/workflow-rail.tsx`).
-- Settings navigation is grouped Personal (General, Account), Advanced (served sections), Data
+- Settings navigation is grouped Workspace (General, Account), Advanced (served sections), Data
   (Spreadsheets, Explorer, Analytics) and Help (Keyboard) (`surfaces/settings/settings-model.ts`).
 - Duo setup shows one status per method: Not started, Waiting for Duo, Added, Not confirmed or
   Unavailable (`surfaces/shell/onboarding-setup.tsx`).

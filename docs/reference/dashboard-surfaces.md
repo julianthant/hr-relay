@@ -540,7 +540,7 @@ are retained within the mounted page. Unsaved and uncertain settings drafts part
 
 | Group | Pages |
 | --- | --- |
-| Personal | `general` General, `account` Account |
+| Workspace | `general` General, `account` Account |
 | Data | `spreadsheets` Spreadsheets, `explorer` Explorer, `activity` Analytics |
 | Help | `keyboard` Keyboard |
 

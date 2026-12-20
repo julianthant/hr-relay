@@ -51,6 +51,7 @@
 .settings-takeover .ds-path-control > button { min-width:70px;height:28px; }
 .settings-takeover [data-settings-path^="annualDates."] .settings-compact-control { width:153px;margin-left:auto; }
 .settings-university-access > .ds-form-group { margin-top:var(--ds-settings-card-gap); }
+.settings-university-access > .settings-compact-form + div:has(> .ds-form-group) { margin-top:var(--ds-space-loose); }
 .settings-takeover .settings-account-page .ds-result-row-value button[data-slot="button"]:not([aria-label]) { width:112px; }
 .settings-search-arrival[data-held="true"]::before { animation: none; opacity: 1; }
 .settings-fix-banner { position: sticky; top: 0; z-index: 2; background: var(--ui-canvas); }

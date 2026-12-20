@@ -17,7 +17,7 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", MeasurementFreeResizeObserver);
 
 const APPROVED_NAV: [string, string[]][] = [
-  ["Personal", ["general", "account"]],
+  ["Workspace", ["general", "account"]],
   ["Data", ["spreadsheets", "explorer", "activity"]],
   ["Help", ["keyboard"]],
 ];
@@ -56,7 +56,7 @@ async function mountFailedRead(section: string): Promise<HTMLElement> {
 }
 
 describe("canonical Settings navigation", () => {
-  it("serves Personal, Data and Help while the editable settings projection is unavailable", () => {
+  it("serves Workspace, Data and Help while the editable settings projection is unavailable", () => {
     const groups = buildSettingsNav();
     assert.deepEqual(navOf(groups), APPROVED_NAV);
     assert.ok(groups.flatMap(group => group.entries).every(entry => entry.source === "client"));
@@ -68,7 +68,7 @@ describe("canonical Settings navigation", () => {
 
   it("moves Spreadsheets into Data and has no Status group", () => {
     const groups = buildSettingsNav();
-    assert.ok(!groups.find(group => group.id === "personal")?.entries.some(entry => entry.id === "spreadsheets"));
+    assert.ok(!groups.find(group => group.id === "workspace")?.entries.some(entry => entry.id === "spreadsheets"));
     assert.ok(groups.find(group => group.id === "data")?.entries.some(entry => entry.id === "spreadsheets"));
     assert.ok(!groups.some(group => group.id === "status"));
   });
