@@ -691,7 +691,8 @@ Accessibility:
 - Do not duplicate a visible reason in a tooltip that makes assistive technology announce it twice.
 - Use live regions for changes, not every standing fact rendered on mount. Announce a failed notification
   open inside the modal panel and leave focus on the row for retry. Choosing Keep editing in Settings
-  returns focus to the same notification and lets the operator try again immediately.
+  returns focus to the same notification and lets the operator try again immediately, even if browser Back
+  replaces the confirmation while it is open.
 
 Compare against [MOCKS.md](src/dashboard/MOCKS.md) before judging a visual difference, and read
 [the wiring contract](docs/reference/frontend-backend-integration.md) before replacing a producer.

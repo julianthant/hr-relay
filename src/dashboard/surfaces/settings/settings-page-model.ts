@@ -16,11 +16,7 @@ export function useSettingsAccessNotice(activeId: string | undefined) {
       : "Settings changes are available when the environment check succeeds. Retry the check if it fails." } as const;
 }
 
-export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
-  const [pendingExit, setPendingExit] = useState<{ proceed: () => void; cancel: (() => void) | undefined }>();
-  const exitFocusTarget = useRef<HTMLElement | null>(null);
-  const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
-  const hasDirtyDraft = totalDirty > 0;
+function useBeforeUnload(hasDirtyDraft: boolean): void {
   useEffect(() => {
     if (!hasDirtyDraft) return undefined;
     const preventUnload = (event: BeforeUnloadEvent): void => {
@@ -30,13 +26,25 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     window.addEventListener("beforeunload", preventUnload);
     return () => window.removeEventListener("beforeunload", preventUnload);
   }, [hasDirtyDraft]);
+}
+
+export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
+  const [pendingExit, setPendingExit] = useState<{ proceed: () => void; cancel: (() => void) | undefined }>();
+  const latestExit = useRef<typeof pendingExit>(undefined);
+  const exitFocusTarget = useRef<HTMLElement | null>(null);
+  const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
+  const hasDirtyDraft = totalDirty > 0;
+  useBeforeUnload(hasDirtyDraft);
   const requestExit = useCallback((proceed: () => void, cancel?: () => void): void => {
-    if (hasDirtyDraft) {
-      exitFocusTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setPendingExit({ proceed, cancel });
-      return;
+    const displaced = latestExit.current;
+    displaced?.cancel?.();
+    const next = hasDirtyDraft ? { proceed, cancel } : undefined;
+    if (next === undefined || displaced === undefined) {
+      exitFocusTarget.current = next !== undefined && document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
-    proceed();
+    latestExit.current = next;
+    setPendingExit(next);
+    if (next === undefined) proceed();
   }, [hasDirtyDraft]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -53,16 +61,20 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     return () => onExitGuardChange?.(undefined);
   }, [onExitGuardChange, requestExit]);
   const discardAndExit = (): void => {
-    if (pendingExit === undefined) throw new Error("Settings discard was confirmed without a pending exit");
+    const confirmed = latestExit.current;
+    if (confirmed === undefined) throw new Error("Settings discard was confirmed without a pending exit");
     exitFocusTarget.current = null;
     editor.discard();
     editor.protectedEditor.discard();
+    latestExit.current = undefined;
     setPendingExit(undefined);
-    pendingExit.proceed();
+    confirmed.proceed();
   };
   const keepEditing = (): void => {
+    const cancelled = latestExit.current;
+    latestExit.current = undefined;
     setPendingExit(undefined);
-    pendingExit?.cancel?.();
+    cancelled?.cancel?.();
   };
   return { pendingExit, keepEditing, exitFocusTarget, totalDirty, requestExit, discardAndExit };
 }

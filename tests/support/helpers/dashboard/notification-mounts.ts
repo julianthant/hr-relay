@@ -85,6 +85,10 @@ export function notificationMounts(createHost: () => { host: HTMLElement; root: 
     const { client, reads } = inboxClient(requested, missing, mixed, intercept);
     const query = view === "settings" ? "&settings=general" : view ? `&view=${encodeURIComponent(JSON.stringify(view))}` : "";
     window.history.replaceState(null, "", `/?day=2026-08-02${query}`);
+    if (view === "settings") {
+      window.history.replaceState({ hrDashboardRouteCursor: 0 }, "", "/?day=2026-08-02");
+      window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `/?day=2026-08-02${query}`);
+    }
     const { host, root } = createHost();
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => workflowComposition(sources) }) })));
     const draft = view === "settings" ? await editSettings() : undefined;

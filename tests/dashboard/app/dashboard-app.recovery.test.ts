@@ -17,6 +17,8 @@ import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
+Reflect.set(globalThis, "cancelAnimationFrame", clearTimeout);
 afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 for (const state of ["pending", "uncertain", "confirmed", "refused", "conflict"] as const) {
@@ -70,5 +72,57 @@ it.each([
     assert.ok(host.textContent?.includes("Reload"));
   } finally {
     await act(async () => root.unmount()); host.remove();
+  }
+});
+
+it("announces an enabled local recovery notice without a destination on Enter", async () => {
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const dispatch = vi.fn(transport.executeCommand);
+  const client = { ...transport, executeCommand: dispatch };
+  const actorId = FIXTURE_BOOTSTRAP.actor.id;
+  const request = CommandRequestSchema.parse({
+    family: "run", type: "cancel", commandId: "00000000-0000-4000-8000-000000000777",
+    requestedAt: FIXTURE_BOOTSTRAP.serverClock.now, requestedBy: actorId, source: "dashboard",
+    target: { runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, expectedVersion: 1 },
+  });
+  const feedback = formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_OUTCOME_UNCERTAIN", {}));
+  vi.spyOn(CommandExecutor.prototype, "retainedAttempts").mockReturnValue([{
+    request, body: JSON.stringify(request), scope: { actorId, client, authority: {}, dayRequest: {} },
+    state: "settled", outcome: { kind: "uncertain", commandId: request.commandId, feedback },
+  }]);
+  window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}`);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client,
+      children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }) })));
+    const bell = host.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]');
+    assert(bell);
+    await act(async () => bell.click());
+    const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
+    assert(panel);
+    const row = [...panel.querySelectorAll<HTMLButtonElement>("button.notice-main")]
+      .find(button => button.textContent?.includes("cancel: outcome unknown"));
+    assert(row && !row.disabled);
+    const status = [...panel.querySelectorAll('[role="status"]')].find(region => region.textContent === "");
+    assert(status);
+    assert.equal(status.textContent, "");
+    const route = location.search;
+    row.focus();
+    await act(async () => {
+      row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      row.click();
+    });
+    assert.equal(status.textContent, "Couldn't open this notification");
+    assert.equal(status.closest('[inert], [aria-hidden="true"]'), null);
+    assert.equal(document.activeElement, row);
+    assert.equal(row.closest("li")?.dataset.unread, "true");
+    assert.equal(location.search, route);
+    assert.equal(dispatch.mock.calls.length, 0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });
