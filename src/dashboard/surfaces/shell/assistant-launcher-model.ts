@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { MarkState } from "./assistant-mark-model.js";
 
 let opened: boolean | undefined;
@@ -37,37 +37,36 @@ export function focusAssistantPanel(panel: HTMLElement): void {
   target.focus({ preventScroll: true });
 }
 
-export function useAssistantPanelFocus(opened: boolean, revealed: boolean): () => void {
-  const previouslyFocused = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    const remember = (event: FocusEvent) => {
-      const target = event.target;
-      previouslyFocused.current = target instanceof HTMLElement && target.closest("#hub-shell-assistant") ? target : null;
-    };
-    const outside = (event: PointerEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest("#hub-shell-assistant")) previouslyFocused.current = null;
-    };
-    document.addEventListener("focusin", remember);
-    document.addEventListener("pointerdown", outside, true);
-    return () => {
-      document.removeEventListener("focusin", remember);
-      document.removeEventListener("pointerdown", outside, true);
-    };
-  }, []);
-  useLayoutEffect(() => {
-    if (!revealed) {
-      assistantOpen.set(false);
-      return;
-    }
-    const panel = document.getElementById("hub-shell-assistant");
-    if (opened && panel) focusAssistantPanel(panel);
-  }, [opened, revealed]);
-  return () => {
-    const previous = previouslyFocused.current;
-    if (!previous || document.activeElement !== document.body) return;
-    if (previous.isConnected && !previous.closest("[hidden], [inert]") && !previous.matches(":disabled")) return;
-    const panel = document.getElementById("hub-shell-assistant");
-    if (panel) focusAssistantPanel(panel);
+export function createAssistantPanelFocus() {
+  let previouslyFocused: HTMLElement | null = null;
+  const remember = (event: FocusEvent) => {
+    const target = event.target;
+    previouslyFocused = target instanceof HTMLElement && target.closest("#hub-shell-assistant") ? target : null;
+  };
+  const outside = (event: PointerEvent) => {
+    if (!(event.target instanceof Element) || !event.target.closest("#hub-shell-assistant")) previouslyFocused = null;
+  };
+  return {
+    connect(opened: boolean, revealed: boolean) {
+      document.addEventListener("focusin", remember);
+      document.addEventListener("pointerdown", outside, true);
+      if (!revealed) assistantOpen.set(false);
+      else {
+        const panel = document.getElementById("hub-shell-assistant");
+        if (opened && panel) focusAssistantPanel(panel);
+      }
+      return () => {
+        document.removeEventListener("focusin", remember);
+        document.removeEventListener("pointerdown", outside, true);
+      };
+    },
+    restore: () => {
+      const previous = previouslyFocused;
+      if (!previous || document.activeElement !== document.body) return;
+      if (previous.isConnected && !previous.closest("[hidden], [inert]") && !previous.matches(":disabled")) return;
+      const panel = document.getElementById("hub-shell-assistant");
+      if (panel) focusAssistantPanel(panel);
+    },
   };
 }
 
