@@ -1,6 +1,7 @@
 import { RotateCcw } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
+import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useServedView } from "../../state/served-clock.js";
 import { dsBorder, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
@@ -18,7 +19,8 @@ function RunTimingText({ surface, nowIso }: { surface: Parameters<typeof runTimi
   return <span className="shrink-0 whitespace-nowrap" title={runTiming(surface, nowIso, isTerminalQueueStatus)?.title}>{text}</span>;
 }
 
-function rowFooterLine(row: QueueRowProps, derived: RowDerived) {
+function RowFooterLine({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+  const reason = useDashboardReadOnlyReason();
   const { surface, itemGroup, handlers } = row;
   const { onAction, onPreviewAction } = handlers;
   const nowIso = row.state.nowIso;
@@ -59,7 +61,7 @@ function rowFooterLine(row: QueueRowProps, derived: RowDerived) {
       </div>
       <div className="flex shrink-0 items-center gap-[var(--ds-space-hair)]">
         {retryFailed.length > 0 && <IconActionButton tone="primary" icon={<RotateCcw aria-hidden className={dsIcon.md} />}
-          label={`Retry ${retryFailed.length} failed`} title={`Retry the ${retryFailed.length} failed ${retryFailed.length === 1 ? "person" : "people"} only`}
+          disabled={reason !== undefined} label={`Retry ${retryFailed.length} failed`} title={`Retry the ${retryFailed.length} failed ${retryFailed.length === 1 ? "person" : "people"} only`}
           onClick={event => { event.stopPropagation(); retryFailed.forEach(run => run()); }} />}
         <FooterActions
           actions={derived.actions}
@@ -99,5 +101,5 @@ function batchFooterLine(row: QueueRowProps, derived: RowDerived, batch: QueueBa
 }
 
 export function QueueRowFooter({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  return row.batch === undefined ? rowFooterLine(row, derived) : batchFooterLine(row, derived, row.batch);
+  return row.batch === undefined ? <RowFooterLine row={row} derived={derived} /> : batchFooterLine(row, derived, row.batch);
 }

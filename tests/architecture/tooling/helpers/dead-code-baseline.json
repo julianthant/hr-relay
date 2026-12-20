@@ -310,7 +310,7 @@
     "tests/support/fixtures/dashboard/fixture-run-captures.ts": 2,
     "tests/support/fixtures/dashboard/fixture-start.ts": 1,
     "tests/support/fixtures/dashboard/fixture-storage.ts": 1,
-    "tests/support/fixtures/dashboard/run-dialog-story-fixtures.ts": 3,
+    "tests/support/fixtures/dashboard/run-dialog-story-fixtures.ts": 2,
     "tests/support/fixtures/dashboard/sessions-notifications-story-fixtures.ts": 3,
     "tests/support/fixtures/dashboard/sessions-sample.ts": 1,
     "tests/support/fixtures/dashboard/spreadsheet-mock-data.ts": 1,

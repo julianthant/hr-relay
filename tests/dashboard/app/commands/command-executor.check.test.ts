@@ -199,3 +199,22 @@ it("parks an unknown run or start outcome whatever a surface read-back reports",
     assert.equal(h.executor.retainedAttempts()[0].outcome?.kind, "uncertain");
   }
 });
+
+it.each(["Sample dashboard is read-only.", "Dashboard environment is unavailable."])("blocks new and retained start commands under %s", async readOnlyReason => {
+  const h = harness();
+  const request = CommandRequestSchema.parse({ ...command(), family: "start", type: "start-run",
+    target: { workflowId: "person-lookup", startPlanId: id(50), expectedVersion: 1 },
+    payload: Object.fromEntries(["descriptorFingerprint", "configFingerprint", "ingressSchemaHash", "canonicalInputSchemaHash", "inputFingerprint"].map(key => [key, "ab".repeat(32)])) });
+  const options = h.options();
+  h.setReply(() => ({ state: "pending", commandId: request.commandId }));
+  assert.equal((await h.executor.execute(request, options)).kind, "uncertain");
+  h.replaceScope({ ...options.scope, readOnlyReason });
+  assert.equal((await h.executor.replay(request.commandId, h.options())).kind, "refused");
+  assert.equal((await h.executor.execute({ ...request, commandId: id(51) }, h.options())).kind, "refused");
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.executor.retainedAttempts().length, 1);
+  h.replaceScope(options.scope);
+  assert.equal((await h.executor.replay(request.commandId, options)).kind, "uncertain");
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[0], h.sent[1]);
+});

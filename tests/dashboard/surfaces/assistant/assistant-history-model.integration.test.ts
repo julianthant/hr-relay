@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, it } from 'vitest';
+import { afterEach, it, vi } from 'vitest';
+import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { useAssistantController, watchToast } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
-import { AssistantRunWatchEventSchema, type AssistantRunWatchEvent } from '../../../../src/models/dashboard/assistant.js';
+import { createAssistantHistory, useAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { DashboardAccessContext } from '../../../../src/dashboard/state/client-context-model.js';
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantModelPreferenceViewSchema, AssistantRunWatchEventSchema, type AssistantRunWatchEvent } from '../../../../src/models/dashboard/assistant.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { resultClient } from '../../../support/helpers/dashboard/assistant-served-client.js';
 
@@ -61,4 +63,69 @@ it('holds an event that arrives before the toast is bound and hands it over once
   history.onWatch(events => got.push(...events.map(item => item.title)));
   assert.equal(got.length, 1);
   server.close();
+});
+
+it('keeps History pending through rapid access recovery and rejects stale store actions', async () => {
+  const server = assistantHistoryServer();
+  const writes = vi.fn(server.client.assistantHistoryWrite.bind(server.client));
+  try {
+    await server.client.assistantHistoryWrite({ operation: 'create', conversationId: randomUUID(), title: 'Synthetic saved chat' });
+    const list = await server.client.assistantHistory();
+    const revoked = Promise.withResolvers<typeof list>(), recovered = Promise.withResolvers<typeof list>();
+    const historyReads = [Promise.resolve(list), revoked.promise, recovered.promise];
+    const signals: (AbortSignal | undefined)[] = [];
+    const conversation = vi.fn(server.client.assistantConversation.bind(server.client));
+    const assistantRespond = vi.fn<AssistantQueries['assistantRespond']>(async () => {
+      throw new Error('History recovery must not send a chat turn');
+    });
+    const client = { ...server.client, assistantRespond, assistantHistoryWrite: writes, assistantConversation: conversation,
+      assistantModelPreference: async () => AssistantModelPreferenceViewSchema.parse({ profileId: server.profileId, epoch: 1, revision: 0,
+        preference: { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } }),
+      assistantHistory(signal?: AbortSignal) {
+        signals.push(signal);
+        return historyReads.shift() ?? server.client.assistantHistory();
+      },
+    };
+    let latest: ReturnType<typeof useAssistantHistory> | undefined;
+    const snapshot = () => latest;
+    function Probe() {
+      latest = useAssistantHistory(client, true, server);
+      return null;
+    }
+    root = createRoot(document.createElement('div'));
+    const render = (value: 'installed' | 'unavailable') => act(async () => {
+      root?.render(createElement(DashboardAccessContext.Provider, { value }, createElement(Probe)));
+    });
+    await render('installed');
+    await vi.waitFor(() => assert.ok(snapshot()?.store));
+    const installed = snapshot()?.store;
+    assert.ok(installed);
+    await render('unavailable');
+    await vi.waitFor(() => assert.equal(signals.length, 2));
+    assert.equal(signals[0]?.aborted, true);
+    await render('installed');
+    await vi.waitFor(() => assert.equal(signals.length, 3));
+    assert.equal(signals[1]?.aborted, true);
+    assert.equal(snapshot()?.pending, true);
+    assert.equal(snapshot()?.store, undefined);
+    await assert.rejects(installed.chats.create(), { name: 'AbortError' });
+    assert.equal(writes.mock.calls.length, 0);
+
+    await act(async () => revoked.resolve(list));
+    assert.equal(conversation.mock.calls.length, 1);
+    assert.equal(snapshot()?.pending, true);
+    assert.equal(snapshot()?.store, undefined);
+    await act(async () => recovered.resolve(list));
+    await vi.waitFor(() => assert.ok(snapshot()?.store));
+    const fresh = snapshot()?.store;
+    assert.ok(fresh);
+    assert.notEqual(fresh, installed);
+    assert.equal(snapshot()?.pending, false);
+    await act(async () => { await fresh.chats.create(); });
+    assert.equal(writes.mock.calls.length, 1);
+    assert.equal(writes.mock.calls[0]?.[1]?.aborted, false);
+    assert.equal(assistantRespond.mock.calls.length, 0);
+  } finally {
+    server.close();
+  }
 });
