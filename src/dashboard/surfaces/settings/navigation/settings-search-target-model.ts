@@ -3,7 +3,9 @@ import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js
 
 export const SettingsSearchTargetContext = createContext<{ target?: string; visit: number }>({ visit: 0 });
 
-type SettingsSearchArrival = Readonly<{ target: string | undefined; visit: number; section: string | undefined; label?: string; hold?: boolean }>;
+type SettingsSearchArrival = Readonly<{
+  target: string | undefined; visit: number; section: string | undefined; label?: string; hold?: boolean; duoReturnFocus?: RefObject<boolean>;
+}>;
 
 function focusArrival(row: HTMLElement, label: string | undefined, hold: boolean) {
   const group = row.closest<HTMLElement>(".ds-form-group");
@@ -42,11 +44,16 @@ function focusArrival(row: HTMLElement, label: string | undefined, hold: boolean
   };
 }
 
-export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, { target, visit, section, label, hold = false }: SettingsSearchArrival): void {
+export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, { target, visit, section, label, hold = false, duoReturnFocus }: SettingsSearchArrival): void {
   const revealed = useContext(FirstScreenRevealedContext);
   useEffect(() => {
     const container = content.current;
     if (!revealed || container === null || target === undefined) return undefined;
+    if (duoReturnFocus?.current) {
+      duoReturnFocus.current = false;
+      const active = document.activeElement;
+      if (active !== document.body && active !== container.closest(".settings-takeover")) return undefined;
+    }
     let row: HTMLElement | undefined;
     let restore: (() => void) | undefined;
     let frame = 0;
@@ -80,5 +87,5 @@ export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | nul
       stop();
       restore?.();
     };
-  }, [content, target, visit, section, label, hold, revealed]);
+  }, [content, target, visit, section, label, hold, revealed, duoReturnFocus]);
 }

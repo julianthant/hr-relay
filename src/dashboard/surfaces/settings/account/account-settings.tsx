@@ -12,6 +12,7 @@ import { formatInstantDate } from "../../../lib/date-format.js";
 import { readBack } from "../../../app/commands/command-readback.js";
 import { DuoKeyNameSchema, type DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
 import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
+import { SettingsSearchTargetContext } from "../navigation/settings-search-target-model.js";
 import { EditTextDialog, PencilRow } from "./account-pencil-rows.js";
 import { sendKeyChange, useDuoKeyList, withPending, type DuoKeysPort, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
 
@@ -50,6 +51,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
   const { duoKeys, duoNotSetUp, onDuoSetup } = page;
   const access = useContext(DashboardAccessContext);
   const revealed = useContext(FirstScreenRevealedContext);
+  const { target } = useContext(SettingsSearchTargetContext);
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
@@ -77,7 +79,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
       {credentialsNotice}
       {ucpath}
       <div ref={node => {
-        if (!node || !revealed || !page.returnFocus?.current) return;
+        if (!node || !revealed || target === DUO_SECURITY_TARGET || !page.returnFocus?.current) return;
         const row = node.querySelector<HTMLElement>(`[data-settings-path="${DUO_SECURITY_TARGET}"]`);
         if (!row) return;
         const active = document.activeElement;

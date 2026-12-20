@@ -904,10 +904,12 @@ For an interrupted legacy setup, Finish remains unavailable until the security k
 Finishing and cancellation stay pending until their owners settle. After a confirmed cancellation,
 the dashboard reads workspace state again before mounting the shell. In Account, Set up Duo
 requires a confirmed protected read of both UCSD fields. The operator commits the first key
-with Use this key. A confirmed return to Account focuses the Duo row.
+with Use this key. After verified completion or cancellation, the return to Account waits for
+reveal and focuses the Duo row if focus is still free or on the Settings frame. A link to the
+Duo row, including from a workflow check, follows the same rule on return.
 
 If Set up Duo finds a first-key draft from an earlier session, the Interrupted Duo setup screen
-focuses its heading and offers Cancel setup. Verified cancellation returns focus to the Duo row.
+focuses its heading and offers Cancel setup.
 The operator chooses Set up Duo again to start a fresh attempt. If cancellation cannot be verified,
 the recovery notice receives focus and directs the operator to reload and check Account.
 
