@@ -10,15 +10,11 @@ import type { CommandExecutor, CommandOutcome, CommandReadbackVerification } fro
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 import { commandChanged, commandEffect, identityHolds, same } from "./intake-command-effects.js";
+import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
 
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
 export type IntakeCommand = IntakeCommandInput extends infer Request ? Request extends IntakeCommandInput ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never : never;
-export type CommandProblem =
-  | { readonly kind: "rejected"; readonly code: string; readonly message: string }
-  | { readonly kind: "confirmation-required"; readonly message: string }
-  | { readonly kind: "conflict"; readonly currentVersion: number; readonly message: string }
-  | { readonly kind: "transport"; readonly message: string; readonly cause?: unknown };
 interface IntakeAttemptEvidence { readonly before: IntakeSessionWire; readonly pendingKey: string; readonly zone: string }
 const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvidence>>();
 
@@ -53,16 +49,7 @@ type CommandContext = Readonly<{
   setRecoveryId: Dispatch<SetStateAction<string | undefined>>;
 }>;
 
-const unsentProblem = () => ({ kind: "transport" as const, message: intakeFailureMessage() });
-
-function commandProblem(outcome: Exclude<CommandOutcome, { kind: "confirmed" }>): CommandProblem {
-  const attempt = commandAttemptView(outcome);
-  const { code, text: message } = outcome.feedback;
-  if (attempt.view === "conflict" && attempt.currentVersion !== undefined) return { kind: attempt.view, currentVersion: attempt.currentVersion, message };
-  if (attempt.view === "confirmation-required") return { kind: attempt.view, message };
-  if (attempt.view === "rejected") return { kind: attempt.view, code, message };
-  return { kind: "transport", message, cause: outcome };
-}
+const unsentProblem = () => ({ kind: "not-sent" as const, message: intakeFailureMessage() });
 
 function publishOutcome({ live, adopt, setProblem, setRecoveryId }: CommandContext, binding: DashboardCommandBinding, request: IntakeRequest, outcome: CommandOutcome): void {
   if (!live()) return;
@@ -75,7 +62,7 @@ function publishOutcome({ live, adopt, setProblem, setRecoveryId }: CommandConte
     setRecoveryId(undefined);
     return;
   }
-  setProblem(commandProblem(outcome));
+  setProblem(intakeCommandProblem(outcome));
   if (commandAttemptView(outcome).view === "unknown") setRecoveryId(request.commandId);
 }
 

@@ -52,7 +52,7 @@ it("a failed correction preserves the editor draft", async () => {
   const h = await mount(); await flush(() => h.button("Fix cell").click());
   const input = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]'); assert.ok(input);
   await flush(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "10456712"); input.dispatchEvent(new Event("input", { bubbles: true })); });
-  await flush(() => h.button("Re-coerce this cell").click());
+  await flush(() => h.button("Save and recheck").click());
   assert.equal(h.calls.length, 1); assert.equal(input.value, "10456712"); assert.equal(input.isConnected, true);
 });
 
@@ -92,9 +92,10 @@ it("requires explicit confirmation, then guards duplicate clicks and reads the e
   assert.equal(h.calls.length, 1); assert.equal(h.button("Start 2 runs").disabled, true);
   const minted = authority.mintedIds;
   authority.clock.advanceWall(5_000);
-  await flush(() => h.button("Retry the last step").click()); assert.equal(h.calls.length, 1);
+  assert.ok(h.host.textContent?.includes("No answer arrived for this step"));
+  await flush(() => h.button("Check what happened").click()); assert.equal(h.calls.length, 1);
   assert.equal(h.bodies.length, 1); assert.deepEqual(authority.mintedIds, minted);
-  assert.equal(h.host.textContent?.includes("Retry the last step"), false);
+  assert.equal(h.host.textContent?.includes("Check what happened"), false);
   assert.equal(h.enqueued, 0); await flush(() => h.button("Show the runs").click()); assert.equal(h.enqueued, 1);
 });
 it("after an applied response, recovery reads the exact journaled command and rereads its session and day without duplicate effects", async () => {
@@ -105,12 +106,12 @@ it("after an applied response, recovery reads the exact journaled command and re
   }, read: async (count, url) => count === 2 ? Promise.reject(new Error("readback failed")) : authority.app.request(url) });
   await confirm(h); await flush(() => h.button("Start 2 runs").click()); assert.equal(h.calls.length, 1);
   assert.equal(CommandResultSchema.parse(replies[0]).state, "applied");
-  assert.ok(h.host.textContent?.includes("Not confirmed yet."));
+  assert.ok(h.host.textContent?.includes("Relay’s answer could not be confirmed"));
   assert.doesNotMatch(h.host.textContent ?? "", /outcome is uncertain/u);
-  assert.equal(h.button("Retry the last step").disabled, false); assert.equal(h.enqueued, 0);
+  assert.equal(h.button("Check what happened").disabled, false); assert.equal(h.enqueued, 0);
   const committed = await authority.intake.read(wire.intakeSessionId); const minted = authority.mintedIds;
   assert.ok(committed.manifest); assert.equal(committed.expectedVersion, wire.expectedVersion + 1);
-  await flush(() => h.button("Retry the last step").click()); assert.equal(h.calls.length, 1);
+  await flush(() => h.button("Check what happened").click()); assert.equal(h.calls.length, 1);
   assert.equal(h.bodies.length, 1);
   const receiptUrl = h.readUrls.find(url => url.includes("/commands/")); assert.ok(receiptUrl);
   const receipt = IntakeCommandResultWireSchema.parse(await (await authority.app.request(receiptUrl)).json());
@@ -135,13 +136,13 @@ it("after an applied response, recovery reads the exact journaled command and re
     assert.deepEqual(row.session.origin, { kind: "intake-manifest", intakeManifestId: committed.manifest.manifestId, actorId: "local-operator" });
   }
   assert.equal(new Set(day.queueSurfaces.flatMap(row => row.session.state === "present" ? [row.session.sessionId] : [])).size, 1);
-  assert.equal(h.host.textContent?.includes("Retry the last step"), false);
+  assert.equal(h.host.textContent?.includes("Check what happened"), false);
   assert.equal(h.enqueued, 0); await flush(() => h.button("Show the runs").click()); assert.equal(h.enqueued, 1);
 });
 it("a served required target without a binding stays visible and blocks Start", async () => {
   const base = readyWire(); const target = base.targets[0];
   const h = await mount({ ...base, targets: [{ ...target, required: true }], bindings: [], constants: [] });
-  assert.ok(h.host.textContent?.includes(`${target.label} is not bound`)); assert.equal(h.button("Start 2 runs").disabled, true);
+  assert.ok(h.host.textContent?.includes(`${target.label} has no matched column`)); assert.equal(h.button("Start 2 runs").disabled, true);
 });
 
 it("rejection row actions name their row and Cancel returns focus to the opener", async () => {

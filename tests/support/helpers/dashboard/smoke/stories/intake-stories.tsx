@@ -1,14 +1,14 @@
 import type { Page } from "@playwright/test";
+import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import type { IntakeResource } from "../../../../../../src/dashboard/state/intake-wiring-adapter.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { IntakeWorkspace } from "../../../../../../src/dashboard/surfaces/intake/intake.js";
-import type { CommandProblem } from "../../../../../../src/dashboard/surfaces/intake/intake-command-model.js";
-import type { IntakeTab } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
+import type { CommandProblem, IntakeTab } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
 import type { ManifestStage } from "../../../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
 import type { RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import type { IntakeSessionWire } from "../../../../../../src/models/intake/wire.js";
-import { CommandResultSchema } from "../../../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, DashboardCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
 import { RUN_DIALOG_ACTOR, intakeSession, never, runDialogClient } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
@@ -77,14 +77,22 @@ const RERUN = {
   changed: of(intakeSession("rerun"), "A file run before, mapping and rows changed", { then: page => tab(page, "Rerun diff") }),
 } satisfies Record<RerunStage["kind"], Story>;
 
-const answer = (reply: unknown) => async () => CommandResultSchema.parse(reply);
+const answer = (reply: object) => async (request: unknown) =>
+  CommandResultSchema.parse({ ...reply, commandId: DashboardCommandRequestSchema.parse(request).commandId });
 const COMMAND = "3a000000-0000-4000-8000-0000000000bb";
 const validate = (title: string, extra: Partial<DashboardClient>): Story => scene(title, () => served(VALIDATED, extra), VALIDATED.intakeSessionId, { then: page => press(page, "Re-validate") });
+const refusedBeforeSending = new DashboardClientError({ kind: "http", status: 403, code: "OPERATOR_MUTATION_ORIGIN_REFUSED", message: "refused" });
 const PROBLEM = {
-  rejected: validate("Validate refused by the server", { executeCommand: answer({ state: "rejected", commandId: COMMAND, code: "invalid-state", message: "The session cannot be validated now." }) }),
-  "confirmation-required": validate("Validate asking for confirmation", { executeCommand: answer({ state: "confirmation-required", commandId: COMMAND, warningDigest: "a".repeat(64), message: "Confirm the repeat warning." }) }),
-  conflict: validate("Validate on a session that changed", { executeCommand: answer({ state: "conflict", commandId: COMMAND, currentVersion: 9, message: "The session changed." }) }),
-  transport: validate("Validate that never reached the server", { executeCommand: async () => { throw new Error("offline"); } }),
+  rejected: validate("Validate refused by the server", { executeCommand: answer({ state: "rejected", code: "invalid-state", message: "The session cannot be validated now." }) }),
+  "confirmation-required": validate("Validate asking for confirmation", {
+    executeCommand: answer({ state: "confirmation-required", warningDigest: "a".repeat(64), message: "Confirm the repeat warning." }),
+  }),
+  conflict: validate("Validate on a session that changed", { executeCommand: answer({ state: "conflict", currentVersion: 9, message: "The session changed." }) }),
+  "not-sent": validate("Validate the dashboard refused to send", { executeCommand: async () => { throw refusedBeforeSending; } }),
+  "lost-reply": validate("Validate whose answer never arrived", { executeCommand: async () => { throw new Error("offline"); } }),
+  unverified: validate("Validate answered for a different step", {
+    executeCommand: async () => CommandResultSchema.parse({ state: "rejected", commandId: COMMAND, code: "invalid-state", message: "Other step." }),
+  }),
 } satisfies Record<CommandProblem["kind"], Story>;
 
 type IntakeCommand = "confirm-intake-mapping" | "correct-intake-row" | "exclude-intake-row" | "inspect-intake" | "enqueue-intake-manifest";
@@ -92,7 +100,12 @@ const MAPPING_LAYOUT = MAPPING;
 const CLEAN = intakeSession("validated", { validation: { ...(VALIDATED.validation as object), validRows: 7, unresolvedRows: [], rejected: [], excluded: [] }, reviewBinding: "b".repeat(64) });
 const driven = (command: IntakeCommand, extra: Partial<DashboardClient>): Story => {
   const mapping = { confirm: (page: Page) => page.getByRole("button", { name: /^Use it: /u }).click() };
-  const fix = async (page: Page) => { await tab(page, "Review"); await page.getByRole("button", { name: /^Fix cell, row / }).first().click(); await page.getByRole("textbox", { name: "Corrected value" }).fill("10873698"); await press(page, "Re-coerce this cell"); };
+  const fix = async (page: Page) => {
+    await tab(page, "Review");
+    await page.getByRole("button", { name: /^Fix cell, row / }).first().click();
+    await page.getByRole("textbox", { name: "Corrected value" }).fill("10873698");
+    await press(page, "Save and recheck");
+  };
   const exclude = async (page: Page) => { await tab(page, "Review"); await page.getByRole("button", { name: /^Exclude row / }).first().click();
     await page.getByRole("textbox", { name: "Reason" }).fill("duplicate export line"); await press(page, "Exclude with this reason"); };
   const inspect = async (page: Page) => { await page.getByRole("combobox", { name: "Header row" }).click(); await page.getByRole("option").nth(1).click(); await press(page, "Change it anyway"); };
@@ -101,7 +114,7 @@ const driven = (command: IntakeCommand, extra: Partial<DashboardClient>): Story 
   const session = command === "enqueue-intake-manifest" ? CLEAN : command === "confirm-intake-mapping" || command === "inspect-intake" ? MAPPING_LAYOUT : VALIDATED;
   return scene(`${command} sent`, () => served(session, extra), session.intakeSessionId, { then: plays[command] });
 };
-const rejected = (command: IntakeCommand): Story => driven(command, { executeCommand: answer({ state: "rejected", commandId: COMMAND, code: "invalid-state", message: "The session cannot take that now." }) });
+const rejected = (command: IntakeCommand): Story => driven(command, { executeCommand: answer({ state: "rejected", code: "invalid-state", message: "The session cannot take that now." }) });
 const waiting = (command: IntakeCommand): Story => driven(command, { executeCommand: never });
 const PENDING = {
   validate: validate("Validate sent, waiting on the answer", { executeCommand: never }),

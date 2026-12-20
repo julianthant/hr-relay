@@ -427,9 +427,152 @@ describe("mounted Intake shares retained executor attempts", () => {
     await mount(client, value => { model = value; }, () => undefined);
     await act(async () => { model.issue(FIXTURE_INTAKE_MAPPING, { type: "confirm-intake-mapping", payload: { targetFieldId: "", sourceColumnId: "", headerFingerprint: "" } }, "bind"); });
     assert.equal(sent.length, 0);
+    assert.equal(model.problem?.kind, "not-sent");
+    assert.equal(model.recovery, null);
     await act(async () => { model.issue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
     assert.equal(sent.length, 1);
     assert.equal(sent[0].requestedBy, ACTOR);
     assert.equal(sent[0].requestedAt, FIXTURE_BOOTSTRAP.serverClock.now);
+  });
+});
+
+type Reply = (sent: IntakeRequest) => unknown;
+const refusal: Reply = sent => ({ state: "rejected", commandId: sent.commandId, code: "invalid-state", message: "Synthetic refusal." });
+const TYPED_REPLIES: readonly (readonly [string, string, Reply, boolean])[] = [
+  ["a server refusal", "rejected", refusal, false],
+  ["a confirmation request", "confirmation-required",
+    sent => ({ state: "confirmation-required", commandId: sent.commandId, warningDigest: "a".repeat(64), message: "Synthetic confirmation." }), false],
+  ["a server conflict", "conflict",
+    sent => ({ state: "conflict", commandId: sent.commandId, currentVersion: sent.target.expectedVersion + 3, message: "Synthetic conflict." }), false],
+  ["a lost reply", "lost-reply", () => { throw new Error("synthetic lost reply"); }, true],
+  ["a reply for another command", "unverified", sent => applied({ ...sent, commandId: COMMAND_ID }), true],
+  ["an applied reply the session does not show", "unverified", sent => applied(sent), true],
+];
+
+describe("Intake keeps each typed reply distinct", () => {
+  it.each(TYPED_REPLIES)("reports %s as %s and checks only unknown results", async (_label, kind, reply, recoverable) => {
+    const sent: IntakeRequest[] = [];
+    const client = clientFor(() => FIXTURE_INTAKE_MAPPING, command => {
+      sent.push(command);
+      return reply(command);
+    });
+    let model!: ReturnType<typeof useIntakeCommands>;
+    const adopted: IntakeSessionWire[] = [];
+    await mount(client, value => { model = value; }, value => { adopted.push(value); });
+    await act(async () => { model.issue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
+    assert.equal(model.problem?.kind, kind);
+    assert.equal(model.recovery !== null, recoverable);
+    assert.equal(model.busy, recoverable);
+    assert.equal(sent.length, 1);
+    assert.equal(adopted.length, 0);
+    const problem = model.problem;
+    if (problem?.kind === "rejected") assert.deepEqual([problem.code, problem.detail], ["invalid-state", "Synthetic refusal."]);
+    if (problem?.kind === "confirmation-required") assert.equal(problem.detail, "Synthetic confirmation.");
+    if (problem?.kind === "conflict") assert.deepEqual([problem.applied, problem.currentVersion], [false, FIXTURE_INTAKE_MAPPING.expectedVersion + 3]);
+  });
+});
+
+async function mountWorkspace(client: ReturnType<typeof createDashboardClient>): Promise<HTMLElement> {
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const workspace = createElement(IntakeWorkspace, {
+    workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
+    sessionId: FIXTURE_INTAKE_MAPPING.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
+  });
+  const bound = createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: workspace }) });
+  await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: bound })); });
+  return host;
+}
+function buttonIn(scope: ParentNode, name: string): HTMLButtonElement {
+  const found = [...scope.querySelectorAll("button")].find(button => button.textContent?.trim() === name || button.getAttribute("aria-label") === name);
+  assert.ok(found, `missing ${name}`);
+  return found;
+}
+function statusOf(host: HTMLElement): HTMLElement {
+  const holder = host.querySelector<HTMLElement>("[data-intake-status]");
+  assert.ok(holder);
+  return holder;
+}
+const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 0); }); });
+async function press(button: HTMLButtonElement): Promise<void> {
+  button.focus();
+  await act(async () => { button.click(); });
+  await settle();
+}
+
+describe("Intake keeps keyboard focus on a useful place", () => {
+  it("moves focus to the announced status when Validate disables and its answer is lost", async () => {
+    const sent: IntakeRequest[] = [];
+    const host = await mountWorkspace(clientFor(() => FIXTURE_INTAKE_MAPPING, command => {
+      sent.push(command);
+      throw new Error("synthetic lost reply");
+    }));
+    const validate = buttonIn(host, "Validate");
+    await press(validate);
+    const holder = statusOf(host);
+    assert.equal(document.activeElement === holder, true);
+    assert.equal(validate.disabled, true);
+    assert.match(holder.textContent ?? "", /No answer arrived for this step/u);
+    assert.equal(buttonIn(holder, "Check what happened").disabled, false);
+    assert.equal(sent.length, 1);
+  });
+
+  it("holds focus on the status while Validate waits, then returns it once the answer is confirmed", async () => {
+    let session = FIXTURE_INTAKE_MAPPING;
+    let release!: () => void;
+    const host = await mountWorkspace(clientFor(() => session, command => new Promise(resolve => {
+      release = () => {
+        session = validated();
+        resolve(applied(command));
+      };
+    })));
+    const validate = buttonIn(host, "Validate");
+    await press(validate);
+    assert.equal(document.activeElement === statusOf(host), true);
+    await act(async () => { release(); });
+    await settle();
+    assert.equal(validate.textContent?.trim(), "Re-validate");
+    assert.equal(document.activeElement === validate, true);
+  });
+
+  it("leaves focus where the operator moved it when a held answer arrives late", async () => {
+    let release!: () => void;
+    const host = await mountWorkspace(clientFor(() => FIXTURE_INTAKE_MAPPING, command => new Promise(resolve => {
+      release = () => resolve(refusal(command));
+    })));
+    await press(buttonIn(host, "Validate"));
+    const holder = statusOf(host);
+    assert.equal(document.activeElement === holder, true);
+    assert.match(holder.textContent ?? "", /Waiting for Relay to answer/u);
+    const close = buttonIn(host, "Close");
+    close.focus();
+    await act(async () => { release(); });
+    await settle();
+    assert.match(holder.textContent ?? "", /Relay refused this step/u);
+    assert.equal(document.activeElement === close, true);
+  });
+
+  it("offers Reload after a server conflict and rereads the session without sending again", async () => {
+    const reads: string[] = [];
+    const sent: IntakeRequest[] = [];
+    const host = await mountWorkspace(clientFor(url => {
+      reads.push(url);
+      return FIXTURE_INTAKE_MAPPING;
+    }, command => {
+      sent.push(command);
+      return { state: "conflict", commandId: command.commandId, currentVersion: command.target.expectedVersion + 2, message: "Synthetic conflict." };
+    }));
+    await press(buttonIn(host, "Validate"));
+    const holder = statusOf(host);
+    assert.match(holder.textContent ?? "", /The session changed elsewhere/u);
+    assert.equal(document.activeElement === holder, true);
+    const readsBefore = reads.length;
+    await press(buttonIn(holder, "Reload the session"));
+    assert.equal(sent.length, 1);
+    assert.equal(reads.length, readsBefore + 1);
+    assert.doesNotMatch(holder.textContent ?? "", /The session changed elsewhere/u);
+    assert.equal(document.activeElement === holder, true);
+    assert.equal(buttonIn(host, "Validate").disabled, false);
   });
 });

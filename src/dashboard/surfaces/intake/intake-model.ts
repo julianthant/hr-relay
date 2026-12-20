@@ -3,11 +3,112 @@ import type { ServedHeaderCandidateSchema } from "../../../rules/intake/header-d
 import type { DetectedColumnSchema } from "../../../models/intake/mapping.js";
 import type { SuggestionSchema } from "../../../models/intake/suggestions.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
+import { commandAttemptView } from "../../app/commands/command-outcome.js";
+import type { CommandExecutionReply, CommandOutcome } from "../../app/commands/command-executor.js";
 import { shortHash } from "../shared/status/format.js";
 
 type ServedHeaderCandidate = z.infer<typeof ServedHeaderCandidateSchema>;
 export type DetectedColumn = z.infer<typeof DetectedColumnSchema>;
 type Suggestion = z.infer<typeof SuggestionSchema>;
+type UnsettledOutcome = Exclude<CommandOutcome, { kind: "confirmed" }>;
+
+export type CommandProblem =
+  | Readonly<{ kind: "rejected"; code: string; message: string; detail?: string }>
+  | Readonly<{ kind: "confirmation-required"; message: string; detail?: string }>
+  | Readonly<{ kind: "conflict"; applied: boolean; currentVersion?: number; message: string; detail?: string }>
+  | Readonly<{ kind: "not-sent" | "lost-reply" | "unverified"; message: string; cause?: unknown }>;
+
+type IntakeProblemView = Readonly<{
+  title: string;
+  body: string;
+  action: "check" | "reload" | undefined;
+  facts: { key: string; value: string }[];
+}>;
+
+export const INTAKE_STATUS_COPY = Object.freeze({
+  pending: "Waiting for Relay to answer…",
+  reloading: "Reading the latest session…",
+  check: "Check what happened",
+  reload: "Reload the session",
+  details: "Details",
+});
+
+const CHECK_BODY = "It may or may not have been saved. Check what happened before doing anything else. Checking never repeats the step.";
+
+const PROBLEM_TEXT = {
+  rejected: ["Relay refused this step", "Nothing was saved. Open Details to read Relay’s reason."],
+  "confirmation-required": ["Relay asked for a confirmation", "Nothing was saved. This screen cannot give that confirmation. Details shows what Relay asked."],
+  conflict: ["The session changed elsewhere", "Nothing was saved. Reload the session to see the latest version, then repeat your step if it still applies."],
+  superseded: ["Saved, but the session changed again", "Your step was saved, then another change followed. Reload the session to see the latest version."],
+  "not-sent": ["This step was not sent", "Nothing was saved. You can do the step again."],
+  "lost-reply": ["No answer arrived for this step", CHECK_BODY],
+  unverified: ["Relay’s answer could not be confirmed", CHECK_BODY],
+} as const;
+
+function servedDetail(reply: CommandExecutionReply | undefined): { readonly detail?: string } {
+  return reply !== undefined && "message" in reply && typeof reply.message === "string" ? { detail: reply.message } : {};
+}
+
+function unknownKind(outcome: UnsettledOutcome): "lost-reply" | "unverified" {
+  const lost = outcome.kind === "uncertain" && outcome.reply === undefined && outcome.feedback.code === "COMMAND_OUTCOME_UNCERTAIN";
+  return lost ? "lost-reply" : "unverified";
+}
+
+export function intakeCommandProblem(outcome: UnsettledOutcome): CommandProblem {
+  const attempt = commandAttemptView(outcome);
+  const message = outcome.feedback.text;
+  const detail = servedDetail(outcome.reply);
+  switch (attempt.view) {
+    case "rejected": return { kind: "rejected", code: attempt.code, message, ...detail };
+    case "confirmation-required": return { kind: "confirmation-required", message, ...detail };
+    case "conflict": {
+      const version = attempt.currentVersion === undefined ? {} : { currentVersion: attempt.currentVersion };
+      return { kind: "conflict", applied: false, message, ...detail, ...version };
+    }
+    case "superseded": return { kind: "conflict", applied: true, message };
+    case "call-refused": case "not-sent": return { kind: "not-sent", message, cause: outcome };
+    default: return { kind: unknownKind(outcome), message, cause: outcome };
+  }
+}
+
+function problemFacts(problem: CommandProblem): IntakeProblemView["facts"] {
+  const facts: { key: string; value: string }[] = [];
+  if ("detail" in problem && problem.detail !== undefined) facts.push({ key: "Relay’s reason", value: problem.detail });
+  if (problem.kind === "rejected") facts.push({ key: "Reason code", value: problem.code });
+  if (problem.kind === "conflict" && problem.currentVersion !== undefined) {
+    facts.push({ key: "Latest session version", value: String(problem.currentVersion) });
+  }
+  return facts;
+}
+
+export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
+  const [title, body] = PROBLEM_TEXT[problem.kind === "conflict" && problem.applied ? "superseded" : problem.kind];
+  const action = problem.kind === "conflict" ? "reload" : problem.kind === "lost-reply" || problem.kind === "unverified" ? "check" : undefined;
+  return { title, body, action, facts: problemFacts(problem) };
+}
+
+function focusLost(): boolean {
+  const active = document.activeElement;
+  return !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.matches(":disabled");
+}
+
+function settleFocus(holder: HTMLElement, trigger: Element | null): void {
+  if (!holder.isConnected || (document.activeElement !== holder && !focusLost())) return;
+  const reusable = trigger instanceof HTMLElement && trigger !== holder && trigger !== document.body
+    && trigger.isConnected && !trigger.matches(":disabled");
+  if (reusable && holder.querySelector("[data-intake-problem]") === null) trigger.focus();
+  else if (focusLost()) holder.focus();
+}
+
+export function holdStatusFocus(node: HTMLElement | null): (() => void) | undefined {
+  const holder = node?.closest<HTMLElement>("[data-intake-status]");
+  if (holder === null || holder === undefined) return undefined;
+  const trigger = document.activeElement;
+  if (focusLost()) holder.focus();
+  return () => {
+    queueMicrotask(() => settleFocus(holder, trigger));
+  };
+}
 
 const SUGGESTION_WHY_LABEL: Record<Suggestion["why"][number], string> = {
   "alias-exact": "known header",
@@ -41,7 +142,7 @@ export function headerReasonSentence(reason: IntakeSessionWire["headerDiscoveryR
 
 export function headerCandidateOptionLabel(candidate: ServedHeaderCandidate): string {
   const preview = candidate.cells.filter((cell) => cell.length > 0).slice(0, 6).join(" · ");
-  return `row ${String(candidate.rowIndex + 1)} · confidence ${candidate.confidence.toFixed(2)} — ${preview}`;
+  return `row ${String(candidate.rowIndex + 1)} — ${preview} (header score ${candidate.confidence.toFixed(2)})`;
 }
 
 export function columnLabel(column: DetectedColumn): string {

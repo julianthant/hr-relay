@@ -7,7 +7,6 @@ import {
   Button,
   FailureNotice,
   IconButton,
-  Notice,
   PanelBody,
   PanelHeader,
   Tab,
@@ -18,22 +17,14 @@ import {
 } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
-import type { CommandProblem } from "./intake-command-model.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";
 import { rejectionReviewEligibility } from "./intake-review-model.js";
 import { ManifestStageView } from "./manifest.js";
 import { MappingGrid } from "./mapping.js";
-import { OutcomeBand } from "./outcome.js";
+import { IntakeCommandStatus, OutcomeBand } from "./outcome.js";
 import { PriorImportComparison, RerunStageView } from "./rerun.js";
 import { SourceBand } from "./source.js";
 import { ValidationReview } from "./validation.js";
-
-function ProblemNotice({ problem }: { problem: CommandProblem }) {
-  if (problem.kind === "rejected") return <FailureNotice sentence={problem.message} />;
-  if (problem.kind === "confirmation-required") return <Notice tone="warning" title="Confirmation required" description={problem.message} />;
-  if (problem.kind === "conflict") return <Notice tone="warning" title="Session changed" description={problem.message} />;
-  return <FailureNotice sentence={problem.message} />;
-}
 
 type Wiring = ReturnType<typeof useIntakeWiringAdapter>;
 type Session = Extract<Wiring["resource"], { state: "loaded" }>["session"];
@@ -49,7 +40,7 @@ function MappingPanel({ session, wiring }: Readonly<{ session: Session; wiring: 
       const headerFingerprint = session.headerFingerprint;
       if (headerFingerprint === null) {
         setProblem({
-          kind: "transport",
+          kind: "not-sent",
           message: "this file has no settled layout to confirm a binding against",
         });
         return;
@@ -142,7 +133,7 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
 }
 
 function SessionBody(props: StageProps) {
-  const { resource, busy, issue, problem, recovery, pending } = props.wiring;
+  const { resource, busy, issue, problem, recovery, pending, reloading, reload } = props.wiring;
   if (resource.state === "loading") return <IntakeSkeleton />;
   if (resource.state === "failed") return <FailureNotice sentence="Session not readable; reload and try again." />;
   const session = resource.session;
@@ -153,8 +144,7 @@ function SessionBody(props: StageProps) {
         busy={busy}
         onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
       />
-      {problem !== null && <ProblemNotice problem={problem} />}
-      {recovery !== null && <Button variant="secondary" disabled={pending !== null} onClick={recovery.retry}>Retry the last step</Button>}
+      <IntakeCommandStatus problem={problem} pending={pending} reloading={reloading} onCheck={recovery?.retry} onReload={reload} />
       <StageTabs session={session} {...props} />
     </div>
   );
@@ -200,7 +190,7 @@ function IntakeSessionWorkspace({
         title="Spreadsheet intake"
         headingLevel={2}
         meta={`mapping onto ${workflowLabel}`}
-        subtitle="A sheet becomes N runs only after a header row, an operator-built column mapping, and a per-cell accept-or-reject on every row."
+        subtitle="Choose the header row, match columns to fields, then fix or exclude rejected rows. Only rows that pass become runs."
         actions={
           <span className="flex items-center gap-[var(--ds-space-tight)]">
             <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
