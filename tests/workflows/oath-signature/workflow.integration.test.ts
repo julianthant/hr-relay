@@ -85,15 +85,15 @@ it("cancels after preparation and before fencing without saving", async () => {
 it.each(["before", "after"] as const)("rechecks a lost Save response without another click: %s persistence", async failSave => {
   const f = await world.run({ failSave });
   const intent = f.intents[0];
-  expect(intent?.status).toBe("parked");
+  if (intent?.status !== "parked") throw new Error("Expected a parked signer Save intent");
   const before = f.events.length;
   const report = await f.recheck();
   expect(f.events.slice(before)).toEqual(["profile-read"]);
   expect(f.events.filter(event => event === "save")).toHaveLength(1);
-  const settled = intent === undefined ? undefined : f.database.authority.writeIntents.get(intent.writeIntentId);
+  const settled = f.database.authority.writeIntents.get(intent.writeIntentId);
   expect(settled?.status).toBe(failSave === "after" ? "committed" : "parked");
   expect(report.outcomes[0]?.state).toBe(failSave === "after" ? "done" : "parked-write");
-  expect(settled).toMatchObject({ generation: intent?.generation, currentAttemptId: intent?.currentAttemptId });
+  expect(settled).toMatchObject({ generation: intent.generation, currentAttemptId: intent.currentAttemptId });
   expect(f.database.authority.writeIntents.listByRun(f.runId)).toHaveLength(1);
   if (failSave === "after") {
     const result = f.database.authority.runResults.get(f.runId);
