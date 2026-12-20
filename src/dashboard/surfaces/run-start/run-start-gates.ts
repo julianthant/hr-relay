@@ -121,7 +121,7 @@ export function runStartGates(facts: GateFacts) {
     ...rerunGates,
     checksBlocked: checks.readOnlyReason === undefined ? runChecksBlocked(checks.state) : adjacentRunStartStage(launchStages, currentStage, "next") === null,
     path: launchStages.map(stage => stage.label),
-    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun || dryRun ? { dryRun: facts.launchModes.state === "preview-only" || dryRun } : {}),
+    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(facts.launchModes.state !== "unverified" && (supportsDryRun || dryRun) ? { dryRun: facts.launchModes.state === "preview-only" || dryRun } : {}),
   };
   return { gates, blockedReason, ...pdfFields, multiSubject: facts.preview.entries.length > 1, stepsFailure, stepsBlockedReason,
     ...omitted, rerunInputGone, dryRunGone };

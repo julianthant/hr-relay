@@ -17,7 +17,18 @@ const previewOnly = { ...typed, launchModes: { state: "preview-only" as const, s
   reason: "Saved transaction cannot be verified.", stopPoint: "Dry run stops before Save." } };
 const live = { ...typed, launchModes: { state: "live" as const, supportsDryRun: true } };
 
-it.each(["installed", "sample"] as const)("requires an explicit preview choice in %s", async access => {
+const unverified = { ...typed, launchModes: { state: "unverified" as const, supportsDryRun: true,
+  reason: "Transaction support is unverified." } };
+
+function blockedReview(text: string, reason: RegExp) {
+  const footer = document.querySelector('[role="dialog"] [data-slot="dialog-footer"]');
+  assert.match(footer?.querySelector('[role="status"]')?.textContent ?? "", reason);
+  const checks = document.querySelector('section[aria-label="Checks"]');
+  assert.match(checks?.querySelector('[role="status"]')?.textContent ?? "", /External preflight passed/u);
+  assert.doesNotMatch(text, /Ready to start|All checks passed/u);
+}
+
+it.each(["installed", "sample", "unavailable"] as const)("requires an explicit preview choice in %s", async access => {
   const planned = vi.fn(async (request: unknown) => planFor(request));
   const executed = vi.fn(async () => h.APPLIED);
   const dialog = await h.openDialog(h.stubClient({ submitStartPlan: planned, executeCommand: executed }),
@@ -26,8 +37,8 @@ it.each(["installed", "sample"] as const)("requires an explicit preview choice i
   await dialog.type(h.TYPED);
   await dialog.press("Next");
   await settleAll();
-  assert.match(dialog.text(), /Dry run stops before Save/u);
-  assert.match(dialog.text(), /Saved transaction cannot be verified/u);
+  assert.equal(dialog.text().match(/Dry run stops before Save/gu)?.length, 1);
+  blockedReview(dialog.text(), /Saved transaction cannot be verified\. Turn on Dry run/u);
   assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
   assert.equal(dialog.disabled("Start dry run"), true);
   await dialog.press("Start dry run");
@@ -35,9 +46,17 @@ it.each(["installed", "sample"] as const)("requires an explicit preview choice i
   assert.equal(planned.mock.calls.length, 0);
   const toggle = [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
   assert.ok(toggle);
-  await act(async () => { toggle.focus(); toggle.click(); });
+  await act(async () => toggle.focus());
+  await dialog.enter({ on: toggle });
+  assert.equal(planned.mock.calls.length, 0);
+  await act(async () => toggle.click());
   assert.equal(document.activeElement, toggle);
-  assert.equal(dialog.disabled("Start dry run"), access === "sample");
+  assert.equal(dialog.disabled("Start dry run"), access !== "installed");
+  if (access !== "installed") {
+    const reason = access === "sample" ? /Sample dashboard is read-only/u : /Dashboard environment is unavailable/u;
+    blockedReview(dialog.text(), reason);
+    assert.equal(await dialog.enter({ on: document.body }), false);
+  }
   await dialog.press("Start dry run");
   await settleAll();
   assert.equal(planned.mock.calls.length, access === "installed" ? 1 : 0);
@@ -54,26 +73,48 @@ it("blocks a stale live choice and unknown support after the catalog changes", a
   await dialog.press("Next");
   await settleAll();
   assert.equal(dialog.disabled("Start live run"), false);
-  for (const flow of [previewOnly, { ...live, launchModes: undefined }]) {
+  for (const flow of [previewOnly, { ...live, launchModes: undefined }, unverified]) {
     await dialog.rerender({ catalog: buildWorkflowCatalog([flow], { [flow.workflowId]: "served" }) });
+    const next = flow === previewOnly ? /Turn on Dry run/u : /Choose a workflow with verified launch support/u;
+    blockedReview(dialog.text(), next);
+    assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
+    if (flow !== previewOnly) assert.equal(dialog.disabled("Start run"), true);
     assert.equal(await dialog.enter({ on: document.body }), false);
     assert.equal(h.buttons().some(button => /^Start .*run$/u.test(h.buttonName(button)) && !button.disabled && button.getAttribute("data-disabled") === null), false);
   }
   assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
 });
 
-it("opens a live one-click Rerun for review when only preview is supported", async () => {
+it.each([
+  { support: "preview only", flow: previewOnly, label: "Start dry run", reason: /Turn on Dry run/u },
+  { support: "unverified", flow: unverified, label: "Start run", reason: /Transaction support is unverified.*Use Start run/u },
+  { support: "missing", flow: { ...live, launchModes: undefined }, label: "Start run", reason: /Launch support could not be verified.*Use Start run/u },
+])("reviews a stored live Rerun with $support support", async ({ flow, label, reason }) => {
   const planned = vi.fn(async (request: unknown) => planFor(request));
   const executed = vi.fn(async () => h.APPLIED);
   const read = vi.fn(async () => ({ state: "available" as const, snapshot: RerunValuesSnapshotSchema.parse({ ...snapshot,
     source: { ...snapshot.source, outcome: "done" } }) }));
   const dialog = await h.openDialog(h.stubClient({ rerunValues: read, submitStartPlan: planned, executeCommand: executed }),
-    { workflows: [previewOnly], panelWorkflowId: typed.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick: true });
+    { workflows: [flow], panelWorkflowId: typed.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick: true });
   await settleAll();
   assert.equal(read.mock.calls.length, 1);
   if (dialog.stage() === "Steps") await dialog.press("Next");
-  assert.match(dialog.text(), /Dry run stops before Save/u);
-  assert.equal(dialog.disabled("Start dry run"), true);
+  await settleAll();
+  blockedReview(dialog.text(), reason);
+  assert.equal(dialog.disabled(label), true);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
   assert.equal(await dialog.enter({ on: document.body }), false);
   assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
+  if (flow === previewOnly) {
+    assert.equal(dialog.text().match(/Dry run stops before Save/gu)?.length, 1);
+    const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
+    assert.ok(toggle);
+    assert.equal(toggle.checked, false);
+    await act(async () => toggle.click());
+    assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
+    assert.equal(dialog.disabled(label), false);
+    await dialog.press(label);
+    assert.equal(planned.mock.calls.length, 1);
+    assert.equal(StartPlanRequestSchema.parse(planned.mock.calls[0][0]).dryRun, true);
+  }
 });

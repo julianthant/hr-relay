@@ -47,7 +47,9 @@ type RunDialogViewInput = Readonly<{
   browserMode: BrowserMode;
   launchModes: LaunchModes;
   supportsDryRun: boolean;
-  dryRunDescription: string;
+  dryRunDescription: string | undefined;
+  readOnlyReason?: string | undefined;
+  authorityReplaced?: boolean;
   dryRun: boolean;
   launchFields: ReturnType<typeof runStartGates>["launchFields"];
   checks: RunChecksState;
@@ -90,6 +92,18 @@ function footerView(hint: string | null, inFooter: boolean, checks: RunChecksSta
   };
 }
 
+function modeBlocker({ launchModes, input, isRerun }: Pick<RunDialogViewInput, "launchModes" | "input" | "isRerun">, blocked: boolean | undefined): string | undefined {
+  if (!blocked) return;
+  if (launchModes.state === "unverified") {
+    const next = isRerun ? "Use Start run to choose a workflow with verified launch support." : "Choose a workflow with verified launch support.";
+    return `${launchModes.reason} ${next}`;
+  }
+  if (launchModes.state === "preview-only") {
+    const next = input.draft.interruptedRerun ? "Use Start run for a new dry run." : "Turn on Dry run to continue.";
+    return `${launchModes.reason} ${next}`;
+  }
+}
+
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
   blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
 }: RunDialogViewInput) {
@@ -102,10 +116,17 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
   const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
   const { primary } = runDialogControls(view, gates, fingerprint);
+  const modeReason = modeBlocker(display, gates.modeBlocked);
+  const accessReason = display.readOnlyReason;
+  const launchBlocker = onLastStage ? [
+    modeReason, accessReason === undefined ? undefined : `${accessReason} Open an available installed dashboard to start a run.`,
+  ].filter(Boolean).join(" ") : "";
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
     omissionMismatch: gates.omissionMismatch, primary,
+    modeReason, launchBlocker,
+    preflightOnly: Boolean(gates.modeBlocked || accessReason !== undefined || display.authorityReplaced),
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };
 }

@@ -158,7 +158,7 @@ export function RunStartSections({ view, actions }: { view: RunDialogView; actio
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
-        {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
+        {showChecks && <RunChecksStage checks={checks} preflightOnly={view.preflightOnly} onFix={fixCheck} onRecheck={recheck} />}
         {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
         {onLastStage && plan !== null && <PlanSection view={view} />}
       </div>

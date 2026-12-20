@@ -135,7 +135,7 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   const parsed = LaunchModesSchema.safeParse(workflow?.launchModes);
   const launchModes = parsed.success ? parsed.data : { state: "unverified" as const, supportsDryRun: false, reason: "Launch support could not be verified." };
   const supportsDryRun = launchModes.supportsDryRun;
-  const dryRunDescription = launchModes.state === "preview-only" ? launchModes.stopPoint : pdfSurface?.supportsDryRun === true ? "Fill and check every step without submitting or saving." : "Fill and check every step without submitting.";
+  const dryRunDescription = launchModes.state === "preview-only" ? undefined : pdfSurface?.supportsDryRun === true ? "Fill and check every step without submitting or saving." : "Fill and check every step without submitting.";
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun, dryRunDescription, launchModes };
 }
 
