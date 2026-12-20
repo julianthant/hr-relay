@@ -26,6 +26,31 @@ describe("Oath Signature signer input", () => {
       answer.path === "signatureDate" && answer.state === "read" ? { ...answer, value: "2026-02-30" } : answer) } };
     expect(() => buildApprovedOathSignerInput(OATH_APPROVAL, invalidDate)).toThrow();
   });
+  it.each(["missing", "false", "absent", "unreadable", "duplicate"] as const)("refuses %s employee signature evidence through both input paths", state => {
+    const record = approvedOathRecord();
+    const input = buildApprovedOathSignerInput(OATH_APPROVAL, record);
+    const answers = record.fields.answers.flatMap(answer => {
+      if (answer.path !== "employeeSigned") return [answer];
+      if (state === "missing") return [];
+      if (state === "duplicate") return [answer, answer];
+      if (state === "absent") return [{ state: "absent" as const, path: answer.path, reason: "blank" as const }];
+      if (state === "unreadable") return [{ state: "unreadable" as const, path: answer.path, raw: "?", reason: "unclear", confidence: 0 }];
+      return answer.state === "read" ? [{ ...answer, raw: "no", value: false }] : [answer];
+    });
+    const changed = { ...record, fields: { ...record.fields, answers } };
+    expect(() => buildApprovedOathSignerInput(OATH_APPROVAL, changed)).toThrow();
+    expect(OathSignatureInputSchema.safeParse({ ...input, record: changed }).success).toBe(false);
+    expect(() => OathSignatureCanonicalInput.parse({ ...input, record: changed })).toThrow();
+  });
+  it("admits an employee signature without an officer signature or a supplied date", () => {
+    const record = approvedOathRecord();
+    const answers = record.fields.answers.map(answer => answer.path === "signatureDate"
+      ? { state: "absent" as const, path: answer.path, reason: "blank" as const }
+      : answer.path === "officerSigned" && answer.state === "read" ? { ...answer, raw: "no", value: false } : answer);
+    const input = buildApprovedOathSignerInput(OATH_APPROVAL, { ...record, fields: { ...record.fields, answers } });
+    expect(input.signatureDate).toBeUndefined();
+    expect(OathSignatureCanonicalInput.parse(input)).toEqual(input);
+  });
   it("refuses the legacy force-verified bypass", () => {
     expect(OathSignatureInputSchema.safeParse({ emplId: "10000001", forceCrmVerified: true }).success).toBe(false);
   });

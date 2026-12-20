@@ -101,13 +101,13 @@ function oathExecution(h: Awaited<ReturnType<ReturnType<typeof createRunExecutor
 }
 
 export function oathSessions(events: string[], options: OathWorldOptions, controls: { now: () => string; beforeSave: () => void }) {
-  const witness = CrmOathWitnessSchema.parse(options.witness ?? OATH_WITNESS);
   const driver = fakeOathDriver(events, options, controls.now, controls.beforeSave);
   return sessionFactoryHarness({
     ...(options.servicenow === undefined ? {} : { servicenow: options.servicenow }),
     ucpath: () => driver,
     crm: () => ({ ...healthyCrmDriver(), async readOathWitness(input: z.output<typeof CrmReadOathWitness.input>) {
       events.push("crm");
+      const witness = CrmOathWitnessSchema.parse(options.witness ?? OATH_WITNESS);
       return { binding: CrmSubjectBindingSchema.parse(witness.state === "no-record"
         ? { state: "absent-query", expectedEid: input.emplId, queriedEid: input.emplId }
         : { state: "displayed-record", observationId: CRM_ONBOARDING_DISPLAYED_EID, expectedEid: input.emplId, observedEid: witness.emplId }), output: witness };
@@ -146,7 +146,7 @@ async function runOathCase(world: ReturnType<typeof createRunExecutorTestWorld>,
         const parked = database.authority.runs.get(queued.envelope.runId);
         if (parked === undefined) throw new Error("Oath fixture requires its parked run");
         requestOathRecheck({ database, clock, parked, descriptor: oathCompiled.descriptor });
-        return execution.execute(parked, world.SIGNAL);
+        return oathExecution(h, events, options, writeSequencer).execute(parked, world.SIGNAL);
       } };
 }
 
