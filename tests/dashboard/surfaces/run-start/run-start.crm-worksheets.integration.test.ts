@@ -7,6 +7,8 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { projectStartRows, projectStartSteps, startRowWire } from "../../../../src/backend/runs/start/step-selection.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
+import { WORKFLOW_SOURCES } from "../../../../src/dashboard/app/workflow-sources.js";
+import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { parseRunWorkbookReference } from "../../../../src/models/dashboard/workbooks.js";
@@ -60,7 +62,12 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
     submitStartPlan: async input => { planned = StartPlanRequestSchema.parse(input); return StartPlanWireSchema.parse(planner.plan(planned)); },
     executeCommand: async input => CommandResultSchema.parse(f.kernel.execute(StartCommandRequestSchema.parse(input))),
   }), { workflows: [crmFlow], panelWorkflowId: crm.id });
+  await dialog.rerender({ catalog: buildWorkflowCatalog([crmFlow], WORKFLOW_SOURCES) });
   await h.settle();
+  assert.equal(document.body.textContent?.includes("Dry run"), false);
+  await dialog.type(EMAIL);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal(planned, undefined);
   const open = (label: string) => [...document.body.querySelectorAll("button")].find(button => h.buttonName(button) === label);
   const pickSpreadsheet = open("Add spreadsheet"); assert.ok(pickSpreadsheet);
   await act(async () => { pickSpreadsheet.click(); });
@@ -74,7 +81,8 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(node => node.textContent === "Nov 2"); assert.ok(item);
   await act(async () => { item.click(); }); await h.settle();
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-  await dialog.type(manual ? `${EMAIL}; ${SECOND_EMAIL}` : EMAIL); await dialog.press("Next");
+  await dialog.type(manual ? `${EMAIL}; ${SECOND_EMAIL}` : `10000002; ${EMAIL}`);
+  assert.equal(await dialog.enter(), true);
   const firstRecord = `fixture | | ${EMAIL} |`;
   const typedRecords = `${firstRecord}; second | | ${SECOND_EMAIL} |`;
   if (manual) {
@@ -118,6 +126,7 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   assert.deepEqual(StartPlanRequestSchema.parse(planned).stepOmissions, manual ? [{ step: "search-records", facts: { records: typedRecords } }] : undefined);
   const runs = f.database.authority.runs.listByWorkflow(crm.id);
   assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].input.parsed?.value, { people: manual ? [{ kind: "email", value: EMAIL }, { kind: "email", value: SECOND_EMAIL }] : [{ kind: "eid", value: "10000002" }, { kind: "email", value: EMAIL }] });
   const references = (runs[0].input.workbookReferences ?? []).map(bound => parseRunWorkbookReference(bound));
   assert.deepEqual(references.map(reference => reference.snapshot.worksheets.map(worksheet => worksheet.sheetId)), [["Nov 2"], ["Nov 16"]]);
   assert.deepEqual(references.map(reference => reference.snapshot.rows[0]?.matches.length), [1, 1]);
