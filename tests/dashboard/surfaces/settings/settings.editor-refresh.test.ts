@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useRef } from "react";
 import { it, vi } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { useEditableSettings } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { ProtectedPencilRow } from "../../../../src/dashboard/surfaces/settings/providers/protected-pencil-row.js";
 import { FirstScreenRevealedContext } from "../../../../src/dashboard/app/startup/first-screen.js";
+import { useSettingsSearchArrival } from "../../../../src/dashboard/surfaces/settings/navigation/settings-search-target-model.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
 import { SettingsPage, SettingsRefreshMark } from "../../../../src/dashboard/surfaces/settings/settings.js";
@@ -168,6 +169,61 @@ it("marks a reload of the kept document with a named spinner after the wait, and
   assert.ok(spinner() === undefined);
 });
 
+function arrivalLayout() {
+  const rect = new DOMRect(0, 0, 10, 10);
+  const layout = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue(Object.assign([rect], { item: (index: number) => index === 0 ? rect : null }));
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+  return () => {
+    layout.mockRestore();
+    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  };
+}
+
+const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
+it.each(["protected.ucpathUserId", "protected.ucpathPassword", "security.duo"])("follows a delayed and replaced %s control until the operator moves focus", async target => {
+  function Arrival() {
+    const content = useRef<HTMLDivElement>(null);
+    useSettingsSearchArrival(content, { target, section: "account", visit: 1, hold: true });
+    return createElement("div", { ref: content }, createElement("div", { "data-settings-path": target }), createElement("input"));
+  }
+  const restore = arrivalLayout();
+  try {
+    const surface = await mountSurface(settingsStoryServer({ credentials: "empty" }).client, Arrival);
+    const row = surface.querySelector("[data-settings-path]");
+    const other = surface.querySelector("input");
+    assert.ok(row && other);
+    await frame();
+    assert.equal(document.activeElement, row);
+    const first = document.createElement("button");
+    first.disabled = true;
+    row.append(first);
+    await frame();
+    assert.equal(document.activeElement, row);
+    first.disabled = false;
+    await Promise.resolve();
+    await frame();
+    assert.equal(document.activeElement, first);
+    const second = document.createElement("button");
+    first.replaceWith(second);
+    await Promise.resolve();
+    await frame();
+    assert.equal(document.activeElement, second);
+    other.focus();
+    second.replaceWith(first);
+    await Promise.resolve();
+    await frame();
+    assert.equal(document.activeElement, other);
+  } finally {
+    restore();
+  }
+});
+
 it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal and follows keyboard visits with %s UCSD fields", async credentials => {
   const story = settingsStoryServer({ credentials });
   const onSection = vi.fn(), begin = vi.fn(async () => undefined);
@@ -184,14 +240,7 @@ it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal a
           onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } } },
     }))));
   const row = () => host?.querySelector<HTMLElement>('[data-settings-path="security.duo"]');
-  const rect = new DOMRect(0, 0, 10, 10);
-  const layout = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue(Object.assign([rect], { item: (index: number) => index === 0 ? rect : null }));
-  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
-  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
-  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  const restore = arrivalLayout();
   try {
     await render(true);
     await frame();
@@ -236,8 +285,6 @@ it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal a
     assert.equal(document.activeElement === search, true);
     assert.equal(story.commands.length, 0);
   } finally {
-    layout.mockRestore();
-    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
-    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    restore();
   }
 });

@@ -67,7 +67,9 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 function SettingsNotices({ checkName, missingTarget, access }: { checkName: string | undefined; missingTarget: boolean; access: ReturnType<typeof useSettingsAccessNotice> }) {
   return <>
     {access.id !== undefined && <div id={access.id}><Banner tone="info" title={access.title}>{access.description}</Banner></div>}
-    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`} /></div>}
+    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`}>
+      This workflow needs this setting. Close Settings to review your run and check again.
+    </Banner></div>}
     {missingTarget && <Notice tone="warning" title="Setting unavailable" description="Not on the selected page." />}
   </>;
 }
