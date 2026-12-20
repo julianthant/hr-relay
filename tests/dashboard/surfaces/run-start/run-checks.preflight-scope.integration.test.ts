@@ -39,14 +39,17 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+const SAMPLE_REASON = "This sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run.";
+
 interface ChecksHarnessOptions {
   failingCheck?: "config.valid" | "secrets.ucpath-sso" | false;
   beforeRerun?: () => Promise<void>;
   beforeRead?: () => Promise<void>;
+  sample?: boolean;
   firstAttempt?: Readonly<Record<string, "lost" | "silent">>;
 }
 
-function checksHarness(workflowId: string, { failingCheck = "config.valid", beforeRerun, beforeRead, firstAttempt = {} }: ChecksHarnessOptions = {}) {
+function checksHarness(workflowId: string, { failingCheck = "config.valid", beforeRerun, beforeRead, sample = false, firstAttempt = {} }: ChecksHarnessOptions = {}) {
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
   assert.ok(descriptor, `registered workflow ${workflowId}`);
   const clock = manualClock(new Date("2026-11-17T12:00:00Z"));
@@ -90,7 +93,10 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
       await new Promise<never>(() => undefined);
     }
     if (path === "/api/v1/preflight/rerun") await beforeRerun?.();
-    if (path === "/api/v1/preflight") await beforeRead?.();
+    if (path === "/api/v1/preflight") {
+      await beforeRead?.();
+      if (sample) return Response.json({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON });
+    }
     return app.request(url, { ...init, headers: { ...init?.headers, host: "127.0.0.1:3938" } });
   } });
   return { client, clock, observations, reports, requests, scope };
@@ -119,6 +125,51 @@ async function mount(client: DashboardClient, workflowId: string, requiresOcr = 
 async function settle() {
   for (let turn = 0; turn < 40; turn += 1) await act(async () => { await Promise.resolve(); });
 }
+
+it.each([false, true])("shows sample readiness without sending commands when OCR required = %s", async requiresOcr => {
+  const h = checksHarness("emergency-contact", { sample: true });
+  await mount(h.client, "emergency-contact", requiresOcr);
+  assert.ok(document.body.textContent?.includes(SAMPLE_REASON), document.body.textContent ?? "");
+  assert.equal(checksUnavailable(), false);
+  assert.ok(document.querySelector("[data-run-check-fix]") === null);
+  assert.ok(document.querySelector('[aria-label="Check results"]') === null);
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+  assert.deepEqual(h.observations, []);
+  assert.deepEqual(h.reports, []);
+});
+
+it("announces sample readiness through the status region that announced checking", async () => {
+  const pending = Promise.withResolvers<void>();
+  const h = checksHarness("emergency-contact", { sample: true, beforeRead: () => pending.promise });
+  await mount(h.client, "emergency-contact");
+  const status = document.querySelector('[role="status"]');
+  assert.ok(status);
+  assert.ok(status.textContent?.includes("Checking"));
+  await act(async () => { pending.resolve(); });
+  await settle();
+  assert.ok(document.querySelector('[role="status"]') === status);
+  assert.equal(status.textContent, SAMPLE_REASON);
+  assert.equal(document.querySelectorAll('[role="status"]').length, 1);
+});
+
+it("reads sample readiness instead of sending an earlier retry", async () => {
+  const h = checksHarness("emergency-contact");
+  let sample = false;
+  const client: DashboardClient = { ...h.client,
+    readPreflight: async selection => sample ? { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON } : h.client.readPreflight(selection),
+    editableSettings: async () => { throw new Error("Synthetic unavailable settings"); },
+  };
+  await mount(client, "emergency-contact");
+  const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+  assert.ok(recheck);
+  sample = true;
+  await act(async () => { recheck.click(); });
+  await settle();
+  assert.ok(document.body.textContent?.includes(SAMPLE_REASON));
+  assert.equal(checksUnavailable(), false);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+});
 
 it("produces Emergency Contact's exact-scope report and shows its real failed check with what to do", async () => {
   const h = checksHarness("emergency-contact");
