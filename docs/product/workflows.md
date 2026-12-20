@@ -29,8 +29,9 @@ Assistant.
 ### Salary Cost Transfer
 
 I enter one employee ID, effective date (MM/DD/YYYY) and eight-digit position number per
-transfer, separated by spaces. I separate transfers with commas. Dry run checks Job Summary
-and selects eligible payroll rows through today. It stops before the first Save.
+transfer, separated by spaces. I separate transfers with commas, semicolons or new lines.
+Dry run checks Job Summary and selects eligible payroll rows through today. It stops before
+the first Save.
 
 Relay blocks saving until it can verify the employee on the transfer page and reopen the
 exact draft. If a previous action is uncertain, I check the draft and approval status in

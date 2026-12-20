@@ -44,14 +44,15 @@ function protectedInput(value: z.output<typeof SctTarget> | z.output<typeof SctP
   }
   return value.phase === "run" ? value.draft : value.phase === "validate" ? value.run : value.validation;
 }
+export function matchesSctProofTarget(target: z.output<typeof SctTarget>, proof: z.output<typeof SctProof>) {
+  return target.phase === proof.phase
+    && canonicalJsonStringify(protectedInput(target)) === canonicalJsonStringify(protectedInput(proof))
+    && (target.phase !== "validate" || proof.phase === "validate" && proof.comments === target.comments && proof.reasonCode === target.reasonCode);
+}
+
 export function assertSctProofTarget(target: z.output<typeof SctTarget>, proof: z.output<typeof SctProof>) {
-  if (target.phase !== proof.phase || canonicalJsonStringify(protectedInput(target)) !== canonicalJsonStringify(protectedInput(proof))) {
-    throw new Error("SCT_RECEIPT_MISMATCH: receipt identifies a different protected target");
-  }
+  if (!matchesSctProofTarget(target, proof)) throw new Error("SCT_RECEIPT_MISMATCH: receipt identifies a different protected target");
   SctProof.parse(proof);
-  if (proof.phase === "validate" && target.phase === "validate" && proof.comments !== target.comments) {
-    throw new Error("SCT_RECEIPT_MISMATCH: redistribution differs");
-  }
 }
 
 export function sctTargetDigest(target: z.output<typeof SctTarget>) {

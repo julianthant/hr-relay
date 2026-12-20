@@ -25,7 +25,7 @@ function saved(target: Target) {
   }
 }
 export function sctDriver(options: { lost?: Target["phase"]; emptyRecheck?: boolean; rowDrift?: boolean;
-  wrongPerson?: boolean; wrongRecord?: boolean; mismatch?: boolean; serviceError?: "validate" | "submit"; unknown?: boolean } = {}) {
+  damage?: "missing" | "extra" | "stale"; wrongPerson?: boolean; wrongRecord?: boolean; mismatch?: boolean; serviceError?: "validate" | "submit"; unknown?: boolean } = {}) {
   const events: string[] = [];
   const savedActions = new Map<string, z.output<typeof SctProof>>();
   let firstRead = true;
@@ -55,6 +55,17 @@ export function sctDriver(options: { lost?: Target["phase"]; emptyRecheck?: bool
       const proof = savedActions.get(key);
       events.push("probe-" + target.phase);
       if (options.unknown) return { state: "unknown", reason: "No verified draft search", observedAt };
+      if (proof?.phase === "submit" && options.damage) {
+        const changed = structuredClone(proof);
+        const [first, second] = changed.validation.run.groups;
+        if (options.damage === "missing") changed.validation.run.groups.pop();
+        if (options.damage === "extra") first.rowIds.push("8");
+        if (options.damage === "stale") {
+          [first.rowIds, second.rowIds] = [second.rowIds, first.rowIds];
+          [first.dates, second.dates] = [second.dates, first.dates];
+        }
+        return SctVerdict.parse({ state: "present", proof: changed });
+      }
       if (proof && !options.emptyRecheck) return SctVerdict.parse({ state: "present", proof: options.mismatch ? { ...proof, draftId: "SCT900002" } : proof });
       return SctVerdict.parse({ state: "absent", evidence: { idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
         source: SCT_DISPLAYED_NAME, sourceState: SCT_STAGED_STATE, observedAt, queryDigest: sctTargetDigest(target),

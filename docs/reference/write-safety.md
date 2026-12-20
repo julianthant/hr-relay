@@ -116,14 +116,19 @@ Natural keys remain private authority data. Public projections use digest refere
 Each Salary Cost Transfer receipt retains its earlier phases. The draft binds the employee,
 position and payroll selection. Redistribution records every group, its observed row IDs and
 its periods. Dates alone cannot establish membership. Validation binds each choice to a group.
-Submission requires the same draft ID and pending approval.
+Submission requires the same draft ID and pending approval. Each action uses
+`matchesRetainedProof` to compare the expected employee and the full target before reuse.
+A fresh payroll read may have a different observation time. The selected rows, employment
+record and earlier receipts must still match.
 
 Salary Cost Transfer forbids repeat writes. Its production probe returns unknown because the
 staged employee and the exact draft cannot be independently verified. A blank form cannot
 prove absence. Relay refuses the Not saved command for all four actions and keeps an empty
-recheck parked. A recheck after the first action cannot replay earlier transaction nodes.
-The run can fail while its intent stays parked. The operator must inspect the draft and its
-approval in UCPath before taking any further action. A validation error, including service
+recheck parked. Before checking a later action, Relay authenticates each earlier receipt
+against the original run, attempt, permanent key, checkpoint and confirmation publication.
+It checks only the uncertain action and never repeats an earlier write. Missing evidence
+keeps the attempt parked. Inspect the draft and its approval in UCPath before taking any
+further action. A validation error, including service
 error (31001,94), never authorizes another click.
 
 These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-sct-phase,submit-paypath-work-study}.ts`,

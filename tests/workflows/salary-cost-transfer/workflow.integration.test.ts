@@ -13,6 +13,7 @@ import { unusedWorkerPool } from "../../support/helpers/backend/unused-worker-po
 import { AuthorityDatabase } from "../../support/helpers/synthetic-storage-admission.js";
 import { afterEach, expect, it } from "vitest";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { salaryCostTransferWorkflow } from "../../../src/workflows/salary-cost-transfer/workflow.js";
 import { sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
@@ -57,7 +58,8 @@ it("refuses a changed payroll row before reusing the prior draft for Run", async
   const before = f.events.length;
   const again = await f.run();
   expect(again.settled.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
-  expect(again.failures.join(" ")).toContain("SCT_RECEIPT_MISMATCH");
+  expect(again.failures.join(" ")).toContain("ucpath/save-sct-draft retained proof does not match the current request");
+  expect(again.intents).toEqual([]);
   expect(f.events.slice(before)).toEqual(["payroll"]);
 });
 it.each(["draft", "run", "validate", "submit"] as const)("parks a lost %s response without a second action", async lost => {
@@ -139,18 +141,58 @@ it("holds a lost Save after an empty recheck without admitting another action", 
   expect(f.events.at(-1)).toBe("probe-draft");
 });
 
-it.each(["run", "validate", "submit"] as const)("retains an uncertain %s when recovery cannot replay the earlier writes", async lost => {
+it.each(["run", "validate", "submit"] as const)("authenticates prior receipts before recovering %s once", async lost => {
+  const f = await fixture({ lost });
+  const { settled, intents } = await f.run();
+  const parked = intents.find(intent => intent.status === "parked");
+  assert.ok(parked);
+  const offset = f.events.length;
+  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
+  const recovered = await f.h.execute(settled);
+  expect(recovered.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+  expect(f.events[offset]).toBe("probe-" + lost);
+  expect(f.events.filter(event => event === "payroll")).toHaveLength(1);
+  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(["commit-draft", "commit-run", "commit-validate", "commit-submit"]);
+  const writes = f.h.database.authority.writeIntents;
+  for (const prior of intents.filter(intent => intent.status === "committed")) expect(writes.get(prior.writeIntentId)).toEqual(prior);
+  expect(writes.get(parked.writeIntentId)).toMatchObject({ status: "committed", currentAttemptId: parked.currentAttemptId,
+    generation: parked.generation, bindingProofDigest: parked.bindingProofDigest, resolution: { decision: "present" } });
+});
+
+it.each(["run", "validate", "submit"] as const)("holds %s without a probe when an earlier confirmation is missing", async lost => {
   const f = await fixture({ lost });
   const { settled, intents } = await f.run();
   const parked = intents.find(intent => intent.status === "parked");
   assert.ok(parked);
   const before = [...f.events];
-  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
-  const stopped = await f.h.execute(settled);
-  assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed");
-  expect(stopped.lifecycle.errorSummary).toContain("cannot resume across transaction");
-  expect(f.h.database.authority.writeIntents.get(parked.writeIntentId)?.status).toBe("parked");
+  const db = f.h.database;
+  expect(resolveWrite(db, f.h.clock, settled, "recheck-write").state).toBe("applied");
+  const transaction = db.withAuthorityTransaction.bind(db);
+  db.withAuthorityTransaction = work => transaction(repositories => work({ ...repositories,
+    writeIntents: { ...repositories.writeIntents, getPublication: () => undefined },
+  }));
+  const held = await f.h.execute(settled);
+  expect(held.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
+  const original = db.authority.writeIntents.get(parked.writeIntentId);
+  assert.ok(original?.status === "parked" && original.recheck === undefined);
+  expect(original.currentAttemptId).toBe(parked.currentAttemptId);
+  expect(original.generation).toBe(parked.generation);
   expect(f.events).toEqual(before);
+});
+
+it.each(["missing", "extra", "stale"] as const)("keeps Submit parked on a %s redistribution member", async damage => {
+  const f = await fixture({ lost: "submit", damage });
+  const { settled, intents } = await f.run();
+  const parked = intents.find(intent => intent.status === "parked");
+  assert.ok(parked);
+  const offset = f.events.length;
+  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
+  const held = await f.h.execute(settled);
+  expect(held.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
+  expect(f.events.slice(offset)).toEqual(["probe-submit"]);
+  expect(f.h.database.authority.writeIntents.get(parked.writeIntentId)).toMatchObject({
+    status: "parked", currentAttemptId: parked.currentAttemptId, generation: parked.generation, bindingProofDigest: parked.bindingProofDigest,
+  });
 });
 
 it.each(["validate", "submit"] as const)("parks the UCPath service error during %s without a second click", async serviceError => {
@@ -183,6 +225,22 @@ it("reopens all four receipts with every payroll member and reconstructs the val
     expect(submitted.completionProof.schemaHash).toBe(deriveSchemaHash(completion.proofSchema, "output"));
     const proof = SctSubmissionProof.parse(submitted.completionProof.value);
     expect(SubmitSct.output.parse(completion.outputFromProof(proof))).toEqual({ receipt: proof });
+    const { validation } = proof;
+    const { run } = validation;
+    const actions = descriptorRuntimeNodes(descriptor).filter(node => node.kind === "transaction");
+    const receipts = [run.draft, run, validation, proof];
+    expect(actions).toHaveLength(receipts.length);
+    for (const [index, { commit: { uses: task } }] of actions.entries()) {
+      const receipt = receipts[index];
+      const intent = stored.find(row => row.taskId === task.id);
+      assert.ok(intent?.status === "committed");
+      const contract = task.writeSafety.completion;
+      expect(intent.completionProof.schemaHash).toBe(deriveSchemaHash(contract.proofSchema, "output"));
+      const parsed = contract.proofSchema.parse(intent.completionProof.value);
+      expect(parsed).toEqual(receipt);
+      const output: unknown = Reflect.apply(contract.outputFromProof, undefined, [parsed]);
+      expect(task.output.parse(output)).toEqual({ receipt });
+    }
     expect(proof.validation.run.groups).toEqual([
       { groupId: "A", rowIds: ["9"], dates: ["10/10/2026"] },
       { groupId: "B", rowIds: ["7"], dates: ["09/26/2026"] },

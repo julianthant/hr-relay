@@ -175,6 +175,25 @@ it("preserves declaration order across nested proof fields", () => {
 });
 
 describe("read-only structured proof fields", () => {
+  it("keeps strict object and array types, refinements and marking local to each clone", () => {
+    const original = z.strictObject({ valid: z.boolean() }).refine(row => row.valid);
+    const list = z.array(original).min(1);
+    const prior: typeof original = structuredProofField(original);
+    const rows: typeof list = structuredProofField(list);
+    assert.notEqual(prior, original);
+    assert.notEqual(rows, list);
+    assert.equal(prior.shape.valid, original.shape.valid);
+    assert.equal(rows.element, original);
+    assert.equal(rows.safeParse([]).success, false);
+    assert.equal(prior.safeParse({ valid: false }).success, false);
+    assert.equal(rows.safeParse([{ valid: true, extra: true }]).success, false);
+    assert.deepEqual(describeProofShape(z.strictObject({ prior, rows })), { state: "described", fields: [
+      { kind: "structured", path: "prior" }, { kind: "structured", path: "rows" },
+    ] });
+    assert.equal(describeProofShape(z.strictObject({ rows: list })).state, "undescribable");
+    assert.throws(() => Reflect.apply(structuredProofField, undefined, [z.string()]), TypeError);
+  });
+
   it("serves only kind and path for explicitly marked observations", () => {
     const member = z.strictObject({ privateName: z.literal("hidden"), periods: z.array(z.string()) });
     const shape = describeProofShape(z.strictObject({

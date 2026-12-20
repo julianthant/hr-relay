@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { taskId } from "../../../rules/identity/ids.js";
-import { sctIdempotencyKey } from "../../../rules/salary-cost-transfer/plan.js";
+import { matchesSctProofTarget, sctIdempotencyKey, sctSelectionOf } from "../../../rules/salary-cost-transfer/plan.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { type SctProof, SctDraftProof, SctRunProof, SctValidationProof, SctSubmissionProof } from "../../ui/ucpath-salary-cost-transfer.js";
 import { SctPhaseInput, stagedSubject } from "./stage-sct-phase.js";
@@ -14,6 +14,8 @@ function policy<T extends z.ZodType<Proof, z.input<typeof SctProof>>>(proofSchem
     output: z.strictObject({ receipt: proofSchema }),
     errorCodes: ["subject-mismatch", "unexpected-page-state"] as const, subject: stagedSubject, scenarios: ["salary-cost-transfer/submitted"],
     writeSafety: {
+      matchesRetainedProof: ({ target, expectedName }: z.output<typeof SctPhaseInput>, proof: Proof) =>
+        expectedName === sctSelectionOf(target).expectedName && matchesSctProofTarget(target, proof),
       completion: { kind: "save-verify", verify: { taskId: VerifySctPhase.id, effect: "read" }, proofSchema,
         effectIdentity: ({ observedAt: _observedAt, ...effect }: Proof) => effect,
         proofFromOutput: (output: { receipt: Proof }) => proofSchema.parse(output.receipt),

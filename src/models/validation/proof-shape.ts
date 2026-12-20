@@ -68,7 +68,11 @@ function describeLeaf(path: string, schema: z.core.$ZodType): ProofShapeField {
 
 const structuredFields = new WeakSet<z.core.$ZodType>();
 
-export function structuredProofField<T extends z.ZodObject | z.ZodArray>(schema: T): T {
+export function structuredProofField<T extends z.ZodObject | z.ZodArray>(schema: T): T;
+export function structuredProofField(schema: unknown) {
+  if (!(schema instanceof z.ZodObject || schema instanceof z.ZodArray)) {
+    throw new TypeError("A structured proof field requires an object or array");
+  }
   const marked = schema.clone();
   structuredFields.add(marked);
   return marked;

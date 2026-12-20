@@ -94,3 +94,38 @@ it.each(["draft", "employee", "period", "choice", "approval", "comment", "extra"
   expect(SubmitSct.output.safeParse({ receipt }).success).toBe(false);
   expect(SubmitSct.writeSafety.completion.proofSchema.safeParse(receipt).success).toBe(false);
 });
+
+it("matches each retained phase against the complete request before accepting a permanent key", () => {
+  const submission = SctSubmissionProof.parse(SubmitSct.example.receipt);
+  const { validation } = submission;
+  const { run, comments, reasonCode } = validation;
+  const { draft } = run;
+  const { selection } = draft;
+  const { expectedName } = selection;
+  const changed = structuredClone(selection);
+  changed.payroll.emplRecord = "9";
+  changed.selectionDigest = sctSelectionDigest(changed.payroll);
+  const otherDraft = { ...draft, selection: changed };
+  const otherRun = { ...run, draft: otherDraft };
+  const otherValidation = { ...validation, run: otherRun };
+  const actions = descriptorRuntimeNodes(descriptor).filter(node => node.kind === "transaction");
+  const cases = [
+    [draft, { phase: "draft", selection }, { phase: "draft", selection: changed }],
+    [run, { phase: "run", draft }, { phase: "run", draft: otherDraft }],
+    [validation, { phase: "validate", run, comments, reasonCode }, { phase: "validate", run: otherRun, comments, reasonCode }],
+    [submission, { phase: "submit", validation }, { phase: "submit", validation: otherValidation }],
+  ] as const;
+  expect(actions).toHaveLength(cases.length);
+  for (const [index, [receipt, target, stale]] of cases.entries()) {
+    const task = actions[index].commit.uses;
+    const { matchesRetainedProof, idempotency } = task.writeSafety;
+    if (!matchesRetainedProof) throw new Error("Missing transfer receipt check");
+    const input = task.input.parse({ expectedName, target });
+    const drift = task.input.parse({ expectedName, target: stale });
+    expect(Reflect.apply(idempotency.key, undefined, [input])).toBe(Reflect.apply(idempotency.key, undefined, [drift]));
+    const matches = (request: unknown): unknown => Reflect.apply(matchesRetainedProof, undefined, [request, receipt]);
+    expect(matches(input)).toBe(true);
+    expect(matches(drift)).toBe(false);
+    expect(matches(task.input.parse({ target, expectedName: "Different" }))).toBe(false);
+  }
+});
