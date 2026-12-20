@@ -221,9 +221,9 @@ it("finishes setup without a Relay login and refuses another setup before and af
     const ready = await readyPublicSignUp(`http://127.0.0.1:${runtime.port}`, "confirmed", null);
     const duplicate = async () => {
       const before = f.machine.readProfileRegistry();
-      for (const login of [{}, { email: "other@ucsd.edu", password: "disposable-fixture-password" }]) {
+      for (const login of [{}, { email: "fixture@ucsd.edu", password: "disposable-fixture-password" }]) {
         const response = await ready.post("/api/v1/profile/sign-up", { firstName: "Other", lastName: "Operator",
-          ucpathUsername: "other@ucsd.edu", ucpathPassword: "disposable-fixture-password", ...login });
+          ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password", ...login });
         assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ALREADY_SET_UP" });
         assert.equal(response.headers.get("x-relay-session"), null);
       }
