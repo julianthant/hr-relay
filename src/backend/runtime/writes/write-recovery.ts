@@ -253,6 +253,10 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
         rejectCommandRequest(context.command, "invalid-state", "Resolution must attest the exact new write occurrence");
       }
       const { node } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
+      const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;
+      if (policy.kind === "unprovable") {
+        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} The write remains parked. Check for a saved result.`);
+      }
       return requestResolution(deps, repositories, context, node);
     },
   });

@@ -123,9 +123,9 @@ function fixtureResources() {
 }
 
 function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<ReturnType<typeof fixtureResources>["open"]>>,
-  resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks) {
+  resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks, commit?: Parameters<typeof buildWriteFixtureRegistry>[1]) {
   const world = createWriteFixtureWorld();
-  const stores = buildWriteFixtureRegistry(world);
+  const stores = buildWriteFixtureRegistry(world, commit);
   const sessions = writeFixtureSessions(world);
   const scheduler = new ManualScheduler(clock);
   const ids = sequentialIdFactory("c");
@@ -197,8 +197,9 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
 
 export function createParkedWriteRoundTripTestWorld() {
   const { roots, openDatabases, cleanup, open } = fixtureResources();
-  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor): Promise<RoundTrip> {
-    const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks);
+  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
+    commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
+    const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
     const { profile, database, clock, active, world, kernel, recorded } = prepared;
     const enqueue = (runId?: string, attempt = 1) => {
       const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));

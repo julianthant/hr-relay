@@ -73,12 +73,10 @@ export function writeSafetyWire(contract: AnyTaskContract): ExplorerWriteSafetyW
     completionKind: completion.kind,
     ...(completion.kind === "receipt" ? {} : { verifyTaskId: completion.verify.taskId }),
     probeTaskId: safety.idempotency.probe.taskId,
-    recoveryAbsence: {
+    recoveryAbsence: absence.kind === "stabilized" ? {
       kind: "operator-only",
-      reason: absence.kind === "operator-only"
-        ? absence.reason
-        : "The operator must resolve an unconfirmed write before another attempt.",
-    },
+      reason: "The operator must resolve an unconfirmed write before another attempt.",
+    } : absence,
     ...(completion.kind === "upload-verify" && completion.unverifiableByPage !== undefined
       ? {
         unverifiableByPage: {
