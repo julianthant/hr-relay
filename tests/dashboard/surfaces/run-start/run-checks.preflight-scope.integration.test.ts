@@ -144,7 +144,8 @@ it("announces sample readiness through the status region that announced checking
   const h = checksHarness("emergency-contact", { sample: true, beforeRead: () => pending.promise });
   await mount(h.client, "emergency-contact");
   const status = document.querySelector('[role="status"]');
-  assert.ok(status?.textContent?.includes("Checking"));
+  assert.ok(status);
+  assert.ok(status.textContent?.includes("Checking"));
   await act(async () => { pending.resolve(); });
   await settle();
   assert.ok(document.querySelector('[role="status"]') === status);
