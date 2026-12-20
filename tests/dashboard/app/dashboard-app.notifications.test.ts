@@ -13,8 +13,7 @@ import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { FIXTURE_FAILURE_SECTIONS } from "../../support/fixtures/dashboard/run-detail/receipts-failures.js";
 import { serveNotificationList, serveReadyNotificationStatus } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
-import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
+import { LocalDateSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { NotificationTargetSchema } from "../../../src/models/notifications/notification-target.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { CommandResultSchema, NotificationCommandRequestSchema, RunCommandRequestSchema } from "../../../src/rules/commands/commands.js";
@@ -175,11 +174,12 @@ it("announces a failed run read in the modal and retries the focused unread row"
   assert.equal(document.activeElement === targetButton, true);
   assert.equal(targetButton.closest("li")?.dataset.unread, "true");
   assert.equal(unread.checked, true);
-  assert(host.closest('[aria-hidden="true"]'));
+  assert.ok(host.querySelector('main[aria-hidden="true"], [aria-hidden="true"] main') !== null);
+  assert.ok(status.closest('[aria-hidden="true"], [inert]') === null);
+  assert.ok(document.querySelector('[data-slot="toast-viewport"][inert]') !== null);
   assert.equal(document.body.textContent?.split(OPEN_ERROR).length, 2);
   assert.equal(new URLSearchParams(location.search).get("run"), null);
   assert.deepEqual(commands, []);
-
   const changes: MutationRecord[] = [];
   const observer = new MutationObserver(records => changes.push(...records));
   observer.observe(status, { subtree: true, childList: true, characterData: true });

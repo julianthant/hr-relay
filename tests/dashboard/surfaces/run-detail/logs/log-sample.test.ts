@@ -106,7 +106,6 @@ describe('compact run headers', () => {
         host.remove();
       }
     });
-
   it('does not attach queue facts to an unrelated standalone log scenario', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
@@ -120,7 +119,6 @@ describe('compact run headers', () => {
       assert.doesNotMatch(selected, /aria-label="Run context"/); assert.match(selected, /aria-label="Selected run logs"/);
     } finally { window.history.replaceState(null, '', locationBefore); }
   });
-
   it('keeps selected served logs on the served reader when a preview is requested', () => {
     useRunWiring.mockReturnValue({ state: 'failed', error: 'served logs unavailable' });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
@@ -134,7 +132,6 @@ describe('compact run headers', () => {
       assert.equal(useRunWiring.mock.calls.length, 1);
     } finally { window.history.replaceState(null, '', locationBefore); }
   });
-
   it('shows a refusal that retrying cannot fix as one sentence with no Retry', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: false, error: "These logs don't match this run." });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
@@ -144,7 +141,6 @@ describe('compact run headers', () => {
     assert.doesNotMatch(markup, /Couldn&#x27;t load logs/);
     assert.doesNotMatch(markup, /Retry/);
   });
-
   it('leaves a retryable streamed read to the server', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: true, error: 'served logs unavailable' });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
@@ -317,7 +313,6 @@ describe('compact run headers', () => {
     assertFoundTransactions(container);
     assertPreviewPlacement({ container, markup, previewState, trailingStep });
   });
-
   for (const status of ['failed', 'cancelled'] as const) it(`keeps the toast count when a ${status} dry run is closed and reopened`, async () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: { ...initialMockDraft('person-lookup'), dryRun: true }, approved: true, seeded: true };
     const row = { ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), dryRun: true, status };
@@ -344,15 +339,20 @@ describe('compact run headers', () => {
     await act(async () => root.render(wrap(createElement(Session))));
     const failure: NotificationItem = { id: 'failed', title: 'Run failed notice', tone: 'danger', subject: 'Jordan', workflow: 'Person Lookup', detail: 'Review the failed run.', age: 'Just now', read: false, action: 'Open log', kind: 'run', destination: { kind: 'refused', reason: 'target-unavailable' } };
     await act(async () => { if (status === 'failed') for (const listener of listeners) listener({ sourceId: 'failed', item: failure }); });
+    const toastCount = () => document.querySelectorAll('[data-slot="toast"]:not([data-ending-style])').length;
     const delivered = (document.body.textContent ?? '').match(/Run failed notice/g)?.length ?? 0;
+    assert.equal(delivered, status === 'failed' ? 1 : 0);
+    assert.equal(toastCount(), delivered);
     assert.deepEqual(emissions, status === 'failed' ? ['failed'] : []);
     for (let open = 0; open < 2; open += 1) {
       await act(async () => session.setOpen(false));
-      assert.equal(host.querySelector('h2') === null, true);
+      assert.equal([...host.querySelectorAll('h2')].filter(heading => heading.textContent === 'Dry run').length, 0);
+      assert.equal(toastCount(), delivered);
       await act(async () => session.setOpen(true));
-      assert.equal(host.querySelector('h2')?.textContent, 'Dry run');
+      assert.equal([...host.querySelectorAll('h2')].filter(heading => heading.textContent === 'Dry run').length, 1);
       assert.deepEqual(emissions, status === 'failed' ? ['failed'] : [], 'reopening the run emits nothing new');
       assert.equal((document.body.textContent ?? '').match(/Run failed notice/g)?.length ?? 0, delivered);
+      assert.equal(toastCount(), delivered);
       assert.doesNotMatch(document.body.textContent ?? '', /preview unavailable|did not complete/i);
     }
     await act(async () => root.unmount()); host.remove();
