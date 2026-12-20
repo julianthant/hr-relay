@@ -1,5 +1,4 @@
-import type { DuoReenrolOperation } from "./profile.js";
-import type { ProfileRegistryDocument } from "./profile-registry.js";
+import type { DuoReenrolOperation, ProfileRegistryDocument } from "./profile.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { z } from "zod";
