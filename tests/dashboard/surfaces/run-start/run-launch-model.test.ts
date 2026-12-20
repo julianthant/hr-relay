@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { act,createElement,useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot,type Root } from 'react-dom/client';
 import { afterEach,describe,it } from 'vitest';
+import { useRoute, type NativeRouteHistory } from '../../../../src/dashboard/app/navigation/route-history-model.js';
 import type { AppRouteState } from '../../../../src/dashboard/app/navigation/url-state.js';
 import { ViewNavigationProvider } from '../../../../src/dashboard/app/navigation/view-navigation.js';
 import { ViewRouteSchema,type RouteSetter } from '../../../../src/dashboard/app/navigation/view-route-model.js';
@@ -53,12 +55,65 @@ describe('served rerun launch source identity', () => {
     await act(async () => root?.render(createElement(Harness)));
     const first = seen.at(-1);
     assert.deepEqual(first, SOURCE);
-    // Advancing a stage re-parses the whole view; the unchanged source must not look like a new rerun.
     await act(async () => update?.(current => ({ ...current, view: { ...current.view, launchRerun: { ...SOURCE }, launchStage: 'Start' } })));
     assert.equal(seen.at(-1), first);
     await act(async () => update?.(current => ({ ...current, view: { ...current.view, launchRerun: sourceOf({ ...RAW, expectedVersion: 5 }) } })));
     assert.notEqual(seen.at(-1), first);
     assert.equal((seen.at(-1) as typeof SOURCE | undefined)?.expectedVersion, 5);
+  });
+  it('keeps the confirmed rerun through the queued route write but never restores approval from history', async () => {
+    let controller: ReturnType<typeof useRunLaunch> | undefined;
+    let history: NativeRouteHistory | undefined;
+    function Probe() {
+      controller = useRunLaunch(false, 'main');
+      return null;
+    }
+    function Harness() {
+      const [route, setRoute, native] = useRoute({ current: undefined });
+      history = native;
+      return createElement(ViewNavigationProvider, { route, setRoute: next => setRoute(next, 'replace'), children: createElement(Probe) });
+    }
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    const original = window.location.href;
+    const state: unknown = window.history.state;
+    const confirm = () => controller?.openRerun(SOURCE, undefined, true);
+    try {
+      await act(async () => root?.render(createElement(Harness)));
+      await act(async () => {
+        flushSync(confirm);
+        assert.equal(controller?.open, false);
+        assert.equal(controller?.rerunInOneClick, false);
+      });
+      assert.equal(controller?.open, true);
+      assert.deepEqual(controller?.rerunSource, SOURCE);
+      assert.equal(controller?.rerunInOneClick, true);
+      await act(async () => history?.accept({ cursor: 0, route: { start: false } }));
+      await act(async () => history?.accept({ cursor: 1, route: { start: true, view: { launchRerun: SOURCE } } }));
+      assert.equal(controller?.rerunInOneClick, false);
+    } finally {
+      window.history.replaceState(state, '', original);
+    }
+  });
+  it('discards one-click approval when the workspace authority changes', async () => {
+    let controller: ReturnType<typeof useRunLaunch> | undefined;
+    function Probe({ authority }: { authority: object }) {
+      controller = useRunLaunch(false, 'main', authority);
+      return null;
+    }
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    const original = {};
+    const render = (authority: object) => act(async () => root?.render(createElement(Probe, { authority })));
+    await render(original);
+    await act(async () => controller?.openRerun(SOURCE, undefined, true));
+    assert.equal(controller?.rerunInOneClick, true);
+    await render({});
+    assert.equal(controller?.rerunInOneClick, false);
+    await render(original);
+    assert.equal(controller?.rerunInOneClick, false);
   });
   it('reruns in one click only while open on the same source, and any other open drops it', async () => {
     let controller: ReturnType<typeof useRunLaunch> | undefined;
