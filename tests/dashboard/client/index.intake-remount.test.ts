@@ -133,6 +133,30 @@ it("keeps confirmed validation and a new draft when the reopened workspace read 
   assert.equal(h.readUrls.length, 3);
 });
 
+async function assertDayRequestOutcome(
+  h: Awaited<ReturnType<typeof mountIntakeWorkspace>>,
+  settlement: "confirmed" | "rejected" | "lost",
+  commandId: string,
+  validatedAt: string,
+) {
+  assert.equal(h.button("Re-validate").disabled, settlement === "lost");
+  if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  if (settlement === "rejected") assert.match(h.host.textContent ?? "", /Relay refused this step/u);
+  if (settlement === "lost") {
+    assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
+    assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+    assert.equal(h.button("Check what happened").disabled, false);
+    await flush(() => h.button("Check what happened").click());
+    assert.ok(h.readUrls.at(-1)?.endsWith(`/commands/${commandId}`));
+    assert.equal(h.button("Re-validate").disabled, true);
+    assert.equal(h.button("Check what happened").disabled, false);
+  } else {
+    assert.equal(h.host.textContent?.includes("Check what happened"), false);
+  }
+  assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent/u);
+  assert.equal(h.calls.length, 1);
+}
+
 it.each(["confirmed", "rejected", "lost"] as const)(
   "releases the pending validation controls after a day request change and a %s reply",
   async settlement => {
@@ -191,22 +215,7 @@ it.each(["confirmed", "rejected", "lost"] as const)(
     assert.doesNotMatch(h.host.textContent ?? "", /Waiting for Relay to answer/u);
     assert.equal(document.activeElement === close, true);
     assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
-    assert.equal(h.button("Re-validate").disabled, settlement === "lost");
-    if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
-    if (settlement === "rejected") assert.match(h.host.textContent ?? "", /Relay refused this step/u);
-    if (settlement === "lost") {
-      assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
-      assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
-      assert.equal(h.button("Check what happened").disabled, false);
-      await flush(() => h.button("Check what happened").click());
-      assert.ok(h.readUrls.at(-1)?.endsWith(`/commands/${commandId}`));
-      assert.equal(h.button("Re-validate").disabled, true);
-      assert.equal(h.button("Check what happened").disabled, false);
-    } else {
-      assert.equal(h.host.textContent?.includes("Check what happened"), false);
-    }
-    assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent/u);
-    assert.equal(h.calls.length, 1);
+    await assertDayRequestOutcome(h, settlement, commandId, validatedAt);
   },
 );
 
