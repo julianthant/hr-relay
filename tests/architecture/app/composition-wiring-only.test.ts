@@ -171,8 +171,6 @@ describe("composition-wiring-only", () => {
         "Start-plan authority port checks the runtime generation before and after the given work.",
       "src/backend/app/composition/dashboard/dashboard-http.ts#dashboardApp.app.bulkCommandAcceptances.withTransaction transaction":
         "Bulk-command port adapts the command repository and checks the runtime generation around the given work.",
-      "src/backend/app/composition/dashboard/notification-health.ts#createNotificationHealthObserver.advanced transaction":
-        "Notification health writes every sampled concern record in one transaction.",
       "src/backend/app/composition/dashboard/profile-settings-processes.ts#serve.result.authority.withAuthorityTransaction transaction":
         "Profile settings port checks the selected profile is current around the given work.",
       "src/backend/app/composition/dashboard/runtime-settings.ts#activateConfig transaction":

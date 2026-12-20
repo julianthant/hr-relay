@@ -336,7 +336,7 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       }
     }
     const audits = schemaVersion >= CHANGE_LOG_SCHEMA_VERSION
-      ? `SELECT audit.payload_json FROM ${RUN_REFERENCES_TABLE} AS reference JOIN command_audits AS audit ON audit.id=json_extract(reference.row_key,'$[0]') WHERE reference.run_id=? AND reference.table_name='command_audits' AND`
+      ? `SELECT audit.payload_json FROM ${RUN_REFERENCES_TABLE} AS reference CROSS JOIN command_audits AS audit ON audit.id=json_extract(reference.row_key,'$[0]') WHERE reference.run_id=? AND reference.table_name='command_audits' AND`
       : "SELECT payload_json FROM command_audits AS audit WHERE";
     for (const raw of queries.prepare(`${audits} json_extract(audit.payload_json,'$.request.family')='start' AND json_extract(audit.payload_json,'$.result.state') IN ('applied','already-applied') AND EXISTS(SELECT 1 FROM json_each(audit.payload_json,'$.result.affectedTargets') target WHERE json_extract(target.value,'$.family')='run' AND json_extract(target.value,'$.runId')=?) ORDER BY audit.id`).all(...(schemaVersion >= CHANGE_LOG_SCHEMA_VERSION ? [id, id] : [id]))) sources.push({kind:"start-audit",audit:parse(CommandAuditRecordSchema,raw)});
     sourceActors(sources,run);

@@ -8,10 +8,11 @@ import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-ev
 import { startLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
+import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { AuthorityBackupService, syntheticStateRoot } from "../../../../support/helpers/synthetic-storage-admission.js";
 
-const { fixture, seedRun } = createNotificationCompositionTestWorld();
+const { fixture, seedRun } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
 const IDLE_MS = 10 * 60_000;
 const idle = { backupInspections: 0, liveRunLists: 1 };
 

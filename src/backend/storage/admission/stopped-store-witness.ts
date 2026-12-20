@@ -5,9 +5,9 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authori
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { noSymlinkAncestry, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
-import { fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
+import { darwinWitness, fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
-import { readIntPragma, readMetaRow } from "../sqlite/authority-connection.js";
+import { readIntPragma, readMetaRow, readTextPragma } from "../sqlite/authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { advanceRestoreFenceDigest, captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
@@ -79,11 +79,12 @@ function read<T>(paths: Files, role: Role, schema: z.ZodType<T>): T | undefined 
   }
 }
 
-function publish(paths: Files, role: Role, value: Head | StoreWitness) {
+function publish(paths: Files, role: Role, value: Head | StoreWitness, sync?: "full" | "barrier") {
   const path = paths[role], stage = join(dirname(path), `.stopped-store.${randomUUID()}.tmp`);
-  writePrivateStage(stage, Buffer.from(canonicalJsonStringify({ value, mac: mac(paths, role, value).toString("hex") })));
+  const bytes = Buffer.from(canonicalJsonStringify({ value, mac: mac(paths, role, value).toString("hex") }));
+  writePrivateStage(stage, bytes, sync && "barrier");
   replacePrivateFile(stage, path);
-  fsyncPath(dirname(path));
+  fsyncPath(dirname(path), sync);
 }
 
 function same(left: unknown, right: unknown) {
@@ -159,10 +160,10 @@ function assertEnrollment(paths: Files, profileId: string, initial = false) {
   }
 }
 
-function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null) {
+function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null, sync?: "full" | "barrier") {
   assertEnrollment(paths, image.profileId, prior === null);
-  publish(paths, "witness", image);
-  publish(paths, "pin", prior && prior.epoch !== image.epoch ? { current: image, replaced: prior } : { current: image });
+  publish(paths, "witness", image, sync);
+  publish(paths, "pin", prior && prior.epoch !== image.epoch ? { current: image, replaced: prior } : { current: image }, sync && "full");
 }
 
 function matches(image: StoreWitness, observed: StoreWitness) {
@@ -241,6 +242,20 @@ function commitDigest({ database, delta, upgrade }: Commit, prior: StoreWitness 
   return { digest: proof?.digest ?? prior.fences, cache: proof && { proof, schema, high: delta.high, dataVersion: delta.dataVersion } };
 }
 
+function witnessVolumes(input: Commit, paths: Files) {
+  if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
+  const { database, path } = input;
+  if (readTextPragma(database, "journal_mode") !== "wal" || readIntPragma(database, "synchronous") !== 2) {
+    throw new StoreWitnessRefused("wal-sync");
+  }
+  const { volume } = darwinWitness;
+  const control = volume(dirname(paths.pin)), machine = volume(dirname(paths.witness)), db = volume(path);
+  const wal = path + "-wal";
+  if (volume(wal) !== db) throw new StoreWitnessRefused("wal-volume");
+  const machineSync: "full" | "barrier" = machine === control ? "barrier" : "full";
+  return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
+}
+
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
   const { admission, database, path, upgrade } = input;
   if (path !== join(admission.stateRoot, "state.db") || admission.checks.isProfileInitialization()
@@ -252,14 +267,16 @@ export function commitWithStoreWitness(input: Commit, commit: () => void) {
     const next = imageOf(store, database, prior?.epoch ?? randomUUID(), fences?.digest);
     const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
     if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
+    const volumes = witnessVolumes(input, paths);
     held.assertHeld();
-    publish(paths, "pin", { current: prior, pending: next, ...(upgrade ? { upgrade } : {}) });
+    publish(paths, "pin", { current: prior, pending: next, ...(upgrade ? { upgrade } : {}) }, "full");
     commit();
+    if (volumes.wal) fsyncPath(volumes.wal, "full");
     held.assertHeld();
-    settle(paths, next, prior);
+    settle(paths, next, prior, volumes.machineSync);
     if (fences?.cache) committed.set(database, { ...fences.cache, publication: next.publication });
     else committed.delete(database);
-  });
+  }, "witness");
 }
 
 export function assertReplayWitness(store: Store, expected: StoreWitness, operationId: string, settling: boolean) {
