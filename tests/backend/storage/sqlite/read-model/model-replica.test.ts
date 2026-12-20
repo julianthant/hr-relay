@@ -181,3 +181,38 @@ it.each(["assistant_conversations", "gate_results"] as const)("preserves every c
   expect(model.position().seq).toBe(1);
   expect(keys.map(key => model.body(key))).toEqual(before);
 });
+
+it("reads a settlement only while the observed run is terminal", async () => {
+  const seed = 87;
+  const run = runRecordOf({ seed });
+  const rows = [run];
+  const { database, entries, readTable } = runViewSource(rows);
+  const key = `run-detail:${run.envelope.runId}` as const;
+  let lookups = 0;
+  Object.assign(database.authority.runResults, { get() {
+    lookups++;
+    readTable("run_results");
+    return { settlement: true };
+  } });
+  const host = createReadModel(message => replica.request(message));
+  const replica = createModelReplica({ database, history: database, emit: host.publish,
+    runView: { highWaterMark: () => 0, render: ({ entity }) => entity?.result ?? null } });
+  const opened = host.readModel.open(key, new AbortController().signal);
+  replica.step();
+  replica.step();
+  expect(await opened).toBe("null");
+  expect(lookups).toBe(0);
+  const publish = (row: typeof run) => {
+    rows[0] = row;
+    entries.push({ table: "runs", op: "update", keys: [`run:${run.envelope.runId}`],
+      rowKey: [run.envelope.runId], seq: entries.length + 1 });
+    replica.step();
+    return host.readModel.body(key);
+  };
+  const terminal = runRecordOf({ seed, version: 2, lifecycle: {
+    state: "terminal", outcome: "cancelled", endedAt: "2026-12-19T12:00:00.000Z",
+  } });
+  expect(publish(terminal)).toMatchObject({ seq: 1, body: JSON.stringify({ settlement: true }) });
+  expect(publish(runRecordOf({ seed, version: 3 }))).toMatchObject({ seq: 2, body: "null" });
+  expect(lookups).toBe(1);
+});
