@@ -10,8 +10,8 @@ The fixture BFFs retain separate profile data and route closures. Both use `help
 
 `../helpers/dashboard/run-start-dialog-harness.ts` supplies per-caller Run Start DOM setup and cleanup for the dialog and omitted-step unit suites; importing it performs no DOM setup.
 
-
 `createBoundProfileFixture` distinguishes raw storage setup (`pending: "storage"`) from a retained private draft (`pending: "onboarding"`). `finish()` consumes that held draft; it never reopens raw setup.
+
 ## Module catalogue
 
 Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed inputs or fixture authority; modules under `helpers/` build harnesses or support fixture consumers; `processes/` contains executable child entrypoints.
