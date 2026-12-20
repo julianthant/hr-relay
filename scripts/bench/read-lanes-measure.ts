@@ -82,7 +82,7 @@ async function measureReads(openAuthority: () => StorageDatabase, input: Measure
   return RunSchema.parse({ ...startup, firstReads: await firstReads(reopened) });
 }
 
-async function withMeasureAuthority<Value>(workspace: string, run: (openAuthority: () => StorageDatabase, admission: RuntimeAdmission) => Promise<Value>): Promise<Value> {
+async function withMeasureAuthority<Value>(workspace: string, mode: "shared" | "exclusive", run: (openAuthority: () => StorageDatabase, admission: RuntimeAdmission) => Promise<Value>): Promise<Value> {
   const [{ acquireRuntimeLifetimeLock }, { benchAdmission, benchAuthority }, { createCredentialStore }] = await Promise.all([
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("./bench-store.js"),
@@ -90,7 +90,7 @@ async function withMeasureAuthority<Value>(workspace: string, run: (openAuthorit
   ]);
   const lock = await acquireRuntimeLifetimeLock(0);
   try {
-    const machine = benchAdmission(workspace, "exclusive", lock);
+    const machine = benchAdmission(workspace, mode, lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
       if (activeProfileId === null) throw new Error("read-lanes-bench-sign-in-required: sign in to the copy and quit without signing out");
@@ -109,11 +109,11 @@ async function measureCounts(openAuthority: () => StorageDatabase, admission: Ru
   const lanes = createDashboardReadHost({ database, admission, clock: systemClock, lanes: ["navigation", "model"] });
   try {
     if (lanes.model === undefined) throw new Error("read-lanes-model-missing");
-    return await measureKeylessInvalidations(database, lanes.model);
+    return await measureKeylessInvalidations(database, lanes.model, admission);
   } finally { await lanes.close(); }
 }
 
 export function measure(shape: Shape, workspace: string, mode: "lanes" | "model" | "counts") {
-  return withMeasureAuthority<Run | Awaited<ReturnType<typeof measureCounts>>>(workspace, (openAuthority, admission) => mode === "counts"
+  return withMeasureAuthority<Run | Awaited<ReturnType<typeof measureCounts>>>(workspace, mode === "counts" ? "shared" : "exclusive", (openAuthority, admission) => mode === "counts"
     ? measureCounts(openAuthority, admission) : measureReads(openAuthority, { admission, shape, model: mode === "model" }));
 }

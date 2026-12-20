@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { sameDirectory, fileStatus, descriptorStatus, type DirectoryIdentity } from "../file-identity.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners, retainAuthoritySourceClosure } from "../source-closure.js";
-import { fsyncPath, privatePathRejects } from "../private-path.js";
-import { closeSync, constants, fsyncSync, openSync, writeFileSync, type Stats, type BigIntStats } from "node:fs";
+import { fsyncPath, privatePathRejects, syncPrivateDescriptor } from "../private-path.js";
+import { closeSync, constants, openSync, writeFileSync, type Stats, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { CREDENTIAL_DIRECTORY_MODE, errorCode, noSymlinkAncestry, statDirectory, removeExactPath } from "./credential-directories.js";
@@ -26,7 +26,7 @@ export interface CredentialInventory {
   readonly logoutComplete: boolean;
 }
 
-function preparePrivateLock(path: string, descriptor: number, bytes: Uint8Array) {
+function preparePrivateLock(path: string, descriptor: number, bytes: Uint8Array, witness: boolean) {
   let createdStatus: Stats | BigIntStats;
   try { createdStatus = descriptorStatus(descriptor); }
   catch (error) {
@@ -42,7 +42,7 @@ function preparePrivateLock(path: string, descriptor: number, bytes: Uint8Array)
       throw new Error("directory-integrity: new credential lock permissions or identity are invalid");
     }
     writeFileSync(descriptor, bytes);
-    fsyncSync(descriptor);
+    syncPrivateDescriptor(descriptor, witness ? "full" : undefined);
   } catch (error) {
     preparationError = error instanceof Error
       ? new Error("credential store lock could not be made durable", { cause: error })
@@ -56,6 +56,10 @@ function preparePrivateLock(path: string, descriptor: number, bytes: Uint8Array)
 }
 
 export function createPrivateLock(path: string, credentialDirectory: string, bytes: Uint8Array, verify: () => boolean): boolean {
+  return createLock(path, credentialDirectory, bytes, { verify, witness: false });
+}
+
+function createLock(path: string, credentialDirectory: string, bytes: Uint8Array, { verify, witness }: { verify: () => boolean; witness: boolean }): boolean {
   let descriptor: number | undefined;
   try {
     descriptor = openSync(
@@ -67,7 +71,7 @@ export function createPrivateLock(path: string, credentialDirectory: string, byt
     if (errorCode(error) !== "EEXIST") throw new Error("credential store lock could not be created", { cause: error });
   }
   if (descriptor === undefined) return false;
-  const { createdIdentity, preparationError } = preparePrivateLock(path, descriptor, bytes);
+  const { createdIdentity, preparationError } = preparePrivateLock(path, descriptor, bytes, witness);
   const failWithCleanup = (error: Error): never => {
     try {
       removeExactPath(path, createdIdentity, false, "directory-integrity: new credential lock changed during cleanup");
@@ -84,7 +88,7 @@ export function createPrivateLock(path: string, credentialDirectory: string, byt
   if (preparationError !== undefined) failWithCleanup(preparationError);
 
   try {
-    fsyncPath(credentialDirectory);
+    fsyncPath(credentialDirectory, witness ? "barrier" : undefined);
     if (!verify()) {
       throw new Error("directory-integrity: credential lock differs after creation");
     }
@@ -121,7 +125,7 @@ export function capturePriorPrivateFileLock(directory: string, name: string): ((
   };
 }
 
-function acquirePrivateFileLock(directory: string, name: string) {
+function acquirePrivateFileLock(directory: string, name: string, witness: boolean) {
   if (name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.length === 0) {
     throw new Error("directory-integrity: private lock name is invalid");
   }
@@ -151,21 +155,21 @@ function acquirePrivateFileLock(directory: string, name: string) {
   });
   for (;;) {
     assertParent();
-    if (createPrivateLock(path, directory, bytes, () => {
+    if (createLock(path, directory, bytes, { witness, verify: () => {
       assertParent();
       const file = readPrivateFile(path, { label: "lock", maxBytes: 4_096 });
       if (file === undefined || !file.bytes.equals(bytes)) return false;
       identity = file.identity;
       return true;
-    })) break;
+    } })) break;
     if (systemClock.monotonicMs() > deadline) throw new PrivateFileLockUnavailableError();
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
   }
   return { held, path, identity, deactivate: () => { active = false; } };
 }
 
-export function withPrivateFileLock<T>(directory: string, name: string, body: (held: PrivateFileLock) => T): T {
-  const { held, path, identity, deactivate } = acquirePrivateFileLock(directory, name);
+export function withPrivateFileLock<T>(directory: string, name: string, body: (held: PrivateFileLock) => T, purpose?: "witness"): T {
+  const { held, path, identity, deactivate } = acquirePrivateFileLock(directory, name, purpose === "witness");
   let outcome: { kind: "value"; value: T } | { kind: "error"; error: unknown };
   return withOperationProof(() => {
     const proof = outermostOperationProof();
@@ -180,7 +184,7 @@ export function withPrivateFileLock<T>(directory: string, name: string, body: (h
       held.assertHeld();
       if (identity === undefined) throw new Error("private lock identity is unavailable");
       removeExactPath(path, identity, false, "directory-integrity: private lock changed before release");
-      fsyncPath(directory);
+      fsyncPath(directory, purpose === "witness" ? "barrier" : undefined);
     } catch (error) {
       if (outcome.kind === "error") throw new AggregateError([outcome.error, error], "operation and private lock release failed", { cause: error });
       throw error;

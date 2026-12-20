@@ -1,5 +1,6 @@
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { replaceProfileBinding, restoreProfileBinding } from "../admission/profile-storage-fixture.js";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -38,6 +39,67 @@ async function fixture() {
 }
 describe("native authority admission",()=>{
 afterEach(_afterEachFixture0);
+
+  it.each(["change key", "profile runtime"])("checks profile custody once per %s call and rejects replacement", async kind => {
+    const { admission, open } = await fixture();
+    using database = open();
+    const root = admission.stateRoot;
+    const check = kind === "change key" ? () => database.changeKey() : () => admission.assertProfileRuntime();
+    const lstat = fs.lstatSync;
+    let visits = 0, replaced = false;
+    const probe = vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
+      if (file === root && options?.throwIfNoEntry === false) {
+        visits++;
+        if (replaced) return lstat(join(root, ".."), options);
+      }
+      return lstat(file, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      check();
+      expect(visits).toBe(1);
+      check();
+      expect(visits).toBe(2);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      check();
+      expect(visits).toBe(3);
+      replaced = true;
+      if (process.platform === "win32") expect(check).toThrow(expect.objectContaining({ reason: "native-path-identity-changed" }));
+      else expect(check).toThrow(/credential ancestor identity changed/u);
+    } finally {
+      probe.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("checks the stored binding again on the next change key", async () => {
+    const { admission, open, path } = await fixture();
+    using database = open();
+    const { profileId } = admission.profileBinding;
+    database.changeKey();
+    replaceProfileBinding(path);
+    try { expect(() => database.changeKey()).toThrow(/profile-database-binding-mismatch/u); }
+    finally { restoreProfileBinding(path, profileId); }
+  });
+
+  it("refuses a released admission inside a snapshot and checks closure before admission", async () => {
+    const { admission, open } = await fixture();
+    using database = open();
+    const read = vi.fn<() => void>();
+    const released = /missing or released admission/u;
+    expect(() => database.withAuthorityReadSnapshot(() => {
+      admission.release();
+      database.withAuthorityReadSnapshot(read);
+    })).toThrow(released);
+    expect(read).not.toHaveBeenCalled();
+    expect(() => admission.assertProfileRuntime()).toThrow(released);
+    expect(() => database.changeKey()).toThrow(released);
+    expect(() => database.withAuthorityReadSnapshot(read)).toThrow(released);
+    expect(read).not.toHaveBeenCalled();
+    database.close();
+    expect(() => database.changeKey()).toThrow(/authority database is closed/u);
+    expect(() => database.withAuthorityReadSnapshot(read)).toThrow(/authority database is closed/u);
+  });
 
   it("creates the current native schema and reopens with genuine baseline evidence",async()=>{
     const f=await fixture();const authority=f.open();

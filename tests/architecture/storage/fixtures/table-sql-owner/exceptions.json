@@ -507,7 +507,7 @@
       "write_attempts": 1,
       "write_intents": 1
     },
-    "dynamic": "3d177485d2de72db55c4dfb7a3932dd5a02c6b8ead6f8a582e721ec4d571e095"
+    "dynamic": "69a6566a0092b614f86b5cb8a5aceeb30f99c545a766842de031c02e8f97709f"
   },
   "src/backend/storage/sqlite/authority-upgrades.ts": {
     "reason": "Applies stopped schema upgrades and verifies predecessor evidence and fixed-layout publications.",
