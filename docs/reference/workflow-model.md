@@ -760,8 +760,11 @@ separate immutable observations.
 `src/backend/storage/sqlite/authority-database.ts` owns the checkpoint repository and its latest
 and exact reads. `src/backend/storage/sqlite/run-continuation.ts` restricts source-bound
 and fresh restart reads to this run's own attempt rows. Authenticated continuation prefers its own
-rows and then reads only its exact retained source coordinates; ordinary recovery uses the item's
-latest row. `loadCheckpoint` returns `{ found: true, ... }` or `{ found: false, reason }`, validating
+rows and then reads only its exact retained source coordinates. Ordinary recovery can use the item's
+latest compatible row. Workbook reference evidence instead uses the current attempt or an authenticated
+continuation. The shared workbook reference producers and their directly dependent derived tasks
+without providers or artifact publication follow the same rule, so a fresh Retry re-reads the captured
+roster and does not inherit a worksheet-choice gate from an unrelated attempt. `loadCheckpoint` returns `{ found: true, ... }` or `{ found: false, reason }`, validating
 version, fingerprints, schema hash, and payload. A mismatch refuses rather than selecting a
 plausible output with an equal schema. `src/backend/storage/sqlite/migrations.ts` makes checkpoint
 updates and replacement inserts illegal and permits deletion only with the owning deleted-run
