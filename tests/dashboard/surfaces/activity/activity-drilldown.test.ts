@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
 import { act as act_m0,createElement as createElement_m0 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
@@ -7,7 +7,6 @@ import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as descr
 import { type ActivityBrowse as ActivityBrowse_m0 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js';
 import { ActivityDrilldown as ActivityDrilldown_m0 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown.js';
 import { ACTIVITY_SAMPLE_RANGE as ACTIVITY_SAMPLE_RANGE_m0,activitySample as activitySample_m0 } from '../../../support/fixtures/dashboard/activity-sample.js';
-// @vitest-environment jsdom
 import assert_m1 from 'node:assert/strict';
 import { act as act_m1,createElement as createElement_m1 } from 'react';
 import { createRoot as createRoot_m1 } from 'react-dom/client';
