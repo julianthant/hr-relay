@@ -665,7 +665,7 @@ Composition and gallery references are in [the dashboard gallery guide](src/dash
 - Offer spreadsheet intake from its declared capability and show only reachable launcher stages.
 - Move labels and shared file-limit text with an upload control; intake routes always identify a real session.
 - Use `TakeoverFrame` for a full-page replacement and keep nested Settings sections free of duplicate takeover chrome.
-- Preserve arrival focus and restore the launching control or main region when a takeover closes.
+- Preserve arrival focus and restore the launching control or main region when a takeover closes. When access is lost with a run confirmation or rename dialog open, close the dialog and return focus to the launching control or main region.
 - Represent a navigation state outside a switcher's choices explicitly instead of highlighting Dashboard under another page.
 - Derive count badges and explanatory text from the same inputs, including pool excess and rollups.
 - Keep operation, member, and linked-child distinctions; deletion admission follows actual parent authority, not visual row kind.

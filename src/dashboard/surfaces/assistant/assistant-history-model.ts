@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { z } from 'zod';
 import { ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
@@ -13,7 +13,10 @@ export async function createAssistantHistory(client: HistoryClient, storage: Pic
   const key = OLD_KEY + z.uuid().parse(profileId);
   const store = createHistoryStore(client, profileId, signal);
   const raw = storage.getItem(key);
-  if (raw !== null) await convertOldHistory(store, raw, () => storage.removeItem(key));
+  if (raw !== null) await convertOldHistory(store, raw, () => {
+    signal.throwIfAborted();
+    storage.removeItem(key);
+  });
   if (!store.blocked) {
     await reload(store);
     if (store.view.chats.length === 0) await createChat(store);
@@ -23,14 +26,15 @@ export async function createAssistantHistory(client: HistoryClient, storage: Pic
 export type AssistantHistory = Awaited<ReturnType<typeof createAssistantHistory>>;
 
 type HistoryResource =
-  | { authority: unknown; readOnlyReason?: string; state: 'ready'; store: AssistantHistory; preference: AssistantModelPreferenceView['preference'] }
-  | { authority: unknown; readOnlyReason?: string; state: 'failed'; error: string };
+  | { scope: object; state: 'ready'; store: AssistantHistory; preference: AssistantModelPreferenceView['preference'] }
+  | { scope: object; state: 'failed'; error: string };
 const noSubscribe = () => () => {};
 const noNotice = () => '';
 
 async function loadHistory(client: AssistantQueries, signal: AbortSignal, reason?: string) {
   if (client.assistantModelPreference === undefined || client.assistantHistory === undefined || client.assistantConversation === undefined || client.assistantHistoryWrite === undefined) throw Error('ASSISTANT_HISTORY_UNAVAILABLE');
   const view = AssistantModelPreferenceViewSchema.parse(await client.assistantModelPreference(signal));
+  signal.throwIfAborted();
   const served = {
     assistantHistory: client.assistantHistory.bind(client),
     assistantConversation: client.assistantConversation.bind(client),
@@ -48,18 +52,19 @@ async function readOnlyHistory(client: HistoryClient, profileId: string, signal:
 
 function useHistoryResource(client: AssistantQueries, enabled: boolean, authority: unknown, readOnlyReason?: string) {
   const [resource, setResource] = useState<HistoryResource>();
-  useEffect(() => {
-    if (!enabled) return;
+  const scope = useMemo(() => ({ client, enabled, authority, readOnlyReason }), [client, enabled, authority, readOnlyReason]);
+  useLayoutEffect(() => {
+    if (!scope.enabled) return;
     const abort = new AbortController();
-    loadHistory(client, abort.signal, readOnlyReason).then(
-      ({ store, preference }) => { if (!abort.signal.aborted) setResource({ authority, readOnlyReason, state: 'ready', store, preference }); },
-      () => { if (!abort.signal.aborted) setResource({ authority, readOnlyReason, state: 'failed', error: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }); });
+    loadHistory(scope.client, abort.signal, scope.readOnlyReason).then(
+      ({ store, preference }) => { if (!abort.signal.aborted) setResource({ scope, state: 'ready', store, preference }); },
+      () => { if (!abort.signal.aborted) setResource({ scope, state: 'failed', error: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }); });
     return () => abort.abort();
-  }, [client, enabled, authority, readOnlyReason]);
+  }, [scope]);
   const preferenceChanged = useCallback((view: AssistantModelPreferenceView) => {
-    setResource(prior => prior?.state === 'ready' && prior.authority === authority && prior.store.profileId === view.profileId ? { ...prior, preference: view.preference } : prior);
-  }, [authority]);
-  return { resource: resource?.authority === authority && resource?.readOnlyReason === readOnlyReason ? resource : undefined, preferenceChanged };
+    setResource(prior => prior?.state === 'ready' && prior.scope === scope && prior.store.profileId === view.profileId ? { ...prior, preference: view.preference } : prior);
+  }, [scope]);
+  return { resource: resource?.scope === scope ? resource : undefined, preferenceChanged };
 }
 
 function useHistoryNotice(store: AssistantHistory | undefined): string {

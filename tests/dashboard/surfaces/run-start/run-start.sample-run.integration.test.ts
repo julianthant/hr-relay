@@ -284,7 +284,7 @@ async function interruptRerun(phase: typeof interruptions[number] | "cancel") {
   await settleLong();
   assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length], [expectedPlans, 0]);
   if (phase === "cancel") {
-    assert.equal(document.querySelector(".launch-dialog"), null);
+    assert.equal(document.querySelector(".launch-dialog") === null, true);
     return;
   }
   if (dialog.stage() === "Steps") await dialog.press("Next");

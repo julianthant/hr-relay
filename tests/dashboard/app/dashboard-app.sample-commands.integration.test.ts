@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useState, type ReactNode } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
+import { DashboardAccessContext } from "../../../src/dashboard/state/client-context-model.js";
+import { DASHBOARD_MAIN_REGION_ID } from "../../../src/dashboard/surfaces/settings/settings-model.js";
 import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
@@ -28,7 +30,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function mount(environment: () => Promise<DashboardEnvironment>, history?: ReturnType<typeof assistantHistoryServer>) {
+async function mount(
+  environment: () => Promise<DashboardEnvironment>,
+  history?: ReturnType<typeof assistantHistoryServer>,
+  accessWrapper?: (dashboard: ReactNode) => ReactNode,
+) {
   const { app } = createFixtureBff();
   const writes: string[] = [];
   const fixture = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
@@ -47,8 +53,15 @@ async function mount(environment: () => Promise<DashboardEnvironment>, history?:
     assistantModelPreference: async () => ({ ...await fixture.assistantModelPreference!(), profileId: history.profileId }),
   }), environment, subscribeDay(input: Parameters<typeof fixture.subscribeDay>[0]) {
     input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : {
-      ...row, actions: [...row.actions, { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision,
-        intent: "neutral", placement: ["footer"], icon: "pause" }],
+      ...row,
+      ...(accessWrapper === undefined ? {} : { runNumber: { state: "absent", reason: "Unnumbered synthetic run" } }),
+      actions: [...row.actions, { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision,
+        intent: "neutral", placement: ["footer"], icon: "pause",
+        ...(accessWrapper === undefined ? {} : { confirm: { title: "Pause this run", confirmLabel: "Confirm pause", tone: "neutral" } }),
+      }, ...(accessWrapper === undefined ? [] : [{
+        kind: "command", key: "rename", command: "rename", label: "Rename run", expectedVersion: row.rowRevision,
+        intent: "neutral", placement: ["footer"], icon: "rename",
+      }])],
     }) }));
     serveNotificationList(input.rows, [NotificationWireSchema.parse({ kind: "notification", notificationId: "00000000-0000-4000-8000-000000000111",
       actorId: "local-operator", channel: "ping", count: 1, publicationId: "a".repeat(64), trigger: "failed", readState: "unread", state: "unread",
@@ -61,10 +74,11 @@ async function mount(environment: () => Promise<DashboardEnvironment>, history?:
     return streamingRunPanel(input, fixture);
   }, notificationTarget: async () => ({ kind: "run" as const, runId: RunIdSchema.parse(FIXTURE_IDS.runningRun), day: FIXTURE_DAY_WIRE.day }) };
   window.history.replaceState(null, "", `?day=${FIXTURE_DAY_WIRE.day}`);
-  await mounted.mountSurface(client, createElement(EnvironmentLabel, null, createElement(DashboardApp, { workflowComposition: served => {
+  const dashboard = createElement(DashboardApp, { workflowComposition: served => {
     const composition = servedLogsComposition(served);
     return { ...composition, harness: { ...composition.harness, useInbox: undefined } };
-  } })));
+  } });
+  await mounted.mountSurface(client, createElement(EnvironmentLabel, null, accessWrapper?.(dashboard) ?? dashboard));
   await loadLazyPages();
   await vi.waitFor(() => assert.ok(document.querySelector(`[data-demo-row-id="${FIXTURE_IDS.runningRun}"]`)));
   return writes;
@@ -160,4 +174,95 @@ it("keeps existing Assistant history navigable without creating, selecting or ed
   } finally {
     history.close();
   }
+});
+
+function renameField(dialog: HTMLElement): HTMLInputElement {
+  const field = dialog.querySelector("input");
+  assert.ok(field);
+  return field;
+}
+
+async function fillName(field: HTMLInputElement, name: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  assert.ok(setter);
+  await act(async () => {
+    setter.call(field, name);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function runActionButton(label: string): HTMLButtonElement {
+  const row = document.querySelector(`[data-demo-row-id="${FIXTURE_IDS.runningRun}"]`);
+  const control = [...(row?.querySelectorAll("button") ?? [])].find(node => node.getAttribute("aria-label") === label);
+  assert.ok(control, label);
+  return control;
+}
+
+async function openRunDialog(triggerLabel: string) {
+  const trigger = runActionButton(triggerLabel);
+  assert.equal(trigger.disabled, false);
+  trigger.focus();
+  await click(trigger);
+  return vi.waitFor(() => {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(dialog);
+    return dialog;
+  });
+}
+
+it.each([
+  { trigger: "Pause", submit: "Confirm pause", rename: false },
+  { trigger: "Rename run", submit: "Save the name", rename: true },
+])("dismisses the $trigger dialog on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename }) => {
+  const recovery = Promise.withResolvers<"installed">();
+  let revoke: (() => void) | undefined;
+  function Access({ children }: { children: ReactNode }) {
+    const [value, setValue] = useState<"installed" | "unavailable">("installed");
+    revoke = () => {
+      setValue("unavailable");
+      void recovery.promise.then(setValue);
+    };
+    return createElement(DashboardAccessContext.Provider, { value }, children);
+  }
+  const writes = await mount(async () => INSTALLED, undefined, dashboard => createElement(Access, { children: dashboard }));
+  const dialog = await openRunDialog(trigger);
+  const original = rename ? renameField(dialog).value : undefined;
+  if (rename) {
+    const field = renameField(dialog);
+    const surface = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.runningRun);
+    assert.ok(surface);
+    assert.equal(field.placeholder, surface.title);
+    assert.doesNotMatch(dialog.textContent ?? "", /#\s*\d/u);
+    assert.equal(field.value, "");
+    assert.equal(button(submit).disabled, true);
+    assert.doesNotMatch(dialog.textContent ?? "", /Type a name for this run/u);
+    await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    assert.match(dialog.textContent ?? "", /Type a name for this run/u);
+    const help = button("What a name does");
+    assert.ok(dialog.contains(help));
+    await click(help);
+    assert.match(dialog.textContent ?? "", /It appears on the queue row and in the Run Panel/u);
+    await fillName(field, "Abandoned rename");
+  }
+  const staleSubmit = button(submit);
+  assert.equal(staleSubmit.disabled, false);
+  assert.ok(revoke);
+  await act(async () => revoke?.());
+  assert.ok(runActionButton(trigger).disabled);
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+  await click(staleSubmit);
+  await vi.waitFor(() => assert.equal(document.activeElement, document.getElementById(DASHBOARD_MAIN_REGION_ID)));
+
+  await act(async () => recovery.resolve("installed"));
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+  await click(staleSubmit);
+  assert.deepEqual(writes, []);
+  const fresh = await openRunDialog(trigger);
+  if (rename) {
+    assert.equal(renameField(fresh).value, original);
+    await fillName(renameField(fresh), "Fresh rename");
+  }
+  assert.deepEqual(writes, []);
+  await click(button(submit));
+  await vi.waitFor(() => assert.equal(writes.filter(path => path.includes("command")).length, 1));
 });
