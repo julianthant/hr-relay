@@ -30,8 +30,8 @@ function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem
   );
 }
 
-export function IntakeCommandStatus({ problem, pending, reloading, readFailed, onCheck, onReload }: Readonly<{
-  problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean;
+export function IntakeCommandStatus({ problem, pending, reloading, readFailed, checkPending, onCheck, onReload }: Readonly<{
+  problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean; checkPending: boolean;
   onCheck: (() => void) | undefined; onReload: () => void;
 }>) {
   const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
@@ -60,7 +60,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, o
         </div>
       )}
       {shown !== null && (
-        <ProblemBanner problem={shown} recovery={{ busy: pending !== null || reloading, onCheck, onReload }} />
+        <ProblemBanner problem={shown} recovery={{ busy: pending !== null || reloading || checkPending, onCheck, onReload }} />
       )}
     </div>
   );

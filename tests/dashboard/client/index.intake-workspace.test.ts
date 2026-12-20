@@ -1,60 +1,22 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act,createElement } from "react";
-import { createRoot,type Root } from "react-dom/client";
 import { afterEach,it } from "vitest";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
-import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { IntakeWorkspace } from "../../../src/dashboard/surfaces/intake/intake.js";
 import { IntakeCommandResultWireSchema } from "../../../src/models/dashboard/workbooks.js";
 import { IntakeCommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
 import { FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
-import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 import { createIntakeAuthority } from "../../support/fixtures/dashboard/fixture-intake-authority.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID } from "../../support/fixtures/intake-workflow-fixture.js";
 
-Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-let root: Root | undefined;
+import { flush, mountIntakeWorkspace as mount, unmountIntakeWorkspace } from "../../support/helpers/dashboard/intake-workspace.js";
+
 const authorities: Awaited<ReturnType<typeof createIntakeAuthority>>[] = [];
-async function flush(work: () => void) { await act(async () => { work(); await Promise.resolve(); }); }
-afterEach(async () => { await flush(() => root?.unmount()); root = undefined; document.body.replaceChildren(); for (const authority of authorities.splice(0)) await authority.close(); });
-async function mount(wire = FIXTURE_INTAKE_VALIDATED, options: {
-  post?: (request: unknown, count: number) => Promise<Response>;
-  read?: (count: number, url: string) => Promise<Response>;
-  nowIso?: string;
-  unbound?: boolean;
-} = {}) {
-  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  const calls: unknown[] = []; const bodies: string[] = []; const readUrls: string[] = []; let enqueued = 0;
-  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: (url, init) => {
-    if (init?.method === "POST") { assert.ok(typeof init.body === "string"); bodies.push(init.body); calls.push(JSON.parse(init.body)); return options.post?.(calls.at(-1), calls.length) ?? Promise.reject(new Error("Synthetic refusal to reach server")); }
-    readUrls.push(url); if (options.read !== undefined) return options.read(readUrls.length, url);
-    return Promise.resolve(new Response(JSON.stringify(wire), { status: 200, headers: { "content-type": "application/json" } }));
-  } });
-  const render = (visible = true, requestKey = 0) => {
-    const workspace = visible ? createElement(IntakeWorkspace, {
-      workflowLabel: "Synthetic intake",
-      actorId: "local-operator",
-      supportsDryRun: true,
-      sessionId: wire.intakeSessionId,
-      onClose: () => {},
-      onEnqueued: () => { enqueued++; },
-    }) : null;
-    const children = options.unbound ? workspace : createElement(FixtureCommandBinding, {
-      actorId: "local-operator",
-      requestKey,
-      ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }),
-      children: workspace,
-    });
-    return flush(() => root?.render(createElement(DashboardClientProvider, { client, children })));
-  };
-  await render();
-  const button = (text: string) => { const el = [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === text); assert.ok(el, `Missing ${text}: ${host.textContent}`); return el; };
-  return { host, button, calls, bodies, readUrls, render, get enqueued() { return enqueued; } };
-}
+afterEach(async () => {
+  await unmountIntakeWorkspace();
+  for (const authority of authorities.splice(0)) await authority.close();
+});
+
 it("acknowledging rejection history cannot enable unresolved rows", async () => {
   const h = await mount(); const checkbox = [...h.host.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("I have read")); assert.ok(checkbox);
   await flush(() => checkbox.click()); assert.equal(h.button(`Start ${String(FIXTURE_INTAKE_VALIDATED.validation.state === "validated" ? FIXTURE_INTAKE_VALIDATED.validation.validRows : 0)} runs`).disabled, true);

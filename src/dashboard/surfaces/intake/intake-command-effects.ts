@@ -1,7 +1,8 @@
-import type { IntakeSessionWire } from "../../../models/intake/wire.js";
+import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../models/intake/wire.js";
 import { deriveMappingSnapshotHash } from "../../../models/intake/mapping.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { CommandRequest, CommandResult } from "../../../rules/commands/commands.js";
+import type { CommandReadbackVerification } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
 import { serverLocalDay } from "../shell/date-navigation-model.js";
 
@@ -31,7 +32,7 @@ function keeps(before: IntakeSessionWire, next: IntakeSessionWire, ...fields: re
 const layoutKept = (before: IntakeSessionWire, next: IntakeSessionWire) => keeps(before, next, "sheet", "headerRowIndex");
 const reviewCleared = (next: IntakeSessionWire) => next.state === "mapping" && next.validation.state === "none";
 
-export function commandChanged(request: IntakeRequest, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
+function commandChanged(request: IntakeRequest, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
   switch (request.type) {
     case "inspect-intake": {
       const { comparisonManifestId } = request.payload;
@@ -54,7 +55,7 @@ export function commandChanged(request: IntakeRequest, before: IntakeSessionWire
   }
 }
 
-export function identityHolds(request: IntakeRequest, before: IntakeSessionWire, next: IntakeSessionWire, reply: Applied): boolean {
+function identityHolds(request: IntakeRequest, before: IntakeSessionWire, next: IntakeSessionWire, reply: Applied): boolean {
   const { intakeSessionId, expectedVersion } = request.target;
   const targets = reply.affectedTargets.filter(target => target.family === "intake");
   return targets.length === 1 && targets[0]?.intakeSessionId === intakeSessionId
@@ -151,9 +152,24 @@ async function typedEffect(client: DashboardClient, input: EffectInput): Promise
   }
 }
 
-export async function commandEffect(client: DashboardClient, input: EffectInput): Promise<boolean> {
+async function commandEffect(client: DashboardClient, input: EffectInput): Promise<boolean> {
   const { request, before, next, reply } = input;
   return await typedEffect(client, input)
     && (request.type === "inspect-intake" || layoutKept(before, next) && keeps(before, next, "headerFingerprint", "comparisonManifestId"))
     && (request.type === "enqueue-intake-manifest" || reply.affectedTargets.length === 1);
+}
+
+type VerifyBasis = Readonly<{ before: IntakeSessionWire; zone: string }>;
+
+export async function verifyIntakeCommand(client: DashboardClient, { before, zone }: VerifyBasis, request: IntakeRequest, reply: CommandResult): Promise<CommandReadbackVerification> {
+  if (reply.state !== "applied" && reply.state !== "already-applied") return { state: "mismatch", evidence: reply };
+  const next = IntakeSessionWireSchema.parse(await client.intakeSession(request.target.intakeSessionId));
+  const evidence = { session: next, reply };
+  if (!identityHolds(request, before, next, reply)) return { state: "mismatch", evidence };
+  const changed = commandChanged(request, before, next);
+  const version = request.target.expectedVersion + (changed ? 1 : 0);
+  if (next.expectedVersion !== version) return { state: next.expectedVersion > version ? "conflict" : "mismatch", evidence };
+  if (!same(before.constants, next.constants)) return { state: "mismatch", evidence };
+  const effect = await commandEffect(client, { request, before, next, reply, zone, changed });
+  return { state: effect ? "matched" : "mismatch", evidence };
 }

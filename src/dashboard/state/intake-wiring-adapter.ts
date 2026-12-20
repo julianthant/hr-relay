@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IntakeSessionWire } from "../../models/intake/wire.js";
 import type { DashboardClient } from "../client/index.js";
 import { intakeFailureMessage, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
@@ -26,9 +26,15 @@ function refreshing(snapshot: IntakeSnapshot, owner: IntakeOwner): IntakeResourc
 export function useIntakeWiringAdapter(client: DashboardClient, sessionId: string, onApplied: (command: IntakeRequest) => void) {
   const [snapshot, setSnapshot] = useState<IntakeSnapshot>({ resource: { state: "loading" } });
   const [generation, setGeneration] = useState(0);
-  const adopt = useCallback((session: IntakeSessionWire, command: IntakeRequest) => {
-    setSnapshot(current => ({ ...current, resource: { state: "loaded", session, stale: false } }));
-    onApplied(command);
+  const stopRead = useRef<(() => void) | undefined>(undefined);
+  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest) => {
+    stopRead.current?.();
+    setSnapshot(current => {
+      const displayed = displayedSession(current.resource);
+      const next = displayed !== undefined && displayed.expectedVersion > session.expectedVersion ? displayed : session;
+      return { ...current, resource: { state: "loaded", session: next, stale: false } };
+    });
+    if (command !== undefined) onApplied(command);
   }, [onApplied]);
   const commands = useIntakeCommands(client, sessionId, adopt);
   const { setProblem } = commands;
@@ -41,10 +47,12 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
 
   useEffect(() => {
     setSnapshot(current => ({ owner, resource: refreshing(current, owner) }));
-    return observeResource(() => client.intakeSession(sessionId),
+    const stop = observeResource(() => client.intakeSession(sessionId),
       session => setSnapshot({ owner, resource: { state: "loaded", session, stale: false } }),
       cause => setSnapshot(current => ({ owner, resource: { state: "failed", message: intakeFailureMessage(), cause,
         ...(current.resource.state === "loaded" ? { retained: current.resource.session } : {}) } })));
+    stopRead.current = stop;
+    return stop;
   }, [client, sessionId, owner]);
 
   const dispatch = commands.issue;
