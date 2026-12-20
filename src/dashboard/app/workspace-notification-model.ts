@@ -86,18 +86,24 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
     const origin = routeRef.current;
     const active = () => current() && currentScope.current === scope;
     openResolvedRun({
-      resolve: () => resolveRun === undefined ? resolveRunNavigation(client, destination, origin, context.current.canOpenRegisteredWorkflow)
-        : resolveRun(destination, origin, { client, ...context.current }),
+      resolve: () => resolveRun !== undefined
+        ? resolveRun(destination, origin, { client, ...context.current })
+        : resolveRunNavigation(client, destination, origin, (id, run) => context.current.canOpenRegisteredWorkflow(id, run)),
       current: active,
       open: result => {
-        if (result.state === "refused") { refused(result.message); return; }
+        if (result.state === "refused") {
+          refused(result.message);
+          return false;
+        }
         setLaunchOpen(false);
         onFilter(["all"]);
         setRoute({ ...result.route, view: { ...result.route.view, queueFilter: ["all"] } });
         opened();
         requestAnimationFrame(() => document.getElementById(DASHBOARD_MAIN_REGION_ID)?.focus({ preventScroll: true }));
+        return true;
       },
-      leaveSettings: proceed => leaveSettings(proceed, cancel, active), settingsOpen: origin.settings !== undefined,
+      leaveSettings: (proceed, _cancel, current, prepare) => leaveSettings(proceed, cancel, current, prepare),
+      settingsOpen: origin.settings !== undefined,
     });
   }, [client, scope, currentScope, context, resolveRun, leaveSettings, routeRef, setRoute, setLaunchOpen, onFilter]);
 }

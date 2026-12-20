@@ -3,6 +3,7 @@ import { DashboardAccessContext } from "../../state/client-context-model.js";
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
 import type { SettingsSearchResult } from "./navigation/settings-search-model.js";
 import { useSettingsSearchArrival } from "./navigation/settings-search-target-model.js";
+import type { PrepareSettingsExit, SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
@@ -41,17 +42,49 @@ function useExitShortcut(onClose: () => void, confirming: boolean, requestExit: 
   }, [onClose, confirming, requestExit]);
 }
 
+type PendingExit = {
+  proceed: () => void;
+  cancel: (() => void) | undefined;
+  current: (() => boolean) | undefined;
+  prepare: PrepareSettingsExit | undefined;
+  checking: boolean;
+};
+
+function confirmExit(latest: RefObject<PendingExit | undefined>, closeConfirmation: () => void, keepEditing: () => void, discard: () => void): void {
+  const confirmed = latest.current;
+  if (confirmed === undefined) throw new Error("Settings discard was confirmed without a pending exit");
+  if (confirmed.checking) return;
+  const { current, prepare, proceed } = confirmed;
+  if (current?.() === false) {
+    keepEditing();
+    return;
+  }
+  if (prepare === undefined) {
+    discard();
+    closeConfirmation();
+    proceed();
+    return;
+  }
+  confirmed.checking = true;
+  const stillPending = () => latest.current === confirmed;
+  void prepare(stillPending).then(navigate => {
+    if (!stillPending()) return;
+    if (current?.() !== false && navigate?.()) closeConfirmation();
+    else keepEditing();
+  });
+}
+
 export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
-  const [pendingExit, setPendingExit] = useState<{ proceed: () => void; cancel: (() => void) | undefined; current: (() => boolean) | undefined }>();
+  const [pendingExit, setPendingExit] = useState<PendingExit>();
   const latestExit = useRef<typeof pendingExit>(undefined);
   const exitFocusTarget = useRef<{ element: HTMLElement; fallback: HTMLElement | null } | null>(null);
   const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
   const hasDirtyDraft = totalDirty > 0;
   useBeforeUnload(hasDirtyDraft);
-  const requestExit = useCallback((proceed: () => void, cancel?: () => void, current?: () => boolean): void => {
+  const requestExit = useCallback<SettingsExitGuard>((proceed, cancel, current, prepare) => {
     const displaced = latestExit.current;
     displaced?.cancel?.();
-    const next = hasDirtyDraft ? { proceed, cancel, current } : undefined;
+    const next = hasDirtyDraft ? { proceed, cancel, current, prepare, checking: false } : undefined;
     if (next === undefined || displaced === undefined) {
       const element = document.activeElement;
       exitFocusTarget.current = next !== undefined && element instanceof HTMLElement
@@ -59,7 +92,9 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     }
     latestExit.current = next;
     setPendingExit(next);
-    if (next === undefined) proceed();
+    if (next !== undefined) return;
+    if (prepare === undefined) proceed();
+    else void prepare(() => true).then(navigate => { if (current?.() !== false) navigate?.(); });
   }, [hasDirtyDraft]);
   useExitShortcut(onClose, pendingExit !== undefined, requestExit);
   useEffect(() => {
@@ -72,21 +107,16 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     setPendingExit(undefined);
     cancelled?.cancel?.();
   };
-  const discardAndExit = (): void => {
-    const confirmed = latestExit.current;
-    if (confirmed === undefined) throw new Error("Settings discard was confirmed without a pending exit");
-    if (confirmed.current?.() === false) {
-      keepEditing();
-      return;
-    }
+  const closeConfirmation = (): void => {
     exitFocusTarget.current = null;
-    editor.discard();
-    editor.protectedEditor.discard();
     latestExit.current = undefined;
     setPendingExit(undefined);
-    confirmed.proceed();
   };
-  return { pendingExit, keepEditing, exitFocusTarget, totalDirty, requestExit, discardAndExit };
+  return { pendingExit, keepEditing, exitFocusTarget, totalDirty, requestExit,
+    discardAndExit: () => confirmExit(latestExit, closeConfirmation, keepEditing, () => {
+      editor.discard();
+      editor.protectedEditor.discard();
+    }) };
 }
 
 type Arrival = Readonly<{

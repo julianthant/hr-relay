@@ -197,3 +197,81 @@ it("opens the current run when a refresh retains the same notification target", 
   assert.equal(panel.isConnected, false);
   assert.deepEqual(commands, ["notification-read"]);
 });
+
+it.each(["refusal", "abort", "row removal", "route change", "Keep editing", "success"])(
+  "settles the Settings discard only with a current second run read: %s", async outcome => {
+    const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
+    requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+    const held = Promise.withResolvers<void>();
+    let reads = 0;
+    let writes = 0;
+    const { targetButton, draft, refreshInbox } = await mountInbox(false, false, "settings", async (path, respond) => {
+      if (path === "/api/v1/commands") writes++;
+      if (path === `/api/v1/runs/${runId}` && ++reads === 2) {
+        await held.promise;
+        if (outcome === "abort") throw new DOMException("Synthetic cancellation", "AbortError");
+        if (outcome === "refusal") return Response.json({
+          state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true,
+        }, { status: 503 });
+      }
+      return respond();
+    });
+    assert(draft);
+    const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
+    assert(panel);
+    const settingsRoute = location.search;
+    targetButton.focus();
+    await act(async () => targetButton.click());
+    assert.equal(reads, 1);
+    const discard = [...document.querySelectorAll("button")].find(button => button.textContent === "Discard changes");
+    assert(discard);
+    await act(async () => discard.click());
+    assert.equal(reads, 2);
+    assert.equal(location.search, settingsRoute);
+    const draftWhilePending = draft.input.value;
+    assert.equal(writes, 0);
+    if (outcome === "row removal") await act(async () => refreshInbox([]));
+    if (outcome === "route change") await act(async () => changeSection("account", 0));
+    if (outcome === "Keep editing") {
+      const keep = [...document.querySelectorAll("button")].find(button => button.textContent === "Keep editing");
+      assert(keep);
+      await act(async () => keep.click());
+    }
+    const priorRoute = location.search;
+    await act(async () => held.resolve());
+    if (outcome === "success") {
+      assert.equal(new URLSearchParams(location.search).get("run"), runId);
+      assert.equal(panel.isConnected, false);
+      assert.equal(draft.input.isConnected, false);
+      assert.equal(writes, 1);
+    } else {
+      assert.equal(location.search, priorRoute);
+      assert.equal(discard.isConnected, false);
+      assert.equal(panel.isConnected, true);
+      assert.equal(writes, 0);
+      if (outcome === "refusal" || outcome === "abort") assert.match(panel.textContent ?? "", /Couldn't open this run/);
+      if (outcome === "route change") await act(async () => changeSection("general", 1));
+      const input = document.querySelector<HTMLInputElement>('[data-settings-path="annualDates.FY2027.jobEndDate"] input[type="date"]');
+      assert(input);
+      assert.equal(input.value, draft.value);
+    }
+    assert.equal(draftWhilePending, draft.value);
+  },
+);
+
+it("returns focus to Notifications when Keep editing closes over a disabled row", async () => {
+  requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
+  const { targetButton, draft, refuseInboxStatus } = await mountInbox(false, false, "settings");
+  assert(draft);
+  const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
+  assert(panel);
+  targetButton.focus();
+  await act(async () => targetButton.click());
+  const keep = [...document.querySelectorAll("button")].find(button => button.textContent === "Keep editing");
+  assert(keep);
+  await act(async () => refuseInboxStatus());
+  assert.equal(targetButton.disabled && targetButton.isConnected, true);
+  await act(async () => keep.click());
+  await vi.waitFor(() => assert.equal(document.activeElement === panel, true));
+  assert.equal(draft.input.value, draft.value);
+});

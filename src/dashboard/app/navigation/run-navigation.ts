@@ -46,7 +46,7 @@ export async function resolveRunNavigation(client: NavigationClient,
     const detail = await client.runDetail(target.runId);
     if (!runDetailMatches(detail, row)) return refuse();
     if (target.kind === "failure" && !await failureMatches(client, target, detail, row)) return refuse();
-    return readyRoute(target, route, row.workflowId);
+    return canSelectWorkflow(row.workflowId, row) ? readyRoute(target, route, row.workflowId) : refuse();
   } catch {
     return refuse();
   }

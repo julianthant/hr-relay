@@ -183,11 +183,10 @@ export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard
       onCloseAutoFocus={(event) => {
         const origin = focusTarget.current;
         focusTarget.current = null;
-        const target = origin?.element.isConnected ? origin.element : origin?.fallback;
-        if (target?.isConnected) {
-          event.preventDefault();
-          target.focus();
-        }
+        const target = origin?.element.isConnected && !origin.element.matches(":disabled,[hidden], [hidden] *") ? origin.element : origin?.fallback;
+        if (!target?.isConnected) return;
+        event.preventDefault();
+        target.focus();
       }}
       title="Discard changes?"
       description={`${plural(totalDirty, "unsaved change")} will be lost.`}

@@ -463,8 +463,11 @@ same filter and the row is ready to retry. Closing the panel discards the failur
 Clearing a row, removing it from the inbox or changing its destination cancels a pending open.
 A refresh that retains the same notice and destination lets it continue. If a refresh removes
 the focused row, focus returns to the panel header. If the route or notice changes while Settings
-asks for confirmation, confirming the obsolete exit keeps both drafts and restores focus to the row
-or, if the row disappeared, the panel.
+asks for confirmation, confirming the obsolete exit keeps both drafts. After Discard changes,
+the run destination is read again. Both drafts stay in the mounted Settings page until the validated
+navigation leaves it. A failed or cancelled read keeps Settings and its drafts.
+When confirmation closes without navigation, focus returns to the row if it can receive focus,
+or to the Notifications panel if the row is gone or disabled.
 A deleted run says so on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
 health observation. During that interval the server refuses Clear and any Clear all selection that includes the warning.
 If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it

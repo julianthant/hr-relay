@@ -25,7 +25,12 @@ type TakeoverProps = Pick<WorkspaceInput, "profile" | "appearance"> & Readonly<{
 
 function SettingsPassThrough({ onExitGuardChange }: { onExitGuardChange: (guard: SettingsExitGuard | undefined) => void }) {
   useEffect(() => {
-    onExitGuardChange(proceed => proceed());
+    onExitGuardChange((proceed, _cancel, current, prepare) => {
+      if (prepare === undefined) proceed();
+      else void prepare(() => true).then(navigate => {
+        if (current?.() !== false) navigate?.();
+      });
+    });
     return () => onExitGuardChange(undefined);
   }, [onExitGuardChange]);
   return null;

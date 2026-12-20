@@ -9,7 +9,7 @@ import { FIXTURE_DAY_WIRE } from "./mock-world/fixture-queue.js";
 import { FIXTURE_IDS } from "../../fixtures/dashboard/fixture-queue.js";
 import { serveNotificationList, streamingRunPanel } from "./serve-run-panel.js";
 import { createFixtureBff } from "./fixture-bff.js";
-import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { ActorIdSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
 import type { NotificationDestination } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
@@ -81,14 +81,19 @@ function inboxClient(requested: RequestTarget, missing: boolean, mixed: boolean,
     assert(store);
     serveNotificationList(store, rows);
   };
-  return { client, reads, refreshInbox };
+  const refuseInboxStatus = () => {
+    assert(store);
+    store.apply([{ model: "notification-status", key: ActorIdSchema.parse("local-operator"),
+      value: { state: "unavailable", error: { state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true } } }]);
+  };
+  return { client, reads, refreshInbox, refuseInboxStatus };
 }
 
 export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }) {
   const requested: RequestTarget = {};
   async function mountInbox(missing: boolean, mixed: boolean, view?: Readonly<Record<string, string>> | "settings", intercept?: Intercept) {
     const sources: WorkflowSourcePolicy = PRODUCT_WORKFLOW_COMPOSITION.sources;
-    const { client, reads, refreshInbox } = inboxClient(requested, missing, mixed, intercept);
+    const { client, reads, refreshInbox, refuseInboxStatus } = inboxClient(requested, missing, mixed, intercept);
     const query = view === "settings" ? "&settings=general" : view ? `&view=${encodeURIComponent(JSON.stringify(view))}` : "";
     window.history.replaceState(null, "", `/?day=2026-08-02${query}`);
     if (view === "settings") {
@@ -103,7 +108,7 @@ export function notificationMounts(createHost: () => { host: HTMLElement; root: 
     await act(async () => bell.click());
     const targetButton = document.querySelector<HTMLButtonElement>("button.notice-main");
     assert(targetButton);
-    return { host, reads, sources, bell, targetButton, draft, refreshInbox };
+    return { host, reads, sources, bell, targetButton, draft, refreshInbox, refuseInboxStatus };
   }
 
   async function mount(missing = false, mixed = false, view?: Readonly<Record<string, string>>) {
