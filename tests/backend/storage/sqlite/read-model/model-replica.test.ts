@@ -4,6 +4,7 @@ import type { ChangeEntry } from "../../../../../src/backend/storage/sqlite/auth
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { NOW, UUID_1 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
 
@@ -98,7 +99,10 @@ it.each(["synchronous render lifecycle", "serialize lifecycle"])("starts no noti
   const frames: ModelFrame[] = [];
   let closing = false, snapshots = 0, renders = 0;
   const history = Object.assign({}, database, {
-    withAuthorityReadSnapshot<T>(read: () => T) { if (closing) snapshots++; return read(); },
+    withAuthorityReadSnapshot<T>(read: () => T) {
+      if (closing) snapshots++;
+      return read();
+    },
   });
   const replica = createModelReplica({
     database, history, emit: frame => frames.push(frame),
@@ -134,4 +138,44 @@ it.each([false, true])("publishes the final lifecycle read with close during ser
   const body = await opened;
   expect(body).toContain('"quitReady":true');
   expect(host.readModel.body("lifecycle")).toMatchObject({ body, seq: 0 });
+});
+
+it.each(["dependency", "stringify", "native snapshot"])("stops superseded lifecycle work at the %s barrier", barrier => {
+  let closing = false, phase = "", groups = 0, serialized = 0;
+  const trace: string[] = [], frames: ModelFrame[] = [];
+  const pause = { origin: "operator", state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: NOW } as const;
+  const rows = [41, 42].map(seed => ({ ...runRecordOf({ seed }), pause: { ...pause, toJSON() {
+    serialized++;
+    if (barrier === "stringify") closing = true;
+    return pause;
+  } } }));
+  const { database } = runViewSource(rows);
+  Object.assign(database.authority.dependencies, { groups() {
+    groups++;
+    if (barrier === "dependency") closing = true;
+    return [];
+  } });
+  const native = Object.assign({}, database, { withAuthorityReadSnapshot<T>(read: () => T) {
+    if (serialized > 0) {
+      trace.push("enter " + phase);
+      if (barrier === "native snapshot") closing = true;
+    }
+    const value = read();
+    if (serialized > 0) trace.push("leave " + phase);
+    return value;
+  } });
+  const history = Object.assign({}, database, { withAuthorityReadSnapshot<T>(read: () => T) {
+    if (serialized > 0) trace.push("history " + phase);
+    return read();
+  } });
+  const replica = createModelReplica({ database: native, history, closing: () => closing, emit: frame => frames.push(frame),
+    activity: name => { phase = name; }, notifications: { update: () => true, render: () => [] } });
+  expect(replica.step()).toBe(true);
+  expect(replica.step()).toBe(false);
+  expect(closing).toBe(true);
+  expect(groups).toBe(barrier === "dependency" ? 1 : 2);
+  expect(serialized).toBe(barrier === "dependency" ? 0 : 2);
+  expect(trace).toEqual(barrier === "dependency" ? [] : barrier === "stringify" ? ["leave finish lifecycle snapshot"]
+    : ["leave finish lifecycle snapshot", "enter notifications native snapshot"]);
+  expect(frames).toEqual([]);
 });
