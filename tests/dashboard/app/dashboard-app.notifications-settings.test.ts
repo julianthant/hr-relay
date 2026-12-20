@@ -4,6 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { notificationTargetRow } from "../../support/fixtures/dashboard/notification-target-row.js";
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { notificationMounts } from "../../support/helpers/dashboard/notification-mounts.js";
@@ -77,4 +79,118 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]') === null, true);
   assert.equal(writes, 1);
   assert.deepEqual(go.mock.calls, [[1]]);
+});
+
+function changeSection(section: string, cursor: number) {
+  const state = { hrDashboardRouteCursor: cursor };
+  window.history.replaceState(state, "", `/?day=2026-08-02&settings=${section}`);
+  window.dispatchEvent(new PopStateEvent("popstate", { state }));
+}
+
+function replacementRow() {
+  return notificationTargetRow({
+    kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day,
+  }, false, FIXTURE_IDS.openGateRun);
+}
+
+it.each(["Back", "target replacement", "row removal"])("keeps the Settings draft when %s invalidates notification discard", async change => {
+  requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
+  let writes = 0;
+  const { targetButton, draft, refreshInbox } = await mountInbox(false, false, "settings", (path, respond) => {
+    if (path === "/api/v1/commands") writes++;
+    return respond();
+  });
+  const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
+  assert(panel && draft);
+  targetButton.focus();
+  await act(async () => targetButton.click());
+  const discard = [...document.querySelectorAll("button")].find(button => button.textContent === "Discard changes");
+  assert(discard);
+  if (change === "Back") await act(async () => changeSection("account", 0));
+  else await act(async () => refreshInbox(change === "row removal" ? [] : [replacementRow()]));
+  const current = location.search;
+  assert.equal(new URLSearchParams(current).get("settings"), change === "Back" ? "account" : "general");
+  await act(async () => discard.click());
+  const focus = change === "row removal" ? panel : targetButton;
+  await vi.waitFor(() => assert.equal(document.activeElement === focus, true));
+  assert.equal(location.search, current);
+  assert.equal(discard.isConnected, false);
+  assert.equal(targetButton.isConnected, change !== "row removal");
+  if (change !== "row removal") assert.equal(targetButton.closest("li")?.dataset.unread, "true");
+  if (change === "Back") await act(async () => changeSection("general", 1));
+  const input = document.querySelector<HTMLInputElement>('[data-settings-path="annualDates.FY2027.jobEndDate"] input[type="date"]');
+  assert(input);
+  assert.equal(input.value, draft.value);
+  assert.equal(writes, 0);
+});
+
+async function pendingRun() {
+  const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
+  requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+  const held = Promise.withResolvers<void>();
+  const clear = Promise.withResolvers<void>();
+  const commands: string[] = [];
+  let reads = 0;
+  const mounted = await mountInbox(false, false, undefined, async (path, respond, init) => {
+    if (path === "/api/v1/commands") {
+      assert(typeof init?.body === "string");
+      const command = NotificationCommandRequestSchema.parse(JSON.parse(init.body));
+      commands.push(command.type);
+      if (command.type === "notification-clear") await clear.promise;
+    }
+    if (path === `/api/v1/runs/${runId}`) {
+      reads++;
+      await held.promise;
+    }
+    return respond();
+  });
+  const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
+  assert(panel);
+  const route = location.search;
+  mounted.targetButton.focus();
+  await act(async () => mounted.targetButton.click());
+  assert.equal(reads, 1);
+  return { ...mounted, panel, route, commands, held, clear };
+}
+
+it.each(["Clear notification", "Clear all"])("ignores a pending run read after %s hides the row", async label => {
+  const { panel, route, commands, held, clear, targetButton } = await pendingRun();
+  const button = panel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  assert(button);
+  await act(async () => button.click());
+  assert.equal(targetButton.isConnected, false);
+  const header = panel.querySelector(".notice-popover-head");
+  assert(header);
+  assert.equal(document.activeElement === header, true);
+  await act(async () => held.resolve());
+  assert.equal(location.search, route);
+  assert.equal(panel.isConnected, true);
+  assert.equal(document.activeElement === header, true);
+  assert.deepEqual(commands, ["notification-clear"]);
+  await act(async () => clear.resolve());
+});
+
+it.each(["removes", "retargets"])("ignores a pending run read when a refresh %s the row", async change => {
+  const { panel, route, commands, held, refreshInbox, targetButton } = await pendingRun();
+  await act(async () => refreshInbox(change === "removes" ? [] : [replacementRow()]));
+  assert.equal(targetButton.isConnected, change !== "removes");
+  const focus = change === "removes" ? panel.querySelector(".notice-popover-head") : targetButton;
+  assert(focus);
+  assert.equal(document.activeElement === focus, true);
+  await act(async () => held.resolve());
+  assert.equal(location.search, route);
+  assert.equal(panel.isConnected, true);
+  assert.equal(document.activeElement === focus, true);
+  assert.deepEqual(commands, []);
+});
+
+it("opens the current run when a refresh retains the same notification target", async () => {
+  const { panel, commands, held, refreshInbox } = await pendingRun();
+  const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
+  const row = notificationTargetRow({ kind: "run", runId, day: FIXTURE_DAY_WIRE.day }, false, undefined);
+  await act(async () => refreshInbox([{ ...row, revision: row.revision + 1 }]));
+  await act(async () => held.resolve());
+  assert.equal(new URLSearchParams(location.search).get("run"), runId);
+  assert.equal(panel.isConnected, false);
+  assert.deepEqual(commands, ["notification-read"]);
 });

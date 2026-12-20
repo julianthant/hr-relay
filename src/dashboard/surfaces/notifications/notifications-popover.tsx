@@ -1,5 +1,5 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -116,8 +116,12 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
   const items = show === "unread" ? all.filter(item => !item.read) : all;
   const clearable = items.filter(item => itemSweepable(item) && handlers.canClear(item.id));
   const headRef = useRef<HTMLElement>(null), scrollRef = useRef<HTMLDivElement>(null);
+  const focusedRow = useRef<HTMLElement | null>(null);
   const [moveFocus, setMoveFocus] = useState<FocusMove>();
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (focusedRow.current !== null && !focusedRow.current.isConnected && document.activeElement === document.body) {
+      headRef.current?.focus();
+    }
     if (moveFocus === undefined || items.some(item => moveFocus.cleared.includes(item.id))) return;
     (rowAfterClear(moveFocus, scrollRef.current) ?? headRef.current)?.focus();
     setMoveFocus(undefined);
@@ -146,7 +150,9 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
           }} disabled={reason !== undefined || clearable.length === 0} />
         </span>
       </header>
-      <div ref={scrollRef} className="notice-popover-scroll">
+      <div ref={scrollRef} className="notice-popover-scroll" onFocusCapture={event => {
+        if (event.target instanceof HTMLElement) focusedRow.current = event.target;
+      }}>
         <NoticeList state={state} all={all} items={items} show={show} handlers={rowHandlers} />
       </div>
       {reason !== undefined && <p role="status" className="notice-status">{reason}</p>}

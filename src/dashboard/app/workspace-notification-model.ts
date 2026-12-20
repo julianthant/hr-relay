@@ -84,10 +84,11 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
       return;
     }
     const origin = routeRef.current;
+    const active = () => current() && currentScope.current === scope;
     openResolvedRun({
       resolve: () => resolveRun === undefined ? resolveRunNavigation(client, destination, origin, context.current.canOpenRegisteredWorkflow)
         : resolveRun(destination, origin, { client, ...context.current }),
-      current: () => current() && currentScope.current === scope,
+      current: active,
       open: result => {
         if (result.state === "refused") { refused(result.message); return; }
         setLaunchOpen(false);
@@ -96,7 +97,7 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
         opened();
         requestAnimationFrame(() => document.getElementById(DASHBOARD_MAIN_REGION_ID)?.focus({ preventScroll: true }));
       },
-      leaveSettings: proceed => leaveSettings(proceed, cancel), settingsOpen: origin.settings !== undefined,
+      leaveSettings: proceed => leaveSettings(proceed, cancel, active), settingsOpen: origin.settings !== undefined,
     });
   }, [client, scope, currentScope, context, resolveRun, leaveSettings, routeRef, setRoute, setLaunchOpen, onFilter]);
 }
@@ -131,7 +132,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
           if (!current()) return;
           setRoute({ ...routeWithoutTakeovers(routeRef.current), settings: destination.section, settingsTarget: destination.target });
           opened();
-        }, cancel);
+        }, cancel, current);
         return;
       case "none": return;
       case "preview-run": refused("This sample run is not available."); return;

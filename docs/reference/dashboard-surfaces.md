@@ -460,6 +460,11 @@ closes the popover. An open failure appears in the panel's status region, with f
 preserved for another attempt. An enabled recovery notice without a destination announces the same refusal. While a row is opening, activating it again does nothing. If Settings
 asks whether to discard a draft, replacing the confirmation cancels its previous attempt. Keep editing cancels the current attempt and restores the original focus. The panel stays open with the
 same filter and the row is ready to retry. Closing the panel discards the failure and invalidates a pending open.
+Clearing a row, removing it from the inbox or changing its destination cancels a pending open.
+A refresh that retains the same notice and destination lets it continue. If a refresh removes
+the focused row, focus returns to the panel header. If the route or notice changes while Settings
+asks for confirmation, confirming the obsolete exit keeps both drafts and restores focus to the row
+or, if the row disappeared, the panel.
 A deleted run says so on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
 health observation. During that interval the server refuses Clear and any Clear all selection that includes the warning.
 If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it

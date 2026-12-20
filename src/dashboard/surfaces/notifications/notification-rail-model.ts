@@ -38,22 +38,30 @@ export function alertSwitch(item: NotificationItem, preferences: PersonPreferenc
 
 const unreadCount = (state: NotificationsState) => state.state === "ready" ? state.items.filter(item => !item.read).length : undefined;
 
-function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: NotificationRailInput, mounted: RefObject<boolean>) {
-  const latestScope = useRef(scope);
-  latestScope.current = scope;
-  const pending = useRef<{ id: string; scope: object | undefined } | undefined>(undefined);
-  const [failure, setFailure] = useState<{ scope: object | undefined; id: string; message: string }>();
+type OpenAttempt = Readonly<{ item: NotificationItem; scope: object | undefined }>;
+
+function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt: OpenAttempt): boolean {
+  const { state } = served;
+  if (attempt.scope !== scope || state.state !== "ready") return false;
+  const row = state.items.find(item => item.id === attempt.item.id);
+  if (row === undefined || row.gone || row.targetKey !== attempt.item.targetKey) return false;
+  return row.targetKey !== undefined || JSON.stringify(row.destination) === JSON.stringify(attempt.item.destination);
+}
+
+function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: NotificationRailInput,
+  pending: RefObject<OpenAttempt | undefined>, mounted: RefObject<boolean>) {
+  const [failure, setFailure] = useState<OpenAttempt & { message: string }>();
   const changeOpen = (next: boolean): void => {
     pending.current = undefined;
     setFailure(undefined);
     setOpen(next);
   };
   const onOpenItem = (item: NotificationItem): void => {
-    if ((pending.current?.id === item.id && pending.current.scope === scope) || !served.canAct(item.id)) return;
-    const intent = { id: item.id, scope };
+    if ((pending.current?.item.id === item.id && pending.current.scope === scope) || !served.canAct(item.id)) return;
+    const intent = { item, scope };
     pending.current = intent;
     setFailure(undefined);
-    const current = () => mounted.current && latestScope.current === scope && pending.current === intent;
+    const current = () => mounted.current && pending.current === intent;
     const ignored = () => { if (current()) pending.current = undefined; };
     served.open(item, {
       navigate: onOpenNotification, current, ignored,
@@ -62,12 +70,11 @@ function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: N
         if (!current()) return;
         ignored();
         const title = item.kind === "run" ? "Couldn't open this run" : "Couldn't open this notification";
-        setFailure({ scope, id: item.id, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
+        setFailure({ ...intent, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
       },
     });
   };
-  const openError = failure !== undefined && failure.scope === scope && served.state.state === "ready"
-    && served.state.items.some(item => item.id === failure.id && !item.gone) ? failure.message : "";
+  const openError = failure !== undefined && visibleAttempt(served, scope, failure) ? failure.message : "";
   return { changeOpen, onOpenItem, openError };
 }
 
@@ -76,9 +83,12 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
   const { notifications: switches } = usePersonPreferences().value;
   const alert = useRef(onAlert); alert.current = onAlert;
   const live = useRef({ open, switches }); live.current = { open, switches };
+  const pending = useRef<OpenAttempt | undefined>(undefined);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
+    const attempt = pending.current;
+    if (attempt && (!served.canAct(attempt.item.id) || !visibleAttempt(served, input.scope, attempt))) pending.current = undefined;
     const unsubscribe = served.onPublication(({ item }) => {
       if (live.current.open || !alertSwitch(item, live.current.switches)) return;
       alert.current?.(item, live.current.switches.sound !== "none");
@@ -87,8 +97,8 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
       mounted.current = false;
       unsubscribe();
     };
-  }, [served]);
-  const intent = useNotificationIntent(input, mounted);
+  }, [served, input.scope]);
+  const intent = useNotificationIntent(input, pending, mounted);
   return {
     state: served.state, unread: unreadCount(served.state),
     ...intent,

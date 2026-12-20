@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import type { NativeRouteHistory, PopstateRouteHandler, RouteHistoryTarget } from "./route-history-model.js";
 import type { AppRouteState } from "./url-state.js";
 
-export type SettingsExitGuard = (proceed: () => void, cancel?: () => void) => void;
+export type SettingsExitGuard = (proceed: () => void, cancel?: () => void, current?: () => boolean) => void;
 
 export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: {
   route: AppRouteState;
@@ -13,14 +13,14 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: 
   const onSettingsExitGuardChange = useCallback((guard: SettingsExitGuard | undefined): void => {
     settingsExitGuard.current = guard;
   }, []);
-  const leaveSettings = useCallback((proceed: () => void, cancel?: () => void): void => {
+  const leaveSettings = useCallback((proceed: () => void, cancel?: () => void, current?: () => boolean): void => {
     if (route.settings === undefined) {
       proceed();
       return;
     }
     const guard = settingsExitGuard.current;
     if (guard === undefined) throw new Error("Settings exit was requested before its draft guard mounted");
-    guard(proceed, cancel);
+    guard(proceed, cancel, current);
   }, [route.settings]);
 
   useLayoutEffect(() => {

@@ -5,7 +5,7 @@ import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { NotificationDestination, NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
 import { executeNotification, heldAttempt, notificationCommand, ownsInbox, publishAction, usableInbox, type InboxAction, type InboxSession } from "./inbox-commands.js";
-import { foldRows, inboxMessage, notificationTargetMatches, shownRows } from "./inbox-rows.js";
+import { foldRows, inboxMessage, noticeTargetKey, notificationTargetMatches, shownRows } from "./inbox-rows.js";
 
 type ControlledRow = Extract<NotificationWire, { kind: "notification" }>;
 type RowRevision = Readonly<{ notificationId: string; revision: number }>;
@@ -98,7 +98,7 @@ export interface NoticeNavigation {
 }
 
 function openTarget(session: InboxSession, item: NotificationItem, target: NotificationTarget, { navigate, opened, refused, current, ignored }: NoticeNavigation): void {
-  if (!current() || !usableInbox(session)) {
+  if (!current()) {
     ignored();
     return;
   }
@@ -114,7 +114,7 @@ function openTarget(session: InboxSession, item: NotificationItem, target: Notif
   }
 
   navigate(target, () => {
-    if (!current() || !ownsInbox(session)) {
+    if (!current()) {
       ignored();
       return;
     }
@@ -123,14 +123,25 @@ function openTarget(session: InboxSession, item: NotificationItem, target: Notif
   }, refused, { current, ignored });
 }
 
+function currentNotice(session: InboxSession, item: NotificationItem): boolean {
+  if (!usableInbox(session)) return false;
+  const { binding, cleared } = session.live.current;
+  const store = binding.authority.dayState.rows;
+  const list = store.notificationList(session.request.scope.actorId);
+  if (list?.unavailable !== false || store.notificationStatus()?.unavailable !== false) return false;
+  const row = shownRows(list.rows ?? [], cleared).find(candidate => candidate.notificationId === item.id);
+  return row !== undefined && row.kind !== "backfill-gap" && noticeTargetKey(row) === item.targetKey;
+}
+
 export function openNotice(session: InboxSession, item: NotificationItem, navigation: NoticeNavigation): void {
-  if (!usableInbox(session)) {
+  const current = () => navigation.current() && currentNotice(session, item);
+  if (!current()) {
     navigation.ignored();
     return;
   }
-  void session.request.client.notificationTarget(item.id).then(target => openTarget(session, item, target, navigation))
+  void session.request.client.notificationTarget(item.id).then(target => openTarget(session, item, target, { ...navigation, current }))
     .catch(() => {
-      if (ownsInbox(session)) navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+      if (current()) navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
       else navigation.ignored();
     });
 }

@@ -28,53 +28,63 @@ function useBeforeUnload(hasDirtyDraft: boolean): void {
   }, [hasDirtyDraft]);
 }
 
-export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
-  const [pendingExit, setPendingExit] = useState<{ proceed: () => void; cancel: (() => void) | undefined }>();
-  const latestExit = useRef<typeof pendingExit>(undefined);
-  const exitFocusTarget = useRef<HTMLElement | null>(null);
-  const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
-  const hasDirtyDraft = totalDirty > 0;
-  useBeforeUnload(hasDirtyDraft);
-  const requestExit = useCallback((proceed: () => void, cancel?: () => void): void => {
-    const displaced = latestExit.current;
-    displaced?.cancel?.();
-    const next = hasDirtyDraft ? { proceed, cancel } : undefined;
-    if (next === undefined || displaced === undefined) {
-      exitFocusTarget.current = next !== undefined && document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    }
-    latestExit.current = next;
-    setPendingExit(next);
-    if (next === undefined) proceed();
-  }, [hasDirtyDraft]);
+function useExitShortcut(onClose: () => void, confirming: boolean, requestExit: (proceed: () => void) => void) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || pendingExit !== undefined) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || confirming) return;
       if (event.target instanceof Element && event.target.closest('[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"]')) return;
       event.preventDefault();
       requestExit(onClose);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, pendingExit, requestExit]);
+  }, [onClose, confirming, requestExit]);
+}
+
+export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
+  const [pendingExit, setPendingExit] = useState<{ proceed: () => void; cancel: (() => void) | undefined; current: (() => boolean) | undefined }>();
+  const latestExit = useRef<typeof pendingExit>(undefined);
+  const exitFocusTarget = useRef<{ element: HTMLElement; fallback: HTMLElement | null } | null>(null);
+  const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
+  const hasDirtyDraft = totalDirty > 0;
+  useBeforeUnload(hasDirtyDraft);
+  const requestExit = useCallback((proceed: () => void, cancel?: () => void, current?: () => boolean): void => {
+    const displaced = latestExit.current;
+    displaced?.cancel?.();
+    const next = hasDirtyDraft ? { proceed, cancel, current } : undefined;
+    if (next === undefined || displaced === undefined) {
+      const element = document.activeElement;
+      exitFocusTarget.current = next !== undefined && element instanceof HTMLElement
+        ? { element, fallback: element.closest<HTMLElement>('[role="dialog"]') } : null;
+    }
+    latestExit.current = next;
+    setPendingExit(next);
+    if (next === undefined) proceed();
+  }, [hasDirtyDraft]);
+  useExitShortcut(onClose, pendingExit !== undefined, requestExit);
   useEffect(() => {
     onExitGuardChange?.(requestExit);
     return () => onExitGuardChange?.(undefined);
   }, [onExitGuardChange, requestExit]);
+  const keepEditing = (): void => {
+    const cancelled = latestExit.current;
+    latestExit.current = undefined;
+    setPendingExit(undefined);
+    cancelled?.cancel?.();
+  };
   const discardAndExit = (): void => {
     const confirmed = latestExit.current;
     if (confirmed === undefined) throw new Error("Settings discard was confirmed without a pending exit");
+    if (confirmed.current?.() === false) {
+      keepEditing();
+      return;
+    }
     exitFocusTarget.current = null;
     editor.discard();
     editor.protectedEditor.discard();
     latestExit.current = undefined;
     setPendingExit(undefined);
     confirmed.proceed();
-  };
-  const keepEditing = (): void => {
-    const cancelled = latestExit.current;
-    latestExit.current = undefined;
-    setPendingExit(undefined);
-    cancelled?.cancel?.();
   };
   return { pendingExit, keepEditing, exitFocusTarget, totalDirty, requestExit, discardAndExit };
 }

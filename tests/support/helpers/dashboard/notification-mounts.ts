@@ -52,6 +52,7 @@ function inboxClient(requested: RequestTarget, missing: boolean, mixed: boolean,
   const target = requested.target;
   assert(target && (target.kind === "run" || target.kind === "failure" || target.kind === "command-result" || target.kind === "bulk-result"));
   const notification = notificationTargetRow(target, mixed, requested.linkRunId);
+  let store: Parameters<typeof serveNotificationList>[0];
   const client = { ...transport,
     notificationTarget: async () => requested.linkRunId !== undefined && target.kind === "run" ? { ...target, linkedRunId: RunIdSchema.parse(requested.linkRunId) } : target,
     bootstrap: async () => {
@@ -70,19 +71,24 @@ function inboxClient(requested: RequestTarget, missing: boolean, mixed: boolean,
     },
     subscribeDay: (input: Parameters<typeof transport.subscribeDay>[0]) => {
       input.onDay({ ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(input.day), queueSurfaces: dayRows });
-      serveNotificationList(input.rows, [notification]);
+      store = input.rows;
+      serveNotificationList(store, [notification]);
       input.onState({ state: "live" });
       return streamingRunPanel(input, client);
     },
   };
-  return { client, reads };
+  const refreshInbox = (rows: Parameters<typeof serveNotificationList>[1]) => {
+    assert(store);
+    serveNotificationList(store, rows);
+  };
+  return { client, reads, refreshInbox };
 }
 
 export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }) {
   const requested: RequestTarget = {};
   async function mountInbox(missing: boolean, mixed: boolean, view?: Readonly<Record<string, string>> | "settings", intercept?: Intercept) {
     const sources: WorkflowSourcePolicy = PRODUCT_WORKFLOW_COMPOSITION.sources;
-    const { client, reads } = inboxClient(requested, missing, mixed, intercept);
+    const { client, reads, refreshInbox } = inboxClient(requested, missing, mixed, intercept);
     const query = view === "settings" ? "&settings=general" : view ? `&view=${encodeURIComponent(JSON.stringify(view))}` : "";
     window.history.replaceState(null, "", `/?day=2026-08-02${query}`);
     if (view === "settings") {
@@ -97,7 +103,7 @@ export function notificationMounts(createHost: () => { host: HTMLElement; root: 
     await act(async () => bell.click());
     const targetButton = document.querySelector<HTMLButtonElement>("button.notice-main");
     assert(targetButton);
-    return { host, reads, sources, bell, targetButton, draft };
+    return { host, reads, sources, bell, targetButton, draft, refreshInbox };
   }
 
   async function mount(missing = false, mixed = false, view?: Readonly<Record<string, string>>) {

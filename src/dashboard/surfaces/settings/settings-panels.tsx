@@ -11,6 +11,7 @@ import { AccountSettings } from "./account/account-settings.js";
 import { SettingsAuthoritySection } from "./editor/settings-authorities.js";
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
 import { EditableSettingsSection } from "./editor/settings-editor.js";
+import type { useExitGuard } from "./settings-page-model.js";
 import { DeleteAccountControl } from "./general/ui-settings-records-general-paths.js";
 import { KeyboardSection } from "./navigation/settings-keyboard.js";
 import { searchSettings, type SettingsSearchResult } from "./navigation/settings-search-model.js";
@@ -172,7 +173,7 @@ export function SettingsBody({ page, editor, resolution, isDataSection }: { page
   </>;
 }
 
-type DiscardDialogProps = { open: boolean; totalDirty: number; focusTarget: { current: HTMLElement | null }; onKeep: () => void; onDiscard: () => void };
+type DiscardDialogProps = { open: boolean; totalDirty: number; focusTarget: ReturnType<typeof useExitGuard>["exitFocusTarget"]; onKeep: () => void; onDiscard: () => void };
 
 export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard }: DiscardDialogProps) {
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onKeep(); }}>
@@ -180,8 +181,9 @@ export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard
       size="sm"
       className="ds-body-overlay"
       onCloseAutoFocus={(event) => {
-        const target = focusTarget.current;
+        const origin = focusTarget.current;
         focusTarget.current = null;
+        const target = origin?.element.isConnected ? origin.element : origin?.fallback;
         if (target?.isConnected) {
           event.preventDefault();
           target.focus();
