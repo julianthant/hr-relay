@@ -15,7 +15,7 @@ import { createReceiptService } from "../../../../src/backend/runs/trust/receipt
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { RunRecordService, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunRecordService, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createDurableChildRunExecutor } from "../../../../src/backend/runtime/execution/durable-child-executor.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
@@ -35,6 +35,8 @@ interface ChildOptions {
   options?: Readonly<{ poolIndex?: number; workbooks?: StartPlannerDeps["workbooks"]; protectedSecrets?: ProtectedSecretSource;
     ocrProviderAvailable?: () => boolean;
     diagnostics?: Parameters<typeof createDurableChildRunExecutor>[0]["diagnostics"];
+    resolveParkedWrites?: boolean;
+    resolutionDescriptor?: AnyWorkflowDescriptor;
     workerRuntime?: (lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption;
     resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>;
 }
@@ -58,9 +60,10 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
       return createReceiptService({ database, runReader: lifecycle, descriptors: [descriptor] }).ensureReceipt(runId);
     },
     descriptors: { resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: createWriteResolutionExecutor({
-      continuation: testRunContinuation(database, clock), descriptors: { resolve }, ids: deps.ids,
-    }),
+    intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: options?.resolveParkedWrites === true
+      ? createWriteResolutionExecutor({ continuation: runContinuationPort(lifecycle),
+        descriptors: { resolve: id => options.resolutionDescriptor?.id === id ? options.resolutionDescriptor : resolve(id) }, ids: deps.ids })
+      : createWriteResolutionExecutor({ continuation: testRunContinuation(database, clock), descriptors: { resolve }, ids: deps.ids }),
     workerRuntime: options?.workerRuntime?.(lifecycle) ?? { pool: unusedWorkerPool(unused) } });
   const childRuns = createDurableChildRunExecutor({ authority: database,
     admission: { admitAndRelease: (context, plan) => lifecycle.admitDelegation(context, plan) },

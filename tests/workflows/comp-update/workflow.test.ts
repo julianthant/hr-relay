@@ -1,0 +1,32 @@
+import { compensationTasks } from "../../../src/backend/systems/ucpath/compensation-tasks.js";
+import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
+import { compensationProofExample } from "../../../src/models/systems/ucpath/match-compensation.js";
+import { CompensationProofSchema } from "../../../src/models/ui/ucpath-compensation.js";
+import { UcpathSubmitCompensation } from "../../../src/models/systems/ucpath/submit-compensation.js";
+import assert from "node:assert/strict";
+import { it } from "vitest";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { compensationWorkflow } from "../../../src/workflows/comp-update/workflow.js";
+import { registration } from "../../../src/workflows/comp-update/index.js";
+
+it("compiles the complete compensation workflow and its three ordered step proofs", () => {
+  assert.equal(compileWorkflow(compensationWorkflow).descriptor.id, "comp-update");
+  assert.equal(registration.proofs.length, 3);
+  assert.ok(compileWorkflow(registration.proofs[0].definition).descriptor.id.startsWith("comp-update-"));
+  assert.ok(compileWorkflow(registration.proofs[1].definition).descriptor.id.startsWith("comp-update-"));
+  assert.ok(compileWorkflow(registration.proofs[2].definition).descriptor.id.startsWith("comp-update-"));
+});
+
+it("extends the single UCPath declaration for every compensation task and forbids repeated raises", () => {
+  for (const task of Object.values(compensationTasks)) assert.strictEqual(task.driver, ucpathDriver);
+  assert.equal(UcpathSubmitCompensation.writeSafety.idempotency.repeat, "forbidden");
+  assert.equal(UcpathSubmitCompensation.writeSafety.idempotency.recoveryAbsence.kind, "unprovable");
+});
+
+it("preserves observed compensation proof names without normalization", () => {
+  const observed = { ...compensationProofExample, expectedName: "Example, Alex  Jordan" };
+  assert.deepEqual(CompensationProofSchema.parse(observed), observed);
+  for (const expectedName of ["", " ", " Example, Alex", "Example, Alex "]) {
+    assert.equal(CompensationProofSchema.safeParse({ ...observed, expectedName }).success, false);
+  }
+});

@@ -90,11 +90,11 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_28 registered stores · 111 bound tasks · 0 pending contracts._
+_29 registered stores · 119 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 33 (23 read · 5 prepare · 5 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 38 (26 read · 6 prepare · 6 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
@@ -114,6 +114,11 @@ _28 registered stores · 111 bound tasks · 0 pending contracts._
 | `ucpath/search-person-org` | Searching | read | search | `ucpath` (read) | — | `kind="by-eid"` + `emplId` / `kind="by-name"` + `name`, `keepNonHdh` | `results`, `selection` | 4h | bound |
 | `ucpath/search-person-org-assignments` | Search employee assignments | read | search | `ucpath` (read) | — | `kind="by-eid"`, `emplId` | `results`, `selection` | 4h | bound |
 | `ucpath/read-job-summary` | Job Summary | read | read | `ucpath` (read) | — | `emplId`, `asOf` | `pageStateId`, `emplId`, `displayedName`, `jobRows`, `rowCount`, `renderContext`, `observedAt` | 4h | bound |
+| `ucpath/read-compensation-eligibility` | Verify compensation eligibility | read | read | `ucpath` (read) | — | `emplId` | `state`, `reason`, `jobCode`, `emplId`, `expectedName`, `emplRecord`, `positionNumber`, `stdt3StartDate`, `effectiveDate`, `throughDate` | 0 (re-read every run) | bound |
+| `ucpath/match-compensation` | Probe compensation transaction | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `emplRecord`, `positionNumber`, `effectiveDate`, `oldRate`, `newRate`, `action`, `actionReason`, `comments` | `state`, `proof`, `evidence`, `reason`, `observedAt`, `matches`, `queryDigest` | 0 (re-read every run) | bound |
+| `ucpath/stage-compensation` | Prepare compensation transaction | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `emplRecord`, `positionNumber`, `effectiveDate`, `oldRate`, `newRate`, `action`, `actionReason`, `comments` | `staged`, `stagedPageState` | — | bound |
+| `ucpath/submit-compensation` | Submit compensation transaction | commit | submit | `ucpath` (transaction) | — | `emplId`, `expectedName`, `emplRecord`, `positionNumber`, `effectiveDate`, `oldRate`, `newRate`, `action`, `actionReason`, `comments` | `receipt` | — | bound |
+| `ucpath/verify-compensation` | Verify compensation receipt | read | verify | `ucpath` (read) | — | `emplId`, `expectedName`, `emplRecord`, `positionNumber`, `effectiveDate`, `oldRate`, `newRate`, `action`, `actionReason`, `comments` | `state`, `proof`, `evidence`, `reason`, `observedAt`, `matches`, `queryDigest` | 0 (re-read every run) | bound |
 | `ucpath/read-paypath-position` | Read PayPath position data | read | read | `ucpath` (read) | — | `emplId` | `pageStateId`, `emplId`, `displayedName`, `position`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/match-paypath-work-study` | Probe PayPath work-study transaction | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-paypath-work-study` | Stage PayPath work-study transaction | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `staged`, `stagedPageState` | — | bound |
@@ -200,10 +205,11 @@ _No tasks registered._
 
 ### `new-kronos`
 
-**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 2 (2 read · 0 prepare · 0 commit)
+**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 3 (3 read · 0 prepare · 0 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
+| `new-kronos/read-compensation-work-history` | Verify worked hours and current-month clock-in | read | read | `new-kronos` (read) | — | `emplId`, `expectedName`, `rangeStart`, `rangeEnd` | `emplId`, `expectedName`, `rangeStart`, `rangeEnd`, `lastDateWorked`, `lastClockInDate`, `complete`, `observedAt` | 0 (re-read every run) | bound |
 | `new-kronos/search-employee` | Search New Kronos For Employee | read | search | `new-kronos` (read) | — | `emplId`, `searchTimeoutMs` | `query`, `totalCount`, `candidates`, `matched`, `selectedCount`, `panelContext` | ∞ | bound |
 | `new-kronos/read-separation-timecard` | Read New Kronos Separation Timecard | read | read | `new-kronos` (read) | — | `emplId`, `rangeStart`, `rangeEnd` | `subject`, `range`, `grid` | ∞ | bound |
 
@@ -383,6 +389,15 @@ _No tasks registered._
 | `workflow:separations/match-active-employment` | Select Employment | read | match | — (sessionless) | — | `documentNumber`, `jobSummary`, `request` | `rowIndex`, `emplRecord`, `hrStatus`, `businessUnit`, `deptId`, `department`, `payrollTitleCode`, `payrollTitle`, `effectiveDate`, `rowCount` | ∞ | bound |
 | `workflow:separations/read-separation-dates` | Reconcile Separation Dates | read | read | — (sessionless) | — | `plan`, `timekeeperInitials`, `lastPunchDate`, `sickDates`, `holidayDates`, `unclassifiedPayCodes`, `observedWindow` | `lastDayWorked`, `separationDate`, `terminationEffectiveDate`, `kualiLastDayWorked`, `kualiSeparationDate`, `lastDayWorkedChanged`, `separationDateChanged`, `latestSickDate`, `firstHolidayDate`, `latestHolidayDate`, `separationDeterminingLeave`, `unclassifiedPayCodes`, `terminationComments`, `dateChangeComments`, `source` | ∞ | bound |
 | `workflow:separations/verify-termination-receipt` | Verify Termination Receipt | read | verify | — (sessionless) | — | `proof`, `disposition`, `approvedEmplId`, `expectedEffectiveDate` | `transactionNumber`, `approvalStatus`, `effectiveDate`, `emplId`, `displayedName`, `disposition` | ∞ | bound |
+
+### `workflow:comp-update`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 2 (2 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:comp-update/read-transaction-plan` | Plan compensation transaction | read | read | — (sessionless) | — | `eligibility`, `history` | `state`, `target`, `reason`, `effectiveDate`, `throughDate`, `lastDateWorked`, `lastClockInDate` | 0 (re-read every run) | bound |
+| `workflow:comp-update/read-outcome` | Confirm compensation outcome | read | read | — (sessionless) | — | `state`, `target`, `receipt`, `reason`, `effectiveDate`, `throughDate`, `lastDateWorked`, `lastClockInDate` | `state`, `target`, `receipt`, `reason`, `effectiveDate`, `throughDate`, `lastDateWorked`, `lastClockInDate` | 0 (re-read every run) | bound |
 
 ### `workflow:work-study`
 
