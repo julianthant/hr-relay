@@ -1,20 +1,14 @@
 import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
 import { CATALOGUE } from "../support/helpers/dashboard/smoke/stories/catalogue.js";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
-import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
-
-async function mountStory(page: Page, story: string) {
-  await page.goto("/");
-  await page.evaluate(id => Reflect.apply(Reflect.get(window, "mount"), window, [{ story: id }]), story);
-}
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
 
-    test("search opens, filters, announces arrow selection and restores focus", async ({ page }) => {
-      await mountStory(page, "shell/search/results");
+    test("search opens, filters, announces arrow selection and restores focus", async ({ mount, page }) => {
+      await mount("shell/search/results");
       const trigger = page.getByRole("button", { name: "Search", exact: true });
       await trigger.focus();
       await page.keyboard.press("Enter");
@@ -48,8 +42,8 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     });
 
     for (const story of ["spreadsheet-menu", "long-name-menu"]) {
-      test(`spreadsheet ${story} supports keyboard search, selection and dismissal`, async ({ page }) => {
-        await mountStory(page, `run-dialog/reference/${story}`);
+      test(`spreadsheet ${story} supports keyboard search, selection and dismissal`, async ({ mount, page }) => {
+        await mount(`run-dialog/reference/${story}`);
         await storyOf(CATALOGUE, `run-dialog/reference/${story}`).play?.(page);
         const trigger = page.getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).first();
         await trigger.click();
@@ -64,6 +58,15 @@ for (const viewport of DESKTOP_VIEWPORTS) {
         await expect(page.getByRole("menuitem").first()).toBeFocused();
         await page.keyboard.press("ArrowUp");
         await expect(input).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(input).toHaveCount(0);
+        await expect(page.getByRole("dialog", { name: "Start run", exact: true })).toBeVisible();
+        await expect(trigger).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(input).toHaveValue("");
+        await input.fill("Roster");
+        await page.keyboard.press("ArrowDown");
+        await expect(page.getByRole("menuitem").first()).toBeFocused();
         await page.keyboard.press("Escape");
         await expect(input).toHaveCount(0);
         await expect(page.getByRole("dialog", { name: "Start run", exact: true })).toBeVisible();

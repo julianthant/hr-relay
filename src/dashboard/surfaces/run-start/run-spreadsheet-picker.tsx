@@ -21,10 +21,10 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
   const needle = query.trim().toLowerCase();
   const found = needle === "" ? options.filter(option => option.pinned)
     : options.filter(option => option.name.toLowerCase().includes(needle)).toSorted((a, b) => a.name.localeCompare(b.name));
-  return <DropdownMenu open={open} onOpenChange={open => { setOpen(open); if (open) setQuery(""); }}>
+  return <DropdownMenu open={open} onOpenChange={nextOpen => { setOpen(nextOpen); if (nextOpen) setQuery(""); }}>
     <DropdownMenuTrigger asChild><Button variant="secondary" disabled={busy} icon={<Plus aria-hidden className={dsIcon.md} />}>{label}</Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="max-h-80 w-80 overflow-y-auto" onKeyDownCapture={event => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); }
+      if (event.key === "Escape" && event.target === search.current) { event.preventDefault(); event.stopPropagation(); setOpen(false); }
       if (event.key === "ArrowUp" && event.target === event.currentTarget.querySelector('[role="menuitem"]:not([aria-disabled="true"])')) {
         event.preventDefault(); event.stopPropagation(); search.current?.focus();
       }
