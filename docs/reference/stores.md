@@ -369,7 +369,8 @@ workbook. Retry retains successful upstream reads. Restart reads a changed trans
 
 Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
 It checks the Smart HR counter against the rows and expands partial results with View All before
-accepting a unique exact transaction. Missing or contradictory evidence stops the lookup.
+accepting a unique exact transaction. At 300 rows the search may be capped, so Process EID
+refuses the grid before opening any transaction. Missing or contradictory evidence stops the lookup.
 
 | Task ID | Purpose | Freshness |
 | --- | --- | --- |

@@ -2,7 +2,7 @@ import type { Locator, Page } from "playwright";
 import { TransactionEmployeeInput, TransactionEmployeeResult } from "../../../../models/systems/ucpath/read-transaction-employee.js";
 import type { z } from "zod";
 import { EidSchema } from "../../../../rules/identity/ids.js";
-import { ensureCompleteFindingList } from "./transaction-findings-operation.js";
+import { ensureCompleteFindingList, SEARCH_CAP_REASON } from "./transaction-findings-operation.js";
 import { NO_RESULTS_MARKER } from "./transaction-search.js";
 import { TRANSACTION_EMPLOYEE_RECIPES as recipes } from "./transaction-employee-recipes.js";
 
@@ -61,7 +61,7 @@ export async function readTransactionEmployeeOnPage(assertCurrent: () => void, p
   }
   if (await page.locator(recipes.receipt).count() && await page.locator(recipes.resultRows).count()) throw new Error("Process EID search has conflicting detail and list states");
   if (!await page.locator(recipes.receipt).count()) {
-    await ensureCompleteFindingList(assertCurrent, page);
+    if (await ensureCompleteFindingList(assertCurrent, page) === 300) throw new Error(SEARCH_CAP_REASON);
     const rows = page.locator(recipes.resultRows).filter({ hasText: new RegExp(`\\b${transactionNumber}\\b`, "u") });
     if (await rows.count() !== 1) throw new Error("Process EID search has no unique exact transaction row");
     assertCurrent();
