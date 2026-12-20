@@ -8,7 +8,7 @@ export function dashboardModelEvents() {
   const listeners = new Set<Listener>();
   return {
     ...connection,
-    onModelFrame(listener: Listener) {
+    onModelFrame(this: void, listener: Listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },

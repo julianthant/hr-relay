@@ -49,7 +49,7 @@ function streamBody<T>(connection: Readonly<{ initial: readonly T[]; next(): Pro
       },
     });
   } catch (error) {
-    try { closeOnce(true); } catch {  }
+    try { closeOnce(true); } catch { throw error; }
     throw error;
   }
 }

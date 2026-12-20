@@ -10,7 +10,7 @@ import type { DashboardStreamRunPanels } from "./stream-run-panel.js";
 type Sources = Parameters<typeof onProjectionChange>[0];
 type Live = Extract<ModelFrame, { state: "live" }>;
 export interface ModelStream extends Pick<DashboardReadLanes, "model" | "onModelFrame"> {
-  queueFacts?(): { revision: number; facts: unknown };
+  queueFacts?(this: void): { revision: number; facts: unknown };
   panel?(id: RunId, body: string, signal: AbortSignal): ReturnType<DashboardStreamRunPanels["read"]>;
 }
 
