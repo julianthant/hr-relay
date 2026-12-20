@@ -10,7 +10,8 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { readRunSection } from "./run-sections.js";
 import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
-import { hasRunDetailReadLane, LanePanelSchema, LanePanelsSchema, PANEL_SECTIONS, readWholePanelLogs, requestRunRead } from "./run-detail/read-lane.js";
+import { verifiedDetail } from "./run-detail/model-bodies.js";
+import { unwrapRunReply, hasRunDetailReadLane, LanePanelSchema, LanePanelsSchema, PANEL_SECTIONS, readWholePanelLogs, requestRunRead } from "./run-detail/read-lane.js";
 import { RunDetailSectionSchema } from "../../../models/dashboard/primitives.js";
 
 export async function readRunLogSearchBody(deps: RunDetailQueryDeps, runId: string, query: string, { signal, tab }: { signal?: AbortSignal; tab?: string } = {}): Promise<string> {
@@ -65,6 +66,14 @@ async function completeLanePanel(deps: RunDetailQueryDeps, panel: ReturnType<typ
     ? [await readRunSection(deps, panel.detail.runId, "captures", { signal }), ...panel.sections] : panel.sections;
   signal.throwIfAborted();
   return { ...panel, state: "available", sections };
+}
+
+export async function pushedRunPanel(deps: RunDetailQueryDeps, runId: string, body: string, signal: AbortSignal) {
+  const reply = unwrapRunReply(body);
+  if (reply === undefined) throw new Error("dashboard-run-model-reply-missing");
+  const panel = LanePanelSchema.parse(JSON.parse(reply));
+  const captures = await readRunCaptureAvailability(deps, runId, signal);
+  return completeLanePanel(deps, { ...panel, detail: verifiedDetail(panel.detail, { runId, captures }) }, signal);
 }
 
 export async function readPanel(

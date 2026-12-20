@@ -8,7 +8,7 @@ import type { ViewKey } from "../../../storage/sqlite/read-model/model-protocol.
 interface Target { readonly runId: string; readonly captures: RunCaptureAvailabilityWire }
 type Request = (Target & { kind: "detail" | "panel" }) | { kind: "panels"; targets: readonly Target[] };
 
-function verifiedDetail(detail: RunDetailWire, target: Target) {
+export function verifiedDetail(detail: RunDetailWire, target: Target) {
   if (detail.runId !== target.runId) throw new Error("dashboard-model-detail-identity-mismatch");
   if (target.captures.state !== "available") {
     const { omittedSteps, decision, settledSaveDecision, availableSections, ...prefix } = detail;

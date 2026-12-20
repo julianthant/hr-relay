@@ -1,3 +1,4 @@
+import { subscribeModelStream, type ModelStream } from "./stream-model.js";
 import { onProjectionChange, publicationFor, subscribePublications, unstampedChange } from "./stream-changes.js";
 import { z } from "zod";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type NotificationArrival, type NotificationPublicationWire } from "../../../../models/dashboard/subscription.js";
@@ -23,23 +24,21 @@ import { StreamSyncRows, type InboxPosition, type StreamSyncRowSources } from ".
 import { dayStreamReader } from "./stream-month-counts.js";
 export { framedEnvelopeText } from "./stream-snapshot-envelope.js";
 export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
-
 export interface DashboardStreamConnection {
   readonly initial: readonly DashboardStreamEnvelope[];
   next(): Promise<DashboardStreamEnvelope | undefined>;
   readonly pending: number;
   close(): void;
 }
-
 interface DashboardStreamProjection extends SnapshotProjection {
   onChange(listener: (change: RunQueueProjectionChange) => void): () => void;
   health(): { readonly state: "live" | "degraded" };
   cursor(): ChangeEnvelope["cursor"];
   descriptorSetHash(): string;
 }
-
 export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly projection: DashboardStreamProjection;
+  readonly modelStream?: ModelStream;
   readonly notificationPublications?: {
     readonly subscribe: NotificationInbox["onPublication"];
     readonly resolve: (publication: NotificationPublication, signal: AbortSignal) => Promise<NotificationArrival & { position?: InboxPosition }>;
@@ -56,7 +55,6 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly schedule?: NonNullable<StreamRowContext["schedule"]>;
   readonly clock?: Pick<Clock, "monotonicMs">;
 }
-
 type ResumeDecision =
   | { readonly state: "resumable"; readonly presentedCursor: ProjectionCursor; readonly replay: readonly RetainedEntry[] }
   | { readonly state: "gap"; readonly reason: "cursor-expired" | "snapshot-boundary" }
@@ -77,6 +75,7 @@ export class DashboardStreamHub {
   #disposeProjection: () => void;
   readonly #disposeNotes?: () => void;
   #disposePublications?: () => void;
+  readonly #model?: ReturnType<typeof subscribeModelStream>;
   #sourcesDisposed = false;
 
   constructor(deps: DashboardStreamHubDeps) {
@@ -102,13 +101,17 @@ export class DashboardStreamHub {
     });
     const sources = { projection: this.#projection, subscribers: this.#subscribers, replay: this.#replay,
       snapshots: this.#snapshots, runPanels: this.#runPanels };
-    this.#disposeProjection = deps.projection.onChange(change => onProjectionChange(sources, change));
+    if (deps.modelStream !== undefined) this.#model = subscribeModelStream(deps.modelStream, sources, owner => this.#closeSubscriber(owner));
+    this.#disposeProjection = deps.projection.onChange(change => {
+      if (this.#model === undefined || change.kind === "generation") onProjectionChange(sources, change);
+    });
     this.#disposeNotes = this.#runPanels.subscribeNotes();
     this.#disposePublications = subscribePublications(deps, sources);
     this.#syncRows.subscribe(deps);
   }
 
   close(): void {
+    this.#model?.unsubscribe();
     this.#disposeProjection();
     this.#disposeNotes?.();
     this.#disposePublications?.();
@@ -206,13 +209,15 @@ export class DashboardStreamHub {
       subscriber.replay(resume.presentedCursor, handoff);
     }
     const initial: DashboardStreamEnvelope[] = [hello];
+    const position = subscriber.entries?.find(entry => entry.kind === "snapshot")?.frame.position ?? this.#projection.position();
+    const check = this.#model?.connect(subscriber, position);
     subscriber.drainInitial(initial);
     if (!subscriber.isClosed) this.#subscribers.add(subscriber);
     const read = dayStreamReader(subscriber, { initial, resumed: resume !== undefined, deferMonthCounts },
       { projection: this.#projection, change: unstampedChange, diagnostics: this.#diagnostics });
     return Object.freeze({
       initial: Object.freeze(initial),
-      next: read,
+      next: async () => { const value = await read(); check?.(); return value; },
       get pending(): number { return subscriber.pending; },
       close: (): void => { this.#closeSubscriber(subscriber); },
     });

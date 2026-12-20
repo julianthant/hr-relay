@@ -1,3 +1,5 @@
+import { createTrustRunReader } from "../../../../../src/backend/runs/trust/canonical-reader.js";
+import { pushedRunPanel } from "../../../../../src/backend/runs/queries/run-detail-reads.js";
 import { DAY, makeWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
@@ -33,11 +35,11 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
       ledger: createTransactionHistory(database.authority), descriptors: { resolve }, readLanes: lanes, workerMembers: () => [] });
     projection.rebuildFromAuthority();
-    const detail = createOperatorRunDetail({ database, projection, stateRoot, operatorName: () => "Fixture Operator" });
+    const detail = createOperatorRunDetail({ database, projection, stateRoot, runReader: createTrustRunReader(database, clock), operatorName: () => "Fixture Operator" });
     bindRunDetailReadLane(detail, lanes, runDetailLane);
     const read = vi.fn((id: string, signal: AbortSignal) => readRunPanel(detail, id, signal));
     const dayRead = vi.spyOn(projection, "requestDashboardDay");
-    const hub = createDashboardStreamHub({ projection, modelStream: lanes, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+    const hub = createDashboardStreamHub({ projection, modelStream: { ...lanes, panel: (id, body, signal) => pushedRunPanel(detail, id, body, signal) }, backfillGaps: { detected: () => assert.fail("unexpected gap") },
       runPanels: { read, describeRefusal: failureStatus } });
     try {
       const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));

@@ -228,7 +228,7 @@ export async function requestRunRead(
   return unwrapRunReply(response.body, parsed.kind === "section" && parsed.section === "receipt");
 }
 
-function unwrapRunReply(body: string, receipt = false) {
+export function unwrapRunReply(body: string, receipt = false) {
   const reply = LaneReplySchema.parse(JSON.parse(body));
   switch (reply.state) {
     case "served": return reply.body;

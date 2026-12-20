@@ -122,7 +122,7 @@ export class StreamRunPanels {
     for (const subscriber of owed) subscriber.push({ kind: "change", change, rows: [], sync: [], reads: readsFor(subscriber) });
   }
 
-  readsFor(subscribers: readonly Subscriber[]): (subscriber: Subscriber) => readonly RowRead[] {
+  readsFor(subscribers: readonly Subscriber[], pushed?: DashboardStreamRunPanels["read"]): (subscriber: Subscriber) => readonly RowRead[] {
     const owners = new Map<RunId, Subscriber[]>();
     for (const subscriber of subscribers) {
       if (subscriber.run === undefined || !subscriber.isOpen) continue;
@@ -130,7 +130,7 @@ export class StreamRunPanels {
       if (list === undefined) owners.set(subscriber.run, [subscriber]);
       else list.push(subscriber);
     }
-    const reads = new Map([...owners].map(([key, list]) => [key, this.#startRead(key, list)]));
+    const reads = new Map([...owners].map(([key, list]) => [key, this.#startRead(key, list, pushed)]));
     return subscriber => {
       const read = subscriber.run === undefined ? undefined : reads.get(subscriber.run);
       return read === undefined ? [] : [read];
@@ -161,7 +161,7 @@ export class StreamRunPanels {
     };
   }
 
-  #startRead(key: RunId, owners: readonly Subscriber[]): RowRead {
+  #startRead(key: RunId, owners: readonly Subscriber[], pushed?: DashboardStreamRunPanels["read"]): RowRead {
     const runPanels = this.#source;
     if (runPanels === undefined) throw new Error("dashboard stream has no run panel reader for a run topic");
     const read: RowRead = { key, owners: new Set(owners), controller: new AbortController(), settled: false, retry: false };
@@ -192,7 +192,7 @@ export class StreamRunPanels {
       phases = traceRunReadPhases(read.controller.signal, this.#context.clock);
       cancelDeadline = this.#schedule(ROW_READ_DEADLINE_MS, timedOut);
       const late = (): boolean => this.#context.clock.monotonicMs() - startedAt >= ROW_READ_DEADLINE_MS;
-      new Promise<Extract<RunPanel, { state: "available" }>>(resolve => resolve(runPanels.read(key, read.controller.signal))).then(
+      new Promise<Extract<RunPanel, { state: "available" }>>(resolve => resolve((pushed ?? runPanels.read)(key, read.controller.signal))).then(
         value => {
           if (late()) timedOut();
           else finish({ model: "run-panel", key, value }, false);
