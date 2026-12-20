@@ -1,9 +1,10 @@
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { RunContinuationRefusedError } from "../../../../src/backend/storage/sqlite/run-continuation.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
+import { boundProfileCredentials, syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
 import { readFixtureTimeline } from "../../../support/helpers/storage/captured-logs.js";
 import { seedCorruptWriteFenceFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { CANONICAL_WORKER_ID as WORKER_ID, createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
@@ -14,7 +15,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { afterEach, describe, it } from "vitest";
-import { RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import {
+  RunRecordService, RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort,
+} from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { LATER, NOW, UUID_1, UUID_5, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -106,6 +109,28 @@ describe("canonical run-record service", () => {
       raw.prepare("UPDATE runs SET state='queued', outcome=NULL WHERE id=?").run(jsonOnly.envelope.runId);
     } finally { raw.close(); }
     assert.deepEqual(database.authority.runs.countByTerminal(), { finished: 1, active: 2 });
+  });
+
+  it("allows only registered databases to create runs without a descriptor resolver", async () => {
+    const { service, request, clock, database, admission } = await fixture();
+    const launch = { ...request, descriptorVersion: personLookupDescriptor.version,
+      contractFingerprint: personLookupDescriptor.contractFingerprint };
+    const unregisteredDatabase = AuthorityDatabase.open(admission, {
+      path: syntheticDatabasePath(database), migrationOwner: "unit-test", busyTimeoutMs: 250,
+    }, { clock, credentials: boundProfileCredentials(admission) });
+    try {
+      const unregistered = new RunRecordService({ database: unregisteredDatabase, clock,
+        ids: { uuid: () => assert.fail("refusal must precede run ID reservation") },
+        publishQueued: () => assert.fail("refusal must precede publication"),
+      });
+      const before = unregisteredDatabase.getMeta().authorityGeneration;
+      assert.deepEqual(unregistered.create(launch), { state: "refused", refusal: { reason: "policy-refused" } });
+      assert.equal(unregisteredDatabase.getMeta().authorityGeneration, before);
+      assert.deepEqual(unregisteredDatabase.authority.runs.listByWorkflow(launch.workflow), []);
+    } finally {
+      unregisteredDatabase.close();
+    }
+    assert.equal(service.create(launch).state, "applied");
   });
 
   it("table-class coverage drives every public service method and generation class", async () => {
@@ -301,7 +326,8 @@ describe("canonical run-record service", () => {
       return serviceClass.members
         .filter((member): member is ts.MethodDeclaration => ts.isMethodDeclaration(member) && !ts.isPrivateIdentifier(member.name)
           && !member.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.PrivateKeyword
-            || kind === ts.SyntaxKind.ProtectedKeyword || kind === ts.SyntaxKind.AbstractKeyword))
+            || kind === ts.SyntaxKind.ProtectedKeyword || kind === ts.SyntaxKind.AbstractKeyword
+            || kind === ts.SyntaxKind.StaticKeyword))
         .map((method) => {
           assert.ok(ts.isIdentifier(method.name), "service public method names remain static identifiers");
           return method.name.text;
