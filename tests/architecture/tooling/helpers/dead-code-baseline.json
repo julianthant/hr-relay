@@ -211,7 +211,7 @@
     "src/models/workflow/checkpoint.ts": 1,
     "src/models/workflow/completion.ts": 4,
     "src/models/workflow/failure-correction.ts": 1,
-    "src/models/workflow/gates.ts": 2,
+    "src/models/workflow/gates.ts": 1,
     "src/models/workflow/graph.ts": 6,
     "src/models/workflow/node-condition.ts": 2,
     "src/models/workflow/operation-action-identity.ts": 4,

@@ -129,10 +129,9 @@ export function requiresAttemptWorkbookEvidence(node: RuntimeFlowNode, nodes: re
 
 function taskCheckpoint(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) {
   const { deps, envelope, runId, nodes } = p.context;
-  const { payPathRecheckInputs, postWriteReview, reviewCheckpoint } = p;
+  const { postWriteReview, reviewCheckpoint } = p;
   const { retainedAccounting, recheckAncestor } = flags;
-  if (postWriteReview !== undefined) return reviewCheckpoint(node);
-  if (recheckAncestor) return payPathRecheckInputs?.get(node.id);
+  if (postWriteReview !== undefined || recheckAncestor) return reviewCheckpoint(node);
   if (retainedAccounting) return deps.authority.authority.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, node.id, envelope.attempt)
     .filter(record => record.runId === runId).at(-1);
   if (requiresAttemptWorkbookEvidence(node, nodes)) {
