@@ -34,7 +34,7 @@ export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", lab
   send: { via: "action", command: "fail-read-back" } };
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
-export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string;
+export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import" | "Run" | "Validate and Save"; check: string; again: string;
   id?: Readonly<{ segment: number; prefix?: string; where: (id: string) => string }> }>;
 export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> = Object.freeze({
   "ucpath/create-termination": { record: "termination", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
@@ -43,6 +43,10 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
+  "ucpath/save-sct-draft": { record: "salary cost transfer draft", system: "UCPath", act: "Save", check: "Review Salary Cost Transfer for the draft", again: "save it again" },
+  "ucpath/create-sct-redistribution": { record: "salary cost transfer redistribution", system: "UCPath", act: "Run", check: "the redistribution groups in Review Salary Cost Transfer", again: "run it again" },
+  "ucpath/save-sct-validation": { record: "salary cost transfer validation", system: "UCPath", act: "Validate and Save", check: "the saved validation in Review Salary Cost Transfer", again: "validate and save it again" },
+  "ucpath/submit-sct": { record: "salary cost transfer", system: "UCPath", act: "Submit", check: "the submission status in Review Salary Cost Transfer", again: "submit it again" },
   "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again" },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },
   "kuali/save-separation-finalization": { record: "separation document", system: "Kuali", act: "Save", check: "the separation document", again: "save it again",
