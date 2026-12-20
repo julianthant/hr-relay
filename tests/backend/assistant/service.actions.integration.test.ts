@@ -143,7 +143,7 @@ it("replies with the proposal parts and leaves the chat's proposal open, returni
     const { chat, sent } = propose(w), reply = answered(await sent), open = w.typed().owner.open(chat);
     assert.ok(open); assert.equal(w.counts().posts, 2);
     const kinds = reply.parts.map(part => part.kind); assert.ok(kinds.includes("bullets"));
-    const json = JSON.stringify(reply.parts); assert.ok(json.includes('"kind":"bold"')); assert.ok(json.includes("Reply yes to save all 2, or tell me which to skip or change.")); assert.equal(open.snapshot.rows.length, 2);
+    const json = JSON.stringify(reply.parts); assert.ok(json.includes('"kind":"bold"')); assert.ok(json.includes("Reply yes to start all 2 read-only runs, or tell me which to skip or change.")); assert.equal(open.snapshot.rows.length, 2);
     assert.equal(w.typed().submitted.length, 0);
   } finally { await w.close(); }
 });
@@ -201,7 +201,7 @@ it("stores no invitation to say yes when its proposal fails to record, so a late
     assert.equal(w.typed().owner.open(chat), undefined);
     const stored = await w.service().conversation(chat); assert.ok(stored);
     assert.equal(stored.messages.some(message => message.payload.recording.kind === "reply"), false);
-    assert.equal(JSON.stringify(stored).includes("Reply yes to save"), false);
+    assert.equal(JSON.stringify(stored).includes("Reply yes to"), false);
     assert.equal(stored.messages.find(message => message.id === input.messageId)?.delivery, "delivery-unknown");
   } finally { await w.close(); }
 });
