@@ -367,6 +367,107 @@ it.each(['keyboard', 'pointer'])('ignores held Enter on focused open Retry and a
   assert.equal(workbookOpen.mock.calls.length, 2);
 });
 
+function librarySection() {
+  const section = host.querySelector<HTMLElement>('section[aria-label="Spreadsheets"]');
+  assert.ok(section);
+  return section;
+}
+
+it('keeps focus on the library background when the catalog renders again', async () => {
+  await render();
+  const row = host.querySelector<HTMLElement>('li[aria-label="Keys.xlsx"]');
+  assert.ok(row);
+  row.focus();
+  const section = librarySection();
+  section.focus();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  try {
+    wiring.catalog = [make('keys', 'Renamed.xlsx')];
+    await render();
+    assert.ok(host.querySelector('li[aria-label="Renamed.xlsx"]'));
+    assert.equal(document.activeElement === section, true);
+    assert.equal(focus.mock.calls.length, 0);
+  } finally {
+    focus.mockRestore();
+  }
+});
+
+it('keeps a small grid selection and background focus after a pending mapping save confirms', async () => {
+  wiring.actual = true;
+  const { client } = sheetsStoryServer({ seed: 'few' });
+  const served = { ...client };
+  const pending = Promise.withResolvers<void>();
+  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return client.workbookSave(...args);
+  });
+  const catalog = vi.spyOn(served, 'workbookCatalog');
+  await render(served);
+  const row = () => host.querySelector('li[aria-label="Onboarding list.xlsx"]');
+  await vi.waitFor(() => assert.ok(row()));
+  await click(row());
+  const field = () => host.querySelector('button[aria-label="Employee ID column, Employee ID"]');
+  await vi.waitFor(() => assert.ok(field()));
+  await click(field());
+  await click(byText('[role="menuitemradio"]', 'None'));
+  await vi.waitFor(() => assert.equal(save.mock.calls.length, 1));
+  const cell = host.querySelector('section[aria-label="Preview"] tbody td:nth-child(2)');
+  assert.ok(cell);
+  assert.equal(host.querySelector('[aria-label="Worksheet cells"]') === null, true);
+  const section = librarySection();
+  await act(async () => {
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    section.focus();
+    window.dispatchEvent(new MouseEvent('mouseup'));
+  });
+  assert.equal(cell.getAttribute('data-selected'), 'true');
+  const reads = catalog.mock.calls.length;
+  await act(async () => {
+    pending.resolve();
+  });
+  await vi.waitFor(() => assert.ok(catalog.mock.calls.length > reads));
+  assert.equal(document.activeElement === section, true);
+  assert.equal(cell.getAttribute('data-selected'), 'true');
+});
+
+it('preserves background focus through open failures and discards a retry that settles after Back', async () => {
+  wiring.actual = true;
+  const { client } = sheetsStoryServer({ seed: 'few' });
+  const served = { ...client };
+  const first = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  const late = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  const fail = new DashboardClientError({ kind: 'http', status: 503, message: 'Synthetic open failure' });
+  const open = vi.spyOn(served, 'workbookOpen').mockReturnValueOnce(first.promise).mockRejectedValueOnce(fail).mockReturnValueOnce(late.promise);
+  await render(served);
+  const row = () => host.querySelector('li[aria-label="Onboarding list.xlsx"]');
+  const retry = () => byText('[role="alert"] button', 'Retry');
+  await vi.waitFor(() => assert.ok(row()));
+  await click(row());
+  const section = librarySection();
+  section.focus();
+  await act(async () => {
+    first.reject(fail);
+  });
+  await vi.waitFor(() => assert.ok(retry()));
+  assert.equal(document.activeElement === section, true);
+  await click(retry());
+  await vi.waitFor(() => assert.equal(document.activeElement === retry(), true));
+  section.focus();
+  await render(served);
+  assert.equal(document.activeElement === section, true);
+  await click(retry());
+  assert.equal(document.activeElement === byText('button', 'Back'), true);
+  await click(byText('button', 'Back'));
+  assert.equal(document.activeElement === row(), true);
+  const saved = await client.workbookOpen('plain');
+  await act(async () => {
+    late.resolve(saved);
+  });
+  assert.equal(open.mock.calls.length, 3);
+  assert.equal(document.activeElement === row(), true);
+  assert.equal(host.querySelector('[aria-label="Preview"]') === null, true);
+});
+
 it('retains the installed search and pinned menu through a failed post-write refresh and requires fresh authority', async () => {
   wiring.actual = true;
   const { client, actions } = sheetsStoryServer();

@@ -19,6 +19,7 @@ type SheetFocusState = {
   section: HTMLElement | null;
   detail: HTMLElement | null;
   last: Element | null;
+  parked: boolean;
   automaticBack: boolean;
   visited: VisitedRow | undefined;
   scrolled: { readonly scroller: HTMLElement; readonly top: number }[];
@@ -38,20 +39,10 @@ function retryButton(detail: HTMLElement | null) {
   return detail?.querySelector<HTMLElement>('[role="alert"] button') ?? undefined;
 }
 
-function focusNeedsRecovery(state: SheetFocusState): boolean {
-  const { section, detail, last } = state;
-  const active = document.activeElement;
-  if (active !== null && active !== document.body) {
-    if (active === section || active === detail) return true;
-    if (detail === null || !detail.contains(active)) return false;
-    return active === backButton(detail) || active === retryButton(detail);
-  }
-  return last !== null && !last.isConnected;
-}
-
-function place(state: SheetFocusState, target: HTMLElement, options?: FocusOptions) {
+function place(state: SheetFocusState, target: HTMLElement) {
   state.last = target;
-  target.focus(options);
+  target.focus({ preventScroll: true });
+  state.parked = target === state.section;
 }
 
 function rowsOf(state: SheetFocusState): readonly HTMLElement[] {
@@ -59,10 +50,14 @@ function rowsOf(state: SheetFocusState): readonly HTMLElement[] {
 }
 
 function recoverList(state: SheetFocusState) {
-  if (state.section === null || !focusNeedsRecovery(state)) return;
-  const row = visitedRow(rowsOf(state), state.visited);
-  const search = state.section.querySelector<HTMLElement>(SEARCH);
-  place(state, row ?? search ?? state.section, { preventScroll: row?.dataset.sheet === state.visited?.id && row !== undefined });
+  const { section, last, parked } = state;
+  if (section === null) return;
+  const active = document.activeElement;
+  const lost = active === null || active === document.body;
+  const needsRecovery = active === section ? parked : lost && last !== null && !last.isConnected;
+  if (!needsRecovery) return;
+  const search = section.querySelector<HTMLElement>(SEARCH);
+  place(state, visitedRow(rowsOf(state), state.visited) ?? search ?? section);
 }
 
 function restoreScroll(state: SheetFocusState) {
@@ -71,52 +66,61 @@ function restoreScroll(state: SheetFocusState) {
 }
 
 function enterDetail(state: SheetFocusState, element: HTMLElement) {
-  const entering = state.detail !== element;
+  if (state.detail === element) return;
   state.detail = element;
   const id = element.dataset.sheet;
   if (state.visited?.id !== id) state.visited = { id, index: -1 };
-  if (entering) {
-    for (const { scroller } of state.scrolled) scroller.scrollTop = 0;
-  }
-  const back = backButton(element);
-  const lost = document.activeElement === null || document.activeElement === document.body;
+  for (const { scroller } of state.scrolled) scroller.scrollTop = 0;
   const active = document.activeElement;
-  if (back && ((lost && (entering || focusNeedsRecovery(state))) || active === state.section || active === element)) {
-    place(state, back, { preventScroll: true });
-    state.automaticBack = true;
-  }
+  const parking = active === state.section && state.parked;
+  if (active !== null && active !== document.body && !parking) return;
+  const retry = retryButton(element);
+  const target = retry ?? backButton(element);
+  if (!target) return;
+  place(state, target);
+  state.automaticBack = retry === undefined;
 }
 
 function holdDetail(state: SheetFocusState) {
   const back = backButton(state.detail);
-  if (back && state.detail?.contains(document.activeElement)) {
-    place(state, back, { preventScroll: true });
+  const active = document.activeElement;
+  if (back && (active === document.body || state.section?.contains(active))) {
+    place(state, back);
     state.automaticBack = true;
   }
 }
 
 function focusFailure(state: SheetFocusState, element: HTMLElement | null) {
   const action = element?.querySelector<HTMLElement>('button');
-  if (!action || !focusNeedsRecovery(state)) return;
-  if (document.activeElement === backButton(state.detail) && !state.automaticBack) return;
+  if (!action || !state.automaticBack || document.activeElement !== backButton(state.detail)) return;
   place(state, action);
 }
 
 function createSheetFocus() {
-  const state: SheetFocusState = { section: null, detail: null, last: null, automaticBack: false, visited: undefined, scrolled: [] };
+  const state: SheetFocusState = { section: null, detail: null, last: null, parked: false, automaticBack: false, visited: undefined, scrolled: [] };
   return {
     mounted: () => state.section?.isConnected === true,
     section: (element: HTMLElement | null) => { state.section = element; },
     track: ({ target }: FocusEvent<HTMLElement>) => {
       state.last = target;
+      state.parked = false;
       state.automaticBack = false;
       const row = target.closest<HTMLElement>(ROW);
       if (row !== null) state.visited = { id: row.dataset.sheet, index: rowsOf(state).indexOf(row) };
+    },
+    pointer: () => {
+      state.parked = false;
+      state.automaticBack = false;
+    },
+    leave: () => {
+      state.parked = document.activeElement === state.section;
+      state.automaticBack = false;
     },
     open: (id: string) => {
       const shown = rowsOf(state);
       const index = shown.findIndex(row => row.dataset.sheet === id);
       state.visited = { id, index };
+      state.parked = document.activeElement === state.section;
       if (document.activeElement === document.body) state.last = shown[index] ?? state.last;
       state.scrolled = state.section === null ? [] : scrolledAncestors(state.section);
     },

@@ -33,11 +33,15 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const open = sheets.find(sheet => sheet.id === openId);
 
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
-  return <section ref={focus.section} onFocus={focus.track} tabIndex={-1} aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
+  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
+    aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
     {access.notice && <div role="status" className="mb-3 ds-text-body text-ui-muted">
       <strong>{access.notice.title}</strong> {access.notice.description}
     </div>}
-    {open ? (<SheetDetail key={open.id} sheet={open} onBack={back} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={element => focus.detail(element)}>
+    {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
+      focus.leave();
+      back();
+    }} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail}>
       {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={fields} {...mapping} readOnly={readOnly} />
         : openFailure?.id === open.id ? <div ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();
