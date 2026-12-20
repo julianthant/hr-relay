@@ -29,7 +29,7 @@ it("serves password and username changes to the signed-in session only, and the 
       return { status: response.status, body: json };
     };
 
-    assert.deepEqual(await change("password", { currentPassword: "disposable-fixture-password", newPassword: "changed-fixture-password" }),
+    assert.deepEqual(await change("password", { currentPassword: "disposable-fixture-password", newPassword: "changed-fixture-password" }, "active.foreign"),
       { status: 409, body: { state: "refused", code: "PROFILE_SESSION_STALE" } });
     const foreign = await fetch(`${base}/api/v1/profile/account/password`, { method: "POST", headers: { origin: "http://foreign.invalid", "content-type": "application/json", "x-relay-session": credential },
       body: JSON.stringify({ currentPassword: "disposable-fixture-password", newPassword: "changed-fixture-password" }) });
@@ -118,7 +118,6 @@ it("answers an unknown outcome when a landed swap's flush and read-back both fai
       if (failFlush) { failFlush = false; failRead = true; throw new Error("injected flush failure"); }
       flush(descriptor);
     });
-    // Verifier reads go through a descriptor, so the read-back fault is injected at its open.
     vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
       if (failRead && String(path).endsWith("profile-verifiers.json")) { failRead = false; throw new Error("injected readback failure"); }
       return open(path, flags, mode);

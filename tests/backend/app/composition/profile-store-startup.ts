@@ -116,16 +116,15 @@ async function measureShell(deps: Measurement, workspace: string, bootOnly: bool
       workerProcess: { spawn: () => { throw new Error("profile-startup-workflow-worker-refused"); } },
     });
     const origin = `http://127.0.0.1:${String(app.port)}`;
-    const stateResponse = await localhostFetch(origin + "/api/v1/profile/state");
-    const state = PublicProfileStateSchema.parse(await stateResponse.json());
-    if (!stateResponse.ok || state.state !== "signed-out" || state.signUpRequired) throw new Error("profile-startup-shell-not-ready");
-    record("launch to shell ready", performance.now());
-    if (bootOnly) return;
-    const registry = admission.readProfileRegistry();
-    const profileId = registry.activeProfileId;
+    const registry = admission.readProfileRegistry(), profileId = registry.activeProfileId;
     if (profileId === null) throw new Error("profile-startup-resumable-selection-required");
     const proof = createProfileVerifiers(admission.stateRoot).issueResumeProof({ installationId: registry.installationId,
       profileId, epoch: registry.sessionGeneration, origin });
+    const stateResponse = await localhostFetch(origin + "/api/v1/profile/state", { headers: { "x-relay-resume": proof } });
+    const state = PublicProfileStateSchema.parse(await stateResponse.json());
+    if (!stateResponse.ok || state.state !== "signed-out" || state.resumable !== true) throw new Error("profile-startup-shell-not-ready");
+    record("launch to shell ready", performance.now());
+    if (bootOnly) return;
     await timedAsync("resume to profile ready", async () => {
       const response = await localhostFetch(origin + "/api/v1/profile/resume", { method: "POST",
         headers: { origin, "content-type": "application/json", "x-relay-resume": proof }, body: "{}" });

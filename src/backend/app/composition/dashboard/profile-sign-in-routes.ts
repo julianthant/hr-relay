@@ -33,9 +33,9 @@ type Wait = ReturnType<typeof transitionGuard>;
 function checkLogout(ctx: ProfileContext, request: Request, deleting: boolean, waitThrough: Wait) {
   const { sessions, current, carries } = ctx;
   if (!deleting) waitThrough(request, "logout");
-  const active = sessions.selection === undefined ? undefined : current(request);
-  if (active === undefined && (sessions.pending === undefined || !carries(request, sessions.pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-  return active;
+  const owner = sessions.selection ?? sessions.pending;
+  if (owner === undefined || !carries(request, owner.sessionId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+  return sessions.selection === undefined ? undefined : current(request);
 }
 
 function checkDeletion(ctx: ProfileContext, active: Selection | undefined, deletion: z.infer<typeof DeleteProfileAccountRequestSchema>) {

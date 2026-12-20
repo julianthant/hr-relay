@@ -80,7 +80,7 @@ it("proves mounted reads once, requires the session, and reads one authenticated
       assert.equal(response.status, 200);
       WorkflowExplorerWireSchema.parse(await response.json());
       assert.equal(proofs, 1);
-      assert.equal((await fetch(url)).status, 401);
+      assert.equal((await fetch(url, { headers: { "x-relay-session": "active.foreign" } })).status, 401);
     }
     preferenceReads = 0;
     const preference = await fetch(base + "/api/v1/assistant/model-preference", { headers: { "x-relay-session": session } });

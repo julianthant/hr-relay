@@ -335,6 +335,7 @@
   {"code":"PROFILE_LOGOUT_BLOCKED","text":"Log out waits until this profile’s work can stop.","parameterKeys":[]},
   {"code":"PROFILE_LOGOUT_INCOMPLETE","text":"A log out did not finish. Log in to that profile to finish it.","parameterKeys":[]},
   {"code":"PROFILE_LOGOUT_INVENTORY_BLOCKED","text":"Saved work sign-in was removed, but a backup still has a copy.","parameterKeys":[]},
+  {"code":"PROFILE_MULTIPLE_PEOPLE","text":"More than one person is set up in this installation. Relay opens for only one.","parameterKeys":[]},
   {"code":"PROFILE_NAME_REFUSED","text":"Use a first and last name that each start with a letter.","parameterKeys":[]},
   {"code":"PROFILE_OTHER_EMAIL","text":"This email already has a profile here. Log in to continue.","parameterKeys":[]},
   {"code":"PROFILE_RESTORE_ADMISSION_REQUIRED","text":"Log out cannot finish until the restore accepts the erasure record.","parameterKeys":[]},

@@ -14,6 +14,7 @@ export {
   type ProfileRegistryRow,
   ProfileRegistryDocumentSchema,
   type ProfileRegistryDocument,
+  readyPeople,
   type ProfileSelectionChangeReason,
   PROFILE_SELECTION_CHANGE_CALLERS,
   ProfileSelectionChangeSchema,

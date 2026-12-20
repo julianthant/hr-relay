@@ -480,6 +480,7 @@
         "tests/backend/app/composition/dashboard/profile-session-routes.duo-reenrol.macos-native.integration.test.ts",
         "tests/backend/app/composition/dashboard/profile-session-routes.first-run.integration.test.ts",
         "tests/backend/app/composition/dashboard/profile-session-routes.login-change.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.open-on-start.integration.test.ts",
         "tests/backend/app/composition/dashboard/profile-session-routes.preflight.integration.test.ts",
         "tests/backend/app/composition/dashboard/profile-session-routes.restart.integration.test.ts",
         "tests/backend/app/composition/dashboard/profile-session-routes.session-proof.integration.test.ts",
@@ -498,6 +499,7 @@
         "tests/backend/profiles/profile-session.authority.integration.test.ts",
         "tests/backend/profiles/profile-session.file-identities.integration.test.ts",
         "tests/backend/profiles/profile-session.logout-continuation.integration.test.ts",
+        "tests/backend/profiles/profile-session.open-on-start.integration.test.ts",
         "tests/backend/runs/commands/run-lifecycle-commands.integration.test.ts",
         "tests/backend/runs/commands/settings-service.integration.test.ts",
         "tests/backend/storage/admission/admission.pending-logout-inventory.integration.test.ts",
@@ -784,15 +786,17 @@
       "rule": "account-email",
       "sha256": "bb3bc347894a3c018b4cf23c2ea70db1702f2f95a269d37a88ac226a9af9b355",
       "paths": [
+        "tests/backend/app/composition/dashboard/profile-session-routes.open-on-start.integration.test.ts",
         "tests/backend/app/composition/dashboard/profile-session-routes.restart.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.session-proof.integration.test.ts",
         "tests/backend/app/composition/storage-compose.cold-logout.integration.test.ts",
         "tests/backend/app/composition/storage-compose.logout-drain.integration.test.ts",
+        "tests/backend/profiles/profile-session.open-on-start.integration.test.ts",
         "tests/backend/storage/maintenance/account-deletion.browser-roots.integration.test.ts",
         "tests/backend/storage/maintenance/account-deletion.integration.test.ts",
         "tests/backend/storage/maintenance/custody-availability.account-deletion.integration.test.ts",
         "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
-        "tests/dashboard/surfaces/shell/onboarding.test.ts",
-        "tests/backend/app/composition/dashboard/profile-session-routes.session-proof.integration.test.ts"
+        "tests/dashboard/surfaces/shell/onboarding.test.ts"
       ]
     },
     {
@@ -860,6 +864,7 @@
         "tests/backend/profiles/profile-session.duo-reenrol.integration.test.ts",
         "tests/backend/profiles/profile-session.integration.test.ts",
         "tests/backend/profiles/profile-session.login-change.integration.test.ts",
+        "tests/backend/profiles/profile-session.open-on-start.integration.test.ts",
         "tests/backend/profiles/profile-session.profile-edit.integration.test.ts",
         "tests/backend/runtime/browser/fast-duo-extension.integration.test.ts",
         "tests/backend/runtime/browser/workflow-duo-provider.test.ts",

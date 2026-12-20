@@ -68,7 +68,7 @@ async function signInBrowser({ origin, profileId, signal, seeded }: {
     return response;
   } });
   const before = await client.readProfileSession();
-  if (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true) throw new Error("bench-browser-session-refused");
+  if (before.state !== "active" && (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true)) throw new Error("bench-browser-session-refused");
   const signedIn = await client.signInProfile(seeded ?? benchOperatorSignin(operatorCredentials()));
   if (signedIn.state !== "active") {
     const reason = signedIn.state === "refused" || signedIn.state === "error" ? signedIn.code : signedIn.state;
