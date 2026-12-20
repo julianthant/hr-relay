@@ -6,6 +6,7 @@ import { admitReadLane, openReadLane } from "../read-lane-admission.js";
 import { ModelRequestSchema, type ModelFrame, type ModelRequest } from "./model-protocol.js";
 import { createModelReplica } from "./model-replica.js";
 import type { NotificationView, QueueView } from "./model-views.js";
+import { retainRunView } from "./run-views.js";
 
 const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema]);
 
@@ -26,15 +27,16 @@ export function provedModelStep(input: { readonly withProvedSource: <Result>(rea
 
 export type QueueViewFactory = (history: Parameters<typeof createModelReplica>[0]["history"], stateRoot: string) => QueueView;
 
-export function runModelLane(port: MessagePort, input: unknown, notifications?: NotificationView, queue?: QueueViewFactory): void {
+export async function runModelLane(port: MessagePort, input: unknown, notifications?: NotificationView, queue?: QueueViewFactory): Promise<void> {
   const { start, gate, activity } = LaneDataSchema.parse(input);
   if (gate.length !== laneGate.GATE_LENGTH || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-model-gate-invalid");
   const lane = admitReadLane(start);
   const { native, history } = openReadLane(lane, 250);
   const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
+  const runs = retainRunView({ native, history, start: lane.start }, schedule);
   const model = createModelReplica({ closing: () => modelCloseRequested(activity),
-    activity: phase => noteLaneActivity(activity, `read model ${phase}`), database: native, history, notifications,
+    activity: phase => noteLaneActivity(activity, `read model ${phase}`), runView: runs.view, database: native, history, notifications,
     ...(queue === undefined ? {} : { queueView: queue(history, lane.start.stateRoot) }), emit: frame => { outbox.push(frame); } });
   const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
@@ -62,6 +64,7 @@ export function runModelLane(port: MessagePort, input: unknown, notifications?: 
     if (request.kind === "close") {
       closed = true;
       clearImmediate(work);
+      runs.close();
       native.close();
       port.close();
       noteLaneActivity(activity, "closed");

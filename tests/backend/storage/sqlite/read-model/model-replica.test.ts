@@ -1,0 +1,94 @@
+import { expect, it } from "vitest";
+import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import type { ChangeEntry } from "../../../../../src/backend/storage/sqlite/authority-change-log.js";
+import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
+
+function publishingWorld() {
+  const runs = [41, 42, 43, 44, 45, 46].map(seed => runRecordOf({ seed }));
+  const { database, entries, readTable } = runViewSource(runs);
+  const rendered: string[] = [], frames: ModelFrame[] = [];
+  const live = { publishing: true, moves: 0 };
+  const commit = (table: ChangeEntry["table"] = "notifications", keys: ChangeEntry["keys"] = []) => {
+    entries.push({ seq: entries.length + 1, table, op: "update", keys, rowKey: ["fixture"] });
+  };
+  const withAuthorityReadSnapshot = <T>(read: () => T): T => {
+    if (live.moves > 0) {
+      live.moves--;
+      commit();
+    }
+    return read();
+  };
+  const history: AuthorityDatabase = Object.assign({}, database, { withAuthorityReadSnapshot });
+  const host = createReadModel(message => replica.request(message));
+  const replica = createModelReplica({ database, history, emit: frame => {
+      frames.push(frame);
+      host.publish(frame);
+    },
+    notifications: { update: () => true, render(_entities, _native, _history, { key }) {
+      rendered.push(key);
+      if (live.publishing) commit();
+      return [];
+    } },
+    runView: { highWaterMark: () => 0, render({ id }) {
+      readTable("runs");
+      rendered.push(id);
+      return { id };
+    } } });
+  const keys = runs.map(({ envelope }) => `run-panel:${envelope.runId}` as const);
+  const step = () => {
+    rendered.length = 0;
+    replica.step();
+    const frame = frames.at(-1);
+    return frame?.state === "live" ? frame.views.map(({ key }) => key) : [];
+  };
+  step();
+  step();
+  return { live, commit, rendered, step, keys, ids: runs.map(({ envelope }) => envelope.runId), model: host.readModel };
+}
+
+it("publishes a newly opened run in one attempt while notifications keep publishing", async () => {
+  const { live, commit, rendered, step, keys: [key = "run-panel:missing"], ids: [id], model } = publishingWorld();
+  const signal = AbortSignal.timeout(5_000);
+  const opened = model.open(key, signal);
+  expect(step()).toEqual([key]);
+  expect(rendered).toEqual([id]);
+  expect(JSON.parse(await opened)).toEqual({ id });
+  expect(step()).toContain("notifications");
+  live.publishing = false;
+  step();
+  commit("runs", [`run:${id ?? ""}`]);
+  const again = model.open(key, signal);
+  expect(step()).toEqual(expect.arrayContaining([key, "notifications"]));
+  expect(JSON.parse(await again)).toEqual({ id });
+});
+
+it("publishes the waiting views every second step while a run opens on every step", async () => {
+  const { step, keys, ids, model } = publishingWorld();
+  const signal = AbortSignal.timeout(5_000);
+  const published: boolean[] = [];
+  for (const [index, key] of keys.entries()) {
+    const opened = model.open(key, signal);
+    const views = step();
+    expect(views).toContain(key);
+    expect(JSON.parse(await opened)).toEqual({ id: ids[index] });
+    published.push(views.includes("notifications"));
+  }
+  expect(published).toEqual([false, true, false, true, false, true]);
+});
+
+it("keeps an opened run first after the authority moves under its render", async () => {
+  const { live, rendered, step, keys: [key = "run-panel:missing"], ids: [id], model } = publishingWorld();
+  const opened = model.open(key, AbortSignal.timeout(5_000));
+  live.moves = 1;
+  expect(step()).toEqual([]);
+  expect(rendered).toEqual([]);
+  expect(model.body(key)).toBeUndefined();
+  expect(step()).toEqual([key]);
+  expect(rendered).toEqual([id]);
+  expect(JSON.parse(await opened)).toEqual({ id });
+  expect(step()).toContain("notifications");
+});

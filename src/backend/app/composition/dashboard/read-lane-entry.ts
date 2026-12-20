@@ -1,5 +1,8 @@
 import "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { runReadLaneWorker } from "../../../storage/sqlite/dashboard-read-lane-worker.js";
+import { registerRunView } from "../../../storage/sqlite/read-model/run-views.js";
+
+registerRunView(async () => (await import("./run-detail.js")).createRunDetailView);
 
 const taskRegistry = new URL("../../registries/task-registry.js", import.meta.url).href;
 const navigation = new Map<string, () => Promise<unknown>>([

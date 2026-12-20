@@ -2,7 +2,6 @@ import { PlannedRunOutputSchema } from "../dashboard/run-outputs.js";
 import { valueFreeProtectedData, valueFreeProtectedInput, type ProtectedInputBinding } from "../write-safety/protected-input.js";
 import { StartSupersedeTargetsSchema } from "./start-supersede.js";
 import { isOrdinaryPersonLookupCanary, StartTestSubjectSchema } from "../config/test-data.js";
-/** The start plan — what a `start-run` command consumes: planning and starting are two steps, and refusals ride the plan as data. */
 import { RerunPlanSchema, type RerunPlan } from "./rerun.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -25,7 +24,6 @@ import {
 } from "./envelope.js";
 import { RowShapeSchema } from "../workflow/presentation-vocabulary.js";
 
-/** Why a submission cannot become a run. Every arm is a state the operator can act on. */
 export { StartRefusalCodeSchema, type StartRefusalCode } from "./start-refusal.js";
 
 export const PlannedRunSchema = z.strictObject({
@@ -33,23 +31,17 @@ export const PlannedRunSchema = z.strictObject({
   workbookReferences: z.array(SchemaBoundCanonicalValueSchema).optional(),
   supersedeTargets: StartSupersedeTargetsSchema.optional(),
   itemId: ItemIdSchema,
-  /** The exact title/subtitle the confirmation surface showed. */
   title: z.string().min(1),
   subtitle: z.string().min(1).optional(),
-    /* The exact strict-JSON ingress the operator submitted, before defaults or transforms, retained beside — never replaced with — canonical input. */
   rawInput: JsonValueSchema,
-  /** Parsed through the workflow's canonical-input schema, bound to its hash. */
   input: SchemaBoundCanonicalValueSchema,
-  /** SHA-256 identity of this exact schema-parsed canonical JSON value. */
   canonicalInputDigest: FingerprintSchema,
   matchKey: z.string().min(1),
 });
 export type PlannedRun = z.infer<typeof PlannedRunSchema>;
 
 export const StartRefusalSchema = z.strictObject({
-  /** The submission's position in the operator's list, for display only. */
   entry: PositiveIntSchema,
-  /** Exact strict-JSON ingress, retained even when this entry cannot start. */
   rawInput: JsonValueSchema,
   code: StartRefusalCodeSchema,
   message: z.string().min(1),
@@ -63,11 +55,8 @@ export const StartPlanRecordSchema = z.strictObject({
   descriptorFingerprint: FingerprintSchema,
   configFingerprint: FingerprintSchema,
   configSnapshotId: ConfigSnapshotIdSchema,
-  /** Derived from the descriptor's exact ingress schema; never caller supplied. */
   ingressSchemaHash: FingerprintSchema,
-  /** Derived from the descriptor's exact canonical-input schema; never caller supplied. */
   canonicalInputSchemaHash: FingerprintSchema,
-  /** Over ordered raw + canonical + schema/digest run identities — the confirmation's identity. */
   inputFingerprint: FingerprintSchema,
   requestedInstance: InstanceSelectionSchema.optional(),
   resolvedInstance: InstanceSelectionSchema,
@@ -78,16 +67,13 @@ export const StartPlanRecordSchema = z.strictObject({
   recovery: RunRecoveryModeSchema.optional(),
   browserMode: BrowserPresentationModeSchema.optional(),
   captureBrowserScreenshots: z.boolean().optional(),
-    /** Omitted steps with their typed facts; copied unchanged onto every run this plan starts. */
   stepOmissions: StepOmissionsSchema.optional(),
   rerun: RerunPlanSchema.optional(),
   planned: z.array(PlannedRunSchema),
   refused: z.array(StartRefusalSchema),
   plannedBy: ActorIdSchema,
   plannedAt: IsoInstantSchema,
-  /** Short-lived by design: a stale confirmation re-plans rather than starts. */
   expiresAt: IsoInstantSchema,
-  /** Set when a `start-run` command consumed this plan; a plan starts once. */
   consumedBy: z.strictObject({
     commandId: z.string().min(1),
     consumedAt: IsoInstantSchema,
@@ -109,29 +95,12 @@ export const StartPlanRecordSchema = z.strictObject({
   if (new Set(entries).size !== entries.length) {
     context.addIssue({ code: "custom", path: ["refused"], message: "a start plan cannot refuse one entry twice" });
   }
-  for (const [index, planned] of plan.planned.entries()) {
-    if (planned.input.schemaHash !== plan.canonicalInputSchemaHash) {
-      context.addIssue({
-        code: "custom",
-        path: ["planned", index, "input", "schemaHash"],
-        message: "a planned canonical input must use the start plan canonical-input schema hash",
-      });
-    }
-    if (planned.canonicalInputDigest !== deriveCanonicalInputDigest(planned.input.value, planned.input.protectedBindings)) {
-      context.addIssue({
-        code: "custom",
-        path: ["planned", index, "canonicalInputDigest"],
-        message: "a planned canonical-input digest must match its canonical JSON value",
-      });
-    }
-  }
+  refinePlannedInputs(plan, context);
   if (plan.inputFingerprint !== derivePlannedInputFingerprint(
     plan.planned,
     plan.ingressSchemaHash,
     plan.canonicalInputSchemaHash,
-    plan.rerun,
-    plan.stepOmissions,
-    plan.testSubject,
+    plan,
   )) {
     context.addIssue({
       code: "custom",
@@ -149,6 +118,25 @@ export const StartPlanRecordSchema = z.strictObject({
 });
 export type StartPlanRecord = z.infer<typeof StartPlanRecordSchema>;
 
+function refinePlannedInputs(plan: StartPlanRecord, context: z.RefinementCtx): void {
+  for (const [index, planned] of plan.planned.entries()) {
+    if (planned.input.schemaHash !== plan.canonicalInputSchemaHash) {
+      context.addIssue({
+        code: "custom",
+        path: ["planned", index, "input", "schemaHash"],
+        message: "a planned canonical input must use the start plan canonical-input schema hash",
+      });
+    }
+    if (planned.canonicalInputDigest !== deriveCanonicalInputDigest(planned.input.value, planned.input.protectedBindings)) {
+      context.addIssue({
+        code: "custom",
+        path: ["planned", index, "canonicalInputDigest"],
+        message: "a planned canonical-input digest must match its canonical JSON value",
+      });
+    }
+  }
+}
+
 export function deriveCanonicalInputDigest(value: unknown, bindings?: readonly ProtectedInputBinding[]): string {
   return FingerprintSchema.parse(createHash("sha256")
     .update("hrauto:start-plan-canonical-input:v1\0")
@@ -156,15 +144,13 @@ export function deriveCanonicalInputDigest(value: unknown, bindings?: readonly P
     .digest("hex"));
 }
 
-/** The one confirmation token over the ordered accepted submissions; raw ingress stays part of the identity. */
 export function derivePlannedInputFingerprint(
   planned: readonly PlannedRun[],
   ingressSchemaHash: string,
   canonicalInputSchemaHash: string,
-  rerun?: RerunPlan,
-  stepOmissions?: StepOmissions,
-  testSubject?: string,
+  options: Readonly<{ rerun?: RerunPlan; stepOmissions?: StepOmissions; testSubject?: string }> = {},
 ): string {
+  const { rerun, stepOmissions, testSubject } = options;
   return FingerprintSchema.parse(createHash("sha256")
     .update("hrauto:start-plan-input:v3\0")
     .update(canonicalJsonStringify({

@@ -21,17 +21,33 @@ Open `http://127.0.0.1:3938` after the server starts. `dashboard:prod` runs unde
 takes the profile's launcher lock, rebuilds the backend bundle under it in a short-lived child and
 serves the production bundle. A second start prints the same address instead of rebuilding.
 
-In a staging or development checkout, run `npm run dashboard` and open the Vite address it
-serves. Use `npm run backend` and `npm run web` to start the two services in separate terminals
-in that checkout. In a task worktree, run `npm run preview -- --scenario everyday` for sample data.
+In a staging, development or [branch checkout](../../scripts/profiles/README.md#branch-profiles),
+run `npm run dashboard` and open the printed Vite address. To start the services separately,
+run `npm run backend` and `npm run web` in separate terminals in that checkout.
+For sample data on any non-production branch, run `npm run dashboard -- --seeded`.
 On Windows, follow the [Windows guide](windows.md).
+
+## CLI profile
+
+The CLI defaults to production even in a task worktree. In a dedicated shell, select the copy
+before running any CLI command.
+
+- For an installed copy, unset `RELAY_BRANCH_BINDING` and export `RELAY_RUNTIME_PROFILE=staging`
+  or `RELAY_RUNTIME_PROFILE=development` to match the copy.
+- For a branch, find the entry in the [registry](../reference/clock-config-secrets.md#branch-profiles)
+  under `profiles` whose `binding.branch` matches the full checkout branch. Stop if it is missing
+  or marked for removal. Export `RELAY_RUNTIME_PROFILE=branch:<branch>` with that branch name.
+  Export `RELAY_BRANCH_BINDING` as the JSON object containing that entry's `id` and `binding`.
+
+Run `npm run cli -- phase` and confirm the ports and browser session namespace match the copy.
+Stop on a mismatch. Keep that shell for the copy's CLI commands.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run dashboard` | Start both services in a staging or development checkout |
-| `npm run backend` / `npm run web` | Start either service in a staging or development checkout |
+| `npm run dashboard` | Start both services in a staging, development or branch checkout |
+| `npm run backend` / `npm run web` | Start either service in a staging, development or branch checkout |
 | `npm run dashboard:prod` | Build and serve the production bundle |
 | `npm run web:build` | Build the dashboard bundle into `dist/` |
 | `npm run build:backend` | Bundle the backend into `dist/backend/` |

@@ -1,4 +1,4 @@
-import { CatalogedError } from "../../../../models/failures/cataloged-error.js";
+import { DashboardReadModelError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import type { ModelFrame, ModelRequest, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
 
@@ -15,11 +15,10 @@ export interface ReadModel {
   open(view: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string>;
 }
 
-class DashboardReadModelError extends CatalogedError<"DASHBOARD_READ_MODEL_UNAVAILABLE"> {
-  constructor(cause?: unknown) {
-    super("DASHBOARD_READ_MODEL_UNAVAILABLE", { disposition: "unavailable", retryable: true, wireText: "catalog" }, undefined, { cause });
-    this.name = "DashboardReadModelError";
-  }
+const runFacts = new WeakMap<ReadModel, string>();
+
+export function setRunViewFacts(model: ReadModel, facts: string): void {
+  runFacts.set(model, facts);
 }
 
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
@@ -32,6 +31,7 @@ interface Host {
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
   readonly pending: Set<(refused?: ReadonlySet<number>) => void>;
   readonly opens: Map<ViewKey, Map<number, number>>;
+  readonly facts: () => string | undefined;
   readonly send: (request: ModelRequest) => void;
 }
 
@@ -44,7 +44,8 @@ function bodyOf(host: Host, view: ViewKey): ReadyBody | undefined {
 
 function issue(host: Host, request: RequestBody): number {
   host.issued += 1;
-  host.send(request.kind === "model-tick" ? { kind: request.kind, request: host.issued } : { ...request, request: host.issued });
+  const facts = request.kind === "model-open" && request.key.startsWith("run-") ? host.facts() : undefined;
+  host.send({ ...request, request: host.issued, ...(facts === undefined ? {} : { facts }) });
   return host.issued;
 }
 
@@ -70,10 +71,8 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
     if (host.position.state === "degraded") { settle(); return; }
     host.pending.add(settle);
     signal.addEventListener("abort", abort, { once: true });
-    try {
-      mine = issue(host, request);
-      settle();
-    } catch (error) {
+    try { mine = issue(host, request); settle(); }
+    catch (error) {
       finish();
       reject(new DashboardReadModelError(error));
     }
@@ -141,7 +140,7 @@ function reopen(host: Host): void {
 
 export function createReadModel(send: (request: ModelRequest) => void, maxBodyBytes?: number) {
   const host: Host = { position: Object.freeze({ generation: 1, seq: 0, state: "rebuilding" }), issued: 0, acknowledged: 0,
-    bodies: createModelBodyCache<ReadyBody>(maxBodyBytes), pending: new Set(), opens: new Map(), send };
+    bodies: createModelBodyCache<ReadyBody>(maxBodyBytes), pending: new Set(), opens: new Map(), facts: () => runFacts.get(readModel), send };
   const readModel: ReadModel = Object.freeze({
     position: () => host.position,
     body: (view: ViewKey) => bodyOf(host, view),

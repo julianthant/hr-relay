@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { z } from "zod";
+import { runDetailView } from "../../../../../src/backend/runs/projections/read-model/run-detail-view.js";
+import { serveRunProjection } from "../../../../../src/backend/runs/projections/served-run-projection.js";
+import { LanePanelSchema } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
+import { createReadModel, setRunViewFacts } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { detail, selection } from "../../../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
+import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
 import { buildGateParkSection } from "../../../../../src/backend/runs/queries/run-detail/gate-park.js";
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
 import type { WorkerMemberView } from "../../../../../src/backend/runtime/workers/worker-pool.js";
-import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { ParkedWriteCheckResultSchema, type ParkedWriteCheckResult } from "../../../../../src/rules/commands/commands.js";
+import { runClaim, RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { WorkerSlotRecordSchema, workerPoolMember } from "../../../../../src/models/run/worker-slot.js";
 import { UcpathCreateTermination, UcpathCreateTerminationOutputSchema, ucpathTerminationIdempotencyKey } from "../../../../../src/models/systems/ucpath/create-termination.js";
 import { UcpathStageTermination } from "../../../../../src/models/systems/ucpath/stage-termination.js";
@@ -59,7 +69,7 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedSection({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
@@ -72,21 +82,45 @@ function parkedSection({ readBack = false, stale }: { readBack?: boolean; stale?
   const worker: WorkerMemberView = { member: workerPoolMember(slot), lifetimeId: uuidOf(9802), version: 3,
     state: stale === "worker" ? "exited" : "running", directive: "run", pid: undefined, startedAt: at,
     activity: undefined, browsers: [], exit: undefined, held: undefined };
+  const checks: ParkedWriteCheckResult[] = [];
+  const live = { evidence: true, attempt, workers: [worker], rows: [run], slot, checks };
+  const source = runViewSource(live.rows), history = runViewSource(live.rows);
+  const read = <T>(table: Parameters<typeof source.readTable>[0], value: T) => {
+    source.readTable(table);
+    return value;
+  };
   const deps = {
-    runReader: { read: () => ({ state: "present", run }) },
-    authority: { getWriteIntent: () => intent },
-    workerMembers: () => [worker],
+    runReader: { read: () => read("runs", { state: "present", run }), list: () => read("runs", [run]), withRunTreeSnapshot: <T>(read: () => T) => read() },
+    projection: { runFold: () => undefined, runLogSnapshot: () => ({ entries: [] }) },
+    authority: { getWriteIntent: () => {
+      history.readTable("write_intents");
+      return intent;
+    } },
+    workerMembers: () => live.workers,
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
-    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => [event] },
+    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? [event] : []) },
     descriptors: { resolve: () => descriptor },
     canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
-      runs: { listByWorker: () => [], get: () => stale === "run" ? { ...run, version: run.version + 1 } : run },
-      writeIntents: { get: () => stale === "intent" ? { ...intent, version: intent.version + 1 } : intent },
-      writeAttempts: { get: () => attempt }, workerSlots: { list: () => [slot] },
-      commandAudits: { parkedWriteChecks: () => [] },
+      runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
+        get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run) },
+      writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent) },
+      writeAttempts: { get: () => read("write_attempts", live.attempt) }, workerSlots: { list: () => read("worker_slots", [live.slot]) },
+      commandAudits: { parkedWriteChecks: () => read("command_audits", checks).map(result => ({
+        request: { type: "check-parked-write", requestedBy: result.requestedBy, source: "run-detail",
+          commandId: result.commandId, target: result.target }, parkedWriteCheck: { result },
+      })) },
     } } },
   } as unknown as RunDetailQueryDeps;
-  const response = buildGateParkSection(deps, runId, "parked-write");
+  return { run, runId, deps, live, worker, event, intent, source, history };
+}
+
+function parkedSection(options: { readBack?: boolean; stale?: Stale } = {}) {
+  const { deps, runId, source, history } = parkedFixture(options);
+  const tables = new Set<string>();
+  const record = (table: string) => { tables.add(table); };
+  const response = source.database.changes.observeReads(record, () =>
+    history.database.changes.observeReads(record, () => buildGateParkSection(deps, runId, "parked-write")));
+  assert.ok(tables.has("write_intents"));
   assert.ok(response.section === "parked-write");
   return response.payload;
 }
@@ -131,3 +165,120 @@ it("binds read-back and confirmed absence to separate actions after a failed rea
     ["Mark as failed", { via: "action", actionKey: "fail-read-back" }],
   ]);
 });
+
+function pinnedParkedPanel() {
+  const fixture = parkedFixture();
+  const { run, runId, deps, live } = fixture;
+  const { database, entries } = fixture.source;
+  const host = createReadModel(request => replica.request(request));
+  const runView = runDetailView({ deps, update(facts) { live.workers = facts.workers; }, forRun: () => deps },
+    () => serveRunProjection(RunDetailWireSchema, { ...detail(selection(runId)), availableSections: ["logs", "parked-write"] }, run));
+  const replica = createModelReplica({ database, history: fixture.history.database, runView, emit: host.publish });
+  const key = `run-panel:${runId}` as const;
+  const signal = new AbortController().signal;
+  const current = () => {
+    for (let index = 0; index < 10; index++) if (!replica.step()) break;
+    const body = host.readModel.body(key);
+    assert.equal(body?.seq, entries.length);
+    const reply = z.object({ state: z.literal("served"), body: z.string() }).parse(JSON.parse(body?.body ?? "null"));
+    const panel = LanePanelSchema.parse(JSON.parse(reply.body));
+    assert.equal(panel.logsPosition, 7);
+    const section = panel.sections.find(row => row.section === "parked-write");
+    assert.ok(section?.section === "parked-write");
+    return section.payload;
+  };
+  const open = async (member: WorkerMemberView) => {
+    setRunViewFacts(host.readModel, JSON.stringify({ operatorName: "", workers: [member] }));
+    const pending = host.readModel.open(key, signal);
+    const panel = current();
+    await pending;
+    return panel;
+  };
+  return { ...fixture, current, open, entries };
+}
+
+it("rejects a parked intent fallback when only native reads are observed", () => {
+  const { source, deps, runId } = parkedFixture();
+  const tables = new Set<string>();
+  const render = () => buildGateParkSection(deps, runId, "parked-write");
+  assert.throws(() => source.database.changes.observeReads(table => tables.add(table), render), /fixture-authority-read-outside-render/);
+  assert.deepEqual([...tables], ["runs"]);
+});
+
+it("renders new evidence, worker eligibility and attempt decisions on the same pinned panel", async () => {
+  const { live, runId, worker, event, entries, open, current } = pinnedParkedPanel();
+  live.evidence = false;
+  const initial = await open(worker);
+  assert.equal(initial.native, undefined);
+  assert.equal(initial.check?.state, "unavailable");
+  live.evidence = true;
+  entries.push({ seq: 1, table: "run_evidence", op: "insert", rowKey: [event.cursor], keys: [`run:${runId}`] });
+  const recorded = current();
+  assert.equal(recorded.native?.eventId, event.eventId);
+  assert.equal(recorded.check?.state, "available");
+  const stopped = await open({ ...worker, state: "exited" });
+  assert.equal(stopped.check?.state, "unavailable");
+  assert.ok(!stopped.actions.some(action => action.key === "check-parked-write"));
+  live.attempt = parkedOccurrence(true).attempt;
+  entries.push({ seq: 2, table: "write_attempts", op: "update", rowKey: [live.attempt.writeAttemptId], keys: [`run:${runId}`] });
+  assert.equal(current().decision?.title, "Termination saved, but the read-back failed");
+});
+
+async function auditCommit() {
+  const { live, worker, intent, entries, open, current } = pinnedParkedPanel();
+  const before = await open(worker);
+  assert.ok(before.check?.state === "available");
+  assert.equal(before.lastCheck, undefined);
+  const result = ParkedWriteCheckResultSchema.parse({
+    commandId: uuidOf(9810), requestedBy: "local-operator", observedAt: intent.updatedAt,
+    target: { ...before.check.target, occurrenceKeyDigest: intent.idempotencyKeyDigest },
+    held: true, state: "unknown", code: "PARKED_CHECK_UNKNOWN", provenance: "not-observed", evidenceDigest: "b".repeat(64),
+  });
+  live.checks.push(result);
+  entries.push({ seq: 1, table: "command_audits", op: "insert", rowKey: [uuidOf(9811)], keys: [`command:${result.commandId}`] });
+  assert.deepEqual(current().lastCheck, { ...result, target: before.check.target });
+}
+
+async function workerChange(retire: boolean) {
+  const { live, worker, entries, open, current } = pinnedParkedPanel();
+  const { workerId, createdAt: at } = live.slot;
+  const peer = runRecordOf({ seed: 2, workflow: descriptor.id, descriptor, enqueuedAt: at });
+  live.rows.push(peer);
+  const before = await open(worker);
+  assert.ok(before.check?.state === "available");
+  const checkAction = (panel: typeof before) => panel.actions.find(action => action.key === "check-parked-write");
+  const action = checkAction(before);
+  assert.ok(action?.kind === "command" && action.command === "check-parked-write");
+  assert.deepEqual(action.checkTarget, before.check.target);
+  const unavailable = () => {
+    const panel = current();
+    assert.deepEqual(panel.check, { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" });
+    assert.equal(checkAction(panel), undefined);
+  };
+  if (retire) {
+    live.slot = { ...live.slot, retiredAt: at };
+    entries.push({ seq: 1, table: "worker_slots", op: "update", rowKey: [workerId], keys: [] });
+    unavailable();
+    return;
+  }
+  const peerChange = (seq: number) => entries.push({ seq, table: "runs", op: "update",
+    rowKey: [peer.envelope.runId], keys: [`run:${peer.envelope.runId}`] });
+  live.rows[1] = RunRecordSchema.parse({ ...peer, version: 2, claimGeneration: 1,
+    lifecycle: { state: "claimed", workerId, claimedAt: at, heartbeatAt: at } });
+  peerChange(1);
+  unavailable();
+  live.rows[1] = RunRecordSchema.parse({ ...peer, version: 3, claimGeneration: 1 });
+  peerChange(2);
+  const released = current();
+  assert.deepEqual(released.check, before.check);
+  assert.deepEqual(checkAction(released), action);
+  live.slot = { ...live.slot, retiredAt: at };
+  entries.push({ seq: 3, table: "worker_slots", op: "update", rowKey: [workerId], keys: [] });
+  unavailable();
+}
+
+it.each([
+  ["a matching command-only audit", auditCommit],
+  ["slot retirement", () => workerChange(true)],
+  ["a competing claim and release", () => workerChange(false)],
+] as const)("refreshes the pinned parked check for %s", async (_name, exercise) => { await exercise(); });

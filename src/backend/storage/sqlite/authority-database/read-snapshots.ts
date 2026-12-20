@@ -1,3 +1,4 @@
+import { observeTables } from "./read-observation.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { z } from "zod";
 import { CHANGE_LOG_TABLE } from "../../../../models/config/authority.js";
@@ -5,9 +6,10 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema } from "../../../../rules/commands/commands.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
-import { admitChanges, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
+import { admitChangesInterruptibly, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
   readSingletonImage, validateAuthorityStore, type ChangeLogReader } from "../authority-change-admission.js";
 import { readIntPragma } from "../authority-connection.js";
+import { isAdmissionInterruption } from "../authority-change-interruption.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { validateHistoryRead } from "../isolated-history-store.js";
@@ -53,8 +55,10 @@ export type ReadSnapshotConnection = Readonly<{
 const HISTORY_SNAPSHOT_ATTEMPTS = 5;
 type ErrorMode = "search-rebuild" | "original";
 
+type PeerValidation = Readonly<{ errorMode: ErrorMode; searchValidation: SearchValidation; interrupt: () => void }>;
+
 function validatePeerStore(
-  connection: Pick<ReadSnapshotConnection, "database" | "state" | "changeReader">, errorMode: ErrorMode, searchValidation: SearchValidation,
+  connection: Pick<ReadSnapshotConnection, "database" | "state" | "changeReader">, { errorMode, searchValidation, interrupt }: PeerValidation,
 ): void {
   const { state } = connection;
   const database = connection.database();
@@ -64,9 +68,9 @@ function validatePeerStore(
   state.validatedExternalDataVersion = undefined;
   try {
     if (reader === undefined) validateAuthorityStore(database, searchValidation);
-    else admitChanges(database, reader, searchValidation, observed);
+    else admitChangesInterruptibly(database, reader, { search: searchValidation, observed, interrupt });
   } catch (error) {
-    if (errorMode === "original") throw error;
+    if (errorMode === "original" || isAdmissionInterruption(error)) throw error;
     throw new Error("run-search-index-rebuild-required", { cause: error });
   }
   const stable = observed === state.snapshotExternalDataVersion && readIntPragma(database, "data_version") === observed;
@@ -75,16 +79,17 @@ function validatePeerStore(
 
 export function validateExternalQuerySources(
   connection: ReadSnapshotConnection, errorMode: ErrorMode = "search-rebuild", searchValidation: SearchValidation = "all",
+  interrupt: () => void = () => undefined,
 ): void {
   const { transactions } = connection;
   if (transactions.mode === "authority" || transactions.mode === "projection") return;
   const owner = connection.historyOwner();
   if (owner === undefined) {
-    validatePeerStore(connection, errorMode, searchValidation);
+    validatePeerStore(connection, { errorMode, searchValidation, interrupt });
     return;
   }
   owner.withAuthorityReadSnapshot(() => {
-    validateExternalQuerySources(owner, errorMode, searchValidation);
+    validateExternalQuerySources(owner, errorMode, searchValidation, interrupt);
     if (owner.authorityGeneration() !== connection.authorityGeneration()) throw new AuthoritySnapshotChangedError();
   });
 }
@@ -111,6 +116,28 @@ export function prepareChangeLogCommit(
     if (current) Object.assign(reader, { cursor: high, singleton });
     if (restart !== undefined && current) state.validatedExternalDataVersion = insideDataVersion;
   };
+}
+
+function projectionReads(): ProjectionRowReads {
+  return { admissions: new Map(), runs: new Map(), commands: new Map(), audits: new Map(), settlements: new Map() };
+}
+
+export function observeSnapshotReads<T>(connection: ReadSnapshotConnection, record: (table: string) => void, read: () => T): T {
+  const { state } = connection;
+  if (connection.transactions.mode !== "read") throw new Error("authority-observation-snapshot-required");
+  return observeTables(connection.database(), record, () => {
+    const previous = state.projectionRowReads;
+    state.projectionRowReads = projectionReads();
+    try {
+      connection.openDelegationSnapshot();
+      connection.resetLifecycleLookups();
+      return read();
+    } finally {
+      state.projectionRowReads = previous;
+      connection.resetLifecycleLookups();
+      connection.openDelegationSnapshot();
+    }
+  });
 }
 
 export function readProjectionRecord<Key, Value>(
@@ -150,7 +177,7 @@ function withOutermostReadSnapshot<Result>(connection: ReadSnapshotConnection, r
     database.exec("BEGIN");
     transactions.depth = 1;
     transactions.mode = "read";
-    state.projectionRowReads = { admissions: new Map(), runs: new Map(), commands: new Map(), audits: new Map(), settlements: new Map() };
+    state.projectionRowReads = projectionReads();
     connection.openDelegationSnapshot();
     transactions.dirty = false;
     try {

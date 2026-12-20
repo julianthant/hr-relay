@@ -11,6 +11,7 @@ import { runModelLane } from "../../../../src/backend/storage/sqlite/read-model/
 import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { closeReadLane, createLaneActivity, readLaneActivity } from "../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { prepareReadLaneStart, ReadLaneNameSchema } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -228,7 +229,7 @@ async function closeDuringRender(phase: string, stopAt: number) {
     if (frames.length === 1) port1.postMessage({ kind: "model-open", key: "notification-list", request: 1 });
     else if (!closing) port1.postMessage({ kind: "close" });
   });
-  runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
+  await runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
     ...notificationView,
     render(entities, native, history, read) {
       if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
@@ -282,3 +283,102 @@ async function closeDuringRender(phase: string, stopAt: number) {
   assert.equal(Atomics.load(gate, 1 + lanes.indexOf("model")), 0);
   assert.equal(readLaneActivity(activity), "closed");
 }
+
+function closingDuringRunEvidence(database: AuthorityDatabase, onCheckPassed: () => void, onReturn: () => void): AuthorityDatabase {
+  const { changes } = database;
+  const tracked: AuthorityDatabase["changes"] = { ...changes, trackAuthorityRuns: tables => {
+    const track = changes.trackAuthorityRuns(tables);
+    return (interrupt: Parameters<typeof track>[0]) => {
+      const revision = track(interrupt && (() => {
+        interrupt();
+        onCheckPassed();
+      }));
+      onReturn();
+      return revision;
+    };
+  } };
+  return new Proxy(database, { get(target, property) {
+    if (property === "changes") return tracked;
+    const value: unknown = Reflect.get(target, property, target);
+    if (typeof value !== "function") return value;
+    return (...input: unknown[]): unknown => Reflect.apply(value, target, input);
+  } });
+}
+
+it("closes at a later admission check when the close arrives after the run-evidence read has started on a change backlog", async () => {
+  const fixture = await openBoundDatabaseFixture("model-close-run-evidence");
+  cleanups.push(() => fixture.close());
+  fixture.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const lastSeenAt = systemClock.now().toISOString();
+  fixture.database.withAuthorityTransaction(repositories => {
+    for (let seed = 1; seed <= 200; seed++) {
+      repositories.runs.enqueue(runRecordOf({ seed }));
+      if (seed <= 198) repositories.notifications.create({
+        ...notificationRecordOf({ seed, title: "Synthetic notice", lastSeenAt }), dedupeFingerprint: String(seed).padStart(64, "0"),
+      });
+    }
+  });
+  const { port1, port2 } = new MessageChannel();
+  cleanups.push(() => port1.close(), () => port2.close());
+  const activity = createLaneActivity();
+  const lanes = ReadLaneNameSchema.options;
+  const gate = new Int32Array(new SharedArrayBuffer((1 + lanes.length) * Int32Array.BYTES_PER_ELEMENT));
+  const exited = new Promise<void>(resolve => port1.once("close", resolve));
+  const worker = { postMessage: (message: unknown) => port1.postMessage(message), terminate: async () => { throw new Error("unexpected forced close"); } };
+  const frames: unknown[] = [];
+  const forced: Error[] = [];
+  const phasesAfterClose: string[] = [];
+  let interrupted = "";
+  let evidenceReturned = false;
+  let checksAfterClose = 0;
+  let started = 0;
+  let closing: Promise<void> | undefined;
+  port1.on("message", (reply: { kind: string }) => {
+    if (reply.kind !== "model") return;
+    frames.push(reply);
+    if (frames.length !== 1) return;
+    fixture.database.withAuthorityTransaction(repositories => {
+      for (const seed of [201, 202]) repositories.runs.enqueue(runRecordOf({ seed }));
+    });
+    port1.postMessage({ kind: "model-open", key: "notification-list", request: 1 });
+  });
+  await runModelLane(port2, { start: prepareReadLaneStart(fixture.profile.admission, fixture.database, "model"), activity, gate, clock: "system" }, {
+    ...notificationView,
+    render(entities, native, history, read) {
+      if (read.key !== "notification-list") return notificationView.render(entities, native, history, read);
+      const requestClose = () => {
+        if (closing) return;
+        interrupted = readLaneActivity(activity);
+        started = performance.now();
+        closing = closeReadLane({ name: "model", worker, ready: true, exited, activity }, error => { forced.push(error); });
+      };
+      const watched = closingDuringRunEvidence(history, requestClose, () => {
+        evidenceReturned = true;
+        requestClose();
+      });
+      return notificationView.render(entities, native === history ? watched : native, watched, {
+        ...read,
+        phase(name) {
+          if (closing) phasesAfterClose.push(name);
+          read.phase(name);
+        },
+        checkClosing() {
+          if (closing) checksAfterClose++;
+          read.checkClosing();
+        },
+      });
+    },
+  });
+  await exited;
+  assert.equal(frames.length, 1, interrupted);
+  assert.ok(closing);
+  await closing;
+  assert.ok(performance.now() - started < 2_000);
+  assert.deepEqual(forced, []);
+  assert.match(interrupted, /^read model notification-list row preparation [0-9]+ ms [0-9]+ checks \(198 notices, 202 runs\)$/u);
+  assert.equal(evidenceReturned, false, "the run-evidence read finished admitting the backlog after the close was requested");
+  assert.deepEqual(phasesAfterClose, []);
+  assert.equal(checksAfterClose, 1);
+  assert.equal(Atomics.load(gate, 1 + lanes.indexOf("model")), 0);
+  assert.equal(readLaneActivity(activity), "closed");
+}, 60_000);

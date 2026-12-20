@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, type AuthorityTableName } from "../../../../models/config/authority.js";
 import { CHANGE_LOG_PAGE_ENTRIES, CHANGE_LOG_RETAINED_ENTRIES, type ChangeLogReader, readAuthorityChanges, changeLogHighWater } from "../authority-change-admission.js";
 import { AuthorityMetaSchema, type MetaRowSchema, readIntPragma, readMetaRow } from "../authority-connection.js";
-import { validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
+import { observeSnapshotReads, validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
 import type { SessionReader } from "./session.js";
 
 type CapturedChangeKey = Readonly<{ changeLogSeq: number; schemaCookie: number }>;
@@ -26,7 +26,7 @@ export type ChangePositionConnection = Readonly<{
   readChanges: (after: number, limit: number) => ReturnType<typeof readAuthorityChanges>;
   readMetaRow(): z.infer<typeof MetaRowSchema>;
   readSnapshot<T>(read: () => T): T;
-  validateChanges(): void;
+  validateChanges(interrupt?: () => void): void;
   capturedKey(): CapturedChangeKey;
   pollCapturedKey(): CapturedChangeKey;
   temporaryProjectionChanges(): number;
@@ -192,7 +192,7 @@ function expireRunRevisions(input: Readonly<{
 function trackAuthorityRuns(
   connection: Pick<ChangePositionConnection, "mode" | "readSnapshot" | "validateChanges" | "capturedKey" | "readChanges">,
   tables: readonly AuthorityTableName[],
-): () => ((id: string) => number) | undefined {
+): (interrupt?: () => void) => ((id: string) => number) | undefined {
   const selected = new Set<string>(tables);
   const revisions = new Map<string, number>();
   let previous: CapturedChangeKey | undefined;
@@ -207,10 +207,10 @@ function trackAuthorityRuns(
     revisions.set(id, ++revision);
     return revision;
   };
-  return () => {
+  return (interrupt?: () => void) => {
     if (connection.mode() === "authority" || connection.mode() === "projection") return undefined;
     return connection.readSnapshot(() => {
-      connection.validateChanges();
+      connection.validateChanges(interrupt);
       const current = connection.capturedKey();
       if (previous !== undefined) expireRunRevisions({ connection, previous, current, revisions, selected });
       previous = current;
@@ -233,15 +233,16 @@ export function bindChangePositionConnection(session: SessionReader<"assertOpen"
     readChanges: (after, limit) => readAuthorityChanges(session().database, after, limit),
     readMetaRow: () => readMetaRow(session().database),
     readSnapshot: read => withReadSnapshot(session().readSnapshotConnection, read),
-    validateChanges: () => validateExternalQuerySources(session().readSnapshotConnection),
+    validateChanges: interrupt => validateExternalQuerySources(session().readSnapshotConnection, "search-rebuild", "all", interrupt),
     capturedKey: () => session().capturedChangeKey(),
     pollCapturedKey: () => session().pollCapturedChangeKey(),
     temporaryProjectionChanges: () => session().readSnapshotState.temporaryProjectionChanges,
   };
 }
 
-export function bindChanges(session: SessionReader<"changePositionConnection">) {
+export function bindChanges(session: SessionReader<"changePositionConnection" | "readSnapshotConnection">) {
   return {
+    observeReads: <T>(record: (table: string) => void, read: () => T) => observeSnapshotReads(session().readSnapshotConnection, record, read),
     readChangePage: (since: number) => {
       const connection = session().changePositionConnection;
       if (connection.mode() !== "read") throw new Error("change-page-read-snapshot-required");
@@ -251,6 +252,6 @@ export function bindChanges(session: SessionReader<"changePositionConnection">) 
     capturedChangeKey: (): Readonly<{ changeLogSeq: number; schemaCookie: number }> => capturedChangeKey(session().changePositionConnection),
     pollCapturedChangeKey: (): ReturnType<typeof capturedChangeKey> => pollCapturedChangeKey(session().changePositionConnection),
     trackAuthorityTables: (tables: readonly AuthorityTableName[], mode: "validated" | "poll-hint" = "validated"): () => number | undefined => trackAuthorityTables(session().changePositionConnection, tables, mode),
-    trackAuthorityRuns: (tables: readonly AuthorityTableName[]): () => ((id: string) => number) | undefined => trackAuthorityRuns(session().changePositionConnection, tables),
+    trackAuthorityRuns: (tables: readonly AuthorityTableName[]): (interrupt?: () => void) => ((id: string) => number) | undefined => trackAuthorityRuns(session().changePositionConnection, tables),
   } as const;
 }

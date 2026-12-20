@@ -59,7 +59,6 @@ describe("development task push", () => {
     for (const file of ["README.md", "tests/smoke/README.md", "tests/scripts/test/ci-plan.test.ts"]) {
       expect(matches(file), file).toBe(false);
     }
-
     const body = job(development, "smoke");
     const changes = job(development, "changes");
     expect(changes).toContain("smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}");
@@ -70,13 +69,14 @@ describe("development task push", () => {
     expect(body).toContain("-f tests/support/helpers/dashboard/smoke/verify-shard.jq");
     const condition = body.match(/^ {4}if: (.+)$/mu)?.[1];
     assert.ok(condition);
+    const affected = { core: false, shardCount: 0, shards: [], landing: true };
     for (const [file, expected] of [
       ["src/backend/runtime/workers/worker-ipc-router.ts", false],
       ["src/dashboard/index.html", true],
       ["tests/support/helpers/dashboard/smoke/smoke-fixtures.ts", true],
       ["src/backend/transports/http/routes/shell.ts", true],
     ] as const) {
-      const plan = selectUsingAdapter("fast", "push", { head: taskBranch }, { ...filters, smoke: String(matches(file)) });
+      const plan = selectUsingAdapter("fast", "push", { head: taskBranch, affected }, { ...filters, smoke: String(matches(file)) });
       expect(plan.smoke, file).toBe(expected);
       expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(plan) } } }, {}, "fast"), file).toBe(expected);
     }
@@ -137,7 +137,7 @@ describe("separate event and admitted proof workflows", () => {
     const body = job(name === "perf" ? staging : development, name);
     expect(body).toContain(`name: ${name}`);
     expect(body).toContain("runs-on: ubuntu-latest");
-    expect(body).toContain("needs: changes");
+    expect(body).toContain(name === "perf" ? "needs: changes" : "needs: [changes, checks]");
     expect(body).toContain("timeout-minutes: 20");
     for (const setup of ["actions/checkout@v7", "actions/setup-node@v7", "node-version-file: .node-version",
       "cache: npm", "run: npm ci", "actions/cache@v6",

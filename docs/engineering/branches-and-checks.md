@@ -18,6 +18,12 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `staging` | `staging` |
 | `main` | `production`, `codeql` |
 
+I reserve `landing/<kebab>` for Fleet batch pull requests into `development`. The batch ID is one
+segment of lowercase ASCII letters and digits, with single hyphens between groups, as in
+`landing/batch-42`. PR metadata checks the name and title. The name grants no authority.
+Before enabling batch routing, I must restrict creation of `landing/**` branches to Fleet.
+A push to this prefix does not run Development.
+
 The [release instructions](../../AGENTS.md#pr-instructions) own production promotion and synchronization.
 
 I keep Fleet on `development` and deploy releases to a separate production worktree. The
@@ -65,11 +71,20 @@ trust a key generated in that run and carry the loopback feed marker, and build 
 with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
-The fast plan combines lint, static checks (typecheck and build) and privacy in one `checks` job.
-It selects three unit shards, two architecture shards and up to eight five-minute integration
-shards from `scripts/test/affected-tests.ts`. Working branches run all four smoke lanes when changes match the dashboard,
-selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
-Ready Staging and Production pull requests always select all four lanes. On working branches, changes to `AGENTS.md` or `CLAUDE.md` select both architecture shards.
+The fast plan runs lint, typecheck, [source guards](../reference/guards-and-tests.md#ci-scheduling),
+Fast Duo tests, the backend build and privacy in one `checks` job. Only after it passes can
+the test shards, smoke lanes, red-on-base, Windows and macOS package proofs start.
+A coder push selects two unit shards, one architecture shard and at most one affected integration
+shard. The integration shard keeps all mandatory tests even above the five-minute packing target.
+Other affected tests run only if they fit within that target. The job deadline stays at 20 minutes.
+I get a landing run when the pushed commit is a merge whose second parent is on
+`development`, even if that branch has since advanced. The merge CI makes in its checkout
+does not count. A landing run selects two unit shards, two architecture shards and up to six
+affected integration shards. Both summaries list files past the cap and native or serial exclusions.
+Only landing runs add the four smoke lanes when changes match the dashboard, selected BFF routes
+and stream handling, or smoke tests, fixtures, helpers and build configuration.
+Ready Staging and Production pull requests always select all four lanes. On working branches,
+changes to `AGENTS.md` or `CLAUDE.md` select the architecture suite.
 Other Markdown-only changes skip the test suites. The `development` result verifies successful
 selected shards, exactly skipped omitted work and all mandatory checks. On task pushes, the
 `development` result also requires the Ubuntu [red-on-base proof](../reference/guards-and-tests.md#ci-scheduling).

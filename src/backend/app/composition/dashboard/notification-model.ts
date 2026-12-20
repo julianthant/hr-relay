@@ -45,7 +45,7 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
   read?.phase("row preparation");
   read?.checkClosing();
   const standing = new Set<string>();
-  const list = notificationListProjection(records, now, deps(), (record, at, dependencies) => {
+  const list = notificationListProjection(records, now, deps(read?.checkClosing), (record, at, dependencies) => {
     read?.phase("rows");
     read?.checkClosing();
     const row = notificationProjection(record, at, dependencies);

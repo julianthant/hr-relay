@@ -6,7 +6,7 @@ import { runEntry } from "../../../scripts/seeds/node-child.js";
 const archives = (directory: string): string[] => readdirSync(directory, { recursive: true, encoding: "utf8" })
   .filter(entry => entry.includes("imported-history"));
 
-it.each(Object.entries(REFUSALS))("seedPreviewHistory refuses the %s destination with %s and writes no archive", async (refusal, expected) => {
+it.each(Object.entries(REFUSALS))("seedPreviewHistory refuses the %s destination with the %s message fragment and writes no archive", async (refusal, expected) => {
   const { stdout } = await runEntry([refusalProbePath, refusal], "development");
   const line = stdout.split("\n").find(row => row.startsWith("refusal-result ")) ?? "";
   const [directory = "", ...message] = line.slice("refusal-result ".length).split(" ");

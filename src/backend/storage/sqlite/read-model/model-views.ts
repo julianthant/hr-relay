@@ -2,9 +2,11 @@ import { runClaim } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import type { createModelBodyCache } from "./body-cache.js";
-import { lifecycleFacts, runEvidence, type ModelEntities, type readModelChanges } from "./model-entities.js";
+import { lifecycleFacts, type ModelEntities, type readModelChanges } from "./model-entities.js";
 import { ModelReadCancelled, publication, renderPublication, type Publication } from "./model-publication.js";
 import type { NotificationKey, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
+import { notificationKey, runKey } from "./model-invalidation.js";
+import { renderRun, type RunReads, type RunView } from "./run-views.js";
 
 const STARTUP_PAGE_SIZE = 25;
 const HISTORY_MOVED = Symbol("dashboard-model-history-source-moved");
@@ -18,6 +20,9 @@ export function sourcePosition(database: AuthorityDatabase) {
 export type SourcePosition = ReturnType<typeof sourcePosition>;
 
 export interface ViewHost {
+  readonly runView?: RunView | undefined;
+  readonly reads: Map<ViewKey, RunReads>;
+  readonly dirty: Set<ViewKey>;
   readonly queueView?: QueueView | undefined;
   queue?: QueueInput;
   readonly closing: (() => boolean) | undefined;
@@ -33,16 +38,8 @@ export interface ViewHost {
   cursor: SourcePosition | undefined;
 }
 
-export function runKey(key: ViewKey): string | undefined {
-  return key.startsWith("run-detail:") || key.startsWith("run-panel:") ? key.slice(key.indexOf(":") + 1) : undefined;
-}
-
 function currentHistoryView<Value>(replica: ViewHost, read: () => Value): Value | typeof HISTORY_MOVED {
   return replica.history.withAuthorityReadSnapshot(() => sourcePosition(replica.database).seq === replica.cursor?.seq ? read() : HISTORY_MOVED);
-}
-
-export function notificationKey(key: ViewKey): key is NotificationKey {
-  return key === "notifications" || key.startsWith("notification-");
 }
 
 function notificationRead(replica: ViewHost, entities: ModelEntities, key: NotificationKey) {
@@ -75,12 +72,7 @@ function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey) {
     return { runs, next: runs.length < STARTUP_PAGE_SIZE ? null : offset + STARTUP_PAGE_SIZE };
   }
   const id = runKey(key);
-  if (id !== undefined) {
-    if (!entities.archived.has(id)) return entities.runs.get(id) ?? null;
-    const run = replica.history.authority.runs.get(id);
-    if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");
-    return runEvidence(replica.history.authority, run);
-  }
+  if (id !== undefined) return renderRun(replica, entities, key, id);
   throw new Error("dashboard-model-view-unknown");
 }
 
@@ -124,14 +116,13 @@ function renderModelView(replica: ViewHost, model: ModelEntities, frame: { key: 
 
 export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey, seq: number): Publication | undefined {
   const pinned = replica.opened.has(key) || activeRun(model, key);
-  if (replica.releasing.has(key)) {
+  if (replica.releasing.has(key) || (runKey(key) !== undefined && !replica.dirty.has(key))) {
     const held = replica.bodies.get(key);
     if (held !== undefined) return publication({ ...held, pinned });
   }
   if (key.startsWith("queue-day:")) return queueBody(replica, model, key, pinned);
   const render = () => renderPublication(key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }));
-  const id = runKey(key);
-  const history = id === undefined ? key.startsWith("startup:") && replica.database !== replica.history : model.archived.has(id);
+  const history = runKey(key) !== undefined || (key.startsWith("startup:") && replica.database !== replica.history);
   if (key === "lifecycle") return replica.database.withAuthorityReadSnapshot(() =>
     sourcePosition(replica.database).seq === replica.cursor?.seq ? render() : undefined);
   if (notificationKey(key)) return historyResult(replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica, render)));

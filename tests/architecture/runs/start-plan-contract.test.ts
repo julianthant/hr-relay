@@ -69,14 +69,13 @@ describe("start-plan wire contract (one shared owner)", () => {
     const authored = StartPlanRequestSchema.parse(REQUEST);
     const admitted = StartPlanIngressSchema.parse(authored);
     assert.deepEqual(admitted, { ...authored, priority: "interactive" });
-    // A programmatic caller may omit the choices the dashboard always sends;
-    // the ingress, and only the ingress, supplies the established defaults.
     const { browserMode: _mode, captureBrowserScreenshots: _capture, ...programmatic } = REQUEST;
     const defaulted = StartPlanIngressSchema.parse(programmatic);
     assert.equal(defaulted.browserMode, "headless");
     assert.equal(defaulted.captureBrowserScreenshots, false);
     assert.equal(defaulted.priority, "interactive");
     assert.equal(StartPlanRequestSchema.safeParse(programmatic).success, false, "the same omission is a refusal in the browser");
+    assert.equal(StartPlanRequestSchema.safeParse({ ...programmatic, browserMode: "headless" }).success, false);
   });
 
   it("the answer carries omitted step KEYS only; facts never ride back", () => {
@@ -96,6 +95,13 @@ describe("start-plan wire contract (one shared owner)", () => {
       ...WIRE,
       planned: [{ ...WIRE.planned[0], traceId: "fixture-plan-01" }],
     }).success, false, "a proposal cannot reserve or display any trace id");
+  });
+
+  it.each(["ingressSchemaHash", "canonicalInputSchemaHash"])("refuses a caller-supplied %s", key => {
+    for (const schema of [StartPlanRequestSchema, StartPlanIngressSchema]) {
+      assert.equal(schema.safeParse(REQUEST).success, true);
+      assert.equal(schema.safeParse({ ...REQUEST, [key]: HEX64 }).success, false);
+    }
   });
 
   it("the ingress and the request agree on every shared leaf's type", () => {

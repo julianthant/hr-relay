@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { z } from "zod";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
 import { artifactReferencesIn } from "../../src/backend/storage/sqlite/artifact-references.js";
-import { readMetaRow } from "../../src/backend/storage/sqlite/authority-connection.js";
+import { optimizeAuthorityPlanner, readMetaRow } from "../../src/backend/storage/sqlite/authority-connection.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../src/backend/storage/sqlite/isolated-history-store.js";
 import { runRecordColumns } from "../../src/backend/storage/sqlite/run-record-row.js";
 import { createRunSearchIndex } from "../../src/backend/storage/sqlite/run-search-index.js";
@@ -63,6 +63,10 @@ function rebuildNativeSearch(database: DatabaseSync, now: string): void {
   const { authority_generation: generation } = readMetaRow(database);
   const search = createRunSearchIndex(database);
   search.installTracking();
+  search.register(WORKFLOW_MODULES.map(({ descriptor }) => ({
+    workflow: descriptor.id, version: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+    subjectProjection: descriptor.subjectProjection ?? null,
+  })), now);
   let result = search.rebuild({ restart: true, limit: 500 }, generation, now);
   while (result.state === "building") result = search.rebuild({ limit: 500 }, generation, now);
 }
@@ -84,5 +88,6 @@ export function insertNativeRuns(statePath: string, size: SeededStoreSize, now: 
     publishFailures(database, native, now.toISOString());
     rebuildNativeSearch(database, now.toISOString());
     database.exec("COMMIT");
+    optimizeAuthorityPlanner(database);
   } finally { database.close(); }
 }

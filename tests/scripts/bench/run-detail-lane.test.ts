@@ -114,3 +114,14 @@ it("summarises every trial and the trials without stream retries separately", ()
     trialsWithRetries: 2,
   });
 });
+
+it("reports every finished trial before a shutdown failure escapes", async () => {
+  const events: unknown[] = [];
+  const trials = [{ panelMs: 14, streamResets: 1 }, { panelMs: 9, streamResets: 0 }];
+  const shutdown = new Error("log-writer-commit-timeout");
+  await expect(withClose(() => Promise.resolve(trials), () => {
+    events.push("close");
+    throw shutdown;
+  }, result => { events.push(result); })).rejects.toBe(shutdown);
+  expect(events).toEqual([trials, "close"]);
+});

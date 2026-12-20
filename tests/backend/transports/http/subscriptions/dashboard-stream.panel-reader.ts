@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { expect } from "vitest";
 import { NotePageSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
-import type { RunPanel } from "../../../../../src/models/dashboard/subscription.js";
+import type { DashboardStreamEnvelope, RunPanel, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
+import type { DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import type { RunId } from "../../../../../src/rules/identity/ids.js";
 import { traceOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 
@@ -69,4 +70,32 @@ export function manualTimers() {
       return timers.filter(timer => !timer.cancelled).length;
     },
   };
+}
+
+export function changeOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "change" }> {
+  if (envelope?.type !== "change") assert.fail(`expected a change, got ${String(envelope?.type)}`);
+  return envelope;
+}
+
+export function snapshotOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "snapshot" }> {
+  if (envelope?.type !== "snapshot") assert.fail(`expected a snapshot, got ${String(envelope?.type)}`);
+  return envelope;
+}
+
+export function panelRevisions(rows: readonly StreamRow[]): (number | string)[] {
+  return rows.flatMap(row => row.model !== "run-panel" ? [] : [row.value.state === "available" ? row.value.detail.rowRevision : row.value.error.code]);
+}
+
+export async function settledWithin(promise: Promise<DashboardStreamEnvelope | undefined>): Promise<DashboardStreamEnvelope | "waiting" | undefined> {
+  return Promise.race([promise, new Promise<"waiting">(resolve => setTimeout(() => resolve("waiting"), 20))]);
+}
+
+export async function take(connection: DashboardStreamConnection, count: number): Promise<DashboardStreamEnvelope[]> {
+  const out: DashboardStreamEnvelope[] = [];
+  while (out.length < count) {
+    const envelope = await connection.next();
+    if (envelope === undefined) assert.fail(`the connection closed after ${String(out.length)} of ${String(count)} envelopes`);
+    out.push(envelope);
+  }
+  return out;
 }

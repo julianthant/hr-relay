@@ -38,7 +38,7 @@ const request = z.int().positive();
 export const ModelRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("model-touch"), key: ViewKeySchema }),
   z.strictObject({ kind: z.literal("model-tick"), request }),
-  z.strictObject({ kind: z.literal("model-open"), key: ViewKeySchema, request, reopen: request.optional(), queue: QueueInputSchema.optional() }),
+  z.strictObject({ kind: z.literal("model-open"), key: ViewKeySchema, request, facts: z.string().optional(), reopen: request.optional(), queue: QueueInputSchema.optional() }),
   z.strictObject({ kind: z.literal("model-release"), key: ViewKeySchema, request, openId: request }),
 ]);
 export type ModelRequest = z.infer<typeof ModelRequestSchema>;

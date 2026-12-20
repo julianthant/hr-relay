@@ -6,7 +6,7 @@ import type { RuntimePreflightRunnerFactory } from "../../preflight/runtime-runn
 import type { probeOwnedViteServer } from "../../host/local-vite-probe.js";
 import { createTrustNotifications } from "./notifications.js";
 import type { createProfileSettingsProcesses } from "./profile-settings-processes.js";
-import { z } from "zod";
+import type { z } from "zod";
 import type { PreflightReportWireSchema } from "../../../../models/preflight/preflight-contract.js";
 import type { RuntimeIsolation } from "../../../../models/config/define-runtime-isolation.js";
 import { type IdFactory } from "../../../../rules/identity/identifiers.js";
@@ -93,10 +93,6 @@ export interface DashboardComposeInput {
     faultSink?: (line: string) => void;
   }>;
 }
-
-export const PackageVersionSchema = z.strictObject({ version: z.string().min(1) }).loose();
-
-
 
 export type StartupCleanup = () => void | Promise<void>;
 export interface StartupCustody { revoke?: () => void; readonly failedClosures: unknown[]; transportClosed: boolean; closeWorkerControl?: StartupCleanup }

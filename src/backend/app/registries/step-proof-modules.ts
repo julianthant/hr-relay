@@ -21,7 +21,3 @@ export function stepProofModuleOf(id: string) {
     (module) => String(module.descriptor.id) === id,
   );
 }
-
-export function stepProofDescriptorOf(id: string) {
-  return stepProofModuleOf(id)?.descriptor;
-}

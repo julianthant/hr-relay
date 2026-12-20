@@ -1,7 +1,7 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { gateResult, open, population, privateHr as ocrPrivateLeaves, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
-
+import { contactInputLeaves, contactPlannedOutputLeaves, contactSetLeaves, contactProofLeaves } from "./support/contact-leaves.js";
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
@@ -80,36 +80,6 @@ function approvedOcrRecordLeaves(scope: EvidenceValueScope, prefix: string): unk
     `${prefix}provenance.commandId`, `${prefix}provenance.createdAt`, `${prefix}provenance.pages`),
     ...open(scope, `${prefix}discarded`, `${prefix}provenance.kind`)];
 }
-function contactSetLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...ocrPrivateLeaves(scope, `${prefix}emplId`, `${prefix}displayedName`, `${prefix}rows`),
-    ...open(scope, ...["pageStateId", "observation", "viewAll", "rowCount", "observedAt"].map(path => `${prefix}${path}`))];
-}
-function contactAddressLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...open(scope, `${prefix}kind`), ...ocrPrivateLeaves(scope,
-    ...["address1", "address2", "city", "state", "postalCode", "country"].map(path => `${prefix}fields.${path}`))];
-}
-function contactInputLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...ocrPrivateLeaves(scope, `${prefix}emplId`, `${prefix}expectedName`,
-    ...["name", "relationship", "primary", "cellPhone", "homePhone", "workPhone"].map(path => `${prefix}contact.${path}`)),
-    ...contactAddressLeaves(scope, `${prefix}contact.address.`)];
-}
-function contactEffectLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...ocrPrivateLeaves(scope, ...["name", "relationship", "primary", "phone"].map(path => `${prefix}${path}`)),
-    ...contactAddressLeaves(scope, `${prefix}address.`)];
-}
-function contactPlanLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...open(scope, `${prefix}state`, `${prefix}rowIndex`, `${prefix}demotion`, `${prefix}demotion.rowIndex`, `${prefix}target.kind`, `${prefix}target.rowIndex`),
-    ...ocrPrivateLeaves(scope, `${prefix}setFingerprint`), ...contactSetLeaves(scope, `${prefix}before.`),
-    ...contactEffectLeaves(scope, `${prefix}effect.`), ...contactEffectLeaves(scope, `${prefix}demotion.effect.`)];
-}
-function contactProofLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...open(scope, `${prefix}kind`, `${prefix}source`), ...ocrPrivateLeaves(scope, `${prefix}emplId`, `${prefix}displayedName`),
-    ...contactEffectLeaves(scope, `${prefix}effect.`), ...contactSetLeaves(scope, `${prefix}contacts.`)];
-}
-function contactPlannedOutputLeaves(scope: EvidenceValueScope): unknown[] {
-  return [...contactInputLeaves(scope, "target."), ...contactPlanLeaves(scope, "target.plan."), ...ocrPrivateLeaves(scope, "changes", "demotionLine", "contactLine")];
-}
-
 function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
   return ocrPrivateLeaves(scope, "referenceSources",
     ...["typeId", "libraryId", "sheetId", "expectedVersion", "keys", "fields", "selectedRow", "selectedRow.sheetId", "selectedRow.rowId"].map(path => `reference.request.${path}`),
