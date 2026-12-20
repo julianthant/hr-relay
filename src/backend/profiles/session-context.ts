@@ -31,7 +31,12 @@ export function createSessionContext(input: {
   readonly closeStorage?: (profileId: string, admission: RuntimeAdmission) => void;
   readonly sessionChange?: (profileId: string) => { readonly state: "closed" } | ProfileRefusal | ProfileCancelling;
   readonly idleFence?: ProfileIdleFence;
+}, ownership: {
+  readonly onboardingSessions: Map<string, { readonly operationId: string; readonly epoch: number }>;
+  readonly storageAdmissions: Map<string, { ordinary?: RuntimeAdmission; settlement?: RuntimeAdmission }>;
 }) {
+  const { onboardingSessions, storageAdmissions } = ownership;
+  if (onboardingSessions.size || storageAdmissions.size) throw new Error("profile session requires empty ownership");
   const admission = requireRuntimeAdmission(input.admission);
   admission.assertWritable();
   admission.checks.assertStateRoot(input.machineRoot);
@@ -40,9 +45,7 @@ export function createSessionContext(input: {
   const machineRoot = realpathSync(input.machineRoot);
   const registry = createProfileRegistry(admission);
   const sessions = new Map<string, { readonly profileId: string; readonly epoch: number; readonly admission: RuntimeAdmission }>();
-  const onboardingSessions = new Map<string, { readonly operationId: string; readonly epoch: number }>();
   const completedOnboarding = new Map<string, { operationId: string; session: ActiveProfileSession }>();
-  const storageAdmissions = new Map<string, { ordinary?: RuntimeAdmission; settlement?: RuntimeAdmission }>();
   const authoritySnapshots = new WeakSet<ProfileAuthoritySnapshot>();
   const commitHolds = new Set<string>();
   const ctx = {

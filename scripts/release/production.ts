@@ -193,6 +193,7 @@ async function deployAndRestartDashboard(control: Control, { previous, ...target
   checkLookupSubject: CheckSubject) {
   const { report } = control;
   const startup: Startup = {};
+  let preflightStarted = false;
   try {
     const checkout = prepareCheckout(control, target);
     await probeProductionDashboard({
@@ -203,6 +204,7 @@ async function deployAndRestartDashboard(control: Control, { previous, ...target
       checkLookupSubject: () => {
         const { lock } = control;
         if (lock === undefined) throw new Error("Stopped dashboard custody is required before the test-data check.");
+        preflightStarted = true;
         return checkLookupSubject(lock, checkout);
       },
     }, report);
@@ -217,6 +219,9 @@ async function deployAndRestartDashboard(control: Control, { previous, ...target
       throw new Error("Production release lookup failed.", { cause: error });
     }
   } catch (error) {
+    if (preflightStarted) {
+      report("Checkout rollback cannot undo storage conversion. Keep Relay stopped and recover forward with a compatible release. Do not start a login-era tag.");
+    }
     try {
       await stop(startup);
       await hold(control);

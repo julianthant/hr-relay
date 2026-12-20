@@ -128,3 +128,32 @@ it("refuses a wiped registration before advancing the selected person", async ()
     assert.deepEqual(world.machine.readProfileRegistry(), before);
   } finally { await world.close(); }
 });
+
+it("keeps a saved historical draft bound to its issuing session when another session opens", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const owner = world.open();
+    const draft = owner.signUp({ firstName: alex.firstName, lastName: alex.lastName,
+      ucpathUsername: alex.email, ucpathPassword: alex.password, createdAt: at });
+    assert.equal(draft.state, "onboarding");
+    const operations = world.machine.machine.readProfileOperations();
+    const [pending] = operations;
+    assert.equal(operations.length, 1);
+    assert.ok(pending?.kind === "sign-up" && pending.credentials.phase === "ready");
+    assert.equal(pending.operationId, draft.operationId);
+    const registry = world.machine.readProfileRegistry(), bytes = world.credentialBytes(draft.profileId);
+    const other = createProfileSession({ admission: world.machine, machineRoot: world.machineRoot });
+    try {
+      const held = other.openInstallationPerson({ at, createWorkspace: true });
+      assert.ok(held.state === "refused" && held.code === "PROFILE_TRANSITION_BLOCKED");
+      assert.throws(() => other.readOnboarding(draft.token, draft.operationId), { code: "PROFILE_SESSION_STALE" });
+      await assert.rejects(other.cancelOnboarding(draft.token, draft.operationId), { code: "PROFILE_SESSION_STALE" });
+    } finally { other.close(); }
+    assert.deepEqual(world.machine.machine.readProfileOperations(), operations);
+    assert.deepEqual(world.machine.readProfileRegistry(), registry);
+    assert.deepEqual(world.credentialBytes(draft.profileId), bytes);
+    assert.equal(owner.readOnboarding(draft.token, draft.operationId).profileId, draft.profileId);
+    assert.deepEqual(await owner.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
+    assert.deepEqual(world.machine.machine.readProfileOperations(), []);
+  } finally { await world.close(); }
+});

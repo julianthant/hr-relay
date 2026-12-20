@@ -53,8 +53,8 @@ const ProfileSelectionChangeReasonSchema = z.enum([
 ]);
 export type ProfileSelectionChangeReason = z.infer<typeof ProfileSelectionChangeReasonSchema>;
 export const PROFILE_SELECTION_CHANGE_CALLERS = Object.freeze({
-  "profile-activated": "src/backend/profiles/session-open.ts:activate",
-  "profile-activation-refused": "src/backend/profiles/session-open.ts:activatePerson",
+  "profile-activated": "src/backend/profiles/session-sign-up.ts:activate",
+  "profile-activation-refused": "src/backend/profiles/session-sign-up.ts:activatePerson",
   "profile-logout-requested": "src/backend/profiles/session-logout.ts:beginErasure",
   "profile-logout-continuation": "src/backend/profiles/session-logout.ts:continueLogout",
   "profile-registry-published": "src/backend/storage/admission/admission.ts:publishProfileRegistry",

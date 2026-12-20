@@ -27,7 +27,7 @@ try {
           "3. Merge the checked staging head into main through GitHub and publish a dated release with generated notes.",
           "4. Open or reuse the main-to-staging sync PR.",
           "5. Fetch and verify the release tag, switch the production checkout, install dependencies, and build the dashboard.",
-          "6. Check that the Person Lookup test subject is available before starting the dashboard or Chromium.",
+          "6. Upgrade installed storage under the stopped release lock, then check the Person Lookup test subject before dashboard or Chromium startup.",
           "7. Start the production dashboard, verify its active production workspace, and run the local smoke probe.",
           "8. Confirm the same session and run one ordinary Person Lookup with zero write evidence.",
         ].join("\n"));

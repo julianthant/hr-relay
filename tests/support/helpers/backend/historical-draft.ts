@@ -1,31 +1,42 @@
-import * as contexts from "../../../../src/backend/profiles/session-context.js";
 import { type SignUpOperation, readyPeople, deriveProfileNames, ProfileNameValidationError } from "../../../../src/models/profiles/profile.js";
-import type { OnboardingProfileSession, ProfileRefusal } from "../../../../src/backend/profiles/profile-session.js";
-import { issueOnboardingSession } from "../../../../src/backend/profiles/session-drafts.js";
-import { readOperations, refusal, admittedProfile, writeOperation, storeFor, deleteOperation } from "../../../../src/backend/profiles/session-authority.js";
+import { bindProfileSession, type OnboardingProfileSession, type ProfileRefusal } from "../../../../src/backend/profiles/profile-session.js";
 import { ProtectedValueSchemas, ProtectedSettingsApplyInputSchema, PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/protected-settings.js";
 import { z } from "zod";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { initialDocument, CredentialStoreCommitUncertainError } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { createCredentialStore, assertCredentialStoreOwner, initialDocument, CredentialStoreCommitUncertainError } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { initializeCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
-import { withProfileLock } from "../../../../src/backend/profiles/registry.js";
+import { createProfileRegistry, withProfileLock } from "../../../../src/backend/profiles/registry.js";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
-import { bindProfileSession } from "../../../../src/backend/profiles/profile-session.js";
+import { randomUUID } from "node:crypto";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { operatorFailureSentence } from "../../../../src/models/failures/error-catalog.js";
 
-type SessionContext = contexts.SessionContext;
-export { contexts };
+type SessionInput = Parameters<typeof bindProfileSession>[0];
+type SessionContext = Parameters<typeof bindProfileSession>[1] & {
+  input: SessionInput;
+  registry: ReturnType<typeof createProfileRegistry>;
+  admission: SessionInput["admission"];
+};
 
-export function historicalSession(ctx: SessionContext) {
-  return { signUp: (fields: SignUpFields) => withOperationProof(() => createDraft(ctx, fields)) };
+export function historicalPorts(input: SessionInput) {
+  const ownership: Parameters<typeof bindProfileSession>[1] = { onboardingSessions: new Map(), storageAdmissions: new Map() };
+  const { session, settlement } = bindProfileSession(input, ownership);
+  const ctx = { ...ownership, input, admission: input.admission, registry: createProfileRegistry(input.admission) };
+  function signUp(fields: SignUpFields): OnboardingProfileSession | ProfileRefusal {
+    const result = withOperationProof(() => createDraft(ctx, fields));
+    if (result.state === "refused") return result;
+    return { ...session.readOnboarding(result.token, result.operationId), token: result.token };
+  }
+  return { session: { ...session, signUp }, settlement };
 }
 
-export function historicalPorts(input: Parameters<typeof contexts.createSessionContext>[0]) {
-  const ctx = contexts.createSessionContext(input);
-  const { session, settlement } = bindProfileSession(ctx);
-  return { session: { ...session, ...historicalSession(ctx) }, settlement };
+function refusal(code: ProfileRefusal["code"]): ProfileRefusal {
+  return { state: "refused", code, message: operatorFailureSentence(code) };
 }
+
+type Draft = Pick<OnboardingProfileSession, "state" | "token" | "operationId"> | ProfileRefusal;
 
 type SignUpFields = {
   readonly firstName: string;
@@ -36,14 +47,14 @@ type SignUpFields = {
 };
 
 function setupConflict(ctx: SessionContext) {
-  const selection = ctx.registry.read(), operations = readOperations(ctx);
+  const selection = ctx.registry.read(), operations = ctx.admission.machine.readProfileOperations();
   if (operations.some(entry => entry.kind === "sign-up") || readyPeople(selection.profiles).length > 0) return refusal("PROFILE_ALREADY_SET_UP");
   if (selection.profiles.some(row => row.lifecycle === "cancelling") || operations.some(entry => entry.kind === "logout" && entry.phase !== "complete")) return refusal("PROFILE_LOGOUT_INCOMPLETE");
   if (selection.activeProfileId !== null) return refusal("PROFILE_TRANSITION_BLOCKED");
   return undefined;
 }
 
-function signUpLocked(ctx: SessionContext, fields: SignUpFields, names: ReturnType<typeof deriveProfileNames>): OnboardingProfileSession | ProfileRefusal {
+function signUpLocked(ctx: SessionContext, fields: SignUpFields, names: ReturnType<typeof deriveProfileNames>): Draft {
   ctx.admission.assertWritable();
   const conflict = setupConflict(ctx);
   if (conflict !== undefined) return conflict;
@@ -59,27 +70,38 @@ function signUpLocked(ctx: SessionContext, fields: SignUpFields, names: ReturnTy
   return initializeSignUp(ctx, operation, names, { username: username.data, password: password.data });
 }
 
-function initializeSignUp(ctx: SessionContext, operation: SignUpOperation, names: ReturnType<typeof deriveProfileNames>, credentials: { username: string; password: string }): OnboardingProfileSession | ProfileRefusal {
-  if (operation.onboarding === undefined || operation.phase !== "applying" && !(operation.phase === "publishing" && operation.onboarding.finish !== undefined)) return refusal("PROFILE_AUTHORITY_UNAVAILABLE");
+function initializeSignUp(ctx: SessionContext, operation: SignUpOperation, names: ReturnType<typeof deriveProfileNames>, credentials: { username: string; password: string }): Draft {
+  if (operation.onboarding === undefined || operation.phase !== "applying") return refusal("PROFILE_AUTHORITY_UNAVAILABLE");
   if (operation.onboarding.abort !== undefined) return refusal("PROFILE_TRANSITION_BLOCKED");
   if (operation.firstName !== names.firstName || operation.lastName !== names.lastName) return refusal("PROFILE_SETUP_REFUSED");
   ctx.registry.ensureRoot(operation.profileId);
-  const profile = admittedProfile(ctx, operation.profileId), initial = initialDocument();
+  const profile = ctx.admission.profiles.admitProfile(operation.profileId), initial = initialDocument();
+  ctx.storageAdmissions.set(operation.profileId, { ordinary: profile });
+  if (profile.checks.isProfileInitialization() && !existsSync(join(profile.stateRoot, "state.db"))) AuthorityDatabase.stopped.initializeProfile(profile);
+  if (profile.stateRoot !== ctx.registry.profileRoot(operation.profileId)) throw new Error("historical profile root mismatch");
+  profile.checks.assertStateRoot(profile.stateRoot);
   initializeCanonicalCredentials(ctx.admission, profile, operation, { revision: initial.record.revision, value: initial });
   if (operation.credentials.phase !== "ready") {
     operation = { ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: initial.record.revision } };
-    writeOperation(ctx, operation);
+    ctx.admission.machine.publishProfileOperation(operation);
   }
-  return saveSignUp(ctx, operation, storeFor(ctx, operation.profileId, profile), credentials);
+  const store = ctx.input.credentialsFor?.(profile, "ordinary") ?? createCredentialStore({
+    admission: profile, stateRoot: profile.stateRoot, hooks: ctx.input.credentialHooks,
+  });
+  assertCredentialStoreOwner(store, profile);
+  return saveSignUp(ctx, operation, store, credentials);
 }
 
-function saveSignUp(ctx: SessionContext, operation: SignUpOperation, store: ReturnType<typeof storeFor>, credentials: { username: string; password: string }): OnboardingProfileSession | ProfileRefusal {
-  operation = readOperations(ctx).find((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.operationId === operation?.operationId) ?? operation;
+function saveSignUp(ctx: SessionContext, operation: SignUpOperation, store: ReturnType<typeof createCredentialStore>, credentials: { username: string; password: string }): Draft {
+  ctx.registry.read();
+  const saved = ctx.admission.machine.readProfileOperations().find(entry => entry.operationId === operation.operationId);
+  if (saved?.kind !== "sign-up" || saved.profileId !== operation.profileId) throw new Error("historical operation missing");
+  operation = saved;
   let revision = operation.expectedRevision;
   if (revision === undefined) {
     revision = store.read().revision;
     operation = { ...operation, expectedRevision: revision };
-    writeOperation(ctx, operation);
+    ctx.admission.machine.publishProfileOperation(operation);
   }
   if (!store.ownsCommandId(operation.commandId)) {
     try {
@@ -96,7 +118,7 @@ function saveSignUp(ctx: SessionContext, operation: SignUpOperation, store: Retu
         },
       }));
       if (applied.state !== "applied" && !store.ownsCommandId(operation.commandId)) {
-        deleteOperation(ctx, operation.operationId);
+        ctx.admission.machine.publishProfileOperation(operation.operationId);
         discardUnpublished(ctx, operation.profileId);
         return refusal("PROFILE_SETUP_REFUSED");
       }
@@ -105,16 +127,15 @@ function saveSignUp(ctx: SessionContext, operation: SignUpOperation, store: Retu
       if (!store.ownsCommandId(operation.commandId)) return refusal("PROFILE_SETUP_REFUSED");
     }
   }
-  if (store.ownsCommandId(operation.commandId)) {
-    const current = store.read().entries;
-    const same = current.ucpathUserId?.value === credentials.username
-      && current.ucpathPassword?.value === credentials.password;
-    if (!same) return refusal("PROFILE_SETUP_REFUSED");
-  }
-  return issueOnboardingSession(ctx, operation);
+  if (!store.ownsCommandId(operation.commandId)) return refusal("PROFILE_SETUP_REFUSED");
+  const current = store.read().entries;
+  if (current.ucpathUserId?.value !== credentials.username || current.ucpathPassword?.value !== credentials.password) return refusal("PROFILE_SETUP_REFUSED");
+  const token = randomUUID(), operationId = operation.operationId;
+  ctx.onboardingSessions.set(token, { operationId, epoch: ctx.registry.read().sessionGeneration });
+  return { state: "onboarding", token, operationId };
 }
 
-function createDraft(ctx: SessionContext, fields: SignUpFields): OnboardingProfileSession | ProfileRefusal {
+function createDraft(ctx: SessionContext, fields: SignUpFields): Draft {
   let names: ReturnType<typeof deriveProfileNames>;
   try {
     names = deriveProfileNames(fields.firstName, fields.lastName);
@@ -124,7 +145,7 @@ function createDraft(ctx: SessionContext, fields: SignUpFields): OnboardingProfi
   }
   ctx.admission.assertWritable();
   ctx.admission.lifetime.assertRuntimeAvailable();
-  return withProfileLock(ctx.machineRoot, () => signUpLocked(ctx, fields, names));
+  return withProfileLock(ctx.admission.stateRoot, () => signUpLocked(ctx, fields, names));
 }
 
 function discardUnpublished(ctx: SessionContext, profileId: string): void {

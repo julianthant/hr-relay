@@ -4,13 +4,13 @@ import { type ProfileBusyCounts, type ProfileAccount, profileAccount } from "../
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import type { SessionContext } from "./session-context.js";
-import type { ProfileOperation, ProfileRegistryRow, LogoutOperation } from "../../models/profiles/profile.js";
+import { profileDetailsPatch, type ProfileDetailsChange, type ProfileOperation, type ProfileRegistryRow, type LogoutOperation } from "../../models/profiles/profile.js";
 import { createCredentialStore, assertCredentialStoreOwner } from "../storage/configuration/credential-store.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
-import { ProfileRegistryAuthorityError } from "./registry.js";
+import { ProfileRegistryAuthorityError, withProfileLock } from "./registry.js";
 
 export function refusal(code: ErrorCatalogCode, operationId?: string): ProfileRefusal {
   return { state: "refused", code, message: operatorFailureSentence(code), ...(operationId === undefined ? {} : { operationId }) };
@@ -132,4 +132,21 @@ export function quiescence(ctx: SessionContext, profileId: string): "idle" | "bu
   } catch {
     return "uncertain";
   }
+}
+
+export function changeDetails(ctx: SessionContext, token: string, change: ProfileDetailsChange): { readonly state: "changed"; readonly account: ProfileAccount } | ProfileRefusal {
+  ctx.admission.assertWritable();
+  ctx.admission.lifetime.assertRuntimeAvailable();
+  const checked = profileDetailsPatch(change);
+  if ("refused" in checked) return refusal(checked.refused);
+  return withProfileLock(ctx.machineRoot, () => {
+    const session = requireSession(ctx, token);
+    if ("state" in session) return session;
+    const row = ctx.registry.read().profiles.find(entry => entry.profileId === session.profileId);
+    if (row === undefined) return refusal("PROFILE_AUTHORITY_UNAVAILABLE");
+    if (row.registration.workspace && (change.name !== undefined || change.initials !== undefined)) return refusal("PROFILE_DISPLAY_NAME_REFUSED");
+    const account = accountOf(ctx, { ...row, ...checked.patch });
+    ctx.registry.update(session.profileId, checked.patch);
+    return { state: "changed", account };
+  });
 }

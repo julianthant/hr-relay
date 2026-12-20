@@ -1,11 +1,13 @@
 import { ChildProcess, execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import * as identity from "../../../src/backend/storage/admission/process-identity.js";
 import { backendBundle, startRelayFromCheckout } from "../../../scripts/dev/relay-start.js";
 import { runRelayCommand } from "../../../scripts/dev/relay.js";
 import { installCheckout, releaseRepository } from "../../support/fixtures/release/production.js";
@@ -136,16 +138,20 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
 
 describe("failed production release", () => {
   it("recognizes the backend spawned by the checkout serve command", async () => {
-    const home = temporaryHome();
+    const home = temporaryHome(), root = resolve(import.meta.dirname, "../../..");
+    vi.spyOn(identity, "observeProcessIdentity").mockReturnValue({ state: "alive", identity: { platform: "darwin", startToken: "123" } });
     const build = new ChildProcess();
-    vi.mocked(fork).mockReturnValueOnce(build);
-    build.send = () => {
+    const send = (message: unknown, handle: unknown) => {
+      const address = handle instanceof Server ? handle.address() : null;
+      if (address === null || typeof address === "string" || address.port <= 0) throw new Error("Missing launcher bind");
+      expect(message).toEqual({ type: "relay-build-bound", lockPort: address.port, outdir: backendBundle(root).outdir });
       queueMicrotask(() => {
         build.emit("message", { type: "relay-built", generation: "b".repeat(64) });
         build.emit("exit", 0);
       });
       return true;
     };
+    vi.mocked(fork).mockReturnValueOnce(Object.defineProperty(build, "send", { value: send }));
     const intercepted = new Error("intercept backend spawn");
     let command = "";
     vi.mocked(spawn).mockImplementationOnce((program, args) => {
@@ -158,16 +164,13 @@ describe("failed production release", () => {
       load: async () => ({
         runRelayCommand: (args, options) => {
           backendArguments = options.backendArguments;
-          const address = options.bind?.address();
-          if (!address || typeof address === "string") throw new Error("Missing launcher bind");
-          return runRelayCommand(args, { ...options, lockPort: address.port });
+          return runRelayCommand(args, options);
         },
       }),
     });
     expect(code).toBe(1);
     expect(vi.mocked(spawn).mock.results.at(-1)?.value).toBe(intercepted);
     expect(command).toContain("b".repeat(64));
-    const root = resolve(import.meta.dirname, "../../..");
     const entry = backendBundle(root).entry("b".repeat(64));
     expect(backendArguments).toEqual([entry]);
     expect(command).toBe(`${process.execPath} ${entry}`);
@@ -221,16 +224,15 @@ describe("failed production release", () => {
         return { exitCode: 1, output: privateDiagnostic };
       },
     });
-
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at Person Lookup test-data check.");
     expect(checked).toHaveBeenCalledExactlyOnceWith(checkout);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining("Checkout rollback cannot undo storage conversion."));
     expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
     expect(operations).toContain(`git switch --detach refs/tags/${before.tag}`);
     expect(operations).not.toContain("start dashboard");
     expect(lookup).not.toHaveBeenCalled();
     expect(report.mock.calls.flat().join("\n")).not.toContain(privateDiagnostic);
   });
-
   it("stops the dashboard and rebuilds the previous published tag under stopped custody", async () => {
     const { attempted, before, operations, release, report } = failedRelease(true);
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at workspace.");
@@ -245,7 +247,6 @@ describe("failed production release", () => {
     expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
     expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout is at ${before.tag}. The dashboard is stopped.`);
   });
-
   it("leaves the dashboard stopped when there is no previous published tag", async () => {
     const { attempted, operations, release, report } = failedRelease(false);
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at workspace.");
@@ -254,7 +255,6 @@ describe("failed production release", () => {
     expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
     expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. No previous release tag was found. The dashboard is stopped.`);
   });
-
   it("reports unconfirmed rollback if a competing listener remains on the first release", async () => {
     const { attempted, operations, release, report } = failedRelease(false, { competingListener: true });
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at workspace. Local rollback could not be confirmed.");
