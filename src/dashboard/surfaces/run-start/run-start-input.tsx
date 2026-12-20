@@ -49,10 +49,6 @@ function WorksheetRows({ rows, runCount, worksheetName }: { rows: readonly Workb
   </>;
 }
 
-function requiredLabelOf(labels: readonly string[]): string {
-  return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}` : labels.join('');
-}
-
 function ReferenceLoading({ description }: { description?: string }) {
   return <RunList title="References" description={description}>
     <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading reference data" /></div>
@@ -95,7 +91,7 @@ function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typ
   const { library, selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
   const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
   return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} {...libraryProps(scope)} inspectWorksheets={referencesOnly}
-    reference={{ requiredLabel: requiredLabelOf(requiredFields), sheets: referenceSheets(spreadsheets),
+    reference={{ requiredFields, sheets: referenceSheets(spreadsheets),
       chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
       worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
