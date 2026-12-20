@@ -221,9 +221,9 @@ describe("failed production release", () => {
         return { exitCode: 1, output: privateDiagnostic };
       },
     });
-
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at Person Lookup test-data check.");
     expect(checked).toHaveBeenCalledExactlyOnceWith(checkout);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining("Checkout rollback cannot undo storage conversion."));
     expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
     expect(operations).toContain(`git switch --detach refs/tags/${before.tag}`);
     expect(operations).not.toContain("start dashboard");

@@ -4,12 +4,11 @@ import type { CredentialInventory } from "./credential-inventory.js";
 import { withOperationProof } from "../storage/configuration/credential-safe-file.js";
 import { createSessionContext, close, closeOnboarding } from "./session-context.js";
 import { readDuoKeys, changeDuoKey, beginDuoReenrol, readDuoReenrol, showDuoReenrolBrowser, reopenDuoReenrolBrowser, openDuoReenrolPortal, startDuoReenrol, confirmDuoReenrol, cancelDuoReenrolAttempt, cancelDuoReenrol, closeDuoReenrol, commitDuoReenrol, duoReenrolCommitHeld } from "./session-reenrol.js";
-import { assertOnboardingAbort, readOnboarding, showOnboardingBrowser, reopenOnboardingBrowser, openOnboardingPortal,
+import { openInstallationPerson, assertOnboardingAbort, readOnboarding, showOnboardingBrowser, reopenOnboardingBrowser, openOnboardingPortal,
   startOnboardingDuo, confirmOnboardingDuo, cancelOnboardingDuo, completeOnboarding, cancelOnboarding } from "./session-sign-up.js";
 import { recoverOnboarding } from "./session-recovery.js";
 import { reconcileDuoReenrolCommits } from "./session-duo-commit.js";
-import { openInstallationPerson, changeDetails } from "./session-open.js";
-import { accountOf } from "./session-authority.js";
+import { changeDetails, accountOf } from "./session-authority.js";
 import { beginErasure, resumeLogout, deleteLoggedOutAccount, logoutOperations } from "./session-logout.js";
 import { prepareCurrentStorage, readCurrentAuthority, revalidateAuthority } from "./session-snapshot.js";
 import { readFile } from "./session-file.js";
@@ -70,10 +69,11 @@ export function createProfileSession(input: Parameters<typeof createSessionConte
 }
 
 export function createProfileSessionPorts(input: Parameters<typeof createSessionContext>[0]) {
-  return bindProfileSession(createSessionContext(input));
+  return bindProfileSession(input, { onboardingSessions: new Map(), storageAdmissions: new Map() });
 }
 
-export function bindProfileSession(ctx: ReturnType<typeof createSessionContext>) {
+export function bindProfileSession(...args: Parameters<typeof createSessionContext>) {
+  const ctx = createSessionContext(...args);
   const settlement = withProvedOperations({ beginErasure: beginErasure.bind(null, ctx), resumeLogout: resumeLogout.bind(null, ctx),
     deleteLoggedOutAccount: deleteLoggedOutAccount.bind(null, ctx), logoutOperations: logoutOperations.bind(null, ctx) });
   const session = withProvedOperations({
