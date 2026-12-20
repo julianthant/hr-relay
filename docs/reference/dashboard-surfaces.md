@@ -253,8 +253,8 @@ Notification subject display requires a unique declared category for each record
 Served Logs combines action notes, declared operator observations, fences and decisions in native ingestion order. Contiguous actions nest under their registered timeline group and system; helper completions do not create their own headings. Unknown field paths remain in Run data instead of becoming operator labels. Browser action labels come from exact frozen declarations; gestures labelled only by the UI registry stay in Run data and are not shown. Values appear only through declared fields and existing frozen classification; legacy unbound gesture values remain explicitly unavailable. Captures join exact bundle, artifact, node, attempt and physical session metadata while their labels stay operator text. Within each displayed step, identical declared field labels and values render once at their first observation time; different values stay separate. Run data retains all source observations, and repeated-field captures remain visible.
 
 Selecting a run opens Logs beside Queue. An explicit step link takes priority. Otherwise, Logs
-opens at the latest unanswered decision with available choices in the first fresh snapshot. This
-initial scroll leaves focus alone. Scrolling, jumping, or searching the retained logs takes priority,
+opens at the latest unanswered decision with available choices in the first fresh snapshot, or the
+latest unanswered failure with screenshots when no such decision exists. This initial scroll leaves focus alone. Scrolling, jumping, or searching the retained logs takes priority,
 and refreshes and list remounts do not repeat the initial scroll. No selection shows No run open. A run missing from the
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
@@ -347,6 +347,11 @@ worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
 owns entry admission, partial refusals and independent run creation.
+
+The Start run text editor links a refusal to the field and marks it invalid until the entry is
+corrected or removed. Employee ID and Kuali document number guidance comes from the declared
+entry pattern. In a mixed list, the preview marks each refused identifier row and keeps the other
+rows visible. A date refusal stays with the date field.
 
 The Add spreadsheet menu focuses its search field on keyboard opening. ArrowDown moves into results.
 ArrowUp from the first result returns to search. Unavailable results remain in arrow-key order
@@ -469,6 +474,10 @@ the shared toast; the bell opens the inbox.
 The mounted inbox reads the canonical notification snapshot and resolves targets through the typed client. Read state is persisted by the notification command owner. The search adapter reads cross-date results.
 
 ## Sessions and workers
+
+The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable with a read-only explanation. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
+
+Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable. The unavailable environment state uses its own notice.
 
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready

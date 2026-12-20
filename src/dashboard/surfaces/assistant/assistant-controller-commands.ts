@@ -1,3 +1,6 @@
+import type { createAssistantController } from "./assistant-controller-model.js";
+import type { AccountAccess } from "./assistant-account-model.js";
+import type { AssistantAction } from "./assistant-model.js";
 import type { AssistantQueries } from '../../client/index.js';
 import { commandAttemptView } from '../../app/commands/command-outcome.js';
 import { composeCommandRequest } from '../../app/commands/command-dispatch.js';
@@ -99,4 +102,16 @@ export async function stopSession(ctx: ControllerContext, { runId }: SessionStop
 export async function stageAttachment(ctx: ControllerContext, file: Readonly<{ name: string; mediaType: string; bytes: Uint8Array }>): Promise<AssistantStageResult> {
   if (ctx.client.assistantStageAttachment === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
   return ctx.client.assistantStageAttachment(ctx.conversationId, file);
+}
+
+export function controllerActions(controller: ReturnType<typeof createAssistantController>, { readOnlyReason, readChecking }: AccountAccess) {
+  const writable = readOnlyReason === undefined;
+  return {
+    stageAttachment: (file: Parameters<ReturnType<typeof createAssistantController>["stage"]>[0]) => writable ? controller.stage(file) : Promise.reject(Error(readOnlyReason)),
+    stop: (target: Parameters<ReturnType<typeof createAssistantController>["stop"]>[0]) => writable ? controller.stop(target) : Promise.resolve(),
+    chooseModel: (preference: AssistantModelPreference) => !writable || readChecking() ? Promise.resolve() : controller.choose(preference),
+    onAction: (action: AssistantAction) => {
+      if (writable && (!readChecking() || action.type !== 'send' && action.type !== 'retry')) controller.action(action);
+    },
+  };
 }

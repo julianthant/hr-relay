@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
-import { fsyncSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import * as backendEntry from "../../../../../src/backend/app/host/backend-entry.js";
+import { existsSync, writeFileSync, fsyncSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -206,6 +207,56 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     assert.equal(confirmed, true);
     assert.deepEqual(await closed, [null, "SIGKILL"]);
   }, scaledMs(20_000));
+
+  it("releases the health worker witness when shutdown cancels profile admission", async () => {
+    const clock = manualClock(new Date("2026-08-28T12:00:00.000Z"));
+    const world = createDashboardPortTestWorld(() => {}, () => {});
+    cleanups.push(world.cleanup);
+    const profile = await world.createProfileFixture(clock);
+    const held = join(profile.workspace, "worker-held");
+    const release = join(profile.workspace, "worker-release");
+    const preload = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const unlink = fs.unlinkSync;
+      fs.unlinkSync = path => {
+        if (process.argv[1]?.endsWith("witness-write-worker.ts") && path.includes("stopped-store-") && path.endsWith(".lock")) {
+          fs.writeFileSync(${JSON.stringify(held)}, "");
+          const wait = new Int32Array(new SharedArrayBuffer(4));
+          for (let count = 0; count < 500 && !fs.existsSync(${JSON.stringify(release)}); count++) Atomics.wait(wait, 0, 0, 20);
+        }
+        unlink(path);
+      };
+      syncBuiltinESMExports();
+    `;
+    const owned = vi.spyOn(profile.lifetime, "observeOwnedChildClosure");
+    const closed = vi.spyOn(profile.lifetime, "assertOwnedChildClosed");
+    vi.spyOn(backendEntry, "workerExecArgv").mockReturnValue([
+      ...workerExecArgv(), "--import", `data:text/javascript,${encodeURIComponent(preload)}`,
+    ]);
+    const runtime = await composeDashboardRuntime({ lifetimeLock: profile.lifetime, ...profile.dashboardInput,
+      isolation: rebuildRuntimeIsolation, backendPortOverride: 0, env: {}, clock, repoRoot: profile.workspace });
+    world.cleanups.push(async () => {
+      await runtime.stop();
+      assert.ok(existsSync(release));
+    });
+    const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${String(runtime.port)}` });
+    await client.editableSettings();
+    await vi.waitFor(() => assert.ok(existsSync(held)), { timeout: scaledMs(10_000) });
+    const worker = owned.mock.calls.find(([child]) => child.spawnargs.some(arg => arg.endsWith("witness-write-worker.ts")))?.[0];
+    assert.ok(worker);
+    const sent = vi.spyOn(worker, "send");
+    const original = (await vi.importActual<typeof import("node:fs")>("node:fs")).openSync;
+    vi.mocked(openSync).mockImplementation((path, flags, mode) => {
+      if (String(path).includes("stopped-store-") && String(path).endsWith(".lock")) writeFileSync(release, "");
+      return original(path, flags, mode);
+    });
+    await world.cleanup();
+    assert.deepEqual(sent.mock.calls.map(([message]) => message), [{ kind: "cancel" }]);
+    assert.equal(worker.exitCode, 0);
+    assert.ok(closed.mock.calls.some(([child]) => child === worker));
+    assert.equal(worker.signalCode, null);
+  });
 
   it("plans new runs with saved settings without a dashboard restart", async () => {
     const clock = manualClock(new Date("2026-08-28T12:00:00.000Z"));

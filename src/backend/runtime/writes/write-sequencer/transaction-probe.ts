@@ -10,7 +10,7 @@ import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.j
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { executeIdempotencyProbe, type ProbeReadDeps, type RuntimeProbeVerdict } from "../idempotency-probe.js";
 import type { createTransactionTaskSteps, ProbeRole } from "./transaction-task-steps.js";
-import { authorityReason } from "./write-failure.js";
+import { authorityReason, requireMatchingProof } from "./write-failure.js";
 
 type ProbeServices = Readonly<{
   steps: Pick<ReturnType<typeof createTransactionTaskSteps>, "bufferTaskStep" | "preserveTaskFailure">;
@@ -121,17 +121,19 @@ async function requireHistoricalContactPresent(
   if (verdict.state === "absent") {
     throw new TaskError(commitContract.id, "WRITE_COMMITTED_EFFECT_ABSENT", ERROR_CATALOG.WRITE_COMMITTED_EFFECT_ABSENT.text);
   }
+  if (commitContract.writeSafety.matchesRetainedProof !== undefined) {
+    parseMatchingProof(input, Reflect.apply(commitContract.writeSafety.completion.proofFromPresentProbe, undefined, [verdict]), durable);
+  }
 }
 
-export function requireMatchingRetainedProof(
-  { commitContract, commitInput }: Pick<ProbeInput, "commitContract" | "commitInput">,
-  durable: WriteIntentRecord,
-  proof: unknown,
-): void {
-  const matches = commitContract.writeSafety.matchesRetainedProof;
-  if (matches !== undefined && (durable.taskId !== commitContract.id || Reflect.apply(matches, undefined, [commitInput, proof]) !== true)) {
-    throw new Error(`${commitContract.id} retained proof does not match the current request`);
-  }
+export function parseMatchingProof(
+  input: Pick<ProbeInput, "commitContract" | "commitInput">,
+  raw: unknown,
+  intent?: WriteIntentRecord,
+) {
+  const proof = input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  requireMatchingProof(input, proof, intent);
+  return proof;
 }
 
 export function requiresI9ReuseProof(taskId: TaskId): boolean {
@@ -160,7 +162,7 @@ async function requireFreshI9ReuseProof(
       { cause: new Error("i9-retained-effect-not-present") });
   }
   const completion = commitContract.writeSafety.completion;
-  const observed = completion.proofSchema.parse(Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
+  const observed = parseMatchingProof(input, Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]), durable);
   if (canonicalJsonStringify(observed) !== canonicalJsonStringify(stored.value)) {
     throw new TaskError(commitContract.id, "I9_WRITE_REFUSED", ERROR_CATALOG.I9_WRITE_REFUSED.text,
       { cause: new Error("i9-retained-proof-mismatch") });

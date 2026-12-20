@@ -1,3 +1,4 @@
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
@@ -150,6 +151,64 @@ function matchingContext(context: ReturnType<typeof contextFor>, eid: string) {
   return { ...context, node: { ...context.node, commit: { uses, bind: () => input.parse({ eid }) } } };
 }
 
+it.each(["admission", "preview"] as const)("checks a positive %s probe against the request before reporting presence", async path => {
+  const h = await harness();
+  const dry = path === "preview";
+  const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ dryRun: dry }));
+  const context = contextFor(run, claim, oneTimeWriteDescriptor(), dry);
+  const execute = (eid: string) => (dry ? h.executeDryRun : h.execute)(matchingContext(context, eid));
+  const proof = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+  for (const [eid, observed] of [["10000002", proof], [WRITE_FIXTURE_EID, { transactionId: proof.transactionId }]] as const) {
+    h.world.probeResults.push({ state: "present", proof: observed });
+    await assert.rejects(execute(eid), /proof does not match/u);
+    assert.equal(intentByKey(h.database), undefined);
+    assert.deepEqual(h.database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
+  }
+  h.world.probeResults.push({ state: "present", proof });
+  const matched = matchingContext(context, WRITE_FIXTURE_EID);
+  if (dry) {
+    assert.deepEqual((await h.executeDryRun(matched)).outcome, { state: "already-present", proofSource: "live-probe" });
+    assert.equal(intentByKey(h.database), undefined);
+  } else {
+    assert.deepEqual(await h.execute(matched), { disposition: "already-present", proofSource: "live-probe", proof, output: proof });
+    assert.equal(intentByKey(h.database)?.status, "observed-present");
+  }
+  assert.deepEqual(h.world.events, ["probe", "probe", "probe"]);
+});
+
+async function lostResponse(eid: string, proof: typeof WriteFixtureCommit.example) {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock);
+  const { intent, attempt } = attemptingIntentFixture(run.envelope.runId);
+  assert.equal(h.database.authority.writeIntents.fenceAttempt({ intent, attempt, claim }).state, "fenced");
+  h.world.probeResults.push({ state: "present", proof });
+  return { h, run, intent, context: matchingContext(contextFor(run, claim), eid) };
+}
+
+it.each(["changed", "missing"] as const)("keeps a lost response parked with %s request details on the same key", async detail => {
+  const proof = { transactionId: "T123456", ...(detail === "missing" ? {} : { documentNumber: WRITE_FIXTURE_EID }) };
+  const { h, run, intent, context } = await lostResponse(detail === "changed" ? "10000002" : WRITE_FIXTURE_EID, proof);
+  await assert.rejects(h.execute(context), (error: unknown) => error instanceof WriteParkedError && error.parkCode === "present-proof-invalid");
+  const parked = intentByKey(h.database);
+  assert.ok(parked?.status === "parked");
+  assert.equal(parked.writeIntentId, intent.writeIntentId);
+  assert.equal(parked.currentAttemptId, intent.currentAttemptId);
+  assert.equal(parked.generation, intent.generation);
+  assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "parked-write");
+  assert.deepEqual(h.database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
+  assert.deepEqual(h.world.events, ["probe"]);
+});
+
+it("settles a lost response once when the request and recovery proof match", async () => {
+  const proof = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+  const { h, context } = await lostResponse(WRITE_FIXTURE_EID, proof);
+  const recovered = await h.execute(context);
+  assert.deepEqual(recovered, { disposition: "committed", proofSource: "recovery-probe", proof, output: proof });
+  assert.equal(intentByKey(h.database)?.status, "committed");
+  assert.deepEqual(await h.execute(context), recovered);
+  assert.deepEqual(h.world.events, ["probe"]);
+});
+
 it("validates the saved repeat occurrence instead of its original receipt during reference review", async () => {
   const { h, repeat, proof, baseline } = await authorizedRepeat();
   const context = contextFor(repeat.run, repeat.claim);
@@ -161,6 +220,23 @@ it("validates the saved repeat occurrence instead of its original receipt during
   h.world.events.length = 0;
   validateReviewCheckpoint(h.database, context, stored);
   assert.deepEqual(intentByKey(h.database), baseline);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("rejects a changed checkpoint generation or attempt despite identical proof", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock);
+  const context = contextFor(run, claim);
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await h.execute(context);
+  const stored = h.database.authority.runCheckpoints.latest(run.envelope.workflow, run.envelope.itemId, context.node.id);
+  assert.ok(stored);
+  h.world.events.length = 0;
+  for (const field of ["attempt", "claimGeneration"] as const) {
+    const changed = { ...stored, [field]: PositiveIntSchema.parse(stored[field] + 1) };
+    assert.throws(() => validateReviewCheckpoint(h.database, context, changed), /publication/u);
+  }
+  validateReviewCheckpoint(h.database, context, stored);
   assert.deepEqual(h.world.events, []);
 });
 

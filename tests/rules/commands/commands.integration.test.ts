@@ -83,6 +83,7 @@ afterEach(async () => { for (const db of opened.splice(0)) db.close(); for (cons
     assert.equal(inspectAuthorityBackupReadOnly(f.path).counts.pendingCommands, 0);
     const child = deriveBulkChildCommand(parent.request, parent.request.targets[0]);
     assert.throws(() => db.authority.commands.insert(child), /requires its parent/);
+    assert.equal(db.authority.commands.get(child.commandId), undefined);
     assert.throws(() => db.authority.commands.insert(child, randomUUID()), /invalid parent membership/);
     assert.throws(() => db.authority.commands.insert({ ...child, reason: "forged" }, parent.bulkCommandId), /invalid parent membership/);
     assert.equal(db.authority.commands.insert(child, parent.bulkCommandId).state, "inserted");

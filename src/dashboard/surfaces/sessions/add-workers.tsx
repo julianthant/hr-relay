@@ -13,6 +13,7 @@ const STEP_BUTTON = "grid h-full w-8 place-items-center text-ui-secondary focus-
 function addWorkersBlocked(data: SessionsViewState, workflows: readonly WorkflowOption[]): string | undefined {
   if (data.state === "loading") return "Sessions are loading";
   if (data.state === "unavailable") return "Sessions are unavailable";
+  if (data.readOnlyReason !== undefined) return data.readOnlyReason;
   if (data.stale) return "Sessions are out of date";
   if (!workflows.length) return "No workflow can start workers";
   return undefined;
@@ -65,7 +66,7 @@ export function AddWorkers({ data, workflows, operations = {}, onAdd, onAdded }:
   data: SessionsViewState; workflows: readonly WorkflowOption[];
   operations?: Readonly<Record<string, SessionPreviewOperation>>; onAdd: (workflowId: string, count: number) => void; onAdded: () => void;
 }) {
-  const actionable = data.state === "ready" && !data.stale;
+  const actionable = data.state === "ready" && !data.stale && data.readOnlyReason === undefined;
   const [addOpen, setAddOpen] = useViewState("addWorkers", false);
   const firstScreenRevealed = useContext(FirstScreenRevealedContext);
   const [workflow, setWorkflow] = useViewState("workerWorkflow", workflows[0]?.id ?? "");
