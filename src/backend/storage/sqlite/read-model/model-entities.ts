@@ -237,7 +237,7 @@ function resumeAwaitsRetry(authority: AuthorityRepositories, runId: string) {
       && (member.dependency.state === "active" || member.terminal === undefined)));
 }
 
-export function lifecycleFacts(entities: ModelEntities, authority: AuthorityRepositories) {
+export function lifecycleFacts(entities: ModelEntities, authority: AuthorityRepositories, checkClosing: () => void) {
   const { application, leases, pendingArtifacts, unsettledWrites } = entities.globals;
   const active: RunRecord[] = [];
   const busy = unsettledWrites.size > 0 || pendingArtifacts || leases.some(lease => lease.state === "held");
@@ -246,8 +246,11 @@ export function lifecycleFacts(entities: ModelEntities, authority: AuthorityRepo
   }
   return { ...application, busy: busy || active.length > 0, pause: applicationPauseOf(active),
     quitReady: active.every(run => run.lifecycle.state === "parked-write" || runClaim(run) === undefined && run.pause?.state === "paused"),
-    runs: active.map(run => ({ runId: run.envelope.runId, expectedVersion: run.version, workflow: run.envelope.workflow,
-      parkedWrite: run.lifecycle.state === "parked-write", pause: run.pause,
-      resumeUnavailable: run.pause !== undefined && resumeAwaitsRetry(authority, run.envelope.runId),
-      pauseRefused: interruptTransition(run, { kind: "pause" }).state === "refused" })) };
+    runs: active.map(run => {
+      checkClosing();
+      return { runId: run.envelope.runId, expectedVersion: run.version, workflow: run.envelope.workflow,
+        parkedWrite: run.lifecycle.state === "parked-write", pause: run.pause,
+        resumeUnavailable: run.pause !== undefined && resumeAwaitsRetry(authority, run.envelope.runId),
+        pauseRefused: interruptTransition(run, { kind: "pause" }).state === "refused" };
+    }) };
 }
