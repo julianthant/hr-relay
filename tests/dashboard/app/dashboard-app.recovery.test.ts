@@ -78,7 +78,7 @@ it.each([
 it("announces an enabled local recovery notice without a destination on Enter", async () => {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
-  const dispatch = vi.fn(transport.executeCommand);
+  const dispatch = vi.fn((input: unknown) => transport.executeCommand(input));
   const client = { ...transport, executeCommand: dispatch };
   const actorId = FIXTURE_BOOTSTRAP.actor.id;
   const request = CommandRequestSchema.parse({

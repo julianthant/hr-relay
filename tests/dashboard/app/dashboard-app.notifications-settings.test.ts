@@ -47,13 +47,15 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   const settingsRoute = location.search;
   const go = vi.spyOn(window.history, "go").mockImplementation(() => undefined);
   await act(async () => {
-    window.history.replaceState({ hrDashboardRouteCursor: 0 }, "", "/?day=2026-08-02");
-    window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+    const state = { hrDashboardRouteCursor: 0 };
+    window.history.replaceState(state, "", "/?day=2026-08-02");
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
   });
   assert.deepEqual(go.mock.calls, [[1]]);
   await act(async () => {
-    window.history.replaceState({ hrDashboardRouteCursor: 1 }, "", settingsRoute);
-    window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+    const state = { hrDashboardRouteCursor: 1 };
+    window.history.replaceState(state, "", settingsRoute);
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
   });
   const button = keep();
   assert.equal(button, initialKeep);
