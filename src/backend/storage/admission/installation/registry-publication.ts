@@ -97,7 +97,8 @@ function assertSignUpUnchanged(before: SignUpOperation, input: SignUpOperation):
 
 export function assertSetupAvailable(stateRoot: string, document: ProfileRegistryDocument, completing?: SignUpOperation): void {
   if (document.profiles.some(row => row.profileId !== completing?.profileId)
-    || readProfileOperations(stateRoot, ProfileOperationSchema).some(row => row.operationId !== completing?.operationId && (row.kind === "sign-up" || completing?.workspace && (row.kind !== "logout" || row.phase !== "complete")))) {
+    || readProfileOperations(stateRoot, ProfileOperationSchema).some(row => row.operationId !== completing?.operationId
+      && (row.kind === "sign-up" || completing?.workspace && (row.kind !== "logout" || row.phase !== "complete")))) {
     fail("profile-already-set-up");
   }
 }
@@ -135,7 +136,8 @@ function assertDuoOperationUnchanged(before: DuoOperation, input: DuoOperation):
     || before.abort !== undefined && canonicalJsonStringify(input.abort) !== canonicalJsonStringify(before.abort)) fail("profile-duo-reenrol-intent-changed");
 }
 
-function retainedRegistration({ lifecycle: _lifecycle, lastSignedInAt: _lastSignedInAt, firstName: _firstName, lastName: _lastName, initials: _initials, timekeeperName: _timekeeperName, timekeeperInitials: _timekeeperInitials, ...retained }: ProfileRegistryDocument["profiles"][number]) {
+function retainedRegistration({ lifecycle: _lifecycle, lastSignedInAt: _lastSignedInAt, firstName: _firstName, lastName: _lastName,
+  initials: _initials, timekeeperName: _timekeeperName, timekeeperInitials: _timekeeperInitials, ...retained }: ProfileRegistryDocument["profiles"][number]) {
   return retained;
 }
 
