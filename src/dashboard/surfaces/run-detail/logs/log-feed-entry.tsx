@@ -27,7 +27,7 @@ function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecisi
   const { decision } = entry;
   if (decision.title === "Screenshot" && decision.state === "recorded" && decision.screenshots) return <LogScreenshots screenshots={decision.screenshots} presentation={submitPresentation(decision.screenshots)} />;
   const block = <LogDecisionBlock decision={decision}
-    onAnswer={onDecision ? (option, answer) => onDecision(entry.id, option, answer) : undefined}
+    onAnswer={onDecision && !entry.disabled ? (option, answer) => onDecision(entry.id, option, answer) : undefined}
     onCancel={onCancelRun ? () => onCancelRun(entry.id) : undefined} />;
   if (timeInStep) return block;
   return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-4 text-caption tabular-nums text-ui-muted">{entry.time}</time>{block}</div>;

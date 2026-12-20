@@ -97,7 +97,7 @@ function waitForStorageHealth(context: ServedAssistantFixture["context"]) {
 
 async function serveAssistant(owner: ServedAssistantOwner, options: FixtureOptions, markReady: () => void) {
   const { hold = direct, workerProcess, preflightRunnerFactory = healthyRuntimePreflightRunners, beforeDashboard, body } = options;
-  const f = await hold("create profile", createBoundProfileFixture)();
+  const f = await hold("create profile", createBoundProfileFixture)({ sharedMachine: true });
   owner.profile = f;
   const transport = await hold("create account transport", chatGptFixture)(f.admission);
   owner.transport = transport;
