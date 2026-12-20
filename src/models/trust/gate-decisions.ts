@@ -2,7 +2,7 @@ import { z } from "zod";
 import { referenceComparisonForGate } from "../processing/workbooks/reference-fields.js";
 import { gateDecisionEntries } from "./gate-decision-entries.js";
 import { GateIdSchema, WorkflowIdSchema, NodeIdSchema } from "../../rules/identity/ids.js";
-import { EvidenceLeafPathSchema } from "./evidence-classification.js";
+import { EvidenceLeafPathSchema } from "./evidence-field.js";
 import { OcrApprovalReferenceSchema } from "../workflows/ocr/result.js";
 import { OperatorGateResolutionSchema } from "../workflow/gates.js";
 
