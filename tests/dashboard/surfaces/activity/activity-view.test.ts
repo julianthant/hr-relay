@@ -260,7 +260,12 @@ it.each(["recover", "move focus before failure", "move focus", "leave view"] as 
   root = createRoot(host);
   await act(async () => root?.render(createElement(ActivityReport, { client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {} })));
   const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry")!;
-  const activateRetry = async () => { await act(async () => { retry().focus(); retry().click(); }); };
+  const activateRetry = async () => {
+    await act(async () => {
+      retry().focus();
+      retry().click();
+    });
+  };
   await act(async () => first.reject(new Error("synthetic initial failure")));
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics/);
   await activateRetry();
@@ -302,7 +307,10 @@ it("keeps the Runs heading available on keyboard retry and leaves subsequent foc
   assert.ok(heading);
   const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
   assert.ok(retry);
-  await act(async () => { retry.focus(); retry.click(); });
+  await act(async () => {
+    retry.focus();
+    retry.click();
+  });
   assert.equal(onRetry.mock.calls.length, 1);
   assert.equal(document.activeElement, heading);
   outside.focus();

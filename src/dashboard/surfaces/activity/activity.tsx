@@ -15,7 +15,9 @@ export interface ActivityReportWiring {
 }
 export type ActivityReportHook = (...inputs: Parameters<typeof useActivityWiring>) => ActivityReportWiring;
 
-export function ActivityReport({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: { range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy }) {
+export function ActivityReport({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: {
+  range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy
+}) {
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
   const [selection, setSelection] = useViewState('activityBrowse', null);

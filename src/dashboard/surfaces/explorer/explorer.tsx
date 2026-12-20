@@ -32,7 +32,9 @@ export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalo
       <div ref={focus.region} tabIndex={-1} role="group" aria-label="Workflow definition" className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
         {spec !== undefined ? <ExplorerSpecView key={workflowId} spec={spec} onWorkflow={setWorkflowId} />
           : state.state === "unavailable" ? <EmptyState title="Workflow unavailable" description={state.reason} />
-          : state.state === "refused" ? <EmptyState title={<span role="alert">Couldn’t read the workflow definition.</span>} description={formatErrorCatalogFailure(state.failure).text} action={<Button ref={focus.action} onClick={focus.run}>Retry</Button>} />
+          : state.state === "refused" ? <EmptyState title={<span role="alert">Couldn’t read the workflow definition.</span>}
+            description={formatErrorCatalogFailure(state.failure).text}
+            action={<Button ref={focus.action} onClick={focus.run}>Retry</Button>} />
           : <LoadingRegion label="Loading workflow definition">{null}</LoadingRegion>}
       </div>
     </ExplorerPage></>;

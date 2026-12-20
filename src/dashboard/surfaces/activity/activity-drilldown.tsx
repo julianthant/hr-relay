@@ -82,7 +82,9 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
   </>;
 }
 
-function DrilldownBody({ result, missing, onRetry, retryAction, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{ result: ActivityDrilldownData; missing: boolean; onRetry?: () => void; retryAction: Ref<HTMLButtonElement> }>) {
+function DrilldownBody({ result, missing, onRetry, retryAction, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{
+  result: ActivityDrilldownData; missing: boolean; onRetry?: () => void; retryAction: Ref<HTMLButtonElement>
+}>) {
   if (missing) return <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion>;
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={action} />;
@@ -114,6 +116,7 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
   const openRun = result.state === 'loaded' ? result.run : undefined;
   return <section aria-label="Analytics runs" className="min-w-0">
     <h2 ref={heading} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm text-section outline-none ${openRun ? 'sr-only' : ''}`}>{openRun ? `${openRun.subject} logs` : title}</h2>
-    <DrilldownBody result={result} missing={pending && browse === undefined} onRetry={retry} retryAction={retryAction} selection={selection} onSelection={onSelection} title={title} locked={pending || blocked} />
+    <DrilldownBody result={result} missing={pending && browse === undefined} onRetry={retry} retryAction={retryAction}
+      selection={selection} onSelection={onSelection} title={title} locked={pending || blocked} />
   </section>;
 }
