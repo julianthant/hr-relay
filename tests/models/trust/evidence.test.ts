@@ -244,6 +244,7 @@ describe("the write-proof redaction table (declared, never guessed)", () => {
       "i9/create-profile",
       "i9/create-remote-record",
       "kuali/save-separation-finalization",
+      "new-kronos/save-pay-rule",
       "ucpath/create-hire",
       "ucpath/create-termination",
       "ucpath/delete-pending-terminations",
