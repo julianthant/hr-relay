@@ -122,25 +122,20 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
 function healthState(concern: z.infer<typeof StorageHealthConcernSchema>) {
   return concern === "backup" ? "failed" as const : "degraded" as const;
 }
-
 function healthActive(concern: z.infer<typeof StorageHealthConcernSchema>, reading: NotificationHealthReading, growing: boolean) {
   return concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
 }
-
 function healthSources({ started, occurrence }: ReturnType<typeof healthOccurrence>, concern: z.infer<typeof StorageHealthConcernSchema>, reading: NotificationHealthReading, published: Set<string>) {
   if (concern === "backup") return reading.failedBackups.filter(file => !published.has(file));
   return started ? [String(occurrence)] : [];
 }
-
 function walSamples(prior: { samples: readonly { at: string; bytes: number }[] } | undefined, at: string, bytes: number) {
   return [...(prior?.samples ?? []), { at, bytes }].slice(-3);
 }
-
 function walGrowing(samples: { at: string; bytes: number }[]) {
   return samples.length === 3 && samples.every(sample => sample.bytes >= 256 * 1024 * 1024)
     && samples.every((sample, index) => index === 0 || sample.bytes > samples[index - 1].bytes && Date.parse(sample.at) - Date.parse(samples[index - 1].at) >= 60_000);
 }
-
 function healthOccurrence(previous: { occurrence: number; active: boolean; createdAt: string } | undefined, active: boolean, at: string) {
   const started = active && previous?.active !== true;
   return { started, createdAt: previous?.createdAt ?? at, occurrence: (previous?.occurrence ?? 0) + (started ? 1 : 0) };
