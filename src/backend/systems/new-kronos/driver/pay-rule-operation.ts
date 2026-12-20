@@ -1,8 +1,9 @@
 import type { Frame } from "playwright";
 import type { z } from "zod";
+import { payRuleKey } from "../../../../models/systems/new-kronos/match-pay-rule.js";
 import type { MutationCapability } from "../../../../models/ui/driver.js";
 import {
-  PayRuleTargetSchema, PEOPLE_DISPLAYED_EID, type PayRuleDriverSchema, type PayRuleTarget,
+  PayRuleTargetSchema, ReviewedPayRuleSchema, type ReviewedPayRule, PEOPLE_DISPLAYED_EID, type PayRuleDriverSchema, type PayRuleTarget,
 } from "../../../../models/ui/new-kronos-pay-rule.js";
 import { payRuleVerdict } from "../../../../rules/kronos/pay-rule-verdict.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -104,7 +105,7 @@ async function chooseRule(visit: KronosVisit, root: Frame, target: PayRuleTarget
   throw new NewKronosDriverError("The selected code did not reach the pay rule grid");
 }
 
-type StagedRule = { root: Frame; values: PayRuleTarget; history: ReturnType<typeof readGridRows> };
+type StagedRule = { root: Frame; values: ReviewedPayRule; history: ReturnType<typeof readGridRows> };
 
 function matchesStagedRows(staged: StagedRule, rows: ReturnType<typeof readGridRows>) {
   const { values, history } = staged;
@@ -122,10 +123,10 @@ async function stagedValues(visit: KronosVisit, staged: StagedRule, rows: Return
   if (!await ui.save(root).isEnabled({ timeout: CONTROL_TIMEOUT_MS })) throw new NewKronosDriverError("No staged pay rule is ready to save");
   const emplId = await peopleEmployee(visit, root);
   await assertPerson(visit, root, target);
-  return PayRuleTargetSchema.parse({ ...target, emplId });
+  return ReviewedPayRuleSchema.parse({ ...target, emplId });
 }
 
-async function stage(visit: KronosVisit, target: PayRuleTarget) {
+async function stage(visit: KronosVisit, target: ReviewedPayRule) {
   const { root, read } = await openPayRules(visit, target);
   if (payRuleVerdict(target, read).state !== "absent") {
     throw new NewKronosDriverError("The current rule changed before staging");
@@ -176,9 +177,9 @@ export function payRuleOperations(visit: KronosVisit): z.output<typeof PayRuleDr
     },
     async readPayRules(input) {
       staged = undefined;
-      const target = PayRuleTargetSchema.parse(input);
+      const target = "historyDigest" in input ? ReviewedPayRuleSchema.parse(input) : PayRuleTargetSchema.parse(input);
       const { read } = await openPayRules(visit, target);
-      if (attempted && canonicalJsonStringify(attempted.values) === canonicalJsonStringify(target)
+      if (attempted && payRuleKey(attempted.values) === payRuleKey(target)
         && !matchesStagedRows(attempted, read.rows)) {
         throw new NewKronosDriverError("The saved pay rule or its original history changed after staging");
       }
@@ -186,7 +187,7 @@ export function payRuleOperations(visit: KronosVisit): z.output<typeof PayRuleDr
     },
     async stagePayRule(input) {
       staged = undefined;
-      staged = await stage(visit, PayRuleTargetSchema.parse(input));
+      staged = await stage(visit, ReviewedPayRuleSchema.parse(input));
       return staged.values;
     },
     async savePayRule(input, capability) {

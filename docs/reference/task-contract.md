@@ -334,6 +334,8 @@ A widget reaching its scroll limit does not prove a complete set.
 compares their counts, and resolves columns by name. A global or pinned header row cannot supply
 the body column offsets. Unrecognized pay codes remain in `unclassifiedPayCodes`.
 
+`new-kronos/read-pay-rule-history` checkpoints a digest of the complete dated grid and election.
+The transaction binds that digest to preparation, Save and both read contracts.
 `new-kronos/match-pay-rule` and `new-kronos/verify-pay-rule` open People from a fresh search.
 They check the employee in the editor and compare the full dated rule list with the election.
 `new-kronos/stage-pay-rule` fills one empty row and reads the code and effective date back.

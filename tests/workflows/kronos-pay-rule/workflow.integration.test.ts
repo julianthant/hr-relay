@@ -13,6 +13,7 @@ import { ELECTION_FIELDS, ELECTION_ROSTER_ID, PayRulePlanSchema } from "../../..
 import { PayRuleResultSchema } from "../../../src/models/workflows/kronos-pay-rule/result.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { RunTerminalEvidenceResultSchema } from "../../../src/models/run/result.js";
+import { payRuleHistoryDigest } from "../../../src/rules/kronos/pay-rule-verdict.js";
 import { PayRuleReadSchema, PEOPLE_DISPLAYED_EID, type PayRuleTarget } from "../../../src/models/ui/new-kronos-pay-rule.js";
 import { NewKronosTimecardDriverSchema } from "../../../src/models/ui/new-kronos-timecard.js";
 import { assertMintedMutationCapability } from "../../../src/workflow-kit/mutation-capability.js";
@@ -24,6 +25,7 @@ afterEach(world.cleanup);
 const { descriptor } = compileWorkflow(kronosPayRuleWorkflow);
 const input = { emplId: "10000001" };
 const before = { code: "SX-8-CT-30", effectiveDate: "2025-07-01" };
+const older = { code: "SX-8-OT-30", effectiveDate: "2024-07-01" };
 const saved = { code: "SX-8-OT-30", effectiveDate: "2026-07-01" };
 
 type Outcome = "change" | "already-set" | "wrong-person" | "conflict" | "lost" | "absent" | "unverified";
@@ -31,8 +33,7 @@ type Outcome = "change" | "already-set" | "wrong-person" | "conflict" | "lost" |
 function people(outcome: Outcome, events: string[], recovery: { visible: boolean; rows?: typeof before[] }, reverse: boolean) {
   const current = reverse ? { ...before, code: saved.code } : before;
   const proposed = reverse ? { ...saved, code: before.code } : saved;
-  let clicked = false;
-  let reads = 0;
+  const history = [older, current];
   return NewKronosTimecardDriverSchema.parse({
     system: "new-kronos",
     searchEmployee: async () => assert.fail("unexpected timecard search"),
@@ -43,23 +44,24 @@ function people(outcome: Outcome, events: string[], recovery: { visible: boolean
       return outcome === "wrong-person" ? "10000002" : input.emplId;
     },
     readPayRules: async (target: PayRuleTarget) => {
-      events.push("probe");
-      reads++;
+      const bound = "historyDigest" in target;
+      events.push(bound ? "probe" : "history");
+      const reads = events.filter(event => event === "probe").length;
       assert.equal(target.emplId, input.emplId);
-      const confirmed = outcome === "already-set" || (clicked && outcome !== "absent" && recovery.visible && !(outcome === "unverified" && reads >= 3));
-      const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? recovery.rows ?? [current, proposed] : [current];
+      const confirmed = outcome === "already-set" || (events.includes("save") && outcome !== "absent" && recovery.visible && !(outcome === "unverified" && reads >= 3));
+      const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? recovery.rows ?? [...history, proposed] : history;
       return PayRuleReadSchema.parse({ ...input, observedAt: "2026-08-01T12:00:00.000Z", rows });
     },
     stagePayRule: async (target: PayRuleTarget) => {
-      assert.deepEqual(target, { ...input, currentPayRule: current.code, newPayRule: proposed.code, effectiveDate: saved.effectiveDate });
+      assert.deepEqual(target, { ...input, currentPayRule: current.code, newPayRule: proposed.code,
+        effectiveDate: saved.effectiveDate, historyDigest: payRuleHistoryDigest(target, history) });
       events.push("prepare");
       return target;
     },
     savePayRule: async (target: PayRuleTarget, mutation: unknown) => {
       assertMintedMutationCapability(mutation);
       assert.equal(target.newPayRule, proposed.code);
-      assert.equal(clicked, false);
-      clicked = true;
+      assert.equal(events.includes("save"), false);
       events.push("save");
       if (outcome === "lost") throw new Error("lost after dispatch");
     },
@@ -69,8 +71,7 @@ function people(outcome: Outcome, events: string[], recovery: { visible: boolean
 async function fixture(outcome: Outcome = "change", election = "CASH", reverse = false) {
   const events: string[] = [];
   const recovery: { visible: boolean; rows?: typeof before[] } = { visible: outcome !== "lost" };
-  const driver = people(outcome, events, recovery, reverse);
-  const sessions = sessionFactoryHarness({ "new-kronos": () => driver });
+  const sessions = sessionFactoryHarness({ "new-kronos": () => people(outcome, events, recovery, reverse) });
   const f = await world.fixture(descriptor, sessions);
   const roster = (ct: boolean) => f.spreadsheet(ct ? "Comp time" : "Elections", "Represented", ELECTION_FIELDS, [
     [input.emplId, "Example, Alex", "SX", ct ? saved.code : before.code, ct ? "OT" : "CT", ct ? "CT" : election, ""],
@@ -114,7 +115,7 @@ it("kronos-pay-rule/transaction previews the staged date and code without crossi
   const f = await fixture();
   const result = await f.run(true);
   assert.deepEqual(result.failures, []);
-  assert.deepEqual(f.events, ["probe", "prepare", "identity"]);
+  assert.deepEqual(f.events, ["history", "probe", "prepare", "identity"]);
   assert.deepEqual(f.database.authority.writeIntents.countDryRunEvidenceByRun(result.runId),
     { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
 });
@@ -123,7 +124,7 @@ it("kronos-pay-rule/transaction saves once and requires two fresh readbacks", as
   const f = await fixture();
   const result = await f.run();
   assert.deepEqual(result.failures, []);
-  assert.deepEqual(f.events, ["probe", "prepare", "identity", "save", "probe", "probe"]);
+  assert.deepEqual(f.events, ["history", "probe", "prepare", "identity", "save", "probe", "probe"]);
   assert.deepEqual(result.intents, ["committed"]);
   const value = PayRuleResultSchema.parse(result.result);
   assert.equal(value.state, "updated");
@@ -139,7 +140,7 @@ it("kronos-pay-rule/already-set reuses a single matching entry without a second 
   const result = await f.run();
   assert.deepEqual(result.failures, []);
   assert.equal(PayRuleResultSchema.parse(result.result).state, "already-set");
-  assert.deepEqual(f.events, ["probe"]);
+  assert.deepEqual(f.events, ["history", "probe"]);
   assert.deepEqual(result.intents, []);
   const intent = f.database.authority.writeIntents.findByPermanentKey("new-kronos", "new-kronos:pay-rule|10000001|2026-07-01");
   assert.equal(intent?.status, "observed-present");
@@ -173,7 +174,7 @@ it.each([
     assert.deepEqual(changed.intents, []);
     assert.deepEqual(retained(), receipt);
   }
-  assert.deepEqual(f.events, events);
+  assert.deepEqual(f.events, [...events, "history", "history", "history", "history"]);
 });
 
 it.each(["conflict", "wrong-person"] as const)("kronos-pay-rule/transaction refuses %s before the fence", async outcome => {
@@ -197,13 +198,26 @@ it.each(["lost", "absent", "unverified"] as const)("kronos-pay-rule/uncertain pa
 });
 
 it.each([
+  { rows: [older, { ...before, effectiveDate: "2025-07-02" }, saved] },
+  { rows: [before, saved] },
+  { rows: [{ ...older, code: before.code }, before, saved] },
+  { rows: [{ ...older, effectiveDate: "2023-07-01" }, older, before, saved] },
+  { rows: [older, older, before, saved] },
+  { rows: [older, saved] },
   { rows: [saved] },
-  { rows: [{ ...before, code: "SX-8-CT-60" }, saved] },
-  { rows: [before, before, saved] },
-  { rows: [before, saved, saved] },
+  { rows: [older, { ...before, code: "SX-8-CT-60" }, saved] },
+  { rows: [older, before, before, saved] },
+  { rows: [older, before, saved, saved] },
 ])("rejects absence resolution after a lost Save and settles on a positive recheck (%o)", async ({ rows }) => {
   const f = await fixture("lost");
   const result = await f.run();
+  const opens = f.sessions.opens();
+  const { workflow, itemId, attempt } = result.started.envelope;
+  const snapshots = f.database.authority.runCheckpoints.listByAttempt(workflow, itemId, "rule-history", attempt);
+  assert.equal(snapshots.length, 1);
+  const reviewed = PayRulePlanSchema.parse(f.database.authority.runCheckpoints.listByAttempt(workflow, itemId, "election-plan", attempt)[0]?.output.value);
+  assert.ok(reviewed.state === "change");
+  assert.deepEqual(snapshots[0]?.output.value, { historyDigest: payRuleHistoryDigest(reviewed.target, [older, before]) });
   const parked = f.database.authority.runs.get(result.runId);
   assert.ok(parked?.lifecycle.state === "parked-write");
   const intent = f.database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
@@ -216,7 +230,8 @@ it.each([
     intakeProjections: NO_INTAKE_PROJECTIONS, workerRuntime: { pool: unusedWorkerPool() },
     writeResolution: createWriteResolutionExecutor({ ids, descriptors, continuation: testRunContinuation(f.database, f.clock) }),
   });
-  const command = (type: "resolve-write-absent" | "recheck-write", current: typeof parked) => kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+  const command = (type: "resolve-write-absent" | "recheck-write", current: typeof parked) => kernel.execute({
+    commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
     source: "dashboard", family: "run", type,
     target: { runId: parked.envelope.runId, expectedVersion: current.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
@@ -246,12 +261,15 @@ it.each([
   assert.equal(refused.lifecycle.state, "parked-write");
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
   assert.equal(f.events.filter(event => event === "save").length, 1);
-  delete f.recovery.rows;
+  assert.equal(f.database.authority.runResults.get(result.runId), undefined);
+  f.recovery.rows = [saved, before, older];
   assert.equal(command("recheck-write", refused).state, "applied");
   const ready = f.database.authority.runs.get(result.runId);
   assert.ok(ready);
   const settled = await f.resume(ready);
   assert.equal(settled.lifecycle.state, "terminal");
+  assert.ok(f.sessions.opens() >= opens + 3);
+  assert.deepEqual(f.events, ["history", "probe", "prepare", "identity", "save", "probe", "probe", "probe"]);
   assert.equal(PayRuleResultSchema.parse(f.database.authority.runResults.get(result.runId)?.result.value).state, "updated");
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.equal(f.events.filter(event => event === "save").length, 1);

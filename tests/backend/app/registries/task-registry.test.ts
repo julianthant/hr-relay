@@ -37,6 +37,7 @@ describe("Person Lookup task implementations", () => {
         "kuali/verify-separation-finalization",
 
         "new-kronos/match-pay-rule",
+        "new-kronos/read-pay-rule-history",
         "new-kronos/read-separation-timecard",
         "new-kronos/save-pay-rule",
         "new-kronos/search-employee",

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { PayRuleReadSchema, PayRuleTargetSchema } from "../../../src/models/ui/new-kronos-pay-rule.js";
+import { PayRuleReadSchema, PayRuleTargetSchema, ReviewedPayRuleSchema } from "../../../src/models/ui/new-kronos-pay-rule.js";
 import { payRuleKey } from "../../../src/models/systems/new-kronos/match-pay-rule.js";
-import { payRuleVerdict } from "../../../src/rules/kronos/pay-rule-verdict.js";
+import { payRuleHistoryDigest, payRuleVerdict } from "../../../src/rules/kronos/pay-rule-verdict.js";
 import { deriveIdempotencyKeyDigest } from "../../../src/rules/write-safety/write-safety.js";
 
-const target = PayRuleTargetSchema.parse({ emplId: "10000001", currentPayRule: "SX-8-CT-30", newPayRule: "SX-8-OT-30", effectiveDate: "2026-07-01" });
-const previous = { code: target.currentPayRule, effectiveDate: "2025-07-01" };
+const election = PayRuleTargetSchema.parse({ emplId: "10000001", currentPayRule: "SX-8-CT-30", newPayRule: "SX-8-OT-30", effectiveDate: "2026-07-01" });
+const previous = { code: election.currentPayRule, effectiveDate: "2025-07-01" };
+const target = { ...election, historyDigest: payRuleHistoryDigest(election, [previous]) };
 const saved = { code: target.newPayRule, effectiveDate: target.effectiveDate };
 const read = { emplId: target.emplId, observedAt: "2026-08-03T18:00:00.000Z", rows: [previous] };
 
@@ -38,7 +39,8 @@ describe("New Kronos pay rule proof", () => {
   it.each(["absent", "present"] as const)("accepts a unique latest assignment among earlier rows (%s)", state => {
     const earlier = { code: target.newPayRule, effectiveDate: "2024-07-01" };
     const rows = state === "present" ? [saved, earlier, previous] : [earlier, previous];
-    assert.equal(payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, rows })).state, state);
+    const reviewed = { ...target, historyDigest: payRuleHistoryDigest(target, [previous, earlier]) };
+    assert.equal(payRuleVerdict(reviewed, PayRuleReadSchema.parse({ ...read, rows })).state, state);
   });
 
   it.each([
@@ -55,6 +57,14 @@ describe("New Kronos pay rule proof", () => {
     const result = payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, rows: [saved, saved] }));
     assert.equal(result.state, "ambiguous");
     assert.equal(new Set(result.evidence).size, 2);
+  });
+
+  it("requires independent history evidence and refuses a vanished pre-existing entry", () => {
+    assert.equal(ReviewedPayRuleSchema.safeParse(election).success, false);
+    const rows = [saved, previous];
+    const reviewed = { ...target, historyDigest: payRuleHistoryDigest(target, rows) };
+    assert.equal(payRuleVerdict(reviewed, PayRuleReadSchema.parse({ ...read, rows })).state, "present");
+    assert.equal(payRuleVerdict(reviewed, PayRuleReadSchema.parse(read)).state, "unknown");
   });
 
   it("rejects empty or malformed reads", () => {

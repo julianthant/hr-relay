@@ -859,7 +859,8 @@ reference check can open a review gate.
 The election step checks the union, UKG rule, election and update flag. An unchanged or unrecognized
 election finishes with the reason before any browser work. A change replaces one CT or OT segment.
 
-The update step checks the employee and existing rules in People. An exact entry for July 1, 2026
+The update step checks the employee in People and checkpoints a digest of the original rules
+for Save and recovery. An exact entry for July 1, 2026
 finishes as already saved. A conflicting entry stops the run. A dry run stages the rule and date
 without saving. The [write contract](write-safety.md#current-write-keys) governs Save and recovery.
 

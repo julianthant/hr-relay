@@ -1,10 +1,18 @@
 import { payRuleKey, PayRuleVerdictSchema, type PayRuleVerdict } from "../../models/systems/new-kronos/match-pay-rule.js";
-import { PAY_RULE_READY, PEOPLE_DISPLAYED_EID, type PayRuleRead, type PayRuleTarget } from "../../models/ui/new-kronos-pay-rule.js";
+import { PAY_RULE_READY, PEOPLE_DISPLAYED_EID, type PayRuleRead, type PayRuleTarget, type ReviewedPayRule } from "../../models/ui/new-kronos-pay-rule.js";
+import { FingerprintSchema } from "../identity/ids.js";
+import { canonicalJsonStringify } from "../validation/canonical-json.js";
 import { redactedEvidenceId } from "../redaction/redaction.js";
 import { sha256Hex } from "../validation/sha256.js";
 import { deriveIdempotencyKeyDigest } from "../write-safety/write-safety.js";
 
-export function payRuleVerdict(target: PayRuleTarget, read: PayRuleRead): PayRuleVerdict {
+export function payRuleHistoryDigest(target: PayRuleTarget, rows: PayRuleRead["rows"]) {
+  const { emplId, effectiveDate, currentPayRule, newPayRule } = target;
+  const history = rows.toSorted((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+  return FingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ emplId, effectiveDate, currentPayRule, newPayRule, history })));
+}
+
+export function payRuleVerdict(target: ReviewedPayRule, read: PayRuleRead): PayRuleVerdict {
   const { emplId, observedAt, rows } = read;
   const { effectiveDate, currentPayRule, newPayRule } = target;
   const unknown = (reason: string) => PayRuleVerdictSchema.parse({ state: "unknown", reason, observedAt });
@@ -21,6 +29,10 @@ export function payRuleVerdict(target: PayRuleTarget, read: PayRuleRead): PayRul
     || rows.some(row => row.effectiveDate > effectiveDate)
     || new Set(history.map(row => row.effectiveDate)).size !== history.length) {
     return unknown("The current pay rule or its effective date disagrees with the roster");
+  }
+  if (target.historyDigest !== payRuleHistoryDigest(target, history)
+    && !(dated.length === 1 && target.historyDigest === payRuleHistoryDigest(target, rows))) {
+    return unknown("The original People history changed. Review the dated rows before resolving this write.");
   }
   if (dated[0] !== undefined) {
     if (dated[0].code !== newPayRule) return unknown("A different rule has the same effective date");

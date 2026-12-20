@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { taskId } from "../../../rules/identity/ids.js";
 import { probeVerdictSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
-import { PayRuleProofSchema, PayRuleTargetSchema, PEOPLE_DISPLAYED_EID, type PayRuleTarget } from "../../ui/new-kronos-pay-rule.js";
+import { PayRuleProofSchema, ReviewedPayRuleSchema, PEOPLE_DISPLAYED_EID, type PayRuleTarget } from "../../ui/new-kronos-pay-rule.js";
 
 export const PayRuleVerdictSchema = probeVerdictSchema(PayRuleProofSchema);
 export type PayRuleVerdict = z.infer<typeof PayRuleVerdictSchema>;
@@ -21,7 +21,7 @@ export const payRuleProofExample = PayRuleProofSchema.parse({
 });
 
 export const payRuleReadContract = Object.freeze({
-  effect: "read", input: PayRuleTargetSchema, output: PayRuleVerdictSchema, errorCodes: ["unexpected-page-state", "subject-mismatch"],
+  effect: "read", input: ReviewedPayRuleSchema, output: PayRuleVerdictSchema, errorCodes: ["unexpected-page-state", "subject-mismatch"],
   subject: { ...payRuleSubject, requiredAt: "before-subject-read" },
   freshness: { defaultMaxAgeMs: 0, defaultOverride: "forbidden" }, provenance: { default: "live" },
   example: { state: "present", proof: payRuleProofExample },

@@ -33,6 +33,8 @@ const election = workflowResult("kronos-pay-rule-election");
 export const payRuleRows: readonly unknown[] = deepFreeze([
   ...plan(planned, ""), ...proposed(planned, "target."),
   ...open(skipped, "state"), ...plan(skipped, "plan."),
+  ...identifierDigest(taskOutput("new-kronos/read-pay-rule-history"), "historyDigest"),
+  ...identifierDigest(staged, "staged.historyDigest"),
   ...proposed(staged, "staged."), ...open(staged, "stagedPageState"),
   ...receipt(taskOutput("new-kronos/save-pay-rule"), "receipt."),
   ...receipt(writeProof("new-kronos/save-pay-rule"), ""),

@@ -159,6 +159,7 @@ describe("task contract sealing architecture", () => {
       "src/models/systems/kuali/stage-separation-finalization.ts",
       "src/models/systems/kuali/verify-separation-finalization.ts",
       "src/models/systems/new-kronos/match-pay-rule.ts",
+      "src/models/systems/new-kronos/read-pay-rule-history.ts",
       "src/models/systems/new-kronos/read-separation-timecard.ts",
       "src/models/systems/new-kronos/save-pay-rule.ts",
       "src/models/systems/new-kronos/search-employee.ts",

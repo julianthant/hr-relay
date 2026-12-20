@@ -90,7 +90,7 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_29 registered stores · 118 bound tasks · 0 pending contracts._
+_29 registered stores · 119 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
@@ -200,16 +200,17 @@ _No tasks registered._
 
 ### `new-kronos`
 
-**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 6 (4 read · 1 prepare · 1 commit)
+**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 7 (5 read · 1 prepare · 1 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `new-kronos/search-employee` | Search New Kronos For Employee | read | search | `new-kronos` (read) | — | `emplId`, `searchTimeoutMs` | `query`, `totalCount`, `candidates`, `matched`, `selectedCount`, `panelContext` | ∞ | bound |
 | `new-kronos/read-separation-timecard` | Read New Kronos Separation Timecard | read | read | `new-kronos` (read) | — | `emplId`, `rangeStart`, `rangeEnd` | `subject`, `range`, `grid` | ∞ | bound |
-| `new-kronos/match-pay-rule` | Check for an existing pay rule | read | match | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate` | `state`, `proof`, `evidence`, `observedAt`, `queryDigest`, `matches`, `reason` | 0 | bound |
-| `new-kronos/stage-pay-rule` | Stage the new pay rule | prepare | stage | `new-kronos` (transaction) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate` | `staged`, `stagedPageState` | — | bound |
-| `new-kronos/save-pay-rule` | Save the new pay rule | commit | save | `new-kronos` (transaction) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate` | `receipt` | — | bound |
-| `new-kronos/verify-pay-rule` | Verify the saved pay rule | read | verify | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate` | `state`, `proof`, `evidence`, `observedAt`, `queryDigest`, `matches`, `reason` | 0 | bound |
+| `new-kronos/read-pay-rule-history` | Check the original pay rule history | read | read | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate` | `historyDigest` | 0 | bound |
+| `new-kronos/match-pay-rule` | Check for an existing pay rule | read | match | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `state`, `proof`, `evidence`, `observedAt`, `queryDigest`, `matches`, `reason` | 0 | bound |
+| `new-kronos/stage-pay-rule` | Stage the new pay rule | prepare | stage | `new-kronos` (transaction) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `staged`, `stagedPageState` | — | bound |
+| `new-kronos/save-pay-rule` | Save the new pay rule | commit | save | `new-kronos` (transaction) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `receipt` | — | bound |
+| `new-kronos/verify-pay-rule` | Verify the saved pay rule | read | verify | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `state`, `proof`, `evidence`, `observedAt`, `queryDigest`, `matches`, `reason` | 0 | bound |
 
 ### `old-kronos`
 

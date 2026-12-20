@@ -4,13 +4,16 @@ import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { createNewKronosTimecardDriver } from "../../../../../src/backend/systems/new-kronos/driver/interpreter.js";
 import { PayRuleTargetSchema, PEOPLE_DISPLAYED_EID } from "../../../../../src/models/ui/new-kronos-pay-rule.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
+import { payRuleHistoryDigest, payRuleVerdict } from "../../../../../src/rules/kronos/pay-rule-verdict.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
 import { peopleEditor, searchForPeople } from "../../../../support/fixtures/new-kronos-people.js";
 
-const target = PayRuleTargetSchema.parse({
+const election = PayRuleTargetSchema.parse({
   emplId: "10000001", currentPayRule: "SX-8-CT-30", newPayRule: "SX-8-OT-30", effectiveDate: "2026-07-01",
 });
+const originalRule = { code: election.currentPayRule, effectiveDate: "2025-07-01" };
+const target = { ...election, historyDigest: payRuleHistoryDigest(election, [originalRule]) };
 const origin = "https://ucsd-sso.prd.mykronos.com";
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
@@ -70,13 +73,16 @@ describe("People editor through the New Kronos driver", () => {
 
   it("stages and saves with several earlier dated assignments", async () => {
     const f = await fixture({ earlierDate: "7/1/2024", addRow: true });
-    const original = (await f.driver.readPayRules(target)).rows;
+    const original = (await f.driver.readPayRules(election)).rows;
+    const reviewed = { ...election, historyDigest: payRuleHistoryDigest(election, original) };
     assert.equal(original.length, 2);
-    assert.deepEqual(await f.driver.stagePayRule(target), target);
-    await f.driver.savePayRule(target, capability());
-    assert.deepEqual((await f.driver.readPayRules(target)).rows, [
-      ...original, { code: target.newPayRule, effectiveDate: target.effectiveDate },
+    assert.deepEqual(await f.driver.stagePayRule(reviewed), reviewed);
+    await f.driver.savePayRule(reviewed, capability());
+    assert.deepEqual((await f.driver.readPayRules(reviewed)).rows, [
+      ...original, { code: reviewed.newPayRule, effectiveDate: reviewed.effectiveDate },
     ]);
+    const fresh = createNewKronosTimecardDriver(() => f.stop.signal.throwIfAborted(), f.page, systemClock);
+    assert.equal(payRuleVerdict(reviewed, await fresh.readPayRules(reviewed)).state, "present");
     assert.equal(await f.saves(), 1);
   });
 
@@ -88,11 +94,17 @@ describe("People editor through the New Kronos driver", () => {
 
   it.each(["7/2/2025", "7/1/2026", "7/1/2024"])("refuses changed or duplicate history after Save (%s)", async savedOriginalDate => {
     const f = await fixture({ fullPage: true, earlierDate: "7/1/2024", savedOriginalDate });
-    await f.driver.stagePayRule(target);
-    await f.driver.savePayRule(target, capability());
-    await assert.rejects(f.driver.readPayRules(target), /original history changed/u);
-    await assert.rejects(f.driver.readPayRules(target), /original history changed/u);
-    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    const original = await f.driver.readPayRules(election);
+    const reviewed = { ...election, historyDigest: payRuleHistoryDigest(election, original.rows) };
+    await f.driver.stagePayRule(reviewed);
+    await f.driver.savePayRule(reviewed, capability());
+    await assert.rejects(f.driver.readPayRules(reviewed), /original history changed/u);
+    await assert.rejects(f.driver.readPayRules(reviewed), /original history changed/u);
+    await assert.rejects(f.driver.savePayRule(reviewed, capability()), /not staged/u);
+    const fresh = createNewKronosTimecardDriver(() => f.stop.signal.throwIfAborted(), f.page, systemClock);
+    const verdict = payRuleVerdict(reviewed, await fresh.readPayRules(reviewed));
+    assert.equal(verdict.state, savedOriginalDate === "7/1/2026" ? "ambiguous" : "unknown");
+    await assert.rejects(fresh.savePayRule(reviewed, capability()), /not staged/u);
     assert.equal(await f.saves(), 1);
   });
 
@@ -105,6 +117,13 @@ describe("People editor through the New Kronos driver", () => {
     assert.equal(await f.saves(), 0);
   });
 
+  it("refuses drift between the history checkpoint and staging", async () => {
+    const f = await fixture({ originalDate: "7/2/2025" });
+    await assert.rejects(f.driver.stagePayRule(target), /changed before staging/u);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    assert.equal(await f.saves(), 0);
+  });
+
   it("refuses a different earlier date while preparing the election", async () => {
     const f = await fixture({ changedDate: "6/30/2025" });
     await assert.rejects(f.driver.stagePayRule(target), /disagree with the staged election/u);
@@ -114,9 +133,10 @@ describe("People editor through the New Kronos driver", () => {
 
   it("accepts the captured original day with different padding", async () => {
     const f = await fixture({ fullPage: true, originalDate: "3/9/2024", changedDate: "03/09/2024" });
-    assert.deepEqual(await f.driver.stagePayRule(target), target);
+    const reviewed = { ...election, historyDigest: payRuleHistoryDigest(election, [{ ...originalRule, effectiveDate: "2024-03-09" }]) };
+    assert.deepEqual(await f.driver.stagePayRule(reviewed), reviewed);
     assert.equal(await f.saves(), 0);
-    await f.driver.savePayRule(target, capability());
+    await f.driver.savePayRule(reviewed, capability());
     assert.equal(await f.saves(), 1);
   });
 

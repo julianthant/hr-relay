@@ -119,12 +119,13 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 Pay rule changes reserve one employee and effective date, independent of the proposed code.
 A receipt must match the employee, date and complete elected rule before preview or reuse.
 An opposite election stops for review. Rerun cannot authorize a second Save for that date.
-Preparation captures the complete dated history before editing People. The latest assignment before
-the election date must match the roster, with unique dates and no later assignment. Preparation and
-commit check that history, the employee and the proposed row. The Save click requires the grid to
-remain unchanged. Fresh readbacks require the matching elected row and the unique matching
-predecessor. While the captured history is available on the driver, both readbacks check its exact
-dates and codes. A fresh recovery visit checks the predecessor against the roster.
+Before the transaction, a People read checkpoints a digest of the employee, election and complete
+dated grid. The probe and preparation check that digest. An existing election must still be present
+to count as already saved. The latest earlier rule must match the roster, dates must be unique
+and no later assignment may exist. The guarded Save checks the employee and the exact staged rows.
+Both readbacks and a parked recheck require the original rows plus the single elected row.
+A recheck binds the transaction to the original checkpoint before opening People. Missing evidence
+or changed history leaves the outcome unknown. Review the dated assignments and do not repeat Save.
 A lost response, missing saved row or conflicting verification leaves the write parked for review.
 A missing row after an attempted Save cannot independently prove absence. Only a positive readback can settle that write.
 

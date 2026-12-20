@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EidSchema, IsoInstantSchema, ObservationIdSchema, PageStateIdSchema, type ObservationId } from "../../rules/identity/ids.js";
+import { EidSchema, FingerprintSchema, IsoInstantSchema, ObservationIdSchema, PageStateIdSchema, type ObservationId } from "../../rules/identity/ids.js";
 import { swapPayRule } from "../../rules/kronos/pay-rule-code.js";
 import type { MutationCapability } from "./driver.js";
 
@@ -15,6 +15,9 @@ export const PayRuleTargetSchema = z.strictObject({
   newPayRule: z.string().min(1),
 }).refine(target => swapPayRule(target.currentPayRule) === target.newPayRule, "Only a single CT or OT segment may change");
 export type PayRuleTarget = z.output<typeof PayRuleTargetSchema>;
+
+export const ReviewedPayRuleSchema = PayRuleTargetSchema.safeExtend({ historyDigest: FingerprintSchema });
+export type ReviewedPayRule = z.output<typeof ReviewedPayRuleSchema>;
 
 export const PayRuleReadSchema = z.strictObject({
   emplId: EidSchema, observedAt: IsoInstantSchema,
@@ -35,6 +38,6 @@ export function matchesPayRuleReceipt(target: PayRuleTarget, receipt: PayRulePro
 export const PayRuleDriverSchema = z.strictObject({
   read: z.custom<(id: ObservationId) => Promise<string>>(value => typeof value === "function"),
   readPayRules: z.custom<(target: PayRuleTarget) => Promise<PayRuleRead>>(value => typeof value === "function"),
-  stagePayRule: z.custom<(target: PayRuleTarget) => Promise<PayRuleTarget>>(value => typeof value === "function"),
-  savePayRule: z.custom<(target: PayRuleTarget, capability: MutationCapability) => Promise<void>>(value => typeof value === "function"),
+  stagePayRule: z.custom<(target: ReviewedPayRule) => Promise<ReviewedPayRule>>(value => typeof value === "function"),
+  savePayRule: z.custom<(target: ReviewedPayRule, capability: MutationCapability) => Promise<void>>(value => typeof value === "function"),
 });
