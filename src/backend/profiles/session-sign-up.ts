@@ -1,5 +1,5 @@
 import type { SessionContext } from "./session-context.js";
-import { type SignUpOperation, deriveProfileNames, ProfileNameValidationError, assertFinishedProfileOnboarding } from "../../models/profiles/profile.js";
+import { type SignUpOperation, readyPeople, deriveProfileNames, ProfileNameValidationError, assertFinishedProfileOnboarding } from "../../models/profiles/profile.js";
 import type { ActiveProfileSession, OnboardingProfileSession, ProfileRefusal } from "./profile-session.js";
 import { admitSignedIn } from "./session-login.js";
 import { settleSignUp, issueOnboardingSession, requireOnboardingSession, requireOnboarding, onboardingState, signUpDraft } from "./session-drafts.js";
@@ -19,32 +19,48 @@ import { join } from "node:path";
 
 function publishSignUp(ctx: SessionContext, operation: SignUpOperation): ActiveProfileSession { return admitSignedIn(ctx, settleSignUp(ctx, operation)); }
 
-function signUpLocked(ctx: SessionContext, fields: {
+type SignUpFields = {
   readonly firstName: string;
   readonly lastName: string;
-  readonly email: string;
-  readonly password: string;
+  readonly email?: string;
+  readonly password?: string;
   readonly ucpathUsername?: string;
   readonly ucpathPassword?: string;
   readonly createdAt: string;
-}, names: ReturnType<typeof deriveProfileNames>): OnboardingProfileSession | ProfileRefusal {
-  ctx.admission.assertWritable();
-  const selection = ctx.registry.read();
-  if (selection.profiles.some(row => row.lifecycle === "cancelling") || readOperations(ctx).some(entry => entry.kind === "logout" && entry.phase !== "complete")) return refusal("PROFILE_LOGOUT_INCOMPLETE");
+};
+
+function registrationFields(ctx: SessionContext, fields: SignUpFields) {
+  if (fields.email === undefined && fields.password === undefined) return { emailKey: null };
+  if (!fields.email || !fields.password) return refusal("PROFILE_SIGN_IN_REFUSED");
+  const identified = ctx.verifiers.identify(fields.email);
+  if (identified !== "unknown" && ctx.registry.read().profiles.some(row => row.profileId === identified.profileId)) return refusal("PROFILE_OTHER_EMAIL");
+  const { emailKey, salt, passwordVerifier } = ctx.verifiers.derive(fields.email, fields.password);
+  return { emailKey, relay: { email: fields.email, salt, passwordVerifier } };
+}
+
+function setupConflict(ctx: SessionContext, firstRun: boolean) {
+  const selection = ctx.registry.read(), operations = readOperations(ctx);
+  const draft = operations.find(entry => entry.kind === "sign-up");
+  if (draft !== undefined && (firstRun || draft.emailKey === null)) return refusal("PROFILE_ALREADY_SET_UP");
+  if (readyPeople(selection.profiles).some(row => firstRun || row.relayEmail === undefined && !ctx.verifiers.has(row.profileId))) return refusal("PROFILE_ALREADY_SET_UP");
+  if (selection.profiles.some(row => row.lifecycle === "cancelling") || operations.some(entry => entry.kind === "logout" && entry.phase !== "complete")) return refusal("PROFILE_LOGOUT_INCOMPLETE");
   if (selection.activeProfileId !== null) return refusal("PROFILE_SIGN_UP_OTHER_SIGNED_IN");
-  if (readOperations(ctx).some(entry => entry.kind === "sign-up")) return refusal("PROFILE_TRANSITION_BLOCKED");
+  return draft === undefined ? undefined : refusal("PROFILE_TRANSITION_BLOCKED");
+}
+
+function signUpLocked(ctx: SessionContext, fields: SignUpFields, names: ReturnType<typeof deriveProfileNames>, firstRun: boolean): OnboardingProfileSession | ProfileRefusal {
+  ctx.admission.assertWritable();
+  const conflict = setupConflict(ctx, firstRun || fields.email === undefined);
+  if (conflict !== undefined) return conflict;
   const username = ProtectedValueSchemas.ucpathUserId.safeParse(fields.ucpathUsername);
   const password = ProtectedValueSchemas.ucpathPassword.safeParse(fields.ucpathPassword);
   if (!username.success || !password.success || !z.email().safeParse(username.data.trim()).success || !/@ucsd\.edu$/iu.test(username.data.trim())) {
     return refusal("PROFILE_SIGN_IN_REFUSED");
   }
-  const identified = ctx.verifiers.identify(fields.email);
-  if (identified !== "unknown" && ctx.registry.read().profiles.some((row) => row.profileId === identified.profileId)) {
-    return refusal("PROFILE_OTHER_EMAIL");
-  }
-  const { emailKey, salt, passwordVerifier } = ctx.verifiers.derive(fields.email, fields.password);
+  const registration = registrationFields(ctx, fields);
+  if ("state" in registration) return registration;
   const operation = ctx.admission.machine.beginProfileSignUp({
-    emailKey, relay: { email: fields.email, salt, passwordVerifier },
+    ...registration,
     firstName: names.firstName, lastName: names.lastName, createdAt: IsoInstantSchema.parse(fields.createdAt), commandFingerprint: "a".repeat(64),
   });
   return initializeSignUp(ctx, operation, names, { username: username.data, password: password.data });
@@ -138,13 +154,7 @@ export async function cancelOnboarding(ctx: SessionContext, token: string, opera
   });
 }
 
-export function signUp(ctx: SessionContext, fields: {
-  readonly firstName: string;
-  readonly lastName: string;
-  readonly email: string;
-  readonly password: string;
-  readonly createdAt: string;
-}): OnboardingProfileSession | ProfileRefusal {
+export function signUp(ctx: SessionContext, fields: SignUpFields, firstRun = false): OnboardingProfileSession | ProfileRefusal {
   let names: ReturnType<typeof deriveProfileNames>;
   try {
     names = deriveProfileNames(fields.firstName, fields.lastName);
@@ -152,10 +162,9 @@ export function signUp(ctx: SessionContext, fields: {
     if (error instanceof ProfileNameValidationError) return refusal("PROFILE_NAME_REFUSED");
     throw error;
   }
-  if (fields.password.length === 0) return refusal("PROFILE_SIGN_IN_REFUSED");
   ctx.admission.assertWritable();
   ctx.admission.lifetime.assertRuntimeAvailable();
-  return withProfileLock(ctx.machineRoot, () => signUpLocked(ctx, fields, names));
+  return withProfileLock(ctx.machineRoot, () => signUpLocked(ctx, fields, names, firstRun));
 }
 
 export function assertOnboardingAbort(ctx: SessionContext, token: string, operationId: string): void {

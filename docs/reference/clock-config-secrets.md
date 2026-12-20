@@ -1180,7 +1180,7 @@ Source snapshot removal, isolated binding/login-copy database close, authenticat
 ### Account deletion
 
 The signed-out profile state reports `signUpRequired` for an empty installation. Sign-up creates a
-private draft and publishes the person only after both Duo methods and Finish are proved.
+private draft and publishes the person only after the Duo security key and Finish are proved.
 It also reports `logoutIncomplete` while a registered profile is cancelling or a logout operation is
 unfinished, and Relay does not open the person at start until it settles. Log in continues that logout; sign-up names this next step. An existing installation opens
 Log in from a sign-up URL unless the operator chooses Sign up from the login page.
@@ -1273,7 +1273,11 @@ discard leaves the person signed out for the next sign-in to retry. An uncommitt
 its profile; a recorded commit intent does.
 
 Draft Duo publication resumes only its authenticated prior/next intent, including stopped recovery.
-The native onboarding Finish intent owns verifier and registry publication together; verifier preparation does not publish an account. Fresh database, key, protected credential, verifier-pepper file identity/digest and method witnesses precede that intent. Exact prior/next prefixes recover together, while a changed source remains HOLD.
+The native onboarding Finish intent binds the registry change to database, key, protected credential
+and Duo evidence. A null `emailKey` identifies setup without a Relay login. Finish checks that no
+verifier exists for that person and leaves the verifier document unchanged. A string `emailKey`
+requires verifier publication and the pepper witness, including for older operations without a
+`relay` field. Recovery validates the same evidence before completing an interrupted Finish.
 Finish recovery retains the exact Finish identity and immutable method receipts; it does not repeat
 enrollment or create a replacement generation. Whole-draft cancellation drains provider custody,
 retains its authenticated original encrypted apply as an explicitly owned transaction source, and

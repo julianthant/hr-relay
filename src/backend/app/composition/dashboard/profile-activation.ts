@@ -110,7 +110,7 @@ function signedIn(ctx: ProfileContext, request: Request, mode: Mode, login: unkn
     const result = profileRuntime.storage.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
     if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
     if (profileRuntime.logout.logoutHeld(mounted.profileId)) return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: profileRuntime.logout.busyCounts(mounted.profileId) };
-  } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
+  } else if (mode === "signup") throw new ProfileSessionRefusedError("PROFILE_ALREADY_SET_UP");
   const { token, profileId, epoch } = mounted;
   profileRuntime.storage.assertCurrent(token);
   return PublicProfileStateSchema.parse(activeState(profileId, epoch));
@@ -119,7 +119,7 @@ function signedIn(ctx: ProfileContext, request: Request, mode: Mode, login: unkn
 async function beginSession(ctx: ProfileContext, request: Request, mode: Mode, auth: { login: unknown; expected: ResumeBinding | undefined }) {
   const { profileRuntime, clock } = ctx;
   const { login, expected } = auth;
-  if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() });
+  if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() }, true);
   if (mode === "resume") {
     if (expected === undefined) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
     return profileRuntime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString(), expected });

@@ -653,11 +653,14 @@ erasure proof. Neither Details, Duo completion nor entering Ready publishes a sa
 
 The Ready Finish callback invokes `completeProfileOnboarding({operationId})`. Backend receipts for
 the security key, proved provider closure and explicit Finish precede
-registry/verifier/active-session publication. The active `x-relay-session` credential returned by
+publication of the registry row and active session. The active `x-relay-session` credential returned by
 Finish authorizes bootstrap, Queue, Run and HR data requests. Failed or unknown publication remains
 a defined HOLD; public error codes never expose private causes or credential values.
 
-Sign-up creates a fresh private profile; there is no existing-data claim route or form state.
+`POST /api/v1/profile/sign-up` takes `firstName`, `lastName`, `ucpathUsername` and `ucpathPassword`.
+Omitting both `email` and `password` creates a private draft without a Relay login. Supplying both
+still creates a login. Either request returns `PROFILE_ALREADY_SET_UP` if a ready person or a
+sign-up draft already exists. There is no existing-data claim route or form state.
 Before composing profile runtime, dashboard startup migrates a pre-profile flat store into an empty
 profile installation. The backup and deletion contract lives in `clock-config-secrets.md`.
 

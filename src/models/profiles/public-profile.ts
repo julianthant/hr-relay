@@ -37,11 +37,12 @@ export function profilePendingStep(operation: ProfilePendingOperation, reply: Pu
 }
 
 export const ProfileLoginRequestSchema = z.strictObject({ email: z.string().min(1).max(254), password: z.string().min(1).max(1024) });
-export const ProfileSignUpRequestSchema = ProfileLoginRequestSchema.extend({
+const SetupRequestSchema = z.strictObject({
   firstName: z.string().min(1).max(64), lastName: z.string().min(1).max(64),
   ucpathUsername: ProtectedValueSchemas.ucpathUserId,
   ucpathPassword: ProtectedValueSchemas.ucpathPassword,
 });
+export const ProfileSignUpRequestSchema = z.union([SetupRequestSchema, SetupRequestSchema.extend(ProfileLoginRequestSchema.shape)]);
 export type ProfileLoginRequest = z.infer<typeof ProfileLoginRequestSchema>;
 export type ProfileSignUpRequest = z.infer<typeof ProfileSignUpRequestSchema>;
 export const RELAY_SIGN_IN_FIELD_MAX = 160;
