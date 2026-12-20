@@ -9,7 +9,7 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/valid
 import { TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
-import { requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
+import { requireMatchingRetainedProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
@@ -34,17 +34,6 @@ type CheckpointReplayInput = ReuseInput & Readonly<{
   key: string;
   keyDigest: string;
 }>;
-
-export function requireMatchingRetainedProof(
-  { commitContract, commitInput }: Pick<ReuseInput, "commitContract" | "commitInput">,
-  durable: WriteIntentRecord,
-  proof: unknown,
-): void {
-  const matches = commitContract.writeSafety.matchesRetainedProof;
-  if (matches !== undefined && (durable.taskId !== commitContract.id || Reflect.apply(matches, undefined, [commitInput, proof]) !== true)) {
-    throw new Error(`${commitContract.id} retained proof does not match the current request`);
-  }
-}
 
 async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, input: RetainedEffectInput): Promise<unknown> {
   const { context, commitContract, commitInput, durable } = input;

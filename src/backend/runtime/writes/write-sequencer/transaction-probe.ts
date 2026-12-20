@@ -124,6 +124,17 @@ async function requireHistoricalContactPresent(
   }
 }
 
+export function requireMatchingRetainedProof(
+  { commitContract, commitInput }: Pick<ProbeInput, "commitContract" | "commitInput">,
+  durable: WriteIntentRecord,
+  proof: unknown,
+): void {
+  const matches = commitContract.writeSafety.matchesRetainedProof;
+  if (matches !== undefined && (durable.taskId !== commitContract.id || Reflect.apply(matches, undefined, [commitInput, proof]) !== true)) {
+    throw new Error(`${commitContract.id} retained proof does not match the current request`);
+  }
+}
+
 export function requiresI9ReuseProof(taskId: TaskId): boolean {
   return taskId === "i9/create-profile" || taskId === "i9/create-remote-record";
 }
