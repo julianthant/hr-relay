@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
@@ -8,13 +11,14 @@ import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/ba
 const { cleanup, roundTrip, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
-async function parkedPhase() {
-  const { descriptor, commit } = phasedWriteFixture();
+async function parkedPhase(draftEid?: () => string) {
+  const { descriptor, commit } = phasedWriteFixture(false, draftEid);
   const harness = await roundTrip(descriptor, undefined, descriptor, commit);
   const { database, world, kernel } = harness;
   const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
-  world.probeResults.push(absent, { ...absent, evidence: { ...absent.evidence,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });
+  const submitAbsent = { ...absent, evidence: { ...absent.evidence,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } };
+  world.probeResults.push(absent, submitAbsent);
   world.verifyResults.push({ state: "present", proof: world.commitOutput });
   world.afterCommitClickBeforeTaskSettlement = async () => {
     if (world.events.filter(event => event.startsWith("commit-click:")).length === 2) throw new Error("lost submission receipt");
@@ -26,17 +30,17 @@ async function parkedPhase() {
   assert.ok(run?.lifecycle.state === "parked-write", JSON.stringify([run?.lifecycle, world.events]));
   const intent = database.authority.writeIntents.get(run.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked" && intent.taskId === commit.id);
-  return { harness, runId, run, intent, kernel, world, absent };
+  return { harness, runId, run, intent, kernel, world, absent, submitAbsent };
 }
 
-it.each(["present", "absent", "unknown"] as const)("rechecks a later phase after restart with %s evidence and no repeated draft", async verdict => {
-  const { harness, runId, run, intent, kernel, world, absent } = await parkedPhase();
+it.each(["present", "absent", "foreign", "unknown"] as const)("rechecks a later phase after restart with %s evidence and no repeated draft", async verdict => {
+  const { harness, runId, run, intent, kernel, world, absent, submitAbsent } = await parkedPhase();
   const target = { runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
   assert.equal(kernel.execute(resolutionCommand("recheck-write", target, {})).state, "applied");
   assert.equal(kernel.execute(resolutionCommand("recheck-write", target, {})).state, "conflict");
   const restarted = harness.restart();
   world.probeResults.push(verdict === "present" ? { state: "present", proof: { transactionId: "T998877" } }
-    : verdict === "absent" ? absent : { state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW });
+    : verdict === "absent" ? submitAbsent : verdict === "foreign" ? absent : { state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW });
   const offset = world.events.length;
   await restarted.resume();
   const resumed = restarted.database.authority.runs.get(runId);
@@ -50,4 +54,63 @@ it.each(["present", "absent", "unknown"] as const)("rechecks a later phase after
   }
   assert.ok(resumed?.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "done", JSON.stringify(resumed?.lifecycle));
   assert.ok(settled?.status === "committed" && settled.currentAttemptId === intent.currentAttemptId && settled.generation === intent.generation);
+});
+
+it("returns an unproved draft to the original hold and accepts a new check after evidence is restored", async () => {
+  let eid = WRITE_FIXTURE_EID;
+  const { harness, runId, run, intent, kernel, world } = await parkedPhase(() => eid);
+  const request = (expectedVersion: number) => resolutionCommand("recheck-write", {
+    runId, expectedVersion, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+  const stale = request(run.version);
+  assert.equal(kernel.execute(request(run.version)).state, "applied");
+  eid = "10899999";
+  const before = [...world.events];
+  await harness.resume();
+  const held = harness.database.authority.runs.get(runId);
+  assert.ok(held?.lifecycle.state === "parked-write", JSON.stringify(held?.lifecycle));
+  const original = harness.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(original?.status === "parked" && original.recheck === undefined && original.currentAttemptId === intent.currentAttemptId);
+  assert.deepEqual(world.events, before);
+  assert.equal(kernel.execute(stale).state, "conflict");
+  eid = WRITE_FIXTURE_EID;
+  assert.equal(kernel.execute(request(held.version)).state, "applied");
+  world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
+  await harness.resume();
+  assert.equal(harness.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
+  assert.deepEqual(world.events.slice(before.length).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
+});
+
+it.each([true, false])("requires the next approval after confirming a draft when approved is %s", async approved => {
+  const { descriptor, commit } = phasedWriteFixture(true);
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  const { database, world, kernel } = h;
+  const runId = WRITE_FIXTURE_RUN_ID;
+  world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost draft"); };
+  await h.park(false);
+  const run = database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "parked-write", JSON.stringify(run?.lifecycle));
+  assert.equal(kernel.execute(resolutionCommand("recheck-write", { runId, expectedVersion: run.version,
+    writeIntentId: run.lifecycle.writeIntentId, intentGeneration: run.lifecycle.intentGeneration }, {})).state, "applied");
+  delete world.afterCommitClickBeforeTaskSettlement;
+  const present = { state: "present", proof: { transactionId: "T998877" } };
+  world.probeResults.push(present);
+  await h.resume();
+  const gate = database.authority.runs.get(runId);
+  assert.ok(gate?.lifecycle.state === "parked-gate", JSON.stringify(gate?.lifecycle));
+  const node = descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === "approval");
+  assert.ok(node?.kind === "gate");
+  const answer = (gateId: string) => kernel.execute({ commandId: randomUUID(), family: "gate", type: "resolve-gate",
+    source: "dashboard", requestedBy: "local-operator", requestedAt: WRITE_FIXTURE_NOW, target: { runId, expectedVersion: gate.version, gateId },
+    payload: { result: { schemaHash: deriveSchemaHash(node.result, "output"), value: { approved } } } });
+  assert.equal(answer("other").state, "rejected");
+  assert.equal(world.events.filter(e => e.startsWith("commit-click:")).length, 1);
+  assert.equal(answer("approval").state, "applied");
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+  world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });
+  await h.resume();
+  const done = database.authority.runs.get(runId);
+  assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done?.lifecycle));
+  assert.equal(world.events.filter(e => e.startsWith("commit-click:")).length, approved ? 2 : 1);
+  assert.equal(database.authority.writeIntents.listByRun(runId).length, approved ? 2 : 1);
 });
