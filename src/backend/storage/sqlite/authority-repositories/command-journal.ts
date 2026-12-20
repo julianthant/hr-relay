@@ -1,4 +1,5 @@
 import type { OperatorGateResultRecord } from "../../../../models/workflow/gates.js";
+import { matchesGateTransition } from "../../../../rules/runs/gate-settlement.js";
 import { z } from "zod";
 import { deriveBulkChildCommand, deriveBulkChildCommandId } from "../../../../rules/commands/command-groups.js";
 import { CommandRowStateSchema } from "../../../../rules/commands/command-lifecycle.js";
@@ -161,7 +162,7 @@ function findAuditByCommand(connection: CommandConnection, id: string) {
 
 function appliedGateCommand(connection: CommandConnection, command: z.infer<typeof CommandRequestSchema>, gate: OperatorGateResultRecord) {
   const audit = findAuditByCommand(connection, gate.commandId);
-  return audit?.result.state === "applied" && audit.result.commandId === gate.commandId && audit.completedAt === gate.resolvedAt
+  return audit !== undefined && matchesGateTransition(gate, audit)
     && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command);
 }
 
