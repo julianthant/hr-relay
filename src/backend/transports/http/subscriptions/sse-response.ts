@@ -1,9 +1,7 @@
 import { systemClock } from "../../../../rules/time/clock.js";
-// Use a pull source so socket demand controls delivery; pushing would bypass backpressure.
 import type { DashboardStreamEnvelope } from "../../../../models/dashboard/subscription.js";
 import { framedEnvelopeText, type DashboardStreamConnection } from "./dashboard-stream.js";
 
-/** One envelope as an SSE event: the cursor rides as the event id so `Last-Event-ID` resumes it. */
 export function sseSerialize(envelope: DashboardStreamEnvelope): string {
   const id = "cursor" in envelope ? `id: ${envelope.cursor}\n` : "";
   return `${id}data: ${framedEnvelopeText(envelope) ?? JSON.stringify(envelope)}\n\n`;
@@ -20,7 +18,6 @@ function streamBody<T>(connection: Readonly<{ initial: readonly T[]; next(): Pro
   let closed = false;
   let reset = false;
   const started = systemClock.monotonicMs();
-  /** Closes the connection once; answers whether THIS call did it. */
   const closeOnce = (failed = false): boolean => {
     if (closed) return false;
     closed = true;
@@ -37,30 +34,22 @@ function streamBody<T>(connection: Readonly<{ initial: readonly T[]; next(): Pro
         }
       },
       async pull(controller): Promise<void> {
-        let envelope: T | undefined;
         try {
-          envelope = await connection.next();
-        } catch (error: unknown) {
-          // An errored stream is never cancel()ed by the machinery, so the
-          // connection must be released here or the subscriber leaks in the hub.
+          const envelope = await connection.next();
+          if (envelope === undefined) {
+            if (closeOnce()) controller.close();
+          } else if (!closed) controller.enqueue(encode(envelope, false, false));
+        } catch (error) {
           closeOnce(true);
           controller.error(error);
-          return;
         }
-        if (envelope === undefined) {
-          // A cancel() that raced this pull already closed the stream; closing
-          // the controller again would throw into the stream machinery.
-          if (closeOnce()) controller.close();
-          return;
-        }
-        controller.enqueue(encode(envelope, false, false));
       },
       cancel(): void {
         closeOnce();
       },
     });
   } catch (error) {
-    try { closeOnce(true); } catch { /* Preserve the initiating failure. */ }
+    try { closeOnce(true); } catch {  }
     throw error;
   }
 }
