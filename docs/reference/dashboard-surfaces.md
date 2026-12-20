@@ -654,8 +654,12 @@ and worksheet selection. Import, library changes, mapping edits and opening Shar
 an installed environment. Queued changes check access again before sending. On an installed environment,
 Import and mapping edits stay available while the library list loads, refreshes or fails to load.
 Library changes, including pins, tags, renames, links, Sync, clones and removals, wait for a current list.
+If a catalog refresh fails, the last loaded entries, search and list actions stay visible beside Retry.
+A retained entry cannot authorize a change until a current list is served. A rename completion
+closes only the dialog that submitted it, and preserves any newer typed value.
 
-Opening a row moves focus to Back. A failed open announces the problem and offers Retry.
+Opening a row moves focus to Back. Repeated Enter keydowns on Back and list rows are consumed.
+A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
 focus where the operator moved it.

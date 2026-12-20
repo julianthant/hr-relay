@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog, Dialog, DialogBody, DialogContent, DialogFooter, Field, Input } from '../../../ds/ui.js';
 import type { Sheet } from './sheets-v2-model.js';
 import './sheets-v2.css';
@@ -41,14 +41,16 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
   const [text, setText] = useState(() => firstText(kind, sheet));
   const [refusal, setRefusal] = useState('');
   const [busy, setBusy] = useState(false);
+  const edit = useRef(0);
   const send = (run: () => Submit) => () => {
     if (busy) return;
+    const submitted = edit.current;
     setBusy(true);
     setRefusal('');
     void run().then(message => {
       setBusy(false);
-      if (message === undefined) onClose();
-      else setRefusal(message);
+      if (message !== undefined) setRefusal(message);
+      else if (edit.current === submitted) onClose();
     });
   };
   if (kind === 'delete') return <ConfirmDialog open onOpenChange={open => { if (!open) onClose(); }} title={`Delete ${sheet.name}?`} confirmLabel="Delete spreadsheet"
@@ -64,6 +66,7 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
     <Field label={COPY[kind].label}>
       <Input aria-label={COPY[kind].label} placeholder={link ? 'https://…sharepoint.com/…' : undefined} value={text}
         onChange={event => {
+          edit.current += 1;
           setText(event.target.value);
           setRefusal('');
         }} />

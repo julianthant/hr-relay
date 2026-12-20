@@ -58,5 +58,5 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
     remove: () => submit(target.id, { kind: 'remove' }, { after: () => setOpenId(current => current === target.id ? null : current) }),
   });
   return { menu, tags: (id: string, tags: readonly string[]) => void setTags(id, tags),
-    dialog: !notice && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(undefined) } };
+    dialog: !notice && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(current => current === dialog ? undefined : current) } };
 }

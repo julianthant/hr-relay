@@ -15,7 +15,7 @@ export function SheetDetail({ sheet, onBack, onMenu, children, focusRef }: {
   sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode; focusRef: (element: HTMLElement | null) => void;
 }) {
   return <div ref={focusRef} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
-    <V2Button look="plain" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack}>Back</V2Button>
+    <V2Button look="plain" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
     <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
       {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}

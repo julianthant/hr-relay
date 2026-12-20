@@ -1,11 +1,11 @@
-import { EmptyState, FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
+import { FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
 import { useLibraryActions } from './sheets-v2-library-actions.js';
 import { SheetDialog } from './sheets-v2-dialogs.js';
 import { SheetDetail, SheetDetailGrid, SheetDetailGridSkeleton } from './sheets-v2-detail.js';
 import { DraftDetail, ImportMenu, SharePointImport } from './sheets-v2-import.js';
-import { SheetTable, SheetsSkeleton, type RowActions } from './sheets-v2-list.js';
+import { SheetCatalogStatus, SheetTable, type RowActions } from './sheets-v2-list.js';
 import { Grey } from './sheets-v2-ui.js';
 import { useSheetView } from './sheets-v2-focus-model.js';
 import { useSheetFilter } from './sheets-v2-filter-model.js';
@@ -50,10 +50,9 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
     : <div ref={element => focus.list(element)}>
       <PageHeading title="Spreadsheets" actions={importMenu} />
-      <div>{catalogError ? <FailureNotice sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: () => void adapter.refreshCatalog() }} />
-        : catalogLoading ? <SheetsSkeleton />
-        : sheets.length === 0 ? <EmptyState title="No spreadsheets yet" action={importMenu} />
-        : <div className="ds-table-list"><div className="ds-toolbar-row mb-5 flex items-center gap-2"><SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="min-w-0 flex-1" />
+      <div>
+        <SheetCatalogStatus error={catalogError} loading={catalogLoading} empty={sheets.length === 0} retry={() => void adapter.refreshCatalog()} importMenu={importMenu} />
+        {!catalogLoading && sheets.length > 0 && <div className="ds-table-list"><div className="ds-toolbar-row mb-5 flex items-center gap-2"><SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="min-w-0 flex-1" />
             <TagFilter {...tagFilter} /></div>
           {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title} sheets={table.items} actions={rows} fold={table.fold} />)
             : <Grey className="ds-text-ui">No spreadsheets match.</Grey>}

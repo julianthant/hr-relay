@@ -1,5 +1,6 @@
 import { ExternalLink } from 'lucide-react';
-import { BodySection } from '../../../ds/ui.js';
+import type { ReactNode } from 'react';
+import { BodySection, EmptyState, FailureNotice } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import { LoadingRegion } from '../../shared/loading/loading.js';
 import type { SheetFold } from './sheets-v2-filter-model.js';
@@ -30,7 +31,7 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
     onKeyDown={event => {
       if (event.key === 'Enter' && event.target === event.currentTarget) {
         event.preventDefault();
-        actions.open(sheet.id);
+        if (!event.repeat) actions.open(sheet.id);
       }
     }}
     className={`${COLS} sv2-row cursor-pointer border-t border-ui-stroke ds-text-ui hover:bg-ui-hover`}>
@@ -61,6 +62,10 @@ export function SheetTable({ title, sheets, actions, fold }: { title: string; sh
   return <BodySection title={title}>{body}</BodySection>;
 }
 
-export function SheetsSkeleton() {
-  return <LoadingRegion label="Loading spreadsheets">{null}</LoadingRegion>;
+export function SheetCatalogStatus({ error, loading, empty, retry, importMenu }: {
+  error: string; loading: boolean; empty: boolean; retry: () => void; importMenu?: ReactNode;
+}) {
+  if (error) return <FailureNotice className={empty ? undefined : 'mb-5'} sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: retry }} />;
+  if (loading) return <LoadingRegion label="Loading spreadsheets">{null}</LoadingRegion>;
+  return empty ? <EmptyState title="No spreadsheets yet" action={importMenu} /> : null;
 }

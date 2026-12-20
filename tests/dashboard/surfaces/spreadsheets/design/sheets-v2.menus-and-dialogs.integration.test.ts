@@ -5,23 +5,31 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { WorkbookLibraryEntrySchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import type { DashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
+import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
-const wiring = vi.hoisted(() => ({ adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], pending: [] as string[] }));
+const wiring = vi.hoisted(() => ({ actual: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], pending: [] as string[] }));
 const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
 const make = (libraryId: string, name: string, options: { pinned?: boolean; linked?: boolean; sync?: unknown } = {}) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 2, name, updatedAt: '2026-11-02T00:00:00Z', rowCount: 1, ...(options.sync ? { sync: options.sync } : {}),
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 't', sharePoint: options.linked ? { url: LINK, verifiedAt: '2026-11-01T00:00:00Z' } : null },
   type: { id: 't', name: 'Roster', keyFieldId: 'email', fields: ['email'], defaultWorkbookId: 'roster' },
   state: { libraryId, revision: 1, removed: false, origin: { kind: 'local' }, pinned: options.pinned ?? false, tags: [] } });
-vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', () => ({
-  useSpreadsheetWiringAdapter: () => ({ adapter: wiring.adapter, catalog: wiring.catalog, compatibility: undefined, catalogLoading: false,
-    catalogError: undefined, openError: undefined, draft: undefined, pendingLibraries: wiring.pending }),
-}));
+vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js')>();
+  return { useSpreadsheetWiringAdapter: (...args: Parameters<typeof actual.useSpreadsheetWiringAdapter>) => wiring.actual
+    ? actual.useSpreadsheetWiringAdapter(...args)
+    : ({ adapter: wiring.adapter, catalog: wiring.catalog, compatibility: undefined, catalogLoading: false,
+      catalogError: undefined, openError: undefined, draft: undefined, pendingLibraries: wiring.pending }) };
+});
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
 let host: HTMLElement;
 beforeEach(() => {
+  wiring.actual = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'confirmed' })), cloneLibrary: vi.fn(async () => ({ state: 'confirmed' })), importSharePoint: vi.fn(async () => ({ state: 'confirmed' })) };
   wiring.adapter.refreshCatalog = vi.fn(async () => ({ state: 'ready', catalog: wiring.catalog }));
@@ -31,7 +39,10 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
-const render = () => act(async () => root?.render(createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)))));
+const render = (client?: DashboardClient) => act(async () => {
+  const view = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+  root?.render(client ? createElement(DashboardClientProvider, { client, children: view }) : view);
+});
 const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
 const byText = (selector: string, text: string) => [...document.body.querySelectorAll(selector)].find(node => node.textContent?.trim() === text);
 const openMenu = (sheet: string) => click(host.querySelector(`button[aria-label="Actions for ${sheet}"]`));
@@ -253,4 +264,122 @@ it('restores the list scroll and the opened row focus when Back is chosen while 
   await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('li[aria-label="Keys.xlsx"]'), true));
   assert.equal(host.scrollTop, 240);
   assert.deepEqual(wiring.adapter.close.mock.calls, [['keys']]);
+});
+
+async function pressEnter(target: Element | null | undefined, repeat = false) {
+  assert.ok(target);
+  const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+  await act(async () => { target.dispatchEvent(event); });
+  return event.defaultPrevented;
+}
+
+it('ignores held Enter on Back and on the restored row while accepting a new press', async () => {
+  wiring.actual = true;
+  const { client } = sheetsStoryServer();
+  await render(client);
+  const row = () => host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]');
+  await vi.waitFor(() => assert.ok(row()));
+  row()?.focus();
+  assert.equal(await pressEnter(row()), true);
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  const back = byText('button', 'Back');
+  assert.equal(document.activeElement === back, true);
+  assert.equal(await pressEnter(back, true), true);
+  assert.equal(document.activeElement === back, true);
+  assert.equal(await pressEnter(back), false);
+  await click(back);
+  assert.equal(document.activeElement === row(), true);
+  assert.equal(await pressEnter(row(), true), true);
+  assert.equal(document.activeElement === row(), true);
+  assert.equal(await pressEnter(row()), true);
+  assert.equal(document.activeElement === byText('button', 'Back'), true);
+});
+
+it('retains the installed search and pinned menu through a failed post-write refresh and requires fresh authority', async () => {
+  wiring.actual = true;
+  const { client, actions } = sheetsStoryServer();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookCatalog>>>();
+  const served = { ...client };
+  const catalog = vi.spyOn(served, 'workbookCatalog');
+  let receipt: Awaited<ReturnType<DashboardClient['workbookLibraryAction']>> | undefined;
+  vi.spyOn(served, 'workbookLibraryAction').mockImplementation(async (...args) => {
+    receipt = await client.workbookLibraryAction(...args);
+    return receipt;
+  });
+  const status = vi.spyOn(served, 'workbookLibraryActionStatus').mockImplementation(async (id, operationId) =>
+    receipt?.libraryId === id && receipt.action.operationId === operationId
+      ? { state: 'recorded', record: receipt }
+      : client.workbookLibraryActionStatus(id, operationId));
+  const pin = () => host.querySelector('button[aria-label="Unpin Department roster.xlsx"]');
+  const search = () => host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]');
+  await render(served);
+  await vi.waitFor(() => assert.ok(pin()));
+  const originalSearch = search();
+  await type(originalSearch, 'Department');
+  catalog.mockImplementation(() => pending.promise);
+  await click(pin());
+  assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
+  await openMenu('Department roster.xlsx');
+  await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
+  await vi.waitFor(() => {
+    assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./u);
+    assert.match(document.body.textContent ?? '', /Not confirmed yet/u);
+    assert.equal(status.mock.calls.length, 1);
+  });
+  assert.equal(search() === originalSearch, true);
+  assert.equal(search()?.value, 'Department');
+  assert.ok(pin());
+  assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
+  assert.ok(items().includes('Unpin'));
+  await click(byText('[role="menuitem"]', 'Rename'));
+  await type(document.body.querySelector('input[aria-label="Name"]'), 'Draft rename');
+  await click(byText('button', 'Rename'));
+  assert.match(dialogText(), UNAVAILABLE);
+  assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Draft rename');
+  await click(byText('button', 'Cancel'));
+  await click(pin());
+  assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
+  const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
+  try {
+    await click(byText('button', 'Import'));
+    await click(byText('[role="menuitem"]', 'From this computer.xlsx or .csv'));
+    assert.equal(picker.mock.calls.length, 1);
+  } finally { picker.mockRestore(); }
+  catalog.mockImplementation(client.workbookCatalog);
+  await click(byText('button', 'Retry'));
+  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
+  assert.equal(search()?.value, 'Department');
+  assert.equal(actions.length, 1);
+});
+
+it.each([true, false])('preserves the newer rename value when the earlier rename confirms (reopened: %s)', async reopened => {
+  wiring.actual = true;
+  const { client, actions } = sheetsStoryServer();
+  const pending = Promise.withResolvers<void>();
+  const served = { ...client, workbookLibraryAction: async (...args: Parameters<DashboardClient['workbookLibraryAction']>) => {
+    const receipt = await client.workbookLibraryAction(...args);
+    await pending.promise;
+    return receipt;
+  } };
+  const name = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+  await render(served);
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await openMenu('Onboarding list.xlsx');
+  await click(byText('[role="menuitem"]', 'Rename'));
+  await type(name(), 'First name');
+  await click(byText('button', 'Rename'));
+  assert.deepEqual(actions.map(action => action.change), [{ kind: 'rename', name: 'First name' }]);
+  if (reopened) {
+    await click(byText('button', 'Cancel'));
+    await openMenu('Onboarding list.xlsx');
+    await click(byText('[role="menuitem"]', 'Rename'));
+  }
+  await type(name(), 'Second name');
+  await act(async () => { pending.resolve(); });
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="First name"]')));
+  assert.equal(name()?.value, 'Second name');
+  assert.equal(actions.length, 1);
+  await click(byText('button', 'Rename'));
+  assert.deepEqual(actions.map(action => action.change), [{ kind: 'rename', name: 'First name' }, { kind: 'rename', name: 'Second name' }]);
+  assert.equal(document.body.querySelector('[role="dialog"]') === null, true);
 });
