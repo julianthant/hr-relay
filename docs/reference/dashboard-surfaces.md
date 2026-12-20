@@ -499,7 +499,9 @@ Declared requirements stay visible when the open-session list is empty.
 
 ## Assistant
 
-The assistant starts closed and opens through its launcher. The launcher counts unread priority
+The assistant starts closed and opens through its launcher or keyboard shortcut. Opening focuses
+the available composer, the account action or a panel control. Escape and Close return focus to the
+launcher. The floating panel leaves the dashboard available. The launcher counts unread priority
 notifications and open Assistant proposals.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
