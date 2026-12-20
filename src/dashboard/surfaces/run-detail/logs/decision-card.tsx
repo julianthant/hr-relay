@@ -4,7 +4,7 @@ import { Badge, Button, Panel, ChoicePicker } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 
-type DecisionAnswered = Readonly<{ outcome: string; kind: "done" | "retry" | "rejected" | "cancelled"; time: string; by: string; evidenceHref?: string }>;
+type DecisionAnswered = Readonly<{ outcome: string; kind: "done" | "retry" | "rejected" | "cancelled"; time: string; by?: string; evidenceHref?: string }>;
 export type DecisionChoiceOption = Readonly<{ value: string; label: string; hint?: string }>;
 
 const answeredGlyph = {
@@ -16,7 +16,7 @@ const answeredGlyph = {
 
 const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex gap-2 text-body text-ui-secondary", answered.evidenceHref ? "items-start [&>svg]:mt-0.5" : "items-center")} data-answered={answered.kind}>
   {answeredGlyph[answered.kind]}
-  <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span> · {answered.by}
+  <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span>{answered.by && <> · {answered.by}</>}
     {answered.evidenceHref && <a className={cn("block w-fit font-medium text-ui-info underline underline-offset-2", dsFocus)} href={answered.evidenceHref}>Check in UCPath</a>}
   </span>
 </p>;

@@ -55,6 +55,8 @@ for (const state of ["pending", "uncertain", "confirmed", "refused", "conflict"]
 
 it.each([
   { name: "a served code", code: "DASHBOARD_READ_FAILED", line: ERROR_CATALOG.DASHBOARD_READ_FAILED.text },
+  { name: "unavailable workspace", code: "PROFILE_AUTHORITY_UNAVAILABLE", line: "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support." },
+  { name: "ambiguous records", code: "PROFILE_MULTIPLE_PEOPLE", line: "Relay found multiple local workspace records. Ask support to check which one to open." },
   { name: "no code", code: undefined, line: "Relay did not say why. Wait a minute, then reload." },
 ])("a start that fails with $name says why under the notice", async ({ code, line }) => {
   const { app } = createFixtureBff();

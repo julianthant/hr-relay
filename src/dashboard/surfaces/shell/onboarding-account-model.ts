@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { isFinalSignedOut } from "../../client/profile-wire.js";
 import { failedState } from "./onboarding-profile-state.js";
 import type { SessionCore } from "./onboarding-session-model.js";
 
@@ -30,27 +31,24 @@ export function useProfileAccountActions(core: SessionCore, active: ActiveProfil
     setDeletion(value);
   };
   return { accountDeletion,
-    deleteAccount: async (): Promise<void> => {
-      if (!core.live.current || currentSelection.current !== selection || active?.duoState !== "ready" || core.busy.current || deletionRef.current?.selection === selection) return;
+    deleteAccount: async (onErased?: () => void): Promise<void> => {
+      if (!core.live.current || currentSelection.current !== selection || active === undefined || core.busy.current || deletionRef.current?.selection === selection) return;
       await runExclusive(core, async watched => {
         const current = () => watched() && currentSelection.current === selection;
         publish({ state: "deleting" });
         try {
           const value = await client.deleteProfileAccount({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch });
           if (!current()) return;
-          if (value.state === "signed-out") core.settle(value);
+          if (isFinalSignedOut(value)) {
+            core.restart(false);
+            onErased?.();
+            await client.readProfileSession().then(fresh => {
+              if (watched()) core.settle(fresh);
+            }, () => { if (watched()) core.fail(); });
+          }
           else if (failedState(value)) publish({ state: "refused", code: value.code });
           else publish({ state: "uncertain" });
         } catch { if (current()) publish({ state: "uncertain" }); }
-      });
-    },
-    logout: async (): Promise<void> => {
-      if (deletionRef.current?.selection === selection) return;
-      await runExclusive(core, async current => {
-        try {
-          const value = await client.logOutProfile();
-          if (current()) core.settle(value);
-        } catch { if (current()) core.restart(true); }
       });
     },
   };
