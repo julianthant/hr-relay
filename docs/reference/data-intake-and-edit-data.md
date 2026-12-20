@@ -458,6 +458,14 @@ credentials, user identity and link queries never enter diagnostics. See Microso
 [file REST API](https://learn.microsoft.com/en-us/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest)
 and [sharing-link limitation](https://learn.microsoft.com/en-us/sharepoint/dev/spfx/shorter-share-link-format).
 
+Link import saves the downloaded grid, link and prepared mappings in one transaction. The first
+content revision after linking uses the shared file-picker header and field rules. Competing
+suggestions for the same field stay unmapped until reviewed. The sync status records the completed
+download. Existing worksheets with missing bindings stay readable. Setting up column mapping saves
+unmapped bindings for the selected worksheet through the normal version check and readback.
+The repair keeps the stored header and source rows and preserves existing mappings on other
+worksheets.
+
 Runs owns start snapshot retention, run-bound writer composition and Logs row resolution.
 
 `rules/spreadsheets/workbook-io.ts` owns library XLSX/CSV import/export, using browser-safe

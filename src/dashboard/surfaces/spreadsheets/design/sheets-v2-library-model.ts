@@ -7,7 +7,7 @@ import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-i
 import { fieldsOf, newestFirst, operatorTags, searchProps, sheetOf, tableOf, tagsOf, useImportDraft, workflowTags, type Sheet } from './sheets-v2-model.js';
 import type { DialogKind } from './sheets-v2-dialogs.js';
 import type { MenuAction } from './sheets-v2-ui.js';
-import { prepareSpreadsheetColumns } from '../spreadsheet-column-import-model.js';
+import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
 import { importSpreadsheetInWorker } from '../spreadsheet-import-client.js';
 
 function unusableRowsNote(count: number) {
@@ -175,7 +175,7 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, set
   const { added, failed } = toasts;
   const { back, resetBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
   const [copying, setCopying] = useState(false);
-  const onMap = (worksheet: string, patch: Record<string, string | null>) => {
+  const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
     if (!openId) return;
     resetBack();
     void editMapping(adapter, openId, worksheet, patch).then(({ result, latest }) => {
@@ -191,5 +191,5 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, set
       else failed("Couldn't copy the columns", result.message);
     });
   };
-  return { back, mapping: { copying, onMap, onCopy } };
+  return { back, mapping: { copying, onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null) };
 }

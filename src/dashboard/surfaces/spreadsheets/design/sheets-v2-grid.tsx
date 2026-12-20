@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { SearchInput } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
@@ -9,13 +9,12 @@ import { searchProps, type Field } from './sheets-v2-model.js';
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
 import { Grey, Picker, V2Button } from './sheets-v2-ui.js';
 import { MENU } from './sheets-v2-menu.js';
-
 type Patch = Record<string, string | null>;
+type MappingNotice = { reason: string; repair?: () => void };
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const MAX_SCROLL_WIDTH_PX = 16_000_000;
 const PANEL_ROW = `flex min-h-8 w-full items-center justify-between rounded-md pl-2 pr-1 text-left ds-text-ui ${dsFocus}`;
 const style = (cell: Cell) => `${cell.fill ? `background:${cell.fill};` : ''}${cell.align ? `text-align:${cell.align};` : ''}`;
-
 function FieldRow({ field, dataset, value, used, on, onOpen, onChange }: { field: Field; dataset: Dataset; value: string | null; used: ReadonlySet<string>; on: boolean; onOpen: () => void; onChange: (header: string | null) => void }) {
   const [open, setOpen] = useState(false);
   return <DropdownMenu onOpenChange={next => { setOpen(next); if (next) onOpen(); }}><DropdownMenuTrigger render={<button type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined}
@@ -30,7 +29,6 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange }: { field
       </DropdownMenuRadioGroup></DropdownMenuGroup>
     </DropdownMenuContent></DropdownMenu>;
 }
-
 export interface WorksheetControl { items: readonly { name: string; matched: number }[]; current: string; onSelect: (name: string) => void }
 export interface CopyControl { count: number; busy: boolean; onCopy: () => void }
 
@@ -44,9 +42,16 @@ function WorksheetItem({ item, current, total, onPick }: { item: { name: string;
   </button></li>;
 }
 
-function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, worksheets, copy }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void;
-  field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl }) {
+function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, worksheets, copy, notice }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void;
+  field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice }) {
   const [listing, setListing] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null), repairFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (!notice?.repair && repairFocused.current) {
+      repairFocused.current = false;
+      heading.current?.focus();
+    }
+  }, [notice?.repair]);
   const [query, setQuery] = useState('');
   const matched = matchedCount(fields, mapping), partial = (count: number) => count < fields.length;
   const current = worksheets?.items.find(item => item.name === worksheets.current);
@@ -60,10 +65,15 @@ function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, workshe
       <ul aria-label="Worksheets" className="mt-1">{worksheets.items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase())).map(item =>
         <WorksheetItem key={item.name} item={item} current={worksheets.current} total={fields.length} onPick={() => { worksheets.onSelect(item.name); close(); }} />)}</ul>
     </> : <>
-      <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
-      {fields.map(item => <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used} on={field === item.key} onOpen={() => onField(item.key)}
+      <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 ref={heading} tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
+      {notice && <div className="grid gap-1 px-1.5 pb-2">
+        <Grey className="ds-text-body">{notice.reason}</Grey>
+        {notice.repair && <V2Button look="plain" onClick={notice.repair} onFocus={() => { repairFocused.current = true; }}
+          onBlur={() => { repairFocused.current = false; }}>Set up column mapping</V2Button>}
+      </div>}
+      {!notice && fields.map(item => <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used} on={field === item.key} onOpen={() => onField(item.key)}
         onChange={header => onMap({ [item.key]: header })} />)}
-      {copy && copy.count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={copy.busy} onClick={copy.onCopy}>Use for all {copy.count} worksheets</V2Button></div>}
+      {!notice && copy && copy.count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={copy.busy} onClick={copy.onCopy}>Use for all {copy.count} worksheets</V2Button></div>}
     </>}
   </aside>;
 }
@@ -76,7 +86,6 @@ const Highlight = ({ text, query }: { text: string; query: string }) => {
 type PreviewWindow = ReturnType<typeof previewWindow>;
 type GridView = Readonly<{ dataset: Dataset; windowed: boolean; rowCount: number; columnWidth: number; columns: PreviewWindow; rows: PreviewWindow; marked: number;
   rowIndex: (index: number) => number; heads: { current: (HTMLTableCellElement | null)[] }; pick: CellPick; query: string }>;
-
 function GridHead({ grid: { windowed, columns, marked, heads }, headers }: { grid: GridView; headers: readonly string[] }) {
   return <thead className={`sticky top-0 ${dsLayer.sticky} bg-ui-table`}><tr aria-rowindex={windowed ? 1 : undefined}><th className="w-9 px-2 py-1.5" />
     {columns.before > 0 && <th aria-hidden="true" />}
@@ -89,7 +98,6 @@ function GridHead({ grid: { windowed, columns, marked, heads }, headers }: { gri
     {columns.after > 0 && <th aria-hidden="true" />}
   </tr></thead>;
 }
-
 function GridRow({ grid: { windowed, columns, marked, dataset, pick, query }, r, i }: { grid: GridView; r: number; i: number }) {
   const line = 'border-t border-ui-stroke', gap = <td aria-hidden="true" className={line} />;
   return <tr {...windowed ? { 'aria-rowindex': r + 2, style: { height: PREVIEW_ROW_HEIGHT } } : { className: line }}>
@@ -106,7 +114,6 @@ function GridRow({ grid: { windowed, columns, marked, dataset, pick, query }, r,
     {columns.after > 0 && gap}
   </tr>;
 }
-
 function GridTable({ grid }: { grid: GridView }) {
   const { dataset, windowed, rowCount, columnWidth, columns, rows } = grid;
   const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
@@ -134,7 +141,7 @@ function GridTable({ grid }: { grid: GridView }) {
   </table>;
 }
 
-export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl }) {
+export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {
@@ -184,11 +191,10 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy 
       <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={patch => {
         clear();
         onMap(patch);
-      }} field={field} onField={setField} worksheets={worksheets} copy={copy} />
+      }} field={field} onField={setField} worksheets={worksheets} copy={copy} notice={notice} />
     </div>
   </section>;
 }
-
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
   return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;
 }

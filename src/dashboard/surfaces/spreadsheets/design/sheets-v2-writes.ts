@@ -4,7 +4,8 @@ import { draftHasUnsavedWork } from '../../../state/spreadsheet-draft.js';
 import type { SpreadsheetSaveResult } from '../spreadsheet-editor-model.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
-import { withSheetMapping } from './sheets-v2-dataset-model.js';
+import { initializeMissingColumnBindings } from '../../../../rules/spreadsheets/column-mapping.js';
+import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
@@ -41,10 +42,17 @@ export function dropImport(adapter: Adapter): void {
 }
 export const pendingImportName = (adapter: Adapter): string | undefined => sessions.get(adapter)?.held?.document.name;
 
-export function editMapping(adapter: Adapter, id: string, worksheet: string, patch: Record<string, string | null>): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
+export function editMapping(adapter: Adapter, id: string, worksheet: string, patch: Record<string, string | null> | null): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   const writes = writesOf(adapter), current = adapter.draft(id)?.document;
-  if (!current) return Promise.resolve({ latest: true });
-  adapter.change(id, withSheetMapping(current, worksheet, patch), true);
+  const sheet = current?.sheets.find(candidate => candidate.id === worksheet);
+  if (!current || !sheet) return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Open the worksheet before mapping its columns.' } });
+  if (patch !== null) {
+    const headers = mappingHeadersOf(sheet);
+    if (!sheet.columnBindings || Object.values(patch).some(header => header !== null && !headers.includes(header))) {
+      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'The selected column is unavailable. Open the worksheet again and review its columns.' } });
+    }
+  }
+  adapter.change(id, patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch), true);
   const mine = ++writes.edits;
   const turn = writes.queue.then(async () => {
     await settleEarlier(adapter, id);

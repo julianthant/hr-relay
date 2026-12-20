@@ -19,7 +19,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const { sheets, fields } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts);
-  const { back, mapping } = useOpenSheetActions(adapter, openId, setOpenId, toasts);
+  const { back, mapping, repair } = useOpenSheetActions(adapter, openId, setOpenId, toasts);
   const { menu, tags, dialog } = useLibraryActions(adapter, sheets, setOpenId, toasts);
   const { tables, search, tagFilter } = useSheetFilter(sheets, !catalogLoading && !catalogError);
   const bank = tagFilter.groups.tags;
@@ -29,7 +29,9 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const importMenu = <ImportMenu {...menuProps} />;
   return <section aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={back} onMenu={action => menu(open.id, action)}>
-      {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={fields} {...mapping} />
+      {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={fields} {...mapping}
+        repair={{ onRepair: repair, missing: new Set(draft.opened?.workbook.sheets.filter(sheet => !sheet.columnBindings).map(sheet => sheet.id)) }}
+        readOnlyReason={wiring.catalogReadFailed ? 'Reload Spreadsheets to restore access to column mapping.' : undefined} />
         : openError ? <Grey className="ds-text-ui">This spreadsheet couldn't be opened. <V2Button look="plain" onClick={back}>Back</V2Button></Grey>
         : <SheetDetailGridSkeleton name={open.name} />}
     </SheetDetail>) : importDraft

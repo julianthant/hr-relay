@@ -7,7 +7,7 @@ import type { Clock } from "../../rules/time/clock.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, catalogCodeForThrown, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { WorkbookLibraryError } from "./workbook-library-error.js";
-import { copyColumnMapping } from "../../rules/spreadsheets/column-mapping.js";
+import { copyColumnMapping, prepareLinkedWorkbookColumns } from "../../rules/spreadsheets/column-mapping.js";
 import { referenceCapture } from "./reference-capture.js";
 import { readReferenceRows } from "./reference-rows.js";
 import { projectWorkbookCompatibility, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkbookCompatibilitySource, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
@@ -218,11 +218,12 @@ function imports(deps: LibraryDeps, { read, withImportedDownload }: Access) {
         signal.throwIfAborted();
         assertNameAvailable(deps.repository, request.name);
         importLocalWorkbook(deps, { ...workbook, name: request.name }, request.tags, { libraryId });
-        const apply = (change: z.infer<typeof WorkbookLibraryActionSchema>['change']) => deps.repository.libraryAction(libraryId,
-          { operationId: randomUUID(), expectedVersion: read(libraryId).version, expectedRevision: deps.repository.libraryState(libraryId).revision, change },
-          deps.clock.now().toISOString(), encodeEditableWorkbook({ ...workbook, name: request.name, libraryId }));
-        apply({ kind: 'link', url: request.url });
-        apply({ kind: 'sync' });
+        const beforeLink = read(libraryId), at = deps.clock.now().toISOString();
+        deps.repository.libraryAction(libraryId, { operationId: randomUUID(), expectedVersion: beforeLink.version,
+          expectedRevision: deps.repository.libraryState(libraryId).revision, change: { kind: 'link', url: request.url } }, at);
+        const linked = read(libraryId);
+        deps.repository.save(input(SavedWorkbookSchema, { ...linked, version: linked.version + 1, savedAt: at,
+          workbook: prepareLinkedWorkbookColumns(linked.workbook) }), linked.version);
         deps.repository.recordSync(libraryId, { url: request.url, finishedAt: IsoInstantSchema.parse(deps.clock.now().toISOString()), result: 'ok' });
         return WorkbookImportResultSchema.parse({ workbook: encodeSavedWorkbook(read(libraryId)) });
       });

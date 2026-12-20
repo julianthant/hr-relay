@@ -7,10 +7,11 @@ import { WorkbookLibraryEntrySchema, WorkbookLocalImportRequestSchema } from '..
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { createDashboardClient, type DashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
 
-const wiring = vi.hoisted(() => ({ live: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[], draft: undefined as { document: EditableWorkbook } | undefined,
+const wiring = vi.hoisted(() => ({ live: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[], draft: undefined as { document: EditableWorkbook; opened?: { workbook: EditableWorkbook } } | undefined,
   compatibility: undefined as unknown, read: (): Promise<EditableWorkbook> => new Promise<never>(() => {}) }));
 const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
 const make = (libraryId: string, name: string, options: { pinned?: boolean; linked?: boolean } = {}) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 2, name, updatedAt: '2026-11-02T00:00:00Z', rowCount: 1,
@@ -42,9 +43,10 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
 afterEach(disposeHttpRouteHarness);
-const render = (client?: DashboardClient) => act(async () => {
+const render = (client?: DashboardClient, access: "installed" | "sample" | "unavailable" = "installed") => act(async () => {
   const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
-  root?.render(client ? createElement(DashboardClientProvider, { client, children: page }) : page);
+  root?.render(createElement(DashboardAccessContext.Provider, { value: access },
+    client ? createElement(DashboardClientProvider, { client, children: page }) : page));
 });
 const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
 
@@ -92,6 +94,46 @@ const pick = async (name: string) => {
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
 };
 const button = (text: string) => [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === text);
+
+it('offers column setup only with installed access and keeps the selected preview cell', async () => {
+  const original: EditableWorkbook = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [
+    { id: 'people', name: 'People', width: 1, hidden: [], rows: [
+      { id: 'h', cells: [{ value: 'Contact' }] }, { id: 'r', cells: [{ value: 'Example' }] },
+    ] },
+  ] };
+  let stored = original;
+  wiring.draft = { document: original, opened: { workbook: original } };
+  let dirty = false;
+  const settling = Promise.withResolvers<{ state: 'confirmed' }>();
+  wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
+  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => { stored = next; dirty = true; });
+  wiring.adapter.save = vi.fn(() => settling.promise);
+  wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
+  await render(undefined, 'sample');
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  assert.match(host.textContent ?? '', /Sample dashboard is read-only/u);
+  assert.equal(button('Set up column mapping'), undefined);
+  await render(undefined, 'unavailable');
+  assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
+  assert.equal(button('Set up column mapping'), undefined);
+  await render();
+  assert.match(host.textContent ?? '', /Column mapping has not been set up/u);
+  assert.equal(host.querySelector('button[aria-label="Email column, not mapped"]'), null);
+  await click(button('Set up column mapping'));
+  assert.equal(wiring.adapter.change.mock.calls.length, 1);
+  const cell = host.querySelector('tbody td:last-child');
+  assert.ok(cell);
+  await act(async () => { cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
+  assert.equal(wiring.adapter.save.mock.calls.length, 1);
+  await act(async () => {
+    dirty = false;
+    settling.resolve({ state: 'confirmed' });
+  });
+  wiring.draft = { document: stored, opened: { workbook: stored } };
+  await render();
+  assert.equal(host.querySelector('tbody td[data-selected]'), cell);
+  assert.ok(host.querySelector('button[aria-label="Email column, not mapped"]'));
+});
 
 it('saves the prepared workbook and tags with one Add to library write and replays that import after a lost receipt', async () => {
   const { app } = await harness();

@@ -3,7 +3,7 @@ import { describe, it, vi } from 'vitest';
 import { newEditableWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { closeDraft, editMapping, importWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-writes.js';
 import { datasetOf } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.js';
-import { prepareSpreadsheetColumns } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
+import { prepareSpreadsheetColumns } from '../../../src/rules/spreadsheets/column-mapping.js';
 import { DashboardClientError } from '../../../src/dashboard/client/errors.js';
 import type { WorkbookLibraryQueries } from '../../../src/dashboard/client/queries/workbook-library-queries.js';
 import { encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
@@ -57,6 +57,34 @@ describe('spreadsheet page writes', () => {
     client.workbookCopyMapping.mockImplementationOnce(async () => { adapter.change('saved', adapter.draft('saved')!.document, true); return saved(4); });
     assert.deepEqual(await adapter.copyMapping('saved', 'sheet'), { state: 'uncertain', message: 'The columns changed while they were copied. Open the spreadsheet again.' });
     assert.equal((await adapter.copyMapping('saved', 'sheet')).state, 'refused', 'the changed draft waits for its save');
+  });
+  it('confirms column setup after a lost save reply and reopens the repaired worksheet', async () => {
+    const { client, adapter } = setup();
+    const original = book(), sheet = { ...original.sheets[0], columnBindings: undefined };
+    let store = saved(3, { ...original, sheets: [sheet] });
+    client.workbookOpen.mockImplementation(async () => store);
+    client.workbookSave.mockImplementationOnce(async (_id: string, version: number, document: unknown) => {
+      store = saved(version + 1, document as ReturnType<typeof book>);
+      throw new Error('lost reply');
+    });
+    await adapter.open('saved');
+    assert.equal((await editMapping(adapter, 'saved', sheet.id, null)).result?.state, 'confirmed');
+    assert.equal(client.workbookSave.mock.calls.length, 1);
+    assert.equal(await closeDraft(adapter, 'saved', false), true);
+    await adapter.open('saved');
+    const reopened = adapter.draft('saved')?.document.sheets[0];
+    assert.deepEqual(reopened?.rows, sheet.rows);
+    assert.deepEqual(reopened?.columnBindings?.map(binding => binding.fieldId), sheet.rows[0].cells.map(() => null));
+  });
+  it('refuses a header that is no longer available before editing the draft', async () => {
+    const { client, adapter } = setup();
+    await adapter.open('saved');
+    const before = adapter.draft('saved');
+    assert.ok(before);
+    const attempt = await editMapping(adapter, 'saved', before.document.sheets[0].id, { eid: 'Unavailable column' });
+    assert.equal(attempt.result?.state, 'refused');
+    assert.equal(adapter.draft('saved'), before);
+    assert.equal(client.workbookSave.mock.calls.length, 0);
   });
   it('sends an edit made while an earlier save is still in flight', async () => {
     const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
