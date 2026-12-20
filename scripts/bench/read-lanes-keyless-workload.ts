@@ -1,6 +1,10 @@
+import { pathToFileURL } from "node:url";
+import { z } from "zod";
+import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
+import { benchPath } from "./bench-workspace.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
+import { LOCAL_OPERATOR_ACTOR_ID, NotificationIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
 
@@ -32,11 +36,21 @@ export function initializeKeylessWorkload(database: AuthorityDatabase) {
   });
 }
 
-export function writeKeylessWorkload(database: AuthorityDatabase, workload: ReturnType<typeof initializeKeylessWorkload>) {
+export async function writeKeylessWorkload(admission: RuntimeAdmission, workload: ReturnType<typeof initializeKeylessWorkload>) {
   const { noticeIds: [notificationId], slots: [slot] } = workload;
   if (notificationId === undefined || slot === undefined) throw new Error("read-lanes-model-workload-empty");
-  const now = systemClock.now().toISOString();
-  database.withAuthorityTransaction(authority => {
+  benchPath(admission.stateRoot);
+  const { submitWitnessWrite } = await import("../../src/backend/storage/sqlite/witness-write-client.js");
+  return submitWitnessWrite(admission, { notificationId, workerId: slot.workerId, workflow: slot.workflow }, new URL(import.meta.url));
+}
+
+const KeylessWrite = z.strictObject({ notificationId: NotificationIdSchema, workerId: WorkerIdSchema, workflow: WorkflowIdSchema });
+
+if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const { runWitnessWriteWorker } = await import("../../src/backend/storage/sqlite/witness-write-worker.js");
+  runWitnessWriteWorker((authority, input) => {
+    const { notificationId, ...slot } = KeylessWrite.parse(input);
+    const now = systemClock.now().toISOString();
     authority.notifications.updateState({ notificationId, expectedVersion: 1, status: "read", snooze: { state: "not-snoozed" }, updatedAt: now });
     authority.notificationHealth.put({ concern: "disk-space", active: true, occurrence: 1, observedAt: now, createdAt: now, samples: [] });
     const plan = authority.workerPools.plan({ workflow: slot.workflow, desiredWorkers: 2, expectedVersion: 1, requestedBy: LOCAL_OPERATOR_ACTOR_ID, now });

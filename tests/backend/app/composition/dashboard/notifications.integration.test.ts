@@ -1,3 +1,6 @@
+import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { once } from "node:events";
+import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { execFileSync } from "node:child_process";
 import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { describe, expect, it, vi } from "vitest";
@@ -10,7 +13,7 @@ import { syntheticStateRoot } from "../../../../support/helpers/synthetic-storag
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { NOTIFICATION_SCAN_BENCH_ENTRY, notificationScanClick } from "../../../../../scripts/bench/notification-scan.js";
 
-const { fixture, seedRun } = createNotificationCompositionTestWorld();
+const { fixture, seedRun } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
 
 describe("canonical notification producers", () => {
   it("publishes gate and write occurrences once across observation restarts", async () => {
@@ -23,6 +26,97 @@ describe("canonical notification producers", () => {
       await composition().observer.observe(); expect(f.inbox.get(row.notificationId)?.status).toBe("read"); expect(f.inbox.get(row.notificationId)?.count).toBe(1);
     } finally { await f.close(); }
   });
+});
+
+it.each(["proved", "unproved"])("stops after an unused prepared worker exits with closure %s", async proof => {
+  const f = await fixture();
+  const { observer } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock,
+    ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
+  const at = f.clock.now().toISOString();
+  f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({
+    concern: "wal-growth", observedAt: at, createdAt: at, active: false, occurrence: 0, samples: [],
+  }));
+  const owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
+  const closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+  const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await observer.observe();
+    f.clock.advanceWall(45_000);
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(owned).toHaveBeenCalledOnce();
+    const child = owned.mock.calls[0][0];
+    await once(child, "message");
+    const unproved = new Error("runtime-lifetime-child-close-unproved");
+    if (proof === "unproved") closed.mockImplementationOnce(() => { throw unproved; });
+    expect(child.kill("SIGKILL")).toBe(true);
+    await expect(write.mock.results[0].value).rejects.toThrow(proof === "proved" ? "witness-write-outcome-unknown" : unproved.message);
+    expect(closed).toHaveBeenCalledWith(child);
+    if (proof === "proved") await expect(observer.stop()).resolves.toBeUndefined();
+    else await expect(observer.stop()).rejects.toBe(unproved);
+    expect(write).toHaveBeenCalledOnce();
+    expect(f.db.authority.notificationHealth.get("wal-growth")?.observedAt).toBe(at);
+    expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+    owned.mockRestore();
+    closed.mockRestore();
+    write.mockRestore();
+    await observer.stop();
+    await f.close();
+  }
+});
+
+it("keeps the failure of an exited prepared worker when publication starts before stop", async () => {
+  const f = await fixture();
+  const controller = new AbortController();
+  const owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
+  const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+  const observe = notificationHealth.createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
+    signal: controller.signal, read: async () => ({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false }) });
+  f.inbox.onPublication(() => controller.abort());
+  try {
+    await observe("prepare");
+    const child = owned.mock.calls[0][0];
+    await once(child, "message");
+    expect(child.kill("SIGKILL")).toBe(true);
+    await expect(write.mock.results[0].value).rejects.toThrow("witness-write-outcome-unknown");
+    await expect(observe()).rejects.toThrow("witness-write-outcome-unknown");
+    expect(controller.signal.aborted).toBe(true);
+    expect(write).toHaveBeenCalledOnce();
+    expect(f.inbox.list("local-operator")).toHaveLength(1);
+    expect(f.db.authority.notificationHealth.get("disk-space")).toBeUndefined();
+  } finally {
+    controller.abort();
+    owned.mockRestore();
+    write.mockRestore();
+    await f.close();
+  }
+});
+
+it("prepares one worker before the next sample without recording health early and joins it on stop", async () => {
+  const f = await fixture();
+  const { observer } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock,
+    ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
+  const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await observer.observe();
+    const first = f.db.authority.notificationHealth.get("wal-growth");
+    f.clock.advanceWall(45_000);
+    await vi.advanceTimersByTimeAsync(45_000);
+    await observer.observe();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual(first);
+    await observer.stop();
+    await expect(write.mock.results[1].value).rejects.toThrow();
+    expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual(first);
+  } finally {
+    await observer.stop();
+    vi.useRealTimers();
+    write.mockRestore();
+    await f.close();
+  }
 });
 
 it.each([
@@ -41,6 +135,7 @@ it.each([
     f.clock.advanceWall(ageAtResume);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const resumed = compose();
+    const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
     const timer = startNotificationPolling(f.db, f.clock, resumed);
     try {
       await vi.advanceTimersByTimeAsync(0);
@@ -48,6 +143,8 @@ it.each([
       f.clock.advanceWall(wallAdvance);
       f.clock.advanceMonotonic(1000);
       await vi.advanceTimersByTimeAsync(1000);
+      expect(write).toHaveBeenCalledTimes(1);
+      await write.mock.results[0].value;
       expect(sampledAt()).toBe(f.clock.now().toISOString());
     } finally {
       clearInterval(timer);

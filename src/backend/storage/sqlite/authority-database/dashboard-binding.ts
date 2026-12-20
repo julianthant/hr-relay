@@ -1,3 +1,5 @@
+import { submitWitnessWrite } from "../witness-write-client.js";
+import type { NotificationHealthSchema } from "../notification-publications.js";
 import { calendarChangeIntervalClear } from "./change-position.js";
 import { activityRunWorkflows, bindApplicationActivity, readActivityEvidence, readActivityRuns, readFailurePatternPage, type ActivityEvidenceSelection, type ActivityPage, type ActivityReadConnection } from "./activity-reads.js";
 import { checkQueueDaySources, listItemAttemptHistorySources, listQueueItemAttempts, readQueueDayCounts, withDashboardQueueRead,
@@ -87,8 +89,17 @@ export function bindRunSummaryConnection(session: SessionReader<"assertOpen" | "
   };
 }
 
-export function bindDashboard(session: SessionReader<"activityReadConnection" | "queueReadConnection" | "runSummaryConnection">) {
+type HealthRecords = readonly z.input<typeof NotificationHealthSchema>[];
+
+export function bindDashboard(session: SessionReader<"admission" | "assertOpen" | "database" | "openMode" | "changeKey" | "activityReadConnection" | "queueReadConnection" | "runSummaryConnection">) {
   return {
+    async writeNotificationHealth(records: HealthRecords | Promise<HealthRecords>, signal?: AbortSignal, onUnusedClosed?: () => void) {
+      const owner = session();
+      owner.assertOpen();
+      if (owner.openMode !== "read-write" || owner.database.isTransaction || Array.isArray(records) && records.length === 0) throw new Error("health-write-scope-invalid");
+      const generation = await submitWitnessWrite(owner.admission, records, undefined, { signal, onUnusedClosed });
+      return { generation, key: owner.changeKey() };
+    },
     checkQueueDaySources: (day: string, previous?: number | QueueDayObservation) => checkQueueDaySources(session().queueReadConnection, day, previous),
     readApplicationActivity: bindApplicationActivity(session().activityReadConnection),
     inspectSchema: (): z.infer<typeof AuthoritySchemaInspectionSchema> => inspectSchema(session().runSummaryConnection),

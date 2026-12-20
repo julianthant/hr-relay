@@ -158,8 +158,8 @@ function publicationPark(source: { event: unknown } | undefined): NotificationPa
 
 export function notificationStandingSources(repositories: {
   runs: { get(runId: string): { lifecycle: RunLifecycle } | undefined };
-  notificationPublications: { latest(notificationId: string): { event: unknown } | undefined };
-  notificationHealth: { get(concern: string): { active: boolean } | undefined };
+  notificationPublications: { latest(notificationId: string): { event: unknown; occurredAt: string } | undefined };
+  notificationHealth: { get(concern: string): { active: boolean; observedAt: string } | undefined };
   commands: { readForNotice(commandId: string): { result?: unknown } | undefined };
 }): NotificationStandingSources {
   return {
@@ -167,8 +167,12 @@ export function notificationStandingSources(repositories: {
     noticePark: notificationId => publicationPark(repositories.notificationPublications.latest(notificationId)),
     storageConcern: notificationId => {
       const source = repositories.notificationPublications.latest(notificationId);
-      const event = source === undefined ? undefined : NotificationTriggerEventSchema.parse(source.event);
-      return event?.kind === "storage-degraded" ? event.concern : undefined;
+      if (source === undefined) return;
+      const event = NotificationTriggerEventSchema.parse(source.event);
+      if (event.kind !== "storage-degraded") return;
+      const health = repositories.notificationHealth.get(event.concern);
+      if (health === undefined || Date.parse(health.observedAt) < Date.parse(source.occurredAt)) return;
+      return event.concern;
     },
     concernActive: concern => repositories.notificationHealth.get(concern)?.active,
     commandSettled: commandId => { const read = repositories.commands.readForNotice(commandId); return read === undefined ? undefined : read.result !== undefined; },

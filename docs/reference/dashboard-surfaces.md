@@ -434,7 +434,12 @@ No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
 closes the popover; a target that cannot open raises a toast without navigating to an approximate workflow, and a deleted run says so
-on its own row. Storage notices show their details in place. Clear dismisses them without opening Settings. Repeats fold into one row with a count: a failure folds across runs for the
+on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
+health observation. During that interval the server refuses Clear and any Clear all selection that includes the warning.
+If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it
+without opening Settings. Clear all skips the warning while the condition is still active.
+
+Repeats fold into one row with a count: a failure folds across runs for the
 same workflow, person and failure text, with its repeating notice; every other event folds per run. Unread failures and waits, and every notice still waiting on the operator, sit under
 Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
 the shared toast; the bell opens the inbox.

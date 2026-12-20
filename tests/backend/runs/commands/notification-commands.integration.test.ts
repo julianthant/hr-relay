@@ -6,7 +6,8 @@ import { createNotificationInboxTestWorld } from "../../../support/helpers/backe
 import { HASH_C, LATER, NOW, UUID_2 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { projectNotificationTrigger } from "../../../../src/rules/notifications/notification-triggers.js";
+import { notificationStanding } from "../../../../src/models/notifications/notifications.js";
+import { notificationStandingSources, projectNotificationTrigger } from "../../../../src/rules/notifications/notification-triggers.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
 const profileFixtures = createProfileFixtureSet();
@@ -63,6 +64,34 @@ describe("clearing notifications", () => {
     database.authority.notifications.create(record({ notificationId: standing, dedupeFingerprint: "3".repeat(64), trigger: "storage", title: "Storage needs attention", count: 4, links: [{ kind: "storage", diagnosticFingerprint: "d".repeat(64) }] }));
     assert.equal(kernel.execute(one(standing)).state, "applied");
     assert.equal(database.authority.notifications.get(standing)?.count, 4);
+    assert.deepEqual(listed(database), []);
+  });
+
+  it("refuses Clear All during a recurring storage warning and after a failed health commit until recovery", async () => {
+    const { database, kernel } = await harness();
+    const id = randomUUID(), other = randomUUID();
+    const event = { kind: "storage-degraded", concern: "disk-space", state: "degraded", diagnosticFingerprint: HASH_C } as const;
+    const row = record({ ...projectNotificationTrigger(event), notificationId: id, count: 2, lastSeenAt: LATER, updatedAt: LATER });
+    const prior = { concern: event.concern, active: false, createdAt: NOW, observedAt: NOW, occurrence: 1, samples: [] };
+    database.authority.notifications.create(record({ notificationId: other }));
+    database.authority.notifications.create(row);
+    database.withAuthorityTransaction(repos => {
+      repos.notificationHealth.put(prior);
+      repos.notificationPublications.create({ sourceId: HASH_C, actorId: ACTOR, notificationId: id, event, occurredAt: LATER, createdAt: LATER, adopted: false });
+    });
+    const standing = () => notificationStanding(row, notificationStandingSources(database.authority));
+    assert.equal(standing(), true);
+    assert.equal(kernel.execute(clear([[other, 1], [id, 1]])).state, "rejected");
+    assert.deepEqual(listed(database), [id, other].sort());
+    assert.throws(() => database.withAuthorityTransaction(repos => {
+      repos.notificationHealth.put({ ...prior, active: true, occurrence: 2, observedAt: LATER });
+      throw new Error("health commit failed");
+    }), /health commit failed/u);
+    assert.equal(kernel.execute(one(id)).state, "rejected");
+    assert.equal(standing(), true);
+    database.withAuthorityTransaction(repos => repos.notificationHealth.put({ ...prior, observedAt: "2026-07-31T17:02:00.000Z" }));
+    assert.equal(standing(), false);
+    assert.equal(kernel.execute(clear([[other, 1], [id, 1]])).state, "applied");
     assert.deepEqual(listed(database), []);
   });
 

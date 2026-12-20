@@ -1,7 +1,9 @@
+import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
@@ -15,7 +17,7 @@ import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harne
 import { createNotificationCompositionTestWorld, createTestTrustNotifications as createTrustNotifications } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { releaseSeededWriteOwners } from "../../../../support/helpers/timeline-write-fixture.js";
 
-const { fixture, seedRun } = createNotificationCompositionTestWorld();
+const { fixture, seedRun } = createNotificationCompositionTestWorld(() => createBoundProfileFixture({ sharedMachine: true }));
 
 function storedHealthConcerns(path: string): string[] {
   const database = new DatabaseSync(path, { readOnly: true });
@@ -266,10 +268,10 @@ describe("canonical notification producers", () => {
       const observe = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: () => readNotificationHealth({ admission: syntheticStateRoot(f.root), database: f.db, reader: f.reader, stateRoot: f.root, clock: f.clock }) });
       await observe();
       expect(lists).toHaveBeenCalledTimes(1);
-      const transaction = f.db.withAuthorityTransaction.bind(f.db);
+      const transaction = f.db.dashboard.writeNotificationHealth.bind(f.db.dashboard);
       let peerCommitted = false;
-      const spy = vi.spyOn(f.db, "withAuthorityTransaction").mockImplementation((work: Parameters<typeof transaction>[0]) => {
-        const result = transaction(work);
+      const spy = vi.spyOn(f.db.dashboard, "writeNotificationHealth").mockImplementation(async records => {
+        const result = await transaction(records);
         if (!peerCommitted) { peerCommitted = true; other.exec("CREATE TABLE peer_probe(x); DROP TABLE peer_probe"); }
         return result;
       });
@@ -311,6 +313,144 @@ describe("canonical notification producers", () => {
       await observe();
       expect(lists).toHaveBeenCalledTimes(2);
     } finally { lists.mockRestore(); await f.close(); }
+  });
+  it("reads WAL twice for freshness, once for occurrence and once for scheduling after settlement", async () => {
+    const f = await fixture();
+    const { observer } = createTrustNotifications({ admission: syntheticStateRoot(f.root), database: f.db,
+      clock: f.clock, ids: sequentialIdFactory("health"), reader: f.reader, stateRoot: f.root });
+    const get = vi.spyOn(StatementSync.prototype, "get");
+    const reads = () => get.mock.calls.filter(args => args.some(value => value === "wal-growth")).length;
+    try {
+      await observer.observe();
+      expect(reads()).toBe(4);
+      expect(observer.healthDueAt()).toBe(f.clock.nowMs() + 60_000);
+      const wal = f.db.authority.notificationHealth.get("wal-growth");
+      expect(wal).toMatchObject({ active: false, occurrence: 0 });
+      expect(wal?.samples).toHaveLength(1);
+      expect(wal?.samples[0]?.at).toBe(f.clock.now().toISOString());
+      expect(wal?.samples[0]?.bytes).toBeTypeOf("number");
+      expect(wal?.samples[0]?.bytes).toBeGreaterThanOrEqual(0);
+      get.mockClear();
+      f.clock.advanceWall(59_999);
+      await observer.observe();
+      expect(reads()).toBe(2);
+      expect(observer.healthDueAt()).toBe(f.clock.nowMs() + 1);
+    } finally {
+      get.mockRestore();
+      await observer.stop();
+      await f.close();
+    }
+  });
+  it("closes the unused worker without publishing if WAL becomes fresh during discovery", async () => {
+    const f = await fixture();
+    const at = f.clock.now().toISOString();
+    const fresh = { concern: "wal-growth", observedAt: at, createdAt: at, occurrence: 1, active: false, samples: [] };
+    const closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+    try {
+      await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => {
+        await yieldTurn();
+        f.db.withAuthorityTransaction(repos => repos.notificationHealth.put(fresh));
+        return { freeBytes: 0, walBytes: 1, failedBackups: [], leaseExpired: false };
+      } })();
+      expect(closed).toHaveBeenCalledOnce();
+      expect(f.inbox.list("local-operator")).toEqual([]);
+      expect(storedHealthConcerns(f.path)).toEqual(["wal-growth"]);
+      expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual(fresh);
+    } finally {
+      closed.mockRestore();
+      await f.close();
+    }
+  });
+  it("assembles samples from the post-discovery WAL row and reads occurrence again after disk publication", async () => {
+    const f = await fixture();
+    const createdAt = f.clock.now().toISOString();
+    const bytes = 256 * 1024 ** 2;
+    f.clock.advanceWall(60_000);
+    const observedAt = f.clock.now().toISOString();
+    const samples = [{ at: createdAt, bytes }, { at: observedAt, bytes: bytes + 1 }];
+    const prior = { concern: "wal-growth", createdAt, observedAt, occurrence: 1, active: false, samples };
+    f.clock.advanceWall(60_000);
+    const at = f.clock.now().toISOString();
+    f.inbox.onPublication(({ event }) => {
+      if (event.kind === "storage-degraded" && event.concern === "disk-space") {
+        f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ ...prior, occurrence: 4, samples: [] }));
+      }
+    });
+    try {
+      await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => {
+        f.db.withAuthorityTransaction(repos => repos.notificationHealth.put(prior));
+        return { freeBytes: 0, walBytes: bytes + 2, failedBackups: [], leaseExpired: false };
+      } })();
+      expect(f.db.authority.notificationHealth.get("wal-growth")).toEqual({
+        ...prior, observedAt: at, active: true, occurrence: 5, samples: [...samples, { at, bytes: bytes + 2 }],
+      });
+      expect(f.inbox.list("local-operator")).toHaveLength(2);
+    } finally { await f.close(); }
+  });
+  it("starts the first worker alongside discovery and proves its closure when stopped before publication", async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const reading = Promise.withResolvers<NotificationHealthReading>();
+    const owned = vi.spyOn(RuntimeLifetimeLock.prototype, "observeOwnedChildClosure");
+    const closed = vi.spyOn(RuntimeLifetimeLock.prototype, "assertOwnedChildClosed");
+    const read = vi.fn(() => reading.promise);
+    try {
+      const pass = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, signal: controller.signal, read })();
+      await yieldTurn();
+      const child = owned.mock.calls[0]?.[0];
+      controller.abort();
+      reading.resolve({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false });
+      await pass;
+      expect(read).toHaveBeenCalledOnce();
+      expect(child).toBeDefined();
+      expect(closed).toHaveBeenCalledWith(child);
+      expect(f.inbox.list("local-operator")).toEqual([]);
+      expect(storedHealthConcerns(f.path)).toEqual([]);
+    } finally {
+      owned.mockRestore();
+      closed.mockRestore();
+      await f.close();
+    }
+  });
+  it("keeps the first health write through settlement when publication triggers stop", async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
+    let started = false;
+    f.inbox.onPublication(() => {
+      started = write.mock.calls.length === 1;
+      controller.abort();
+    });
+    try {
+      await createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, signal: controller.signal,
+        read: async () => ({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false }) })();
+      expect(started).toBe(true);
+      expect(controller.signal.aborted).toBe(true);
+      expect(f.db.authority.notificationHealth.get("disk-space")?.active).toBe(true);
+    } finally {
+      write.mockRestore();
+      await f.close();
+    }
+  });
+  it("leaves a published warning visible when the prepared write fails", async () => {
+    const f = await fixture();
+    const failed = Promise.withResolvers<never>();
+    const write = vi.spyOn(f.db.dashboard, "writeNotificationHealth").mockReturnValueOnce(failed.promise);
+    const published = Promise.withResolvers<void>();
+    f.inbox.onPublication(() => published.resolve());
+    try {
+      const pass = createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox,
+        read: async () => ({ freeBytes: 0, walBytes: 0, failedBackups: [], leaseExpired: false }) })();
+      await published.promise;
+      failed.reject(new Error("witness-write-outcome-unknown"));
+      await expect(pass).rejects.toThrow("witness-write-outcome-unknown");
+      expect(write).toHaveBeenCalledOnce();
+      expect(f.inbox.list("local-operator")).toHaveLength(1);
+      expect(storedHealthConcerns(f.path)).toEqual([]);
+    } finally {
+      write.mockRestore();
+      await f.close();
+    }
   });
   it("does not write health after stopping during heartbeat sampling", async () => {
     const f = await fixture();
@@ -425,7 +565,7 @@ describe("canonical notification producers", () => {
     try {
       const reading: NotificationHealthReading = { freeBytes: 2 * 1024 ** 3, walBytes: 256 * 1024 ** 2, failedBackups: [], leaseExpired: false };
       const observe = () => createNotificationHealthObserver({ database: f.db, clock: f.clock, inbox: f.inbox, read: async () => reading })();
-      const transaction = vi.spyOn(f.db, "withAuthorityTransaction");
+      const transaction = vi.spyOn(f.db.dashboard, "writeNotificationHealth");
       try {
         await observe();
         expect(transaction).toHaveBeenCalledTimes(1);
