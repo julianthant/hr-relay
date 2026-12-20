@@ -87,7 +87,16 @@ const PROBLEM = {
   "confirmation-required": validate("Validate asking for confirmation", {
     executeCommand: answer({ state: "confirmation-required", warningDigest: "a".repeat(64), message: "Confirm the repeat warning." }),
   }),
-  conflict: validate("Validate on a session that changed", { executeCommand: answer({ state: "conflict", currentVersion: 9, message: "The session changed." }) }),
+  conflict: scene("Validate on a session that changed", () => {
+    let session = VALIDATED;
+    return served(session, {
+      intakeSession: async () => session,
+      executeCommand: async request => {
+        session = intakeSession("validated", { expectedVersion: 9 });
+        return answer({ state: "conflict", currentVersion: session.expectedVersion, message: "The session changed." })(request);
+      },
+    });
+  }, VALIDATED.intakeSessionId, { then: page => press(page, "Re-validate") }),
   "not-sent": validate("Validate the dashboard refused to send", { executeCommand: async () => { throw refusedBeforeSending; } }),
   "lost-reply": validate("Validate whose answer never arrived", { executeCommand: async () => { throw new Error("offline"); } }),
   unverified: validate("Validate answered for a different step", {

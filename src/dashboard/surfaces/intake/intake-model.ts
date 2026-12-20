@@ -96,8 +96,14 @@ function settleFocus(holder: HTMLElement, trigger: Element | null): void {
   if (!holder.isConnected || (document.activeElement !== holder && !focusLost())) return;
   const reusable = trigger instanceof HTMLElement && trigger !== holder && trigger !== document.body
     && trigger.isConnected && !trigger.matches(":disabled");
-  if (reusable && holder.querySelector("[data-intake-problem]") === null) trigger.focus();
-  else if (focusLost()) holder.focus();
+  if (holder.querySelector("[data-intake-problem]") !== null || holder.querySelector('[role="status"]')?.textContent) {
+    if (focusLost()) holder.focus();
+    return;
+  }
+  if (reusable) trigger.focus();
+  if (document.activeElement === holder || focusLost()) {
+    holder.parentElement?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }
 }
 
 export function holdStatusFocus(node: HTMLElement | null): (() => void) | undefined {

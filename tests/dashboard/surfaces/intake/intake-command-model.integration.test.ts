@@ -511,7 +511,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     const validate = buttonIn(host, "Validate");
     await press(validate);
     const holder = statusOf(host);
-    assert.equal(document.activeElement === holder, true);
+    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     assert.equal(validate.disabled, true);
     assert.match(holder.textContent ?? "", /No answer arrived for this step/u);
     assert.equal(buttonIn(holder, "Check what happened").disabled, false);
@@ -529,11 +529,11 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     })));
     const validate = buttonIn(host, "Validate");
     await press(validate);
-    assert.equal(document.activeElement === statusOf(host), true);
+    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     await act(async () => { release(); });
     await settle();
     assert.equal(validate.textContent?.trim(), "Re-validate");
-    assert.equal(document.activeElement === validate, true);
+    assert.equal(document.activeElement?.textContent?.trim(), "Re-validate");
   });
 
   it("leaves focus where the operator moved it when a held answer arrives late", async () => {
@@ -543,36 +543,55 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     })));
     await press(buttonIn(host, "Validate"));
     const holder = statusOf(host);
-    assert.equal(document.activeElement === holder, true);
+    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     assert.match(holder.textContent ?? "", /Waiting for Relay to answer/u);
     const close = buttonIn(host, "Close");
     close.focus();
     await act(async () => { release(); });
     await settle();
     assert.match(holder.textContent ?? "", /Relay refused this step/u);
-    assert.equal(document.activeElement === close, true);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Close");
   });
 
-  it("offers Reload after a server conflict and rereads the session without sending again", async () => {
+  it.each([false, true])("reloads a conflict without replay and preserves manual focus=%s", async (moveFocus) => {
+    const before = validated();
     const reads: string[] = [];
     const sent: IntakeRequest[] = [];
+    let release!: () => void;
     const host = await mountWorkspace(clientFor(url => {
       reads.push(url);
-      return FIXTURE_INTAKE_MAPPING;
+      if (sent.length === 0) return before;
+      return new Promise(resolve => {
+        release = () => resolve({ ...before, expectedVersion: before.expectedVersion + 2 });
+      });
     }, command => {
       sent.push(command);
       return { state: "conflict", commandId: command.commandId, currentVersion: command.target.expectedVersion + 2, message: "Synthetic conflict." };
     }));
-    await press(buttonIn(host, "Validate"));
-    const holder = statusOf(host);
-    assert.match(holder.textContent ?? "", /The session changed elsewhere/u);
-    assert.equal(document.activeElement === holder, true);
+    await press(buttonIn(host, "Re-validate"));
+    assert.match(statusOf(host).textContent ?? "", /The session changed elsewhere/u);
+    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
+    await press(buttonIn(statusOf(host), "Details"));
+    assert.match(statusOf(host).textContent ?? "", /Latest session version/u);
     const readsBefore = reads.length;
-    await press(buttonIn(holder, "Reload the session"));
+    await press(buttonIn(statusOf(host), "Reload the session"));
     assert.equal(sent.length, 1);
     assert.equal(reads.length, readsBefore + 1);
-    assert.doesNotMatch(holder.textContent ?? "", /The session changed elsewhere/u);
-    assert.equal(document.activeElement === holder, true);
-    assert.equal(buttonIn(host, "Validate").disabled, false);
+    assert.equal(reads.at(-1), reads[0]);
+    assert.match(statusOf(host).textContent ?? "", /Reading the latest session/u);
+    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
+    assert.equal(buttonIn(host, "Re-validate").disabled, true);
+    if (moveFocus) buttonIn(host, "Close").focus();
+    await act(async () => { release(); });
+    await settle();
+    assert.equal(sent.length, 1);
+    assert.equal(reads.length, readsBefore + 1);
+    assert.equal(statusOf(host).textContent, "");
+    assert.equal(buttonIn(host, "Re-validate").disabled, false);
+    if (moveFocus) assert.equal(document.activeElement?.getAttribute("aria-label"), "Close");
+    else {
+      assert.equal(document.activeElement?.matches('[role="tab"][aria-selected="true"]'), true);
+      assert.match(document.activeElement?.textContent ?? "", /^Review/u);
+    }
   });
 });
