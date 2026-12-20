@@ -16,6 +16,10 @@ export const sourceBoundReadContract = defineTaskContract({ id: taskId("ocr/extr
   input: Input, output: Output, errorCodes: ["provider-unavailable"], subject: { kind: "none", reason: "synthetic read-only source proof" },
   scenarios: [scenario], freshness: { defaultMaxAgeMs: Number.POSITIVE_INFINITY, defaultOverride: "forbidden" },
   provenance: { default: "live" }, example: { eid: "10812345" } });
+export const eligibilityRead = defineTaskContract({ id: sourceBoundReadContract.id, title: sourceBoundReadContract.title, effect: "read",
+  input: Input, output: Output, errorCodes: sourceBoundReadContract.errorCodes, subject: sourceBoundReadContract.subject,
+  scenarios: [scenario], freshness: { defaultMaxAgeMs: 30000, defaultOverride: "forbidden" },
+  provenance: { default: "live" }, example: sourceBoundReadContract.example });
 export const sourceBoundReadDescriptor = defineWorkflowDescriptor({ id: "source-read", version: 1,
   contractFingerprint: "a".repeat(64), code: "sr", label: "Source read", icon: "Search", category: "operations",
   canonicalInput: defineCanonicalInput(Input, z.strictObject({ eid: EidSchema, memo: z.string().optional() }), [{ eid: "10812345" }]),

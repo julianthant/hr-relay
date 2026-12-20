@@ -273,6 +273,12 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
 }>): ChildRunExecutor {
   const { authority, admission } = dependencies;
   return {
+    verifyRetainedChild(context, evidence) {
+      const [planned] = planChildren(dependencies, { ...context, owner: context.node, leaves: [context] });
+      if (planned === undefined) throw new Error("delegation-plan-unavailable");
+      verifyPlan(evidence.manifest, planned.plan);
+      for (const child of evidence.children) assertChildBinding(context.run, child.run, context, planned.target);
+    },
     async executeChildRuns(batch) {
       batch.signal.throwIfAborted();
       authority.withAuthorityReadSnapshot(() => assertHeldParent(batch, requireRun(authority, batch.run.envelope.runId)));

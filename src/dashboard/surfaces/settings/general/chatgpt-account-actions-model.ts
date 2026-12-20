@@ -35,7 +35,7 @@ function useRestoredFocus(accountState: string, pending: PendingAction | undefin
   }, [accountState, pending, region, actionFocus]);
 }
 
-export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGptAccountSnapshot["state"]) {
+export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGptAccountSnapshot["state"], readOnly: boolean) {
   const [pending, setPending] = useState<PendingAction>();
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
@@ -47,6 +47,7 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
   const actionFocus = useRef<HTMLElement | null>(null);
   const region = useRef<HTMLDivElement>(null);
   useRestoredFocus(accountState, pending, region, actionFocus);
+  if (readOnly && confirming) setConfirming(false);
   if (seenState !== accountState) {
     setSeenState(accountState);
     if (accountState === "signing-in" || accountState === "sign-in-expired") {
@@ -55,7 +56,7 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
     }
   }
   const run = async (action: PendingAction, work: () => Promise<void>, failed: (current: boolean) => void) => {
-    if (locked.current) return;
+    if (readOnly || locked.current) return;
     locked.current = true;
     const request = ++actionEpoch.current;
     const active = document.activeElement;
@@ -71,7 +72,7 @@ export function useAccountActions(port: ChatGptAccountPort, accountState: ChatGp
       }
     }
   };
-  const actions: AccountActions = { pending, error, disconnectError, confirm: () => setConfirming(true),
+  const actions: AccountActions = { pending, error, disconnectError, confirm: () => { if (!readOnly) setConfirming(true); },
     signIn: () => void run("sign-in", () => port.signIn({ usePlan: true }), current => { if (current) setError(ERROR_CATALOG.CHATGPT_CONNECT_FAILED.text); }),
     cancel: () => void run("cancel", () => port.cancelSignIn(), current => { if (current) setError("Sign-in cancellation could not be confirmed. Try again."); }),
     disconnect: () => {

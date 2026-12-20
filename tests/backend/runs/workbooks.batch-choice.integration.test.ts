@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterAll, it } from "vitest";
+import { afterEach, it } from "vitest";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { referenceCheckpoint } from "../../../src/backend/runs/workbook-reference-checkpoint.js";
+import { ReadWorkbookReference } from "../../../src/models/processing/workbooks/read-reference.js";
+import { PositiveIntSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { buildRunWorkbookSection } from "../../../src/backend/runs/workbooks.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
-import { WORKSHEET_ROW_CHOICE_GATE } from "../../../src/models/processing/workbooks/reference-choice.js";
+import { authenticateRecheckGate } from "../../../src/backend/runtime/execution/recheck-evidence.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import { deriveGateResultCheckpointFingerprint, OperatorGateResultRecordSchema } from "../../../src/models/workflow/gates.js";
+import { WorksheetRowChoiceSchema, WORKSHEET_ROW_CHOICE_GATE } from "../../../src/models/processing/workbooks/reference-choice.js";
 import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
@@ -12,7 +18,7 @@ import { replaceOcrAuditRead, replaceOcrCommandRead } from "../../support/helper
 import { assertContinuedWorksheetReceipt, rerunAfterWorksheetChoice } from "../../support/helpers/backend/worksheet-choice-continuation.js";
 
 const world = createI9CheckStartWorld();
-afterAll(world.cleanup);
+afterEach(world.cleanup);
 
 async function parkBatch(signal: AbortSignal) {
   const f = await world.fixture({ multiSheet: "conflicting", singlePdf: true });
@@ -34,6 +40,12 @@ it("settles a continued worksheet choice and refuses its receipt if the source c
   const signal = new AbortController().signal;
   const f = await parkBatch(signal);
   const { database, canonical, parked, root } = f;
+  const reference = { nodeId: "read-reference", contract: ReadWorkbookReference };
+  assert.equal(referenceCheckpoint(database.authority, parked, false, reference)?.runId, parked.envelope.runId);
+  const { continuation: _continuation, ...envelope } = parked.envelope;
+  const freshAttempt = { ...parked, envelope: { ...envelope, runId: RunIdSchema.parse(randomUUID()),
+    attempt: PositiveIntSchema.parse(parked.envelope.attempt + 1) } };
+  assert.equal(referenceCheckpoint(database.authority, freshAttempt, false, reference), undefined);
   const choice = buildRunWorkbookSection(database.authority, parked).referenceChoices?.[0]?.resolution;
   assert.ok(choice?.state === "available");
   const row = choice.candidates.find(candidate => candidate.sheetId === "archive");
@@ -44,6 +56,26 @@ it("settles a continued worksheet choice and refuses its receipt if the source c
     payload: { sheetId: row.sheetId, rowId: row.rowId, referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion } });
   assert.equal(outcome.state, "applied");
   assert.equal(database.authority.runs.get(parked.envelope.runId)?.lifecycle.state, "queued");
+
+  const gate = database.authority.gateResults.get(`${parked.envelope.runId}:${WORKSHEET_ROW_CHOICE_GATE}`);
+  const node = descriptorRuntimeNodes(root.descriptor).find(item => item.id === WORKSHEET_ROW_CHOICE_GATE);
+  assert.ok(gate && "commandId" in gate && node?.kind === "gate");
+  const check = (candidate: typeof gate) => authenticateRecheckGate({ initial: parked, deps: { authority: database } }, node, candidate,
+    { fencedAt: Date.parse(gate.resolvedAt), scope: { input: parked.input.parsed.value, outputs: {} } });
+  check(gate);
+  const audit = database.authority.commandAudits.findByCommand(commandId);
+  assert.ok(audit);
+  const originalTransaction = database.withAuthorityTransaction.bind(database);
+  database.withAuthorityTransaction = work => originalTransaction(repositories =>
+    work(replaceOcrAuditRead(repositories, commandId, { ...audit, versionChanges: [] })));
+  try {
+    assert.throws(() => check(gate), /recheck-gate-approval-unproved/u);
+  } finally {
+    database.withAuthorityTransaction = originalTransaction;
+  }
+  const value = WorksheetRowChoiceSchema.parse(gate.result.value);
+  const altered = { ...gate.result, value: WorksheetRowChoiceSchema.parse({ ...value, rows: value.rows.map(item => ({ ...item, sheetId: "history" })) }) };
+  assert.throws(() => check({ ...gate, result: altered, checkpointFingerprint: deriveGateResultCheckpointFingerprint(altered) }), /recheck-gate-approval-unproved/u);
 
   const continued = rerunAfterWorksheetChoice(f, root.descriptor, parked);
   const runId = continued.rerun.envelope.runId;
@@ -69,4 +101,41 @@ it("settles a continued worksheet choice and refuses its receipt if the source c
     }
   }
   assert.deepEqual(receipts.ensureReceipt(runId), receipt);
+});
+
+it("refuses an applied intermediate row choice even after a lost reply and final selection", async () => {
+  const signal = new AbortController().signal;
+  const f = await world.fixture({ multiSheet: "two-conflicts", singlePdf: true });
+  const { canonical, database, run, root } = f;
+  await canonical.execute(run, signal);
+  f.approveNext();
+  const { run: parked } = await canonical.execute(run, signal);
+  assert.ok(parked?.lifecycle.state === "parked-gate");
+  const choices = buildRunWorkbookSection(database.authority, parked).referenceChoices;
+  assert.equal(choices?.length, 2);
+  const select = (index: number) => {
+    const choice = choices?.[index]?.resolution;
+    assert.ok(choice?.state === "available");
+    const row = choice.candidates.find(item => item.sheetId === "archive");
+    assert.ok(row);
+    const request = { commandId: randomUUID(), family: "run", type: "resolve-workbook-reference-row",
+      source: "run-detail", requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: choice.target,
+      payload: { sheetId: row.sheetId, rowId: row.rowId, referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion } };
+    assert.equal(canonical.kernel.execute(request).state, "applied");
+    assert.equal(canonical.kernel.execute(request).state, "already-applied");
+    return request;
+  };
+  const first = select(0);
+  const key = `${parked.envelope.runId}:${WORKSHEET_ROW_CHOICE_GATE}`;
+  assert.equal(database.authority.gateResults.get(key), undefined);
+  assert.equal(database.authority.runs.get(parked.envelope.runId)?.lifecycle.state, "parked-gate");
+  select(1);
+  const gate = database.authority.gateResults.get(key);
+  const node = descriptorRuntimeNodes(root.descriptor).find(item => item.id === WORKSHEET_ROW_CHOICE_GATE);
+  assert.ok(gate && "commandId" in gate && node?.kind === "gate");
+  const pending = OperatorGateResultRecordSchema.parse({ ...gate, commandId: first.commandId });
+  const context = { initial: parked, deps: { authority: database } };
+  const evidence = { fencedAt: Date.parse(gate.resolvedAt), scope: { input: parked.input.parsed.value, outputs: {} } };
+  authenticateRecheckGate(context, node, gate, evidence);
+  assert.throws(() => authenticateRecheckGate(context, node, pending, evidence), /recheck-gate-approval-unproved/u);
 });

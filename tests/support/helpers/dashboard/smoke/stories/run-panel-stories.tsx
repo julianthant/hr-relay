@@ -136,7 +136,9 @@ const DECISION: Record<RunDecisionType, Story> = {
   "identity-mismatch": exampleStory("One matching person, awaiting approval", "review-identity"),
   "pick-person": exampleStory("Several candidates to pick from", "review-candidates"),
   "pick-row": decisionStory("Pick a workbook row", RUN_DECISIONS["pick-row"]),
-  "review-before-write": decisionStory("Review before the write", RUN_DECISIONS["review-before-write"]),
+  "review-before-write": panel("Review before the write", {
+    steps: decisionSteps("run-decision-entry", RUN_DECISIONS["review-before-write"]), timeline: logTimelineSample("waiting"),
+  }, DECISION_READY),
   "write-parked": exampleStory("A write that may not have saved", "parked"),
   "write-unknown": exampleStory("A Kuali save that did not confirm", "parked-kuali"),
   "read-back-failed": exampleStory("A saved write that could not be read back", "parked-read-back"),
@@ -172,7 +174,10 @@ const ANSWERED = {
   cancelled: decisionStory("A cancelled run", answered("cancel-run", "Cancel run")),
 } satisfies Record<AnsweredKind, Story>;
 
-const writeStory = (state: WriteState, id: string): Story => exampleStory(`A failure while the write is ${state}`, id);
+const writeStory = (state: WriteState, id: string): Story => {
+  const { steps, timeline } = exampleScenario(id);
+  return panel(`A failure while the write is ${state}`, { steps, timeline }, DECISION_READY);
+};
 const WRITE = {
   "not-attempted": writeStory("not-attempted", "failure-no-write"), prepared: writeStory("prepared", "failure-prepared"),
   attempting: writeStory("attempting", "failure-attempting"), committed: writeStory("committed", "failure-committed"),

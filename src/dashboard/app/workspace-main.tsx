@@ -1,3 +1,4 @@
+import { useDashboardReadOnlyReason } from "../state/client-context-model.js";
 import { Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
@@ -46,7 +47,9 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
 }
 
 function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
-  return <div className="flex min-h-0 flex-1">
+  const reason = useDashboardReadOnlyReason();
+  return <div className="flex min-h-0 flex-1 flex-col">
+    {reason !== undefined && <p role="status" className="px-3 py-1 text-caption text-ui-muted">{reason}</p>}
     <div className="relative min-h-0 min-w-0 flex-1">
       <div className="dashboard-panel-columns">
         <WorkspaceQueueColumn workspace={workspace} />

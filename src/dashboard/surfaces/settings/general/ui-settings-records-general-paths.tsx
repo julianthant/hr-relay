@@ -1,6 +1,7 @@
+import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { Form } from "@heroui/react";
 import { SavingMark } from "../editor/settings-controls.js";
-import { useRef,useState,type ReactNode } from "react";
+import { useContext,useRef,useState,type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
 import {BodySection,Button,DateInput,Dialog,DialogContent,DialogFooter,Field,FormGroup,Input,PageHeading,Select,Switch, Notice, ResultRow, FailureNotice } from "../../../ds/ui.js";
@@ -121,14 +122,16 @@ function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearanc
 
 export function DeleteAccountControl({ presentation }: { presentation: DeleteAccountPresentation }) {
   const [confirming, setConfirming] = useState(false);
+  const readOnly = useContext(DashboardAccessContext) !== "installed";
+  if (readOnly && confirming) setConfirming(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const deleting = presentation.state === "deleting";
   const failed = presentation.state === "refused" || presentation.state === "uncertain";
   const note = failed ? presentation.message : deleting ? "Deleting your account…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
   return <BodySection title="Delete Account" description="Permanently erase your runs, history, and settings."><FormGroup label="Account">
     <ResultRow label="Delete account" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined}>{note}</span>}
-      value={<Button ref={trigger} variant="danger" disabled={presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Deleting…" : "Delete"}</Button>} />
-    <Dialog open={confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
+      value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Deleting…" : "Delete"}</Button>} />
+    <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} title="Delete Account" description="This erases your runs, history and settings. It can’t be undone." size="sm">
         <DialogFooter><Button variant="secondary" autoFocus onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" onClick={() => { if (presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Delete account</Button></DialogFooter>
       </DialogContent>

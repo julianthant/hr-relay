@@ -101,7 +101,7 @@ function watchTakeover(element: HTMLElement, onSettings: () => void): AbortContr
   return watch;
 }
 
-function useComposerFocus(panel: PanelRef, onOpenTarget: HubShellProps["onOpenTarget"], conversationId: string | undefined, list: boolean) {
+function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, conversationId, list, restoreFocus]: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const navigation = useRef([onOpenTarget, conversationId, list] as const);
   navigation.current = [onOpenTarget, conversationId, list];
   const focusComposer = useRef<string | undefined>(undefined);
@@ -128,13 +128,15 @@ function useComposerFocus(panel: PanelRef, onOpenTarget: HubShellProps["onOpenTa
     const id = focusComposer.current;
     focusComposer.current = undefined;
     if (id !== undefined) restoreComposer(id);
+    restoreFocus();
   });
   return onNavigation;
 }
 
-export function useShellAssistant(shell: HubShellProps, history: ShellHistory, readModels: boolean, [panel, conversationId, list]: readonly [PanelRef, string | undefined, boolean]) {
+export function useShellAssistant(shell: HubShellProps, history: ShellHistory, readModels: boolean, focus: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const { toast } = useToasts();
-  const onNavigation = useComposerFocus(panel, shell.onOpenTarget, conversationId, list);
+  const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
+  const [, conversationId] = focus;
   const { preference } = history;
   const served = useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, shellMounted: false, chatId: conversationId, commands: shell.commands,

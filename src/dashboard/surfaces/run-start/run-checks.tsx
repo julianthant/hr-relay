@@ -13,20 +13,25 @@ function RowEnd({ item, onFix }: { item: RunCheckRow; onFix: (item: RunCheckRow)
   return <Button variant="danger" size="sm" data-run-check-fix={item.check} onClick={() => onFix(item)}>{item.fix.label}</Button>;
 }
 
-export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecksState; onFix: (item: RunCheckRow) => void; onRecheck: () => void }) {
+function UnavailableChecks({ message, onRecheck }: { message: string; onRecheck: (() => void) | null }) {
+  return <FailureNotice sentence={message} action={onRecheck === null ? undefined : { label: "Check again", onClick: onRecheck }} />;
+}
+
+export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecksState; onFix: (item: RunCheckRow) => void; onRecheck: (() => void) | null }) {
   const rows = checks.state === "ready" ? checks.rows : [];
   const problems = rows.filter(row => row.verdict !== "pass");
   return <section aria-label="Checks" className="launch-section">
     <div className="launch-section-head">
-      <div>
+      <div className="flex-wrap">
         <h3>Checks</h3>
-        <span role="status" className={checks.state === "checking" ? STATUS : "sr-only"}>
+        <span role="status" className={checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full text-body text-ui-secondary" : "sr-only"}>
           {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
+          {checks.state === "sample-read-only" && checks.message}
           {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? "All checks passed" : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
         </span>
       </div>
     </div>
-    {checks.state === "unavailable" && <FailureNotice sentence={checks.message} action={{ label: "Check again", onClick: onRecheck }} />}
+    {checks.state === "unavailable" && <UnavailableChecks message={checks.message} onRecheck={onRecheck} />}
     {checks.state === "ready" && problems.length === 0 && <RunList label="Check results"><RunListRow title="Ready to start" lead={<Check aria-hidden className={`${dsIcon.lg} text-ui-positive`} />} /></RunList>}
     {checks.state === "ready" && problems.length > 0 && <RunList label="Check results">
       {problems.map(item =>

@@ -1,3 +1,4 @@
+import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { LAUNCH_CLEARED, useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StartCommandRequestSchema, CommandIdentityConflictError, type DashboardCommandRequest, type BulkRunCommandOutcome, type CommandResult } from "../../../rules/commands/commands.js";
@@ -27,11 +28,13 @@ function draftTextFor(draft: RerunDraft | undefined, source: RerunLaunchSource |
   return draft?.authority === authority && sameRerun(draft?.source, source) ? draft?.text : undefined;
 }
 
-export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authority?: object) {
+export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authority?: object, settingsOpen = false) {
   const navigation = useViewNavigation();
   const [localOpen, setLocalOpen] = useState(initialOpen);
   const open = navigation?.start ?? localOpen;
+  const allowOneClick = useDashboardReadOnlyReason() === undefined && !settingsOpen;
   const [oneClick, setOneClick] = useState<RerunLaunchSource>();
+  if (oneClick !== undefined && (!allowOneClick || !open)) setOneClick(undefined);
   const routeSetStart = navigation?.setStart;
   const routeUpdate = navigation?.update;
   const setOpen = useCallback((next: boolean) => {
@@ -57,10 +60,11 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
   }, [setOpen, setRerunSource]);
   const openRerun = useCallback((source: RerunLaunchSource, text?: string, inOneClick = false) => {
     rememberLauncher();
-    setOneClick(inOneClick ? source : undefined);
+    setOneClick(allowOneClick && inOneClick ? source : undefined);
     setRerunDraft(text === undefined ? undefined : { source, text, authority });
-    setRerunSource(source); setOpen(true);
-  }, [rememberLauncher, setOpen, setRerunSource, authority]);
+    setRerunSource(source);
+    setOpen(true);
+  }, [rememberLauncher, setOpen, setRerunSource, authority, allowOneClick]);
   const closeFocus = useCallback((event: Event) => {
     event.preventDefault();
     if (!mounted.current) return;
@@ -68,7 +72,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
     else restoreDashboardTakeoverFocus(document, RUN_START_DOOR_ID, mainRegionId);
   }, [mainRegionId]);
   const rerunInputText = draftTextFor(rerunDraft, rerunSource, authority);
-  const rerunInOneClick = open && sameRerun(oneClick, rerunSource);
+  const rerunInOneClick = allowOneClick && open && sameRerun(oneClick, rerunSource);
   return { open, setOpen, openStart, rerunInOneClick, openRerun, rerunSource, rerunInputText, closeFocus, rememberLauncher };
 }
 

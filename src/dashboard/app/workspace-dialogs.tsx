@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { QuitDialog } from "../surfaces/queue/queue-toolbar.js";
 import { ConfirmCommandDialog } from "../surfaces/shared/actions/actions.js";
+import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { routeForStartedRun } from "./navigation/date-state-model.js";
 import type { Workspace } from "./workspace-model.js";
@@ -29,12 +30,25 @@ function LaunchDialog({ workspace }: { workspace: Workspace }) {
   </PanelBoundary>;
 }
 
+function restoreRunDialogFocus(event: Event, trigger: HTMLElement | null | undefined): void {
+  event.preventDefault();
+  if (document.activeElement?.closest('[role="dialog"]')) return;
+  if (trigger?.isConnected && trigger !== document.body && !trigger.closest("[inert], [hidden]")) {
+    trigger.focus({ preventScroll: true });
+    if (document.activeElement === trigger) return;
+  }
+  document.getElementById(DASHBOARD_MAIN_REGION_ID)?.focus({ preventScroll: true });
+}
+
 export function WorkspaceDialogs({ workspace }: { workspace: Workspace }) {
   const { application, confirmation } = workspace;
+  const { command, rename, setCommand, setRename } = confirmation;
   return <>
     <LaunchDialog workspace={workspace} />
     <QuitDialog requested={application.quitRequested} canQuit={application.canQuit} onDismiss={application.dismissQuit} onQuit={application.quit} />
-    <ConfirmCommandDialog pending={confirmation.command} onCancel={() => confirmation.setCommand(null)} onConfirm={confirmation.confirmCommand} />
-    <Suspense fallback={null}><RenameRunDialog pending={confirmation.rename} onCancel={() => confirmation.setRename(null)} onConfirm={confirmation.confirmRename} /></Suspense>
+    <ConfirmCommandDialog pending={command} onCancel={() => setCommand(current => current === command ? null : current)}
+      onConfirm={confirmation.confirmCommand} restoreFocus={restoreRunDialogFocus} />
+    <Suspense fallback={null}><RenameRunDialog pending={rename} onCancel={() => setRename(current => current === rename ? null : current)}
+      onConfirm={confirmation.confirmRename} restoreFocus={restoreRunDialogFocus} /></Suspense>
   </>;
 }

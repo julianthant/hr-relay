@@ -5,12 +5,12 @@ import { deriveSchemaHash } from "../../models/validation/schema-bound-value.js"
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { taskImplFingerprint } from "../../workflow-kit/fingerprints.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
-import { readRunCheckpoint } from "../storage/sqlite/run-continuation.js";
+import { readAttemptOrContinuationCheckpoint } from "../storage/sqlite/run-continuation.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 
 export function referenceCheckpoint(repositories: AuthorityRepositories, run: RunRecord, retained: boolean,
   { nodeId, contract }: { nodeId: string; contract: Parameters<typeof taskImplFingerprint>[0] }) {
-  const checkpoint = readRunCheckpoint(repositories, run.envelope, nodeId, true);
+  const checkpoint = readAttemptOrContinuationCheckpoint(repositories, run.envelope, nodeId);
   if (checkpoint === undefined) return undefined;
   const owner = checkpoint.runId === run.envelope.runId ? run : repositories.runs.get(checkpoint.runId);
   const historical = contract === ReadWorkbookReference && checkpoint.output.schemaHash === HISTORICAL_WORKBOOK_SCHEMA_HASHES.readOutput;
