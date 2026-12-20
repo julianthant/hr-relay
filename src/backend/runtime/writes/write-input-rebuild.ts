@@ -49,7 +49,7 @@ export function sameContractAndBuild(descriptor: AnyWorkflowDescriptor, run: Run
   return descriptor.contractFingerprint === run.envelope.contractFingerprint && run.envelope.buildId === currentBuildId();
 }
 
-function matchesFencedKey(key: string, node: TransactionRuntimeNode, intent: WriteIntentRecord): boolean {
+export function matchesFencedKey(key: string, node: TransactionRuntimeNode, intent: WriteIntentRecord): boolean {
   const digest = deriveIdempotencyKeyDigest(intent.system, key);
   const occurrence = intent.status === "observed-present" ? undefined : intent.occurrence;
   if (occurrence === undefined) return key === intent.idempotencyKey && digest === intent.idempotencyKeyDigest;

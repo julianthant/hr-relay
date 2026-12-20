@@ -41,7 +41,7 @@ import type { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-ru
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { FailureRecord } from "../../../models/trust/failure.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { GateResultRecordSchema } from "../../../models/workflow/gates.js";
+import type { GateResultRecordSchema, OperatorGateResultRecord } from "../../../models/workflow/gates.js";
 import type { DuoCeremonyLeaseTakeoverSchema, DuoCeremonyLeaseRecord, DuoCeremonyLeaseReleaseOutcome } from "../../../rules/sessions/duo-ceremony-lease.js";
 import type { WriteAttemptRecordSchema, WriteIntentRecordSchema, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { DuoCeremonyLeaseToken } from "../../../workflow-kit/duo-ceremony-lease.js";
@@ -56,7 +56,6 @@ import type { FailureTerminalizationStorageStep, SuccessTerminalizationStorageSt
 import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord, DiagnosticAttachmentStorageRecord } from "./storage-records.js";
 import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./write-commit-contracts.js";
 import type { AuthorityDatabase } from "./authority-database.js";
-
 export const ImmutableInsertDispositionSchema = z.enum(["inserted", "existing"]);
 
 export const DiagnosticPurgeDispositionSchema = z.enum(["purged", "absent"]);
@@ -85,6 +84,7 @@ type CommandRepository = Readonly<{
   insert(input: unknown, parentCommandId?: string): ImmutableInsertResult<z.infer<typeof CommandRequestSchema>>;
   acceptBulk(input: unknown): ImmutableInsertResult<z.infer<typeof BulkRunCommandAcceptanceRecordSchema>>;
   getBulk(commandId: string): z.infer<typeof BulkRunCommandAcceptanceRecordSchema> | undefined;
+  matchesGateApproval(gate: OperatorGateResultRecord): boolean;
   readForNotice(commandId: string): CommandNoticeRead | undefined;
   listBulkChildren(bulkCommandId: string): readonly CommandNoticeRead[];
   parentId(commandId: string): string | null | undefined;
