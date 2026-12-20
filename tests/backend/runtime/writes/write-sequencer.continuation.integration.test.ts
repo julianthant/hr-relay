@@ -268,6 +268,29 @@ describe("authenticated completed transaction continuation", () => {
     });
   }
 
+  it.each(["returned", "published"] as const)("refuses a substituted %s receipt with a valid output schema", async source => {
+    function substitute(row: RunCheckpointRecord) {
+      const outcome = TransactionOutcomeSchema.parse(row.output.value);
+      const value = WriteFixtureCommit.output.parse({ transactionId: "T234567" });
+      return RunCheckpointRecordSchema.parse({ ...row, output: { ...row.output, value: {
+        ...outcome, output: { ...outcome.output, value },
+      } } });
+    }
+    const f = await fixture(source === "returned" ? substitute : undefined);
+    const before = effects(f.h);
+    const { writeIntents } = f.repositories;
+    const repositories = source === "returned" ? f.repositories : { ...f.repositories, writeIntents: { ...writeIntents,
+      getPublication: (...args: Parameters<typeof writeIntents.getPublication>) => {
+        const publication = writeIntents.getPublication(...args);
+        assert.ok(publication);
+        return { ...publication, checkpoint: substitute(publication.checkpoint) };
+      },
+    } };
+    await assert.rejects(f.execute(repositories), source === "returned" ? /disagrees with its confirmation publication/
+      : /confirmation publication must preserve the complete committed outcome/);
+    assert.deepEqual(effects(f.h), before);
+  });
+
   it("refuses changed commit mapping rather than relabelling a completed write", async () => {
     const f = await fixture(); const before = effects(f.h);
     const node = { ...f.context.node, commit: { ...f.context.node.commit, bind: () => ({ eid: "10899999" }) } };

@@ -1,3 +1,5 @@
+import type { OperatorGateResultRecord } from "../../../../models/workflow/gates.js";
+import { matchesGateTransition } from "../../../../rules/runs/gate-settlement.js";
 import { z } from "zod";
 import { deriveBulkChildCommand, deriveBulkChildCommandId } from "../../../../rules/commands/command-groups.js";
 import { CommandRowStateSchema } from "../../../../rules/commands/command-lifecycle.js";
@@ -48,7 +50,6 @@ function assertParentMembership(connection: IdentityConnection, record: StoredCo
   }
 }
 
-// A reserved derived child cannot enter through the standalone door, even before journaling.
 function assertReservedChildHasParent(connection: IdentityConnection, record: StoredCommand, parentCommandId?: string): void {
   for (const row of connection.prepare("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'").all()) {
     const accepted = BulkParentCommandRecordSchema.parse(JSON.parse(JsonRowSchema.parse(row).payload_json)).acceptance;
@@ -73,7 +74,6 @@ function assertStoredRequestMatches(connection: IdentityConnection, record: Stor
   throw new CommandIdReusedError(record.commandId);
 }
 
-/** Admits one command identity inside the open authority transaction; the lifecycle journal reaches it through the coordinator. */
 export function assertCommandIdentity(connection: IdentityConnection, record: StoredCommand, parentCommandId?: string): void {
   if (connection.transactionMode() !== "authority") {
     throw new Error("command identity admission requires an authority transaction");
@@ -160,6 +160,21 @@ function findAuditByCommand(connection: CommandConnection, id: string) {
   return readAudit(connection, id, count => `command ${id} has ${String(count)} recorded audits; exactly one outcome may exist`);
 }
 
+function appliedGateCommand(connection: CommandConnection, command: z.infer<typeof CommandRequestSchema>, gate: OperatorGateResultRecord) {
+  const audit = findAuditByCommand(connection, gate.commandId);
+  return audit !== undefined && matchesGateTransition(gate, audit)
+    && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command);
+}
+
+function matchesGateApproval(connection: CommandConnection, gate: OperatorGateResultRecord): boolean {
+  const command = getCommand(connection, gate.commandId);
+  if (command?.family !== "gate" || command.type !== "resolve-gate") return false;
+  return command.commandId === gate.commandId && command.target.runId === gate.runId && command.target.gateId === gate.gateId
+    && command.target.expectedVersion === gate.expectedVersion && command.requestedBy === gate.resolvedBy
+    && appliedGateCommand(connection, command, gate)
+    && canonicalJsonStringify(command.payload.result) === canonicalJsonStringify(gate.result);
+}
+
 function readForNotice(connection: CommandConnection, commandId: string) {
   const row = connection.readCommandRow(CommandIdSchema.parse(commandId));
   if (row === undefined) return undefined;
@@ -224,6 +239,7 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       parentId: (commandId: string) => readParentId(connection, commandId),
       acceptBulk: (input: unknown) => acceptBulk(connection, input),
       getBulk: (commandId: string) => getBulk(connection, commandId),
+      matchesGateApproval: (gate: OperatorGateResultRecord) => matchesGateApproval(connection, gate),
       readForNotice: (commandId: string) => readForNotice(connection, commandId),
       listBulkChildren: (bulkCommandId: string) => listBulkChildren(connection, bulkCommandId),
     }),

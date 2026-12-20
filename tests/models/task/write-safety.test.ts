@@ -18,6 +18,13 @@ describe("sealed task contracts", () => {
     assert.equal(WriteSafetyRuntimeSchema.safeParse(policy(false)).success, false);
   });
 
+  it("requires one-time writes when matching retained proofs", () => {
+    const { writeSafety } = WriteFixtureCommit;
+    const policy = { ...writeSafety, matchesRetainedProof: () => true };
+    assert.equal(WriteSafetyRuntimeSchema.safeParse(policy).success, false);
+    assert.equal(WriteSafetyRuntimeSchema.safeParse({ ...policy, idempotency: { ...policy.idempotency, repeat: "forbidden" } }).success, true);
+  });
+
   it("recursively freezes reviewed unverifiable-by-page policy entries", () => {
     const policy = defineReviewedUnverifiableByPagePolicy({
       schemaVersion: 1,

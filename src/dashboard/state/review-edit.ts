@@ -21,7 +21,7 @@ export function reviewFacts(
   context: Readonly<{ binding: DashboardCommandBinding | undefined; runRevision: number | undefined }>,
 ) {
   const { attempt, draft } = memory, { binding, runRevision } = context, { page } = resource, review = page?.ocr;
-  const served = resource.state === "loaded" && binding?.scope.client === client && binding.authority.dayState.day.state === "loaded";
+  const served = binding?.scope.readOnlyReason === undefined && resource.state === "loaded" && binding?.scope.client === client && binding.authority.dayState.day.state === "loaded";
   const dirty = hasReviewDraft(draft), state = attempt?.state;
   const conflict = dirty && review !== undefined && draft.revision < review.revision.revision && state !== "pending" && state !== "uncertain";
   return { fresh: served && reviewFresh({ page, runRevision, confirmed: memory.confirmed }), dirty, held: state === "uncertain" || state === "conflict", conflict, blocked: state !== undefined && state !== "refused" };
