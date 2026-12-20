@@ -433,7 +433,9 @@ with visible error, except a retryable 503 such as `STORAGE_SNAPSHOT_CHANGED`, w
 outside the readiness contract reports `response-contract-invalid`, `readiness-code-missing` or `readiness-report-missing`.
 In the read-only sample dashboard, a registered workflow or dashboard readiness request returns
 `unavailable` with `PREFLIGHT_SAMPLE_READ_ONLY`. This expected result blocks execution without
-reporting a failed installation check or a transport error. An unknown workflow still fails the read.
+reporting a failed installation check or a transport error. Sample bootstrap omits its optional
+preflight report because no installation checks were observed. Installed bootstrap retains its observed
+report. An unknown workflow still fails the read.
 Network loss resumes using `lastEventId` and `lastProjectionGeneration`.
 Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.
