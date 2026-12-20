@@ -26,7 +26,10 @@ export function HubShell(props: HubShellProps) {
   useEffect(() => { assistantPanel.preload().catch((error: unknown) => { window.reportError(error); }); }, []);
   const opened = useAssistantOpen();
   useLayoutEffect(() => {
-    if (!revealed) { assistantOpen.set(false); return; }
+    if (!revealed) {
+      assistantOpen.set(false);
+      return;
+    }
     const panel = document.getElementById("hub-shell-assistant");
     if (opened && panel) focusAssistantPanel(panel);
   }, [opened, revealed]);

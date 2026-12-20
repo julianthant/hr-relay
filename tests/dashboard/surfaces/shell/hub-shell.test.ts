@@ -6,7 +6,7 @@ import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { assistantActivity, assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
@@ -30,7 +30,8 @@ it("keeps the served assistant closed until requested and preserves its close an
       settingsOpen: false, onOpenSettings: () => {},
     })) })));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]'); assert.ok(launcher);
+    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
+    assert.ok(launcher);
     let panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, true); assert.equal(panel.hasAttribute("inert"), true);
     assert.equal(launcher.getAttribute("aria-expanded"), "false");
@@ -125,11 +126,13 @@ it("reads an existing chat history and the model preference at load, and the mod
       })) }) })));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 0]);
-    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]'); assert.ok(launcher);
+    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
+    assert.ok(launcher);
     await act(async () => launcher.focus());
     await act(async () => launcher.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    const composer = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]'); assert.ok(composer);
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+    assert.ok(composer);
     assert.equal(composer.disabled, false);
     assert.ok(document.activeElement === composer);
     await act(async () => launcher.focus());
@@ -183,4 +186,21 @@ it("announces rename and delete only after the chat port acknowledges them and k
     await act(async () => { held[2]?.settle(); await held[2]?.done; });
     assert.equal(status(), "Chat deleted."); assert.equal(host.querySelector('[aria-label="Delete chat Other chat"]') === null, true);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it("shows launcher activity during a turn and briefly after settlement", () => {
+  vi.useFakeTimers();
+  try {
+    assistantActivity.report("waiting");
+    assert.equal(assistantActivity.get(), "thinking");
+    assistantActivity.report("confirming");
+    assert.equal(assistantActivity.get(), "working");
+    assistantActivity.report("settled");
+    assert.equal(assistantActivity.get(), "done");
+    vi.advanceTimersByTime(2400);
+    assert.equal(assistantActivity.get(), undefined);
+  } finally {
+    assistantActivity.report("settled");
+    vi.useRealTimers();
+  }
 });
