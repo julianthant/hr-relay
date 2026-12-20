@@ -1,3 +1,4 @@
+import { processEidWorkflow } from "../../../../src/workflows/process-eid/workflow.js";
 import { crmDocDownloadModule, emergencyContactModule, i9CheckStartModule, onboardingModule, personLookupModule, registeredModule, separationsModule } from "../../../support/helpers/registered-workflows.js";
 import { describe,expect,it } from "vitest";
 import { CHILD_ONLY_WORKFLOW_MODULES, childWorkflowModuleOf, createWorkflowRegistry, DESCRIPTORS, SERVER_REGISTRY, WORKFLOW_MODULES, workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -35,8 +36,8 @@ describe("workflow descriptor registry", () => {
   });
 
   it("preserves the public module identities and order", () => {
-    expect(WORKFLOW_MODULES).toEqual([personLookupModule, separationsModule, onboardingModule, registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule, registeredModule(ucpathCheckWorkflow)]);
-    expect(Object.keys(SERVER_REGISTRY)).toEqual(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "ucpath-check"]);
+    expect(WORKFLOW_MODULES).toEqual([personLookupModule, registeredModule(processEidWorkflow), separationsModule, onboardingModule, registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule, registeredModule(ucpathCheckWorkflow)]);
+    expect(Object.keys(SERVER_REGISTRY)).toEqual(["person-lookup", "process-eid", "separations", "onboarding", "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "ucpath-check"]);
 
     for (const module of WORKFLOW_MODULES) {
       expect(workflowModuleOf(module.descriptor.id)).toBe(module);
