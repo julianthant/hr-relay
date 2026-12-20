@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import { chromium } from "playwright";
+import { chromium, type Response as BrowserResponse } from "playwright";
 import { stageFastDuoExtension } from "../../src/backend/runtime/browser/fast-duo-extension.js";
 import { PROFILE_ENROLLMENT_EXTENSION_MODE } from "../../src/models/config/duo-credential-store.js";
-import { PROFILE_ONBOARDING_ROUTE_KEY } from "../../src/models/profiles/public-profile.js";
+import { activeWorkspace, productionOrigin, statePath, workspaceProof } from "./production-session.js";
 import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import { ExplainRunViewSchema } from "../../src/backend/runs/explain/explain-run.js";
 import { PERSON_LOOKUP_CANARY } from "../../src/models/config/test-data.js";
@@ -25,8 +25,8 @@ interface ProductionSmokeInput {
   checkout: string;
   origin: string;
   target: ProductionReleaseTarget;
-  checkLookupSubject?: () => Promise<TestDataCommandOutcome>;
-  waitForReady: () => Promise<string>;
+  checkLookupSubject: () => Promise<TestDataCommandOutcome>;
+  waitForReady: () => Promise<{ pid: string; proof: string }>;
   assertListener: (pid: string) => void;
   git: (...args: string[]) => string;
   stop: () => Promise<void>;
@@ -35,7 +35,7 @@ interface ProductionSmokeInput {
 const browserTimeoutMs = 10_000;
 const checkoutProbeTimeoutMs = 60_000;
 const lookupTimeoutMs = 5 * 60_000;
-const checkoutChecks = ["Fast Duo files", "full Chromium launch", "sign-in route", "full Chromium shutdown"] as const;
+const checkoutChecks = ["Fast Duo files", "full Chromium launch", "workspace", "full Chromium shutdown"] as const;
 
 export class ProductionSmokeError extends Error {
   constructor(readonly check: string) {
@@ -60,34 +60,50 @@ function checkFastDuoFiles(checkout: string): void {
   }
 }
 
-export async function probeCheckoutBrowser(checkout: string, origin: string): Promise<void> {
+export async function probeCheckoutBrowser(checkout: string, origin: string): Promise<string> {
+  if (origin !== productionOrigin) throw new ProductionSmokeError("workspace");
   await probe("Fast Duo files", () => checkFastDuoFiles(checkout));
   const browser = await probe("full Chromium launch", () => chromium.launch({ channel: "chromium", headless: true, timeout: browserTimeoutMs }));
   try {
-    await probe("sign-in route", async () => {
+    return await probe("workspace", async () => {
       const context = await browser.newContext({ serviceWorkers: "block" });
       await context.route("**/*", route => {
         const request = route.request();
         return request.method() === "GET" && new URL(request.url()).origin === origin ? route.continue() : route.abort();
       });
       const page = await context.newPage();
-      const signIn = `${origin}/?${PROFILE_ONBOARDING_ROUTE_KEY}=login`;
-      const response = await page.goto(signIn, { timeout: browserTimeoutMs });
-      if (!response?.ok() || response.url() !== signIn) throw new Error("The sign-in route was unavailable.");
-      const opened = page.getByRole("complementary", { name: "Workspace", exact: true });
-      await page.getByRole("heading", { name: "Log in to Relay", exact: true }).or(opened).waitFor({ state: "visible", timeout: browserTimeoutMs });
+      const openings: BrowserResponse[] = [];
+      page.on("response", response => {
+        if (response.url() === origin + statePath && response.frame() === page.mainFrame()) openings.push(response);
+      });
+      const root = `${origin}/`;
+      const response = await page.goto(root, { timeout: browserTimeoutMs });
+      if (response?.status() !== 200 || response.url() !== root || response.request().redirectedFrom() !== null) throw new Error("The workspace was unavailable.");
+      await page.getByRole("complementary", { name: "Workspace", exact: true }).waitFor({ state: "visible", timeout: browserTimeoutMs });
+      if (page.url() !== root || openings.length === 0) throw new Error("Missing workspace opening.");
+      const proofs = new Set<string>();
+      for (const opening of openings) {
+        if (opening.request().redirectedFrom() !== null) throw new Error("Redirected workspace opening.");
+        proofs.add(workspaceProof(await activeWorkspace({ status: opening.status(), json: () => opening.json() })));
+      }
+      if (proofs.size !== 1) throw new Error("The browser workspace changed.");
+      return [...proofs][0];
     });
   } finally {
     await probe("full Chromium shutdown", () => browser.close());
   }
 }
 
-function runCheckoutProbe(checkout: string, origin: string): Promise<void> {
+function runCheckoutProbe(checkout: string, origin: string, proof: string): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(join(checkout, "node_modules", ".bin", "tsx"), [join(checkout, "scripts", "release", "production-smoke.ts"), origin],
       { cwd: checkout, encoding: "utf8", timeout: checkoutProbeTimeoutMs }, (error, stdout) => {
-        if (error === null && stdout === "passed\n") {
+        if (error === null && stdout === `passed ${proof}\n`) {
           resolve();
+          return;
+        }
+        if (error === null && /^passed [a-f0-9]{64}\n$/u.test(stdout)) {
+          reject(new ProductionSmokeError("workspace"));
           return;
         }
         reject(new ProductionSmokeError(checkoutChecks.find(check => stdout === `failed: ${check}\n`) ?? "release checkout probe"));
@@ -103,7 +119,7 @@ export async function probeProductionPersonLookup(query: (path: string, body?: s
   const { workflowId, testSubject } = PERSON_LOOKUP_CANARY;
   const request = async (path: string, body?: unknown): Promise<unknown> => {
     const response = await query(`/api/v1/${path}`, body === undefined ? undefined : JSON.stringify(body));
-    if (!response.ok) throw new Error("The dashboard refused the lookup request.");
+    if (response.status !== 200) throw new Error("The dashboard refused the lookup request.");
     return response.json();
   };
   const runId = await probe("Person Lookup start", async () => {
@@ -152,12 +168,10 @@ export async function probeProductionDashboard(input: ProductionSmokeInput, repo
   const { assertListener, checkout, checkLookupSubject, git, origin, target, waitForReady, stop } = input;
   let updater: string;
   try {
-    if (checkLookupSubject !== undefined) {
-      await probe("Person Lookup test-data check", async () => {
-        if ((await checkLookupSubject()).exitCode !== 0) throw new Error("Person Lookup test data is unavailable.");
-      });
-    }
-    const pid = await probe("dashboard startup", waitForReady);
+    await probe("Person Lookup test-data check", async () => {
+      if ((await checkLookupSubject()).exitCode !== 0) throw new Error("Person Lookup test data is unavailable.");
+    });
+    const { pid, proof } = await probe("dashboard startup", waitForReady);
     await probe("release checkout", () => {
       if (git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD"
         || git("rev-parse", "HEAD") !== target.commit
@@ -165,7 +179,7 @@ export async function probeProductionDashboard(input: ProductionSmokeInput, repo
         throw new Error("Production HEAD must be detached at the verified release tag.");
       }
     });
-    await probe("release checkout probe", () => runCheckoutProbe(checkout, origin));
+    await probe("release checkout probe", () => runCheckoutProbe(checkout, origin, proof));
     await probe("spawned listener", () => assertListener(pid));
     updater = await probe("updater", probeUpdater);
   } catch (error) {
@@ -184,8 +198,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const origin = process.argv[2];
   try {
     if (origin === undefined) throw new ProductionSmokeError("release checkout probe");
-    await probeCheckoutBrowser(process.cwd(), origin);
-    process.stdout.write("passed\n");
+    const proof = await probeCheckoutBrowser(process.cwd(), origin);
+    process.stdout.write(`passed ${proof}\n`);
   } catch (error) {
     process.stdout.write(error instanceof ProductionSmokeError ? `failed: ${error.check}\n` : "failed\n");
     process.exitCode = 1;

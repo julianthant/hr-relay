@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-import { profileActivationResponse } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
 import assert from "node:assert/strict";
-import { act } from "react";
 import { it, vi } from "vitest";
 import { active, dashboardServer, never, start } from "./startup-harness.js";
 
@@ -16,32 +14,19 @@ it("shows the loading screen, not the sign-in page, while the session is unknown
   } finally { await app.stop(); }
 });
 
-it("resumes a signed-in start behind the loading screen without ever mounting the sign-in page", async () => {
-  let resumed: ((response: Response) => void) | undefined;
-  const app = await start({
-    "/api/v1/profile/state": () => Response.json({ state: "signed-out", resumable: true }),
-    "/api/v1/profile/resume": () => new Promise<Response>(resolve => { resumed = resolve; }),
-  });
-  try {
-    assert.equal(loadingLabel(app.host), "Starting Relay");
-    assert.equal(app.host.querySelector("form") === null, true);
-    assert.ok(resumed, "the resume starts from the loading screen");
-    await act(async () => resumed?.(profileActivationResponse(active)));
-    assert.equal(loadingLabel(app.host), undefined);
-    assert.equal(app.signInFrames(), 0);
-  } finally { await app.stop(); }
-});
-
 it("hands a signed-in start to the dashboard without ever mounting the sign-in page", async () => {
   let resumes = 0;
   const server = dashboardServer();
   const app = await start({
-    "/api/v1/profile/state": () => Response.json(resumes === 0 ? { state: "signed-out", resumable: true } : active),
-    "/api/v1/profile/resume": () => { resumes++; return profileActivationResponse(active); },
+    "/api/v1/profile/state": () => Response.json(active),
+    "/api/v1/profile/resume": () => {
+      resumes++;
+      throw new Error("unexpected resume");
+    },
   }, server);
   try {
     await vi.waitFor(() => assert.ok(app.host.querySelector(".dashboard-shell")));
-    assert.equal(resumes, 1);
+    assert.equal(resumes, 0);
     assert.equal(loadingLabel(app.host), undefined);
     assert.equal(app.signInFrames(), 0);
     assert.equal(app.host.querySelector(".hub-onboarding") === null, true);
@@ -52,22 +37,30 @@ it("hands a signed-in start to the dashboard without ever mounting the sign-in p
   } finally { await app.stop(); }
 });
 
-it("shows the sign-in page when nobody is signed in", async () => {
+it("shows recovery for a workspace the server did not open", async () => {
   const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "signed-out", signUpRequired: false }) });
   try {
-    assert.equal(app.host.querySelector("h1")?.textContent, "Log in to Relay");
+    assert.match(app.host.querySelector("[data-start-failure-cause]")?.textContent ?? "", /workspace is unavailable.*reload/u);
+    assert.equal(app.host.querySelector("form") === null, true);
     assert.equal(loadingLabel(app.host), undefined);
   } finally { await app.stop(); }
 });
 
-it("shows the sign-in page with the failure when the resume is refused", async () => {
-  const app = await start({
-    "/api/v1/profile/state": () => Response.json({ state: "signed-out", resumable: true }),
-    "/api/v1/profile/resume": () => Response.json({ state: "signed-out" }),
-  });
+it.each([
+  ["PROFILE_MULTIPLE_PEOPLE", "2 people are set up in this installation. Relay opens for only one.", "Relay found 2 local workspace records. Ask support to check which one to open."],
+  ["PROFILE_MULTIPLE_PEOPLE", "3 untrusted service details", "Relay found multiple local workspace records. Ask support to check which one to open."],
+  ["PROFILE_AUTHORITY_UNAVAILABLE", "untrusted service details", "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support."],
+  ["PROFILE_TRANSITION_BLOCKED", "untrusted service details", "Relay can’t open the workspace yet. Wait a moment, then reload."],
+  ["PROFILE_SESSION_STALE", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
+  ["PROFILE_AUTHORITY_CHANGED", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
+  ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace couldn’t start. Restart Relay."],
+])("shows workspace recovery for %s with %s", async (code, message, expected) => {
+  const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "refused", code, message }) });
   try {
-    assert.equal(app.host.querySelector("h1")?.textContent, "Log in to Relay");
-    assert.equal(loadingLabel(app.host), undefined);
+    assert.match(app.host.textContent ?? "", /Couldn.t start Relay.*Reload/u);
+    assert.equal(app.host.querySelector("[data-start-failure-cause]")?.textContent, expected);
+    assert.doesNotMatch(app.host.textContent ?? "", /untrusted service details/u);
+    assert.equal(app.host.querySelector("form") === null, true);
   } finally { await app.stop(); }
 });
 
@@ -75,19 +68,6 @@ it("shows the existing failure state, not an endless loader, when the session re
   const app = await start({ "/api/v1/profile/state": () => { throw new TypeError("synthetic read failure"); } });
   try {
     assert.equal(loadingLabel(app.host), undefined);
-    assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /./);
-  } finally { await app.stop(); }
-});
-
-it("resumes once when the resume request fails and shows the existing failure on sign-in", async () => {
-  const app = await start({
-    "/api/v1/profile/state": () => Response.json({ state: "signed-out", resumable: true }),
-    "/api/v1/profile/resume": () => { throw new TypeError("synthetic resume failure"); },
-  });
-  try {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    assert.equal(app.paths.filter(path => path === "/api/v1/profile/resume").length, 1);
-    assert.equal(app.host.querySelector("h1")?.textContent, "Log in to Relay");
     assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /./);
   } finally { await app.stop(); }
 });
@@ -102,3 +82,18 @@ it("shows the dashboard with the queue's failure notice when the day read fails"
     assert.match(app.host.querySelector('.dashboard-shell [role="alert"]')?.textContent ?? "", /./);
   } finally { await app.stop(); }
 }, 30_000);
+
+it("shows the safe served reason when a recovery read settles a late refusal", async () => {
+  let reads = 0;
+  const app = await start({ "/api/v1/profile/state": () => {
+    if (++reads === 1) return Response.json({ state: "refused", code: "BROWSER_CLOSURE_UNPROVED" });
+    return Response.json({ state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "private diagnostic" });
+  } });
+  try {
+    await vi.waitFor(() => assert.equal(app.host.querySelector("[data-start-failure-cause]")?.textContent,
+      "Relay found multiple local workspace records. Ask support to check which one to open."), { timeout: 3000 });
+    assert.equal(app.host.querySelector("form") === null, true);
+    assert.doesNotMatch(app.host.textContent ?? "", /private diagnostic/u);
+    assert.equal(app.host.querySelector(".dashboard-shell") === null, true);
+  } finally { await app.stop(); }
+});

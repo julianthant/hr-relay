@@ -1,7 +1,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
-import { assertSeededNativeCounts, CHECKPOINT_SIGNIN_FLAG, seededRunRows, seededStoreBuilderArgs, timelineCanPad, withSeededStore } from "../../../scripts/bench/seeded-store.js";
+import { assertSeededNativeCounts, CHECKPOINT_OCR_FLAG, seededRunRows, seededStoreBuilderArgs, timelineCanPad, withSeededStore } from "../../../scripts/bench/seeded-store.js";
 import { nativeTemplates } from "../../../scripts/bench/seeded-store-native.js";
 import { SeededStoreSizeSchema } from "../../../scripts/bench/seeded-store-options.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -78,12 +78,12 @@ it.each([
   else expect(check).toThrow(reason);
 });
 
-it("asks the builder for the checkpoint sign-in only when the checkpoint requests it", () => {
+it("asks the builder for the checkpoint OCR review only when the checkpoint requests it", () => {
   const size = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5, mix: "development" } as const;
   const shared = seededStoreBuilderArgs("/tmp/relay-bench-seeded-abc", size);
   expect(shared.slice(-2)).toEqual(["/tmp/relay-bench-seeded-abc", JSON.stringify(size)]);
-  expect(shared).not.toContain(CHECKPOINT_SIGNIN_FLAG);
-  expect(seededStoreBuilderArgs("/tmp/relay-bench-seeded-abc", size, { signin: true }).at(-1)).toBe(CHECKPOINT_SIGNIN_FLAG);
+  expect(shared).not.toContain(CHECKPOINT_OCR_FLAG);
+  expect(seededStoreBuilderArgs("/tmp/relay-bench-seeded-abc", size, { checkpoint: true }).at(-1)).toBe(CHECKPOINT_OCR_FLAG);
   expect(seededStoreBuilderArgs("/tmp/relay-bench-seeded-abc", size, { checkout: "/checkout" })[2]).toBe("/checkout/scripts/bench/seeded-store.ts");
 });
 

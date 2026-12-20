@@ -157,7 +157,7 @@ async function measureProfileClone(workspace: string, runs: number, seeded?: See
     const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new Error("notification-scan-bench-sign-in-required");
+      if (activeProfileId === null) throw new Error("notification-scan-bench-workspace-required");
       const admission = machine.profiles.admitProfile(activeProfileId);
       return await scanProfile(admission);
     } finally { machine.release(); }

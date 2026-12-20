@@ -28,7 +28,7 @@ export function openSeededStore(workspace: string, lock: RuntimeLifetimeLock, cl
   cleanups.push(() => admission.release());
   const retain = (resource: Readonly<{ close(): void }>) => { cleanups.push(() => resource.close()); };
   const { lane, native: database, history, logs, presentationTimeline, activityTiming } = openPreviewReadLane(admission, retain);
-  const account = profileAccount(row, () => "unknown");
+  const account = profileAccount(row);
   const profile = PublicProfileStateSchema.parse({
     state: "active", profileId: row.profileId, duoState: row.duoState, epoch: registry.sessionGeneration, account,
   });

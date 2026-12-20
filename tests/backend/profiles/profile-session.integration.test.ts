@@ -1,12 +1,12 @@
+import { seedHistoricalProfile } from "../../support/helpers/backend/historical-profile.js";
 import * as fileIdentities from "../../../src/backend/storage/file-identity.js";
 import { forceExactFileMetadata } from "../../support/helpers/exact-file-metadata.js";
 import { createCanonicalCredentials } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
-import { advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
-import { signUpWithLegacyOperation } from "../../support/helpers/backend/profile-session-world.js";
+import { ProfileRegistryDocumentSchema, SignUpOperationSchema } from "../../../src/models/profiles/profile.js";
 import { finishProfileOnboarding, readyProfileOnboarding, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { z } from "zod";
@@ -50,114 +50,70 @@ function requireWriteFields(receipt: object) {
 }
 
 describe("profile session", () => {
-  it("finishes sign-up with distinct Relay and UCPath credentials", async () => {
+  it("finishes sign-up with only UCPath credentials", async () => {
     const root = await temp(), session = createProfileSession({ machineRoot: root });
-    const fields = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "relay-fixture-password",
+    const fields = { firstName: "Alex", lastName: "Rivera",
       ucpathUsername: "alex-sso@ucsd.edu", ucpathPassword: "ucpath-fixture-password", createdAt: "2026-09-06T12:00:00.000Z" };
     const signup = session.signUp(fields);
     assert.ok(signup.state === "onboarding");
     const active = await finishProfileOnboarding(session, signup);
     assert.ok(active.state === "active");
     const credential = authenticateDocument(readAuthenticatedCredentialFixture(root, active.profileId));
+    requireCredentialReceipt(credential);
     assert.equal(credential.record.entries.ucpathUserId?.value, fields.ucpathUsername);
     assert.equal(credential.record.entries.ucpathPassword?.value, fields.ucpathPassword);
     const registry = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(join(root, "machine", "profiles.json"), "utf8")));
-    assert.equal(registry.profiles.find(row => row.profileId === active.profileId)?.relayEmail, fields.email);
-    assert.equal((await settleLogout(session, session.logOut(active.token, { at: fields.createdAt }))).state, "signed-out");
-    assert.equal(session.signIn({ email: fields.ucpathUsername, password: fields.ucpathPassword, at: fields.createdAt }).state, "refused");
-    assert.equal(session.signIn({ email: fields.email, password: fields.ucpathPassword, at: fields.createdAt }).state, "refused");
-    const signedIn = session.signIn({ email: fields.email, password: fields.password, at: fields.createdAt });
+    assert.equal(Object.hasOwn(registry.profiles.find(row => row.profileId === active.profileId) ?? {}, "relayEmail"), false);
+    assert.equal((await settleLogout(session, session.settlement.beginErasure(active.token, { at: fields.createdAt }))).state, "signed-out");
+    const signedIn = session.openInstallationPerson({ at: fields.createdAt });
     assert.ok(signedIn.state === "active");
     assert.equal(signedIn.profileId, active.profileId);
   });
 
   it("refuses missing or invalid UCPath credentials before creating a draft", async () => {
     const root = await temp(), session = createProfileSession({ machineRoot: root });
-    const fields = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "relay-fixture-password",
+    const fields = { firstName: "Alex", lastName: "Rivera",
       createdAt: "2026-09-06T12:00:00.000Z" };
     for (const input of [fields, { ...fields, ucpathUsername: "alex-sso@ucsd.edu" }, { ...fields, ucpathPassword: "ucpath-fixture-password" },
       { ...fields, ucpathUsername: "alex@example.test", ucpathPassword: "ucpath-fixture-password" }]) {
       const refused = session.signUp(input);
       assert.ok(refused.state === "refused");
-      assert.equal(refused.code, "PROFILE_SIGN_IN_REFUSED");
+      assert.equal(refused.code, "PROFILE_SETUP_REFUSED");
     }
     assert.equal(existsSync(join(root, "machine", "operations")), false);
     const machine = machineAdmissions.get(root);
     assert.ok(machine);
     assert.deepEqual(machine.readProfileRegistry().profiles, []);
-    const verifiers = ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(root, "machine", "profile-verifiers.json"), "utf8")));
-    assert.deepEqual(verifiers.profiles, []);
   });
 
-  it("pins the Relay login proof throughout sign-up", async () => {
-    const root = await temp(), session = createProfileSession({ machineRoot: root });
-    const fields = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "relay-fixture-password",
-      ucpathUsername: "alex-sso@ucsd.edu", ucpathPassword: "ucpath-fixture-password", createdAt: "2026-09-06T12:00:00.000Z" };
-    const signup = session.signUp(fields);
-    assert.ok(signup.state === "onboarding");
-    const path = join(root, "machine", "operations", `${signup.operationId}.json`);
-    const bytes = readFileSync(path), operation = SignUpOperationSchema.parse(JSON.parse(bytes.toString("utf8")));
-    const { relay, ...withoutRelay } = operation;
-    assert.ok(relay);
-    const machine = machineAdmissions.get(root);
-    assert.ok(machine);
-    for (const changed of [withoutRelay, { ...operation, relay: { ...relay, passwordVerifier: "0".repeat(64) } }]) {
-      assert.throws(() => machine.machine.publishProfileOperation(changed), /profile-signup-intent-changed/u);
-      assert.deepEqual(readFileSync(path), bytes);
-    }
-    assert.deepEqual(await session.cancelOnboarding(signup.token, signup.operationId), { state: "signed-out" });
-    assert.equal(existsSync(path), false);
-    assert.equal(existsSync(join(root, "profiles", signup.profileId)), false);
-    assert.deepEqual(machine.readProfileRegistry().profiles, []);
-    const verifier = ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(root, "machine", "profile-verifiers.json"), "utf8")));
-    assert.deepEqual(verifier.profiles, []);
-  });
-
-  it.each([false, true])("recovers a Finish interrupted after its verifier write (legacy=%s)", async legacy => {
+  it("recovers Finish without a verifier witness after the publication intent lands", async () => {
     const root = await temp(), session = createProfileSession({ machineRoot: root });
     const machine = machineAdmissions.get(root);
     assert.ok(machine);
-    const fields = { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "relay-fixture-password",
-      ucpathUsername: "alex-sso@ucsd.edu", ucpathPassword: "ucpath-fixture-password", createdAt: "2026-09-06T12:00:00.000Z" };
-    const draft = legacy ? signUpWithLegacyOperation(root, session, fields) : session.signUp(fields);
+    const draft = session.signUp({ firstName: "Alex", lastName: "Rivera", ucpathUsername: "alex-sso@ucsd.edu",
+      ucpathPassword: "ucpath-fixture-password", createdAt: "2026-09-06T12:00:00.000Z" });
     assert.ok(draft.state === "onboarding");
     await readyProfileOnboarding(session, draft);
-    const path = join(root, "machine", "profile-verifiers.json"), intentPath = join(dirname(root), "control", "profile-publication.json");
-    const rename = fs.renameSync;
-    let interrupted = false;
+    const intentPath = join(dirname(root), "control", "profile-publication.json"), rename = fs.renameSync;
     const fault = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
       rename(from, to);
-      if (String(to) === path && existsSync(intentPath)) {
-        interrupted = true;
-        throw new Error("fixture stopped after writing the verifier");
-      }
+      if (String(to) === intentPath && readFileSync(intentPath, "utf8").includes('"onboarding-finish"')) throw new Error("fixture stopped after Finish intent");
     });
     syncBuiltinESMExports();
     try { await assert.rejects(session.completeOnboarding(draft.token, draft.operationId)); }
-    finally { fault.mockRestore(); syncBuiltinESMExports(); }
-    assert.equal(interrupted, true);
-    assert.deepEqual(machine.readProfileRegistry().profiles, []);
-    const intentBytes = readFileSync(intentPath), verifierBytes = readFileSync(path);
-    const intent = z.looseObject({ operation: SignUpOperationSchema, document: ProfileRegistryDocumentSchema, verifiers: ProfileVerifierDocumentSchema })
-      .parse(JSON.parse(intentBytes.toString("utf8")));
-    assert.equal(intent.operation.relay === undefined, legacy);
-    assert.equal(intent.document.profiles[0]?.relayEmail, legacy ? undefined : fields.email);
-    assert.deepEqual(intent.verifiers, ProfileVerifierDocumentSchema.parse(JSON.parse(verifierBytes.toString("utf8"))));
-
-    if (!legacy) {
-      try {
-        const profiles = intent.verifiers.profiles.map(row => ({ ...row, passwordVerifier: "0".repeat(64) }));
-        writeFileSync(intentPath, JSON.stringify({ ...intent, verifiers: { ...intent.verifiers, profiles } }));
-        assert.throws(() => machine.readProfileRegistry(), /profile-onboarding-finish-invalid/u);
-        assert.deepEqual(readFileSync(path), verifierBytes);
-      } finally { writeFileSync(intentPath, intentBytes); }
+    finally {
+      fault.mockRestore();
+      syncBuiltinESMExports();
     }
+    const intent = z.looseObject({ operation: SignUpOperationSchema }).parse(JSON.parse(readFileSync(intentPath, "utf8")));
+    assert.equal(Object.hasOwn(intent.operation, "emailKey"), false);
+    assert.equal(Object.hasOwn(intent.operation, "relay"), false);
+    for (const key of ["pepper", "priorVerifiers", "verifiers"]) assert.equal(Object.hasOwn(intent, key), false);
     await session.close();
-    const restarted = createProfileSession({ machineRoot: root });
-    await restarted.recoverOnboarding();
+    await createProfileSession({ machineRoot: root }).recoverOnboarding();
     assert.equal(existsSync(intentPath), false);
-    assert.equal(machine.readProfileRegistry().profiles[0]?.relayEmail, fields.email);
-    assert.equal(restarted.signIn({ email: fields.email, password: fields.password, at: fields.createdAt }).state, "active");
+    assert.equal(machine.readProfileRegistry().activeProfileId, draft.profileId);
+    assert.equal(existsSync(join(root, "machine", "profile-verifiers.json")), false);
   });
 
   it("keeps profile B from reading profile A, blocks logout while work is active, and refuses a stale token", async () => {
@@ -176,23 +132,21 @@ describe("profile session", () => {
     if (alex.state !== "active") return;
     assert.equal(existsSync(join(root, "profiles", alex.profileId, "state.db")), true);
     busy = true;
-    const blocked = session.logOut(alex.token, { at: "2026-09-06T12:06:00.000Z" });
+    const blocked = session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:06:00.000Z" });
     assert.equal(blocked.state, "cancelling");
     assert.ok(blocked.operationId, "Cancelling logout must return an operation ID");
     assert.equal(readFileSync(join(root, "machine", "operations", `${blocked.operationId}.json`), "utf8").includes("secret-one"), false);
     assert.equal(readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8").includes("secret-one"), false);
     busy = false;
-    const signedOut = await settleLogout(session, session.resumeLogout(blocked.operationId));
+    const signedOut = await settleLogout(session, session.settlement.resumeLogout(blocked.operationId));
     assert.equal(signedOut.state, "signed-out");
     const protectedText = readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8");
     assert.equal(protectedText.includes("secret-one"), false);
     assert.equal(protectedText.includes("alex@ucsd.edu"), false);
-    const verifiers = readFileSync(join(root, "machine", "profile-verifiers.json"), "utf8");
-    assert.equal(verifiers.includes("secret-one"), false);
-    assert.equal(verifiers.includes("alex@ucsd.edu"), false);
+    assert.equal(existsSync(join(root, "machine", "profile-verifiers.json")), false);
     const stale = session.readFile(alex.token, "state.db");
     assert.equal("state" in stale && stale.state === "refused" && stale.code === "PROFILE_SESSION_STALE", true);
-    const returned = session.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:09:00.000Z" });
+    const returned = session.openInstallationPerson({ at: "2026-09-06T12:09:00.000Z" });
     assert.equal(returned.state, "active");
     if (returned.state !== "active") return;
     const restored = readFileSync(join(root, "profiles", returned.profileId, "credentials", "protected.json"), "utf8");
@@ -206,16 +160,14 @@ describe("profile session", () => {
     assert.equal(currentRecord.record.entries.ucpathUserId.value, "alex@ucsd.edu");
     assert.equal(currentRecord.record.entries.ucpathPassword.value, "secret-one");
     assert.equal(Object.hasOwn(currentRecord.record.entries, "timekeeperName"), false);
-    assert.equal((await settleLogout(session, session.logOut(returned.token, { at: "2026-09-06T12:09:00.000Z" }))).state, "signed-out");
-    const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
+    assert.equal((await settleLogout(session, session.settlement.beginErasure(returned.token, { at: "2026-09-06T12:09:00.000Z" }))).state, "signed-out");
+    const otherRoot = await temp(), otherSession = createProfileSession({ machineRoot: otherRoot });
+    const sam = await finishProfileOnboarding(otherSession, otherSession.signUp(withFixtureUcpath({
       firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:08:00.000Z",
     })));
     assert.equal(sam.state, "active");
-    if (sam.state !== "active") return;
-    assert.throws(() => session.readFile(sam.token, join("..", alex.profileId, "state.db")));
+    assert.throws(() => otherSession.readFile(sam.token, join("..", alex.profileId, "state.db")));
   });
-
-
 
   it("does not cancel another profile when this one signs in", async () => {
     const root = await temp();
@@ -234,16 +186,14 @@ describe("profile session", () => {
     })));
     assert.equal(alex.state, "active");
     if (alex.state !== "active") return;
-    assert.equal((await settleLogout(session, session.logOut(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-    const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
+    assert.equal((await settleLogout(session, session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
+    const machine = machineAdmissions.get(root); assert.ok(machine);
+    await seedHistoricalProfile(machine, {
       firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
-    })));
-    assert.equal(sam.state, "active");
-    if (sam.state !== "active") return;
-    assert.equal((await settleLogout(session, session.logOut(sam.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-    assert.equal(session.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:01:00.000Z" }).state, "active");
+    }, "ready");
+    assert.equal(session.openInstallationPerson({ at: "2026-09-06T12:01:00.000Z" }).state, "refused");
     busyId = alex.profileId;
-    const signed = session.signIn({ email: "sam@ucsd.edu", password: "secret-two", at: "2026-09-06T12:02:00.000Z" });
+    const signed = session.openInstallationPerson({ at: "2026-09-06T12:02:00.000Z" });
     assert.notEqual(signed.state, "active");
     const registry = JSON.parse(readFileSync(join(root, "machine", "profiles.json"), "utf8")) as {
       profiles: { profileId: string; lifecycle: string }[];
@@ -253,7 +203,7 @@ describe("profile session", () => {
     assert.equal(readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8").includes("secret-one"), false);
   });
 
-  it("tells sign-up that a profile left signed in must log out first", async () => {
+  it("refuses another sign-up while the owner is signed in", async () => {
     const root = await temp();
     const session = createProfileSession({ machineRoot: root });
     const alex = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
@@ -264,7 +214,7 @@ describe("profile session", () => {
       firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
     }));
     assert.equal(refused.state, "refused");
-    if (refused.state === "refused") assert.equal(refused.code, "PROFILE_SIGN_UP_OTHER_SIGNED_IN");
+    if (refused.state === "refused") assert.equal(refused.code, "PROFILE_ALREADY_SET_UP");
     assert.equal((JSON.parse(readFileSync(join(root, "machine", "profiles.json"), "utf8")) as { profiles: unknown[] }).profiles.length, 1);
   });
 
@@ -346,67 +296,20 @@ describe("profile session", () => {
     const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
     let originalSource: ReturnType<typeof database.logout.capturePendingLogoutSource>;
     try { originalSource = database.logout.capturePendingLogoutSource(); } finally { database.close(); owner.release(); }
-    assert.equal((await settleLogout(session, session.logOut(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-    const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
+    assert.equal((await settleLogout(session, session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
+    const sam = await seedHistoricalProfile(machine, {
       firstName: "Sam", lastName: "Rivera", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
-    })));
-    assert.equal(alex.state, "active");
-    assert.equal(sam.state, "active");
-    if (alex.state !== "active" || sam.state !== "active") return;
+    }, "ready");
+    assert.notEqual(sam.profileId, alex.profileId);
     const operationId = "77777777-7777-4777-8777-777777777777";
     machine.machine.publishProfileOperation({ schemaVersion: 3, kind: "logout", operationId, profileId: alex.profileId, sessionGeneration: originalEpoch, source: originalSource,
       at: IsoInstantSchema.parse("2026-09-06T12:06:00.000Z"), phase: "admitted" });
     const restarted = createProfileSession({ machineRoot: root });
-    const blocked = restarted.signIn({ email: "sam@ucsd.edu", password: "secret-two", at: "2026-09-06T12:07:00.000Z" });
+    const blocked = restarted.openInstallationPerson({ at: "2026-09-06T12:07:00.000Z" });
     assert.equal(blocked.state, "refused");
-    if (blocked.state === "refused") assert.equal(blocked.code, "PROFILE_TRANSITION_BLOCKED");
+    if (blocked.state === "refused") assert.equal(blocked.code, "PROFILE_MULTIPLE_PEOPLE");
     const registry = JSON.parse(readFileSync(join(root, "machine", "profiles.json"), "utf8")) as { profiles: { profileId: string; lifecycle: string }[] };
     assert.equal(registry.profiles.find((row) => row.profileId === alex.profileId)?.lifecycle, "ready");
-  });
-
-  it("does not save a different password over an already applied sign-up command", async () => {
-    const root = await temp();
-    const session = createProfileSession({ machineRoot: root });
-    const draft = session.signUp(withFixtureUcpath({
-      firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
-    }));
-    assert.ok(draft.state === "onboarding");
-    await readyProfileOnboarding(session, draft);
-    const savedOperation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(root, "machine", "operations", `${draft.operationId}.json`), "utf8")));
-    const alex = await session.completeOnboarding(draft.token, draft.operationId);
-    assert.equal(alex.state, "active");
-    if (alex.state !== "active") return;
-    const verifierText = readFileSync(join(root, "machine", "profile-verifiers.json"), "utf8");
-    const verifier: unknown = JSON.parse(verifierText);
-    const credentialText = readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8");
-    assert.equal(credentialText.includes("secret-one"), false);
-    const credential: unknown = readAuthenticatedCredentialFixture(root, alex.profileId);
-    if (typeof verifier !== "object" || verifier === null || !("profiles" in verifier) || !Array.isArray(verifier.profiles)) {
-      throw new Error("verifier file is missing");
-    }
-    const row: unknown = verifier.profiles[0];
-    if (typeof row !== "object" || row === null || !("emailKey" in row) || typeof row.emailKey !== "string") {
-      throw new Error("verifier email key is missing");
-    }
-    requireCredentialReceipt(credential);
-    const machine = machineAdmissions.get(root); assert.ok(machine);
-    const prior = machine.readProfileRegistry(); machine.machine.publishProfileRegistry(prior, advanceProfileRegistryDocument(prior, { activeProfileId: null }));
-    assert.throws(() => machine.machine.publishProfileOperation(savedOperation), /profile-signup-intent-unissued/u);
-    const restarted = createProfileSession({ machineRoot: root });
-    const refused = restarted.signIn({
-      email: "alex@ucsd.edu", password: "secret-two", at: "2026-09-06T12:00:00.000Z",
-    });
-    assert.equal(refused.state, "refused");
-    if (refused.state === "refused") assert.equal(refused.code, "PROFILE_SIGN_IN_REFUSED");
-    const failedVerifier = JSON.parse(readFileSync(join(root, "machine", "profile-verifiers.json"), "utf8")) as { profiles: Record<string, unknown>[] };
-    assert.equal(failedVerifier.profiles[0]?.consecutiveFailures, 1);
-    assert.deepEqual(failedVerifier, { ...JSON.parse(verifierText), profiles: [{ ...row, consecutiveFailures: 1 }] });
-    const restored = readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8");
-    assert.equal(restored.includes("secret-one"), false);
-    assert.equal(restored.includes("secret-two"), false);
-    assert.equal(restarted.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:01:00.000Z" }).state, "active");
-    const current = readAuthenticatedCredentialFixture(root, alex.profileId) as { record: { entries: { ucpathPassword: { value: string } } } };
-    assert.equal(current.record.entries.ucpathPassword.value, "secret-one");
   });
 
   it("retains credential bytes and exact protected history across logout and fresh sign-in", async () => {
@@ -415,9 +318,9 @@ describe("profile session", () => {
     assert.ok(alex.state === "active");
     const path = join(root, "profiles", alex.profileId, "credentials", "protected.json"), before = readFileSync(path);
     const history = readAuthenticatedCredentialFixture(root, alex.profileId);
-    assert.equal((await settleLogout(session, session.logOut(alex.token, { at: "2026-09-06T12:05:00.000Z" }))).state, "signed-out");
+    assert.equal((await settleLogout(session, session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:05:00.000Z" }))).state, "signed-out");
     assert.deepEqual(readFileSync(path), before);
-    const again = session.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:07:00.000Z" });
+    const again = session.openInstallationPerson({ at: "2026-09-06T12:07:00.000Z" });
     assert.ok(again.state === "active");
     assert.deepEqual(readFileSync(path), before);
     assert.deepEqual(readAuthenticatedCredentialFixture(root, alex.profileId), history);
@@ -431,13 +334,11 @@ async function readIsolationFixture() {
   const session = createProfileSession({ machineRoot: root, activity: { hasUnquiescedWork: () => false },   });
   const a = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({ firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z" })));
   assert.equal(a.state, "active"); assert.ok(a.state === "active");
-  assert.equal((await settleLogout(session, session.logOut(a.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-  const b = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({ firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:02:00.000Z" })));
-  assert.equal(b.state, "active"); assert.ok(b.state === "active");
-  const sibling = join(root, "profiles", b.profileId), marker = randomBytes(32);
-  assert.equal((await settleLogout(session, session.logOut(b.token, { at: "2026-09-06T12:03:00.000Z" }))).state, "signed-out");
+  assert.equal((await settleLogout(session, session.settlement.beginErasure(a.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
+  const b = { profileId: randomUUID() }, sibling = join(root, "profiles", b.profileId), marker = randomBytes(32);
+  mkdirSync(sibling, { mode: 0o700 });
   writeFileSync(join(sibling, "note.bin"), marker, { mode: 0o600 });
-  const active = session.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:04:00.000Z" });
+  const active = session.openInstallationPerson({ at: "2026-09-06T12:04:00.000Z" });
   assert.equal(active.state, "active"); assert.ok(active.state === "active");
   const profile = join(root, "profiles", a.profileId), directory = join(profile, "notes"), own = randomBytes(32);
   mkdirSync(directory, { mode: 0o700 });

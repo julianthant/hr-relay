@@ -100,7 +100,7 @@ function duoEnrollment({ canonical, readDuo, locked, publishDuo, assertReenrolAc
     },
     enrollReenrolDuoCredential(input: DuoStoredCredential): Readonly<{ revision: number }> {
       try { return locked(() => {
-        const credential = DuoStoredCredentialSchema.parse(input), { revision, record } = readDuo();
+        const credential = DuoStoredCredentialSchema.parse(input), { revision, record } = readDuo(true);
         if (credential.state !== "pending" || credential.reenrol !== true
           || record.credentials.some(row => row.credentialId === credential.credentialId)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
         assertReenrolAccount(record, credential.scope.accountId);
@@ -153,9 +153,12 @@ function duoDiscard({ canonical, read, readHead, locked, retireHead, publishDuo,
         const owner = z.uuid().parse(accountId);
         locked(() => {
           const frame = read("duo");
-          if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+          if (frame === undefined) {
+            assertReenrolAccount({ credentials: [] }, owner, true);
+            return;
+          }
           const { revision } = frame, { record, platformIds } = readStoredDuoRecord(frame.value), { head, key } = readHead();
-          assertReenrolAccount(record, owner);
+          assertReenrolAccount(record, owner, true);
           if (record.credentials.some(row => row.state === "ready" && !platformIds.includes(row.credentialId)
             && head.retired.includes(row.credentialId))) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
           const draft = [...new Set([...record.credentials.filter(row => row.scope.accountId === owner).map(row => row.credentialId), ...platformIds])];

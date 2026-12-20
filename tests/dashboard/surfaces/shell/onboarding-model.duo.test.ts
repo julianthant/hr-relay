@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { profileActivationResponse } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
 import { z } from "zod";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import assert from "node:assert/strict";
@@ -36,15 +35,14 @@ it("served Open Duo dispatches the owned portal command without opening a local 
   } finally { await act(async () => root.unmount()); open.mockRestore(); host.remove(); }
 });
 
-it("signup can only settle a draft, never a premature active session", async () => {
+it("Duo browser commands can only settle a draft, never a premature active session", async () => {
   const settled: unknown[] = [];
   let value: unknown = onboardingDraft();
-  const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async () => profileActivationResponse(value) });
-  const served = createServedOnboardingPort(client, state => settled.push(state));
-  const details = { firstName: "Test", lastName: "Operator", email: "test@example.invalid", password: "synthetic-test-password", ucpathUsername: "test-sso", ucpathPassword: "synthetic-ucpath-password" };
-  assert.equal((await served.submit("signup", details)).state, "onboarding");
+  const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async () => Response.json(value) });
+  const served = createServedOnboardingPort(client, state => settled.push(state), onboardingDraft());
+  assert.equal((await served.showBrowser()).state, "onboarding");
   value = { state: "active", profileId: onboardingDraft().profileId, epoch: 1, duoState: "ready" };
-  await assert.rejects(served.submit("signup", details));
+  await assert.rejects(served.showBrowser());
   assert.equal(settled.length, 1);
 });
 
@@ -192,24 +190,22 @@ it("focuses a distinct-window opener and tolerates a missing opener", async () =
   }
 });
 
-for (const recovery of ["same", "foreign-operation", "foreign-profile", "signed-out", "refused", "stale", "network", "logout", "unmount"] as const) it(`reopen refreshes unavailable authority before show and rejects ${recovery} drift`, async () => {
+for (const recovery of ["same", "foreign-operation", "foreign-profile", "signed-out", "refused", "stale", "network", "disabled", "unmount"] as const) it(`reopen refreshes unavailable authority before show and rejects ${recovery} drift`, async () => {
   vi.useFakeTimers();
   const draft = { ...onboardingDraft(), methods: { key: { ...draftMethod("unknown"), attemptId: "00000000-0000-4000-8000-000000000003" } } };
   const paths: string[] = [];
   const refresh = Promise.withResolvers<Response>();
-  let reads = 0, signups = 0;
+  let reads = 0;
   let polled: unknown = draft;
   const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async url => {
     const path = new URL(url).pathname; paths.push(path);
-    if (path.endsWith("/logout")) return Response.json({ state: "signed-out" });
-    if (path.endsWith("/sign-up") && ++signups === 1 && recovery === "stale") return Response.json({ state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
     if (path.endsWith("/state")) {
       reads++;
       if (reads === 1) return Response.json(draft);
       if (reads === 2) throw new Error("synthetic offline");
       return reads === 3 ? refresh.promise : Response.json(polled);
     }
-    return path.endsWith("/sign-up") ? profileActivationResponse(draft) : Response.json(draft);
+    return Response.json(draft);
   } });
   const host = document.createElement("div"), root = createRoot(host);
   let session!: ReturnType<typeof usePublicProfileSession>, browser!: ReturnType<typeof useDuoBrowser>;
@@ -227,7 +223,7 @@ for (const recovery of ["same", "foreign-operation", "foreign-profile", "signed-
     await act(async () => { opened = browser.open(); });
     assert.equal(reads, 3);
     assert.equal(paths.some(path => path.endsWith("/browser")), false);
-    if (recovery === "logout") await act(async () => session.logout());
+    if (recovery === "disabled") await act(async () => root.render(null));
     if (recovery === "unmount") await act(async () => root.unmount());
     const response = recovery === "foreign-operation" ? { ...draft, operationId: "00000000-0000-4000-8000-000000000004" }
       : recovery === "foreign-profile" ? { ...draft, profileId: "00000000-0000-4000-8000-000000000004" }
@@ -245,7 +241,7 @@ for (const recovery of ["same", "foreign-operation", "foreign-profile", "signed-
       polled = { state: "active", profileId: draft.profileId, epoch: 1, duoState: "ready" };
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       assert.equal(session.state?.state, "active");
-    } else if (!["logout", "unmount"].includes(recovery)) {
+    } else if (!["disabled", "unmount"].includes(recovery)) {
       if (["stale", "signed-out"].includes(recovery)) {
         assert.equal(session.failure, false);
         assert.equal(session.state?.state, "signed-out");
@@ -288,34 +284,34 @@ for (const source of ["action", "poll"] as const) it(`keeps polling and permits 
   } finally { await act(async () => root.unmount()); vi.useRealTimers(); host.remove(); }
 });
 
-for (const code of ["PROFILE_LOGOUT_BLOCKED", "PROFILE_SIGN_IN_REFUSED", "BROWSER_CLOSURE_UNPROVED"] as const) it(`scopes login unavailability and session recovery to closure uncertainty after ${code}`, async () => {
+for (const code of ["PROFILE_LOGOUT_BLOCKED", "PROFILE_ALREADY_SET_UP", "BROWSER_CLOSURE_UNPROVED"] as const) it(`scopes login unavailability and session recovery to closure uncertainty after ${code}`, async () => {
   vi.useFakeTimers();
   const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000002", duoState: "ready", epoch: 1 };
   const reads = [{ state: "refused", code }, { state: "signed-out", signUpRequired: false }, { state: "signed-out", signUpRequired: false }, onboardingDraft(), active];
   const paths: string[] = [];
   const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async url => {
     const path = new URL(url).pathname; paths.push(path);
-    return Response.json(path.endsWith("/sign-in") ? { state: "refused", code } : reads[Math.min(paths.filter(value => value.endsWith("/state")).length, reads.length) - 1]);
+    return Response.json(reads[Math.min(paths.filter(value => value.endsWith("/state")).length, reads.length) - 1]);
   } });
   const host = document.createElement("div"), root = createRoot(host);
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe() { session = usePublicProfileSession(client, true); return null; }
-  const details = { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password", ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" };
   try {
     await act(async () => root.render(createElement(Probe)));
     assert.deepEqual(session.state, { state: "refused", code });
     const closure = code === "BROWSER_CLOSURE_UNPROVED";
     assert.equal(session.port.unavailable, closure);
-    if (closure) await assert.rejects(session.port.submit("login", details), /ONBOARDING_SCOPE_REPLACED/);
-    else await act(async () => { assert.deepEqual(await session.port.submit("login", details), { state: "refused", code }); });
-    assert.equal(paths.filter(path => path.endsWith("/sign-in")).length, closure ? 0 : 1);
+    if (closure) await assert.rejects(session.port.complete(), /ONBOARDING_SCOPE_REPLACED/);
+    else await assert.rejects(session.port.complete(), /ONBOARDING_DRAFT_REQUIRED/);
+    assert.ok(paths.every(path => path.endsWith("/state")));
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    if (code === "PROFILE_SIGN_IN_REFUSED") {
+    if (code === "PROFILE_ALREADY_SET_UP") {
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      assert.equal(paths.filter(path => path.endsWith("/state")).length, 4);
-      assert.deepEqual(session.state, { state: "refused", code }, "an ordinary refusal survives signed-out and foreign draft reads");
+      assert.equal(paths.filter(path => path.endsWith("/state")).length, 1);
+      assert.deepEqual(session.state, { state: "refused", code }, "an ordinary refusal requires reload");
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-      assert.deepEqual(session.state, active);
+      assert.equal(paths.length, 1);
+      assert.deepEqual(session.state, { state: "refused", code });
     } else {
       assert.deepEqual(session.state, { state: "signed-out", signUpRequired: false });
       assert.equal(session.port.unavailable, false);

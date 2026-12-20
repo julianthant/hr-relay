@@ -7,19 +7,39 @@ npm run release -- <staging-to-main PR number> --dry-run
 npm run release -- <staging-to-main PR number> --go
 ```
 
-The default is dry run. It prints every step, reads GitHub’s merge status and required checks, and shows the planned tag. The tag date uses the Mac’s local date. The second release of a day adds `.2`.
+The default is dry run. It prints every step, reads GitHub’s merge status and required checks, shows the planned tag, and verifies the tooling tree without modifying it. The tag date uses the Mac’s local date. The second release of a day adds `.2`.
 
-Run the release from an interactive terminal. If the production dashboard is already open, enter your Relay sign-in email and password before the command can stop it. Password input is hidden. The command waits for all unfinished runs, including paused runs and parked writes, to resolve. Finish or resolve them in Relay, or use Ctrl+C to leave the release pending. Relay checks the empty run set again when accepting the quit command and holds admission during shutdown.
+If the dashboard is running, the command verifies its checkout, listener and installed production environment. It opens the workspace through the loopback dashboard and confirms the same workspace and epoch with the issued session. Relay needs no personal sign-in. The command waits for all unfinished runs, including paused runs and parked writes, to resolve. Finish or resolve them in Relay, or use Ctrl+C to leave the release pending. Relay checks the empty run set again when accepting the quit command and holds admission during shutdown.
 
-After the dashboard stops, the command holds Relay’s lifetime lock through deployment. It merges the approved staging head in GitHub, publishes generated release notes at the merge commit, and opens or reuses the main-to-staging sync PR. It verifies the fetched tag before checking it out, installing dependencies, rebuilding, and restarting the dashboard.
+After an idle quit, the release waits for the detached backup process and checks the new shutdown manifest, database and required log copies for the active workspace under the lifetime lock. Missing or invalid evidence stops promotion. Keep Relay stopped for recovery if shutdown or backup completion is uncertain. Never delete a pending record.
 
-The command checks that `person-lookup-canary` is available while it still holds the release lock. A blocked check stops the release before dashboard or Chromium startup. The command then prints the private startup log path and checks the new listener’s signed-out state. The local smoke probe verifies that the production checkout’s detached HEAD still matches the verified tag. It runs inside that checkout with its own installed dependencies, staging both shipped Fast Duo file sets in temporary directories and rendering the Relay sign-in route in full headless Chromium. The tag is the update check for this build.
+If Relay was already stopped, the command waits for any pending backup without requiring a new quit. It cannot establish how a previous process exited. The wait for pending work is limited to ten minutes. Unreadable or invalid pending records stop promotion.
 
-After the smoke probe passes, enter your Relay sign-in email and password at the terminal prompt. The command starts one ordinary Person Lookup on the fixed canary and reports readiness after it finishes with zero write intents, write attempts, and confirmed operations. The command keeps the employee ID private.
+## Quit an older dashboard
+
+If the running version cannot prove a current workspace, the command stops before promotion. Leave the process and data intact. In that version’s dashboard, finish or resolve every run and parked write. Once idle, open **Quit Relay?** with Control+Q and choose **Quit**. Confirm shutdown and the [stopped backup](../../docs/reference/clock-config-secrets.md#current-authority-schema-and-boot-states) before retrying the approved release. If the dashboard is unreachable, quit was interrupted or custody is uncertain, keep the release on hold for operator recovery. Never force quit, replay an uncertain command or remove a lock.
+
+For a scripted release, propagate the failure and stop. After the operator confirms the older version has shut down safely, retry the same approved PR from the release tooling checkout.
+
+```sh
+npm run release -- "$pr_number" --go || exit 1
+```
+
+## Deployment and smoke checks
+
+After shutdown verification, the command holds Relay’s lifetime lock through deployment. It merges the approved staging head in GitHub, publishes generated release notes at the merge commit, and opens or reuses the main-to-staging sync PR. It verifies the fetched tag before checking it out, installing dependencies, rebuilding, and restarting the dashboard.
+
+Run the command from a clean tooling checkout whose Git tree matches the approved staging commit. The command checks the checkout containing the running tooling before quitting Relay, including staged changes, working changes, untracked files and hidden index entries. The tooling may be in a separate checkout from production and its commit ID may differ when the trees are identical. After publishing and building, the command verifies the tooling again against the verified merge commit’s tree and requires that tree to equal the approved staging tree. Missing or changed proof prevents conversion. While holding the lifetime lock, the command takes exclusive stopped maintenance ownership of an existing installation. It converts the login registry from marker 10 to marker 11, releases maintenance ownership and requires shared admission under the same lock to check `person-lookup-canary`. A blocked check stops the release before dashboard or Chromium startup.
+
+The command prints the private startup log path, verifies that the new listener belongs to the launched process group and confirms a fresh production session. The local smoke probe verifies that the production checkout’s detached HEAD still matches the verified tag. It uses the dependencies installed in that checkout to stage both shipped Fast Duo file sets in temporary directories. Full headless Chromium opens the dashboard root and checks that the Workspace rail is visible. The probe validates the page’s own workspace responses and compares a digest of the workspace and epoch with the confirmed client’s digest through a private pipe. Missing or conflicting evidence stops the smoke before Person Lookup. The tag is the update check for this build.
+
+After the smoke probe passes, the command confirms the same session again. It starts one ordinary Person Lookup on the fixed canary. Readiness requires a completed run with zero write intents, write attempts and confirmed operations, followed by a final session check. The command keeps the employee ID private.
 
 If publishing fails after the command stops the idle dashboard, the dashboard can remain stopped even if GitHub never merged the promotion. If a step fails after GitHub merges the promotion, inspect the failed step and rerun the same PR number while that merge remains the main tip. The command reuses a published tag and any open sync PR.
 
-A checkout preparation failure, blocked test-data check, failed startup, failed smoke probe, or failed Person Lookup exits non-zero and stops any dashboard process group started by the release. Once the dashboard is confirmed stopped, the command holds the lifetime lock while it verifies and checks out the previous published release tag, reinstalls dependencies, and rebuilds the dashboard. GitHub `main` stays at the new merge and the dashboard stays stopped. If there is no previous published tag, the checkout stays where the failed step left it. The command reports when it cannot confirm rollback. Inspect the failure and, if the dashboard started, its private startup log before retrying.
+**Checkout rollback cannot undo storage conversion.** Conversion can start before the subject check, even if the dashboard never launches. After an interrupted or completed conversion, leave Relay stopped. Preserve the original verified backup and recovery evidence. Never start a login-era tag against upgraded storage. Resolve the failure and retry the compatible release or publish an approved forward fix.
+
+Any checkout preparation, conversion, test-data, startup, smoke or Person Lookup failure exits non-zero and stops any dashboard process group started by the release. The command waits for any pending shutdown backup and reacquires stopped custody. For failures before the conversion check begins, it retains the existing checkout rollback to the previous verified published tag, including dependency installation and rebuild. If there is no previous tag, the checkout stays where the failed step left it. Once conversion could have begun, it keeps the verified target checkout stopped for forward recovery. If custody or the target HEAD cannot be confirmed, the command reports unconfirmed forward recovery custody and leaves the checkout in place. GitHub `main` stays at the new merge. Before retrying a release after possible conversion, establish storage compatibility and keep the compatible target in place. Inspect the failure and, if the dashboard started, its private startup log before retrying.
 
 ## Move production to its own checkout
 
@@ -48,9 +68,10 @@ The copied `config/test-data.local.json` must stay a regular file, not a symboli
 relative private paths in it from the new checkout's `config/` folder, so make each one absolute or
 confirm it exists there. Do not print the file's values.
 
-Open `http://127.0.0.1:3938` and confirm you can sign in before updating any launch shortcut.
+Open `http://127.0.0.1:3938` and confirm the workspace opens directly before updating any launch shortcut.
 Keep the old launch setup until then. For rollback, quit the new dashboard and confirm it has
-stopped. If the original checkout still holds the same released code and supports the old launch
-command, restart it there with that command. Otherwise leave production stopped and restore the
+stopped. Confirm that the recorded release supports the current storage format. If compatibility
+is uncertain, keep Relay stopped for forward recovery. If the original checkout still holds the
+same compatible release and supports the old launch command, restart it there. Otherwise restore the
 recorded release in the dedicated worktree with `git switch --detach "refs/tags/$tag"`, then
 repeat the install, build and start steps. Never switch the Fleet checkout away from development.

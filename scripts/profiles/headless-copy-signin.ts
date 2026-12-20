@@ -5,20 +5,17 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright";
-import { z } from "zod";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { DEFAULT_BROWSER_LAUNCHER, type OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
 import { acquireEntrypointAdmission } from "../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { noSymlinkAncestry, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
-import { createDashboardClient } from "../../src/dashboard/client/index.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
-import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
 import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
-import { assertCopySigninTarget, driveCopySignin, operatorCredentials, resumeKey, resumeRoute, stateRoute, waitForFrontend } from "./copy-signin.js";
+import { assertCopySigninTarget, readCopyWorkspace, waitForFrontend } from "./copy-signin.js";
 import { CopySigninError } from "./copy-signin-credentials.js";
 
 const profile = "development";
@@ -70,7 +67,7 @@ export function headlessChildEnvironment(parent: NodeJS.ProcessEnv | undefined, 
 function enrolledRow(registry: ProfileRegistryDocument) {
   const { profiles, activeProfileId, installationId } = registry;
   const row = profiles.length === 1 && (activeProfileId === null || profiles[0].profileId === activeProfileId) ? profiles[0] : undefined;
-  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready" || row.registration.onboardingCompletion === undefined) {
+  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready" || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) {
     throw new CopySigninError("copy-signin-headless-enrollment-required");
   }
   return { row, installationId };
@@ -162,43 +159,18 @@ async function startDashboard(processes: Processes, backendEntry: string, viteEn
   await waitForFrontend(processes.ports.frontendPort, nonce, signal);
 }
 
-async function signInPage(context: BrowserContext, origin: string, selected: CopyProfile, { signal }: Processes) {
+async function openPage(context: BrowserContext, origin: string, selected: CopyProfile, { signal }: Processes) {
   await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort("blockedbyclient"));
   await context.routeWebSocket(/.*/u, socket => {
     if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
     else void socket.close({ code: 1008 });
   });
   const page = context.pages()[0] ?? await context.newPage();
-  await page.goto(`${origin}${stateRoute}`);
+  const state = await readCopyWorkspace(origin, signal);
+  if (state.profileId !== selected.profileId || state.duoState !== "ready") throw new CopySigninError("copy-signin-headless-profile-changed");
+  await page.goto(origin);
   if (new URL(page.url()).origin !== origin) throw new CopySigninError("copy-signin-headless-dashboard-refused");
-  let proof = await page.evaluate(key => localStorage.getItem(key), resumeKey);
-  const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
-    const url = new URL(input);
-    if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-headless-dashboard-refused");
-    const headers = new Headers(init?.headers);
-    if (proof !== null && (url.pathname === stateRoute || url.pathname === resumeRoute)) headers.set("x-relay-resume", proof);
-    const response = await fetch(url, { ...init, headers, redirect: "error", signal });
-    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
-    return response;
-  } });
-  const refuseEnrollment = () => { throw new CopySigninError("copy-signin-headless-enrollment-required"); };
-  const check = (state: PublicProfileState) => {
-    if (state.state === "onboarding" || state.state === "signed-out" && state.signUpRequired === true) return refuseEnrollment();
-    if (state.state === "active" && (state.profileId !== selected.profileId || state.duoState !== "ready")) {
-      throw new CopySigninError("copy-signin-headless-profile-changed");
-    }
-    return state;
-  };
-  await driveCopySignin(profile, {
-    async readProfileSession() { return check(await dashboard.readProfileSession()); },
-    async resumeProfile() { return check(await dashboard.resumeProfile()); },
-    async signInProfile(request) { return check(await dashboard.signInProfile(request)); },
-    signUpProfile: refuseEnrollment, openProfileOnboardingPortal: refuseEnrollment, completeProfileOnboarding: refuseEnrollment,
-  }, operatorCredentials);
-  await page.evaluate(({ origin, key, value }) => {
-    if (location.origin !== origin) throw new Error("copy-signin-headless-dashboard-refused");
-    localStorage.setItem(key, value);
-  }, { origin, key: resumeKey, value: z.string().min(1).parse(proof) });
+  await page.getByRole("complementary", { name: "Workspace" }).waitFor({ timeout: 30_000 });
   return page;
 }
 
@@ -244,7 +216,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
     const origin = `http://127.0.0.1:${String(ports.frontendPort)}`;
     const browserDirectory = join(workspace, "copy-signin-browser");
     mkdirSync(browserDirectory, { mode: 0o700, recursive: true });
-    statDirectory(browserDirectory, "copy sign-in browser", 0o700);
+    statDirectory(browserDirectory, "copy browser", 0o700);
     context = await DEFAULT_BROWSER_LAUNCHER.launch({
       profileDirectory: browserDirectory, headless: true, nativeOnly: true, disablePasswordManager: true,
       extensionDirectory: join(checkout, "fast-duo"), acceptDownloads: false, downloadsPath: browserDirectory,
@@ -252,7 +224,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
     });
     context.once("close", () => { stop.abort(new CopySigninError("copy-signin-headless-browser-stopped")); });
     signal.throwIfAborted();
-    const page = await signInPage(context, origin, selected, processes);
+    const page = await openPage(context, origin, selected, processes);
     signal.throwIfAborted();
     result = await use({ context, page, origin, signal, ...selected });
     signal.throwIfAborted();

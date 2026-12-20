@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
-import { ProfileOperationSchema, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, type ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
+import { ProfileVerifierDocumentSchema, StoppedRegistryV5Schema as ProfileRegistryDocumentSchema } from "./profile-control-formats.js";
+type ProfileRegistryDocument = z.infer<typeof ProfileRegistryDocumentSchema>;
 import { credentialHeadStateOf } from "../../../../rules/storage/credential-head.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { encodePrivate } from "../../../../rules/validation/private-equal.js";
@@ -19,11 +20,12 @@ import { DigestSchema, fail, privateDirectory, readProfileEvidence } from "./con
 import { assertControlUpgradeBackupRow, controlUpgradeFile, retainedControlUpgradeEntry, sameControlUpgradeFile } from "./control-upgrade-files.js";
 import type { StoppedControlUpgradeReceipt } from "./control-upgrade-receipt.js";
 import type { InstallationLocator } from "./locator-records.js";
-import { ProfileContinuitySchema, StoppedProfileContinuitySchema, StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema,
-  securityKeyOnlyRegistry, seededTimekeeperInitials, type ProfileErasureHeadSchema } from "./profile-control-formats.js";
+import { LegacyInventoryOperationSchema, StoppedProfileOperationSchema, ProfileContinuitySchema, StoppedProfileContinuitySchema,
+  StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema,
+  securityKeyOnlyRegistry, seededTimekeeperInitials } from "./profile-control-formats.js";
 import { profileOperationInventory, profileRegistryWitness } from "./profile-registry-evidence.js";
 
-function assertProfileCredentialKeyMembership(locator: InstallationLocator, heads: readonly z.infer<typeof ProfileErasureHeadSchema>[]): void {
+function assertProfileCredentialKeyMembership(locator: InstallationLocator, heads: Readonly<LegacyControl["erasures"]>): void {
   const directory = join(locator.stateRoot, "machine", "credential-keys");
   assertNoSymlinkComponents(directory); privateDirectory(directory);
   const expected = heads.filter(row => row.credentialKey !== undefined).map(row => `${row.profileId}.json`).sort();
@@ -65,7 +67,7 @@ function assertDuoMembership(locator: InstallationLocator, document: ProfileRegi
   }
 }
 
-function assertErasureMembership(document: ProfileRegistryDocument, heads: readonly z.infer<typeof ProfileErasureHeadSchema>[]): void {
+function assertErasureMembership(document: ProfileRegistryDocument, heads: Readonly<LegacyControl["erasures"]>): void {
   if (heads.length !== document.profiles.length || new Set(heads.map(row => row.profileId)).size !== heads.length
     || heads.some(head => !document.profiles.some(row => row.profileId === head.profileId && row.registration.operationId === head.originOperationId))) fail("profile-erasure-membership-mismatch");
 }
@@ -73,7 +75,7 @@ function assertErasureMembership(document: ProfileRegistryDocument, heads: reado
 export function assertPriorRegistryLogicalBinding(locator: InstallationLocator, prior: PriorControl, document: PriorRegistry): void {
   if ("revision" in prior ? document.schemaVersion !== 3 || document.installationId !== locator.installationId
     || prior.revision !== document.revision : document.schemaVersion !== 2) fail("profile-control-upgrade-prior-mismatch");
-  const operations = profileOperationInventory(locator.stateRoot);
+  const operations = profileOperationInventory(locator.stateRoot, prior.schemaVersion <= 4 ? LegacyInventoryOperationSchema : StoppedProfileOperationSchema);
   const logicalOperations = prior.operations.map(({ operationId, digest }) => ({ operationId, digest }));
   if (prior.installationId !== locator.installationId || prior.generation !== document.sessionGeneration
     || prior.digest !== createHash("sha256").update(canonicalJsonStringify(document)).digest("hex")
@@ -114,7 +116,8 @@ function logicalControlSource(locator: InstallationLocator, prior: LogicalContro
     const directory = join(machine, name); privateDirectory(directory);
     if (canonicalJsonStringify(readdirSync(directory).sort()) !== canonicalJsonStringify(document.profiles.map(row => `${row.profileId}.json`).sort())) fail("profile-control-upgrade-credential-membership");
   }
-  const operations = profileOperationInventory(locator.stateRoot).map(row => readProfileEvidence(join(machine, "operations", `${row.operationId}.json`), ProfileOperationSchema));
+  const operations = profileOperationInventory(locator.stateRoot, StoppedProfileOperationSchema)
+    .map(row => readProfileEvidence(join(machine, "operations", `${row.operationId}.json`), StoppedProfileOperationSchema));
   if (operations.some(row => row.kind !== "logout" || row.phase !== "complete")) fail("profile-control-upgrade-operation-pending");
   const verifiers = readProfileEvidence(join(machine, "profile-verifiers.json"), ProfileVerifierDocumentSchema);
   if (canonicalJsonStringify(verifiers.profiles.map(row => row.profileId).sort()) !== canonicalJsonStringify(document.profiles.map(row => row.profileId).sort())) fail("profile-control-upgrade-verifier-membership");
@@ -160,7 +163,8 @@ function assertLegacyMachineMembership({ machine, browsers, prior, plans, docume
     || verifiers.profiles.some(row => !document.profiles.some(profile => profile.profileId === row.profileId))) fail("profile-control-upgrade-verifier-membership");
   const pepper = readPrivateFile(join(machine, "profile-pepper"), { label: "lock", maxBytes: 32 });
   if (pepper === undefined || pepper.bytes.length !== 32) fail("profile-control-upgrade-pepper-invalid");
-  const pendingOperations = profileOperationInventory(locator.stateRoot).map(row => readProfileEvidence(join(machine, "operations", `${row.operationId}.json`), ProfileOperationSchema));
+  const pendingOperations = profileOperationInventory(locator.stateRoot, LegacyInventoryOperationSchema)
+    .map(row => readProfileEvidence(join(machine, "operations", `${row.operationId}.json`), LegacyInventoryOperationSchema));
   if (pendingOperations.some(operation => operation.kind !== "logout" || operation.phase !== "complete")) fail("profile-control-upgrade-operation-pending");
   assertErasureMembership(currentDocument, prior.erasures);
   if (plans.length === 0) assertProfileCredentialKeyMembership(locator, prior.erasures);
@@ -212,7 +216,7 @@ export function convertedProfileRegistry(locator: InstallationLocator, prior: z.
   return securityKeyOnlyRegistry(seededTimekeeperInitials(StoppedProfileRegistryDocumentV3Schema.parse({ ...prior, schemaVersion: 3, installationId: locator.installationId, revision: 1 })));
 }
 export function convertedProfileControl(locator: InstallationLocator, _prior: z.infer<typeof StoppedProfileContinuitySchema>, document: ProfileRegistryDocument) {
-  return profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document);
+  return profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document, StoppedProfileOperationSchema);
 }
 export function publishedBrowserJson(plan: StoppedBrowserRootsDocument): string {
   if (plan.roots.some(row => row.launch.state !== "closed" || row.native?.phase !== "observed")) fail("profile-control-upgrade-browser-closure-unproved");

@@ -10,7 +10,7 @@ import { createDashboardClient } from "../../../../../src/dashboard/client/index
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
-import { createProfileSessionWorld, selectUnupgradedProfile } from "../../../../support/helpers/backend/profile-session-world.js";
+import { createProfileSessionWorld } from "../../../../support/helpers/backend/profile-session-world.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
@@ -35,8 +35,8 @@ it("refuses a selection change before registry publication when its local transi
   } finally { rmdirSync(path); renameSync(held, path); await f.close(); }
 });
 
-for (const mode of ["signin", "resume"] as const) for (const fault of ["username", "password", "missing", "read", "closure"] as const) {
-  it(`keeps the selected profile after ${mode} fails at ${fault}, without admitting refused custody`, async () => {
+for (const fault of ["username", "password", "missing", "read", "closure"] as const) {
+  it(`keeps the selected profile after opening fails at ${fault}, without admitting refused custody`, async () => {
     const f = await createProfileSessionWorld();
     const signup = { firstName: "Fixture", lastName: "Example", email: fields.email, password: fields.password, createdAt: fields.at };
     const injected = fault === "closure" ? new AuthoritySourceClosureUnprovedError([new Error("synthetic closure failure")]) : new Error("synthetic credential read failure");
@@ -49,9 +49,7 @@ for (const mode of ["signin", "resume"] as const) for (const fault of ["username
       closeStorage: () => { closures++; },
     });
     try {
-      const profileId = fault === "read" || fault === "closure"
-        ? (await f.signUp(f.open(), signup)).profileId
-        : await selectUnupgradedProfile(f, signup);
+      const profileId = (await f.signUp(f.open(), signup)).profileId;
       const save = (entries: ProtectedSettingsApplyInput["entries"]) => {
         const owner = f.machine.profiles.admitProfile(profileId);
         try {
@@ -64,18 +62,18 @@ for (const mode of ["signin", "resume"] as const) for (const fault of ["username
       if (fault === "username") save({ ucpathUserId: { set: "other@ucsd.edu" } });
       if (fault === "password") save({ ucpathPassword: { set: "different-fixture-password" } });
       if (fault === "missing") save({ ucpathPassword: { clear: true } });
-      const attempt = () => mode === "signin" ? session.signIn(fields) : session.resumeSignedInProfile({ at: fields.at });
+      const attempt = () => session.openInstallationPerson({ at: fields.at });
       if (fault === "read" || fault === "closure") assert.throws(attempt, error => error === injected);
-      else assert.equal(attempt().state, "refused");
+      else assert.equal(attempt().state, "active");
       assert.equal(f.machine.readProfileRegistry().activeProfileId, profileId);
-      assert.deepEqual(session.logoutOperations(), []);
+      assert.deepEqual(f.machine.machine.readProfileOperations(), []);
       if (fault === "closure") {
         assert.equal(closures, 0, "unproved credential custody must remain held");
         return;
       }
       failing = false;
       save({ ucpathUserId: { set: fields.email }, ucpathPassword: { set: fields.password } });
-      assert.equal(session.resumeSignedInProfile({ at: fields.at }).state, "active");
+      assert.equal(session.openInstallationPerson({ at: fields.at }).state, "active");
     } finally { session.close(); await f.close(); }
   });
 }
@@ -87,27 +85,13 @@ it("preserves the selection and refuses each attempt while prior runtime closure
   const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
     sessionChange: () => closed ? { state: "closed" } : { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", message: "Synthetic closure remains unproved." } });
   try {
-    for (const attempt of [() => session.signIn(fields), () => session.resumeSignedInProfile({ at: fields.at })]) {
+    for (const attempt of [() => session.openInstallationPerson(fields), () => session.openInstallationPerson({ at: fields.at })]) {
       assert.equal(attempt().state, "refused");
       assert.deepEqual(f.machine.readProfileRegistry(), before);
     }
     closed = true;
-    assert.equal(session.resumeSignedInProfile({ at: fields.at }).state, "active");
+    assert.equal(session.openInstallationPerson({ at: fields.at }).state, "active");
   } finally { session.close(); await f.close(); }
-});
-
-it("keeps the saved session through wrong passwords, unknown usernames and loss of process-local tokens", async () => {
-  const f = await createBoundProfileFixture(), before = f.machine.readProfileRegistry();
-  const lost = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine });
-  const restarted = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine });
-  try {
-    for (const credentials of [{ ...fields, password: "wrong-fixture-password" }, { ...fields, email: "unknown@ucsd.edu" }]) {
-      assert.equal(lost.signIn(credentials).state, "refused");
-      assert.deepEqual(f.machine.readProfileRegistry(), before);
-    }
-    assert.equal(restarted.resumeSignedInProfile({ at: fields.at }).state, "active");
-    assert.equal(f.machine.readProfileRegistry().activeProfileId, before.activeProfileId);
-  } finally { restarted.close(); lost.close(); await f.close(); }
 });
 
 it("traces the no-password restart sequence across two checkouts without clearing selection", async () => {
@@ -124,7 +108,6 @@ it("traces the no-password restart sequence across two checkouts without clearin
   } });
   const trace = (step: string) => {
     const selected = machine.readProfileRegistry();
-    process.stdout.write(`SESSION_TRACE ${JSON.stringify({ step, generation: selected.sessionGeneration, activeProfileId: selected.activeProfileId })}\n`);
     assert.equal(selected.activeProfileId, profileId, step);
   };
   try {
@@ -148,14 +131,7 @@ it("traces the no-password restart sequence across two checkouts without clearin
         workerProcess: { spawn() { spawns += 1; throw new Error("restart trace must not spawn a worker"); } } });
       port = app.port; origin = `http://127.0.0.1:${port}`;
       trace(`start ${index + 1}`);
-      if (index === 0) {
-        assert.equal((await client.readProfileSession()).state, "active");
-        assert.deepEqual(await client.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
-        assert.equal((await client.signInProfile({ email: fields.email, password: fields.password })).state, "active");
-      } else {
-        assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-        assert.equal((await client.resumeProfile()).state, "active");
-      }
+      assert.equal((await client.readProfileSession()).state, "active");
       await client.bootstrap();
       assert.equal(spawns, 0);
       trace(`resumed without password ${index + 1}`);
@@ -168,9 +144,9 @@ it("traces the no-password restart sequence across two checkouts without clearin
   } finally { await app?.stop(); await f.close(); }
 });
 
-it.each(["logout", "delete-account"] as const)("only explicit %s ends a session across browser replacement and real restarts", async ending => {
-  const mode = ending === "delete-account" ? "exclusive" : "shared";
-  const f = await createBoundProfileFixture(mode === "shared" ? { sharedMachine: true } : {}), clock = manualClock(new Date("2026-11-04T12:00:00Z"));
+it("erases the session across browser replacement and real restarts", async () => {
+  const mode = "exclusive";
+  const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00Z"));
   const otherCheckout = join(f.workspace, "other-checkout"); mkdirSync(otherCheckout);
   for (const checkout of [f.workspace, otherCheckout]) {
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(checkout, name));
@@ -195,13 +171,12 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
   };
   try {
     app = await start();
-    const first = await client.signInProfile({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const first = await client.readProfileSession();
     assert.equal(first.state, "active"); if (first.state !== "active") throw new Error("actual initial sign-in required");
     await client.bootstrap(); assert.ok(credential); const oldCredential = credential;
     credential = undefined;
-    await client.bootstrap();
-    assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    assert.deepEqual(await client.resumeProfile(), first);
+    await assert.rejects(client.bootstrap());
+    assert.deepEqual(await client.readProfileSession(), first);
     await client.bootstrap();
     await app?.stop(); app = undefined;
     machine = acquireEntrypointAdmission(f.workspace, mode, f.lifetime);
@@ -209,8 +184,7 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
     app = await start();
     credential = undefined;
     await assert.rejects(client.bootstrap());
-    assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    const resumed = await client.resumeProfile();
+    const resumed = await client.readProfileSession();
     assert.equal(resumed.state, "active"); if (resumed.state !== "active") throw new Error("current resume authority required");
     assert.equal(resumed.profileId, first.profileId); assert.ok(resumed.epoch > first.epoch); assert.notEqual(credential, oldCredential);
     await client.bootstrap();
@@ -227,23 +201,20 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
     machine = acquireEntrypointAdmission(f.workspace, mode, f.lifetime);
     repoRoot = f.workspace;
     app = await start(); credential = undefined;
-    assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    const final = await client.resumeProfile();
+    const final = await client.readProfileSession();
     assert.equal(final.state, "active"); if (final.state !== "active") throw new Error("final resume required");
     await client.bootstrap();
     assert.ok(credential); const browserA = credential;
     credential = undefined;
-    assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    assert.deepEqual(await client.resumeProfile(), final);
+    assert.deepEqual(await client.readProfileSession(), final);
     assert.ok(credential); const browserB = credential;
     const browsers = [browserA, browserB];
     assert.deepEqual(await Promise.all(browsers.map(async browserCredential =>
       (await fetch(`${origin}/api/v1/bootstrap`, { headers: { "x-relay-session": browserCredential } })).status)), [200, 200]);
-    const foreign = await fetch(`${origin}/api/v1/profile/resume`, { method: "POST", headers: { origin: "https://foreign.invalid", "content-type": "application/json" }, body: "{}" });
+    const foreign = await fetch(`${origin}/api/v1/profile/delete-account`, { method: "POST", headers: { origin: "https://foreign.invalid", "content-type": "application/json" }, body: "{}" });
     assert.equal(foreign.status, 403); assert.equal(foreign.headers.get("x-relay-session"), null);
     assert.equal(machine.readProfileRegistry().activeProfileId, final.profileId);
-    const ended = await (ending === "logout" ? client.logOutProfile()
-      : client.deleteProfileAccount({ confirmed: true, expectedProfileId: final.profileId, expectedEpoch: final.epoch }));
+    const ended = await client.deleteProfileAccount({ confirmed: true, expectedProfileId: final.profileId, expectedEpoch: final.epoch });
     assert.equal(ended.state, "signed-out", JSON.stringify(ended));
     assert.equal(machine.readProfileRegistry().activeProfileId, null);
     const local = readLocalDebugLog(machine.stateRoot); assert.equal(local.state, "present");
@@ -254,17 +225,18 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
       return [{ phase: record.payload.event.phase, ...ProfileSelectionChangeSchema.parse(JSON.parse(record.payload.event.message)) }];
     });
     assert.deepEqual(changes, ["started", "settled"].map(phase => ({ phase, reason: "profile-logout-requested",
-      caller: "src/backend/profiles/profile-session.ts:logOut", oldGeneration: final.epoch, newGeneration: final.epoch + 1 })));
+      caller: "src/backend/profiles/session-logout.ts:beginErasure", oldGeneration: final.epoch, newGeneration: final.epoch + 1 })));
     assert.equal(JSON.stringify(changes).includes(final.profileId), false);
     assert.deepEqual(await Promise.all(browsers.map(async browserCredential =>
       (await fetch(`${origin}/api/v1/bootstrap`, { headers: { "x-relay-session": browserCredential } })).status)), [401, 401]);
-    assert.equal((await client.readProfileSession()).state, "signed-out");
-    assert.deepEqual(await client.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
-    await assert.rejects(client.bootstrap());
+    const fresh = await client.readProfileSession();
+    assert.ok(fresh.state === "active" && fresh.profileId !== final.profileId && fresh.duoState === "not-set-up");
+    assert.deepEqual(await client.readProfileSession(), fresh);
+    await client.bootstrap();
   } finally { await app?.stop(); await f.close(); }
 });
 
-it("joins two resumes fired at once after a restart, so neither page is told to wait for another profile", async () => {
+it("joins two workspace opens fired at once after a restart, so neither page is told to wait for another profile", async () => {
   const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date("2026-11-04T12:00:00Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, origin = "", port = 0;
@@ -275,16 +247,16 @@ it("joins two resumes fired at once after a restart, so neither page is told to 
     port = running.port; origin = `http://127.0.0.1:${port}`;
     return running;
   };
-  const post = (path: string, body: unknown, proof?: string) => fetch(`${origin}${path}`, { method: "POST", headers: { origin, "content-type": "application/json", ...(proof === undefined ? {} : { "x-relay-resume": proof }) }, body: JSON.stringify(body) });
+  const open = () => fetch(`${origin}/api/v1/profile/state`);
   try {
     app = await start();
-    const enrolled = await post("/api/v1/profile/sign-in", { email: fields.email, password: fields.password });
+    const enrolled = await open();
     assert.equal(PublicProfileStateSchema.parse(await enrolled.json()).state, "active");
-    const proof = enrolled.headers.get("x-relay-resume"); assert.ok(proof);
+    assert.equal(enrolled.headers.has("x-relay-resume"), false);
     await app.stop(); app = undefined;
     machine = acquireEntrypointAdmission(f.workspace, "shared", f.lifetime);
     app = await start();
-    const responses = await Promise.all([post("/api/v1/profile/resume", {}, proof), post("/api/v1/profile/resume", {}, proof)]);
+    const responses = await Promise.all([open(), open()]);
     const bodies = await Promise.all(responses.map(async response => PublicProfileStateSchema.parse(await response.json())));
     assert.deepEqual(responses.map(response => response.status), [200, 200], JSON.stringify(bodies));
     assert.deepEqual(bodies.map(body => body.state), ["active", "active"], JSON.stringify(bodies));

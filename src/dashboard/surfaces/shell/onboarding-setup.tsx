@@ -5,7 +5,7 @@ import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.
 import { duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useServedDuoSetup, useStillWaiting } from "./onboarding-duo-model.js";
 import { methodFailed } from "./onboarding-profile-state.js";
-import { BusyButton } from "./onboarding-steps.js";
+import { BusyButton, CancelInterruptedSetup } from "./onboarding-steps.js";
 import { useCloseReenrol, useConfirmation, useReopen } from "./onboarding-setup-model.js";
 import { AppLockup } from "./app-lockup.js";
 import type { ProfileOnboardingState } from "../../../models/profiles/public-profile.js";
@@ -111,12 +111,12 @@ type Close = ReturnType<typeof useCloseReenrol>;
 function ReenrolActions({ port, added, close }: { port: ServedOnboardingPort; added: boolean; close: Close }) {
   const reenrolSwitch = port.reenrolSwitch;
   const switching = close.closing === "complete" || reenrolSwitch?.switching === true;
-  const closingSetup = close.closing !== undefined || switching;
+  const closingSetup = close.closing !== undefined || switching || reenrolSwitch?.held === true;
   const cancelling = close.closing === "cancel";
   return <div className="action-row">
     <BusyButton variant="secondary" disabled={closingSetup} busy={cancelling} onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
     <BusyButton variant={added ? "primary" : "secondary"} disabled={!added || closingSetup || reenrolSwitch?.waiting} busy={switching}
-      onClick={() => void close.closeReenrol("complete")}>{switching ? "Switching…" : "Use new key"}</BusyButton>
+      onClick={() => void close.closeReenrol("complete")}>{port.firstSetup ? switching ? "Saving…" : "Use this key" : switching ? "Switching…" : "Use new key"}</BusyButton>
   </div>;
 }
 
@@ -147,6 +147,10 @@ function addBlocked(setup: Setup, draft: Draft, flags: { statusReadFailed: boole
 }
 
 export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
+  return port.cancelOnly ? <CancelInterruptedSetup port={port} /> : <DuoCeremony page={page} port={port} />;
+}
+
+function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
   const duo = page === "duo";
   const setup = useServedDuoSetup(port);
   const draft = port.onboarding;
@@ -169,7 +173,11 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
   return <div className="hub-duo-setup">
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
-    <main id="setup-main"><header className="heading"><h1>{port.reenrol === true ? "Set up Duo again" : "Set up Duo"}</h1><p>{instructionText(failedMethod, added, setup.listening)}</p></header>
+    <main id="setup-main"><header className="heading">
+      <h1 tabIndex={-1} ref={heading => { if (heading && port.firstSetup && document.activeElement === document.body) heading.focus(); }}>
+        {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
+      </h1>
+      <p>{instructionText(failedMethod, added, setup.listening)}</p></header>
       <ul className="method-list">{methods.map(([method, label, help]) => <MethodRow key={method} method={method} label={label} help={help} setup={setup} draft={draft}
         selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} canReopen={canReopen}
           showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>

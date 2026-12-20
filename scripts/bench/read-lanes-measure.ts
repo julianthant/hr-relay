@@ -93,7 +93,7 @@ async function withMeasureAuthority<Value>(workspace: string, mode: "shared" | "
     const machine = benchAdmission(workspace, mode, lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new Error("read-lanes-bench-sign-in-required: sign in to the copy and quit without signing out");
+      if (activeProfileId === null) throw new Error("read-lanes-bench-workspace-required: open the copy dashboard and stop it");
       const admission = machine.profiles.admitProfile(activeProfileId);
       try {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });

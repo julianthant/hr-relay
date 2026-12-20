@@ -79,7 +79,7 @@ const launchInput = {
   captures: createLedger(),
   kind: "timed", serve: { entry: "serve", execArgv: [] }, workspace: "/tmp/seeded-store", profileId: "seeded",
   targets: { data: "seeded", logs: { runId: "run", day: "2026-12-10" }, review: { runId: "review", day: "2026-12-10" } },
-  signin: { email: "seed@example.test", password: "test-only" }, warmReads: 1, output: "/tmp", lockPort: 41234,
+  seeded: true as const, warmReads: 1, output: "/tmp", lockPort: 41234,
 } satisfies Omit<LaunchInput, "signal" | "retainClone">;
 
 it("removes the probe and reports the walk error promptly when no finisher started", async () => {

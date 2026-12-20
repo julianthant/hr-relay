@@ -1,3 +1,4 @@
+import { composeDashboardApplication, historicalDraft } from "../../../../support/helpers/backend/public-profile-shell.js";
 import { assertRuntimeLifetimeHeld, runtimeLifetimeLock } from "../../../../support/helpers/backend/runtime-lifetime.js";
 import type { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { composeProfileClosureInventory } from "../../../../../src/backend/app/composition/profile-credential-inventory.js";
@@ -8,7 +9,7 @@ import { AuthorityDatabaseOptionsSchema } from "../../../../../src/backend/stora
 import { AuthoritySchemaVersionError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import type { Clock } from "../../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeDashboardApplication, type DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { type DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { storageTree } from "../../../../support/helpers/integration/storage-recovery-fixture.js";
 import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
@@ -47,7 +48,7 @@ function selectedProfile(fixture: Awaited<ReturnType<typeof createBoundProfileFi
   const storage: { admission?: RuntimeAdmission } = {};
   const cleanup = async () => { await runtime.logout.close(); storage.admission?.release(); machine.release(); };
   cleanups.push(cleanup);
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("startup fixture sign-in refused");
   const admission = machine.profiles.admitProfile(active.profileId);
@@ -190,12 +191,8 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
       assert.equal(machine.readProfileRegistry().profiles.length, 0);
       assert.equal(vi.mocked(readFileSync).mock.calls.filter(([path]) => typeof path === "string" && path.includes("/credentials/")).length, 0);
       const origin = `http://127.0.0.1:${String(application.port)}`;
-      const response = await fetch(`${origin}/api/v1/profile/sign-up`, { method: "POST", headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password",
-          ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" }) });
-      const draft = PublicProfileStateSchema.parse(await response.json()); assert.equal(draft.state, "onboarding");
-      if (draft.state !== "onboarding") throw new Error("actual onboarding required");
-      let credential = response.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+      const seeded = historicalDraft(origin), draft = seeded.draft;
+      let credential = seeded.credential;
       const onboarding = async (path: string, body: unknown) => {
         assert.ok(credential);
         const result = await fetch(`${origin}/api/v1/profile/onboarding/${path}`, { method: "POST",
@@ -447,8 +444,7 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
       const profile = composeProfileRuntime({ admission: owner.machine, clock, hostFacts: { primaryDisplay: null } });
       const storage: { admission?: RuntimeAdmission } = {};
       cleanups.push(async () => { await profile.logout.close(); storage.admission?.release(); });
-      const signedIn = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password",
-        at: clock.now().toISOString() });
+      const signedIn = profile.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
       assert.equal(signedIn.state, "active");
       if (signedIn.state !== "active") throw new Error("corruption-fixture-signin-refused");
       const admission = owner.machine.profiles.admitProfile(signedIn.profileId);

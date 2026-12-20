@@ -69,14 +69,16 @@ function createOnboardingClient(transport: DashboardTransport, session: ProfileS
 function acceptReenrol(session: ProfileSession, response: JsonResponse, operationId?: string): DuoReenrolState {
   const failure = codedReenrolFailure(response.status, response.body);
   if (failure !== undefined) throw failure;
+  if (!response.ok) throw schemaError(REENROL_CONTEXT, "unexpected setup status");
   const state = parseOrThrow(DuoReenrolStateSchema, REENROL_CONTEXT, response.body), owner = session.current();
   if (operationId !== undefined && state.operationId !== operationId) throw schemaError(REENROL_CONTEXT, "re-enrolment operation identity mismatch");
   if (owner !== undefined && state.profileId !== owner.profileId) throw schemaError(REENROL_CONTEXT, "re-enrolment profile identity mismatch");
   return state;
 }
 
-function acceptCompletion(session: ProfileSession, body: unknown): PublicProfileState {
-  const state = parseProfileState(body), owner = session.current();
+function acceptCompletion(session: ProfileSession, response: JsonResponse): PublicProfileState {
+  const state = parseProfileState(response.body), owner = session.current();
+  if (!response.ok && state.state === "active") throw schemaError(REENROL_CONTEXT, "unexpected completion status");
   if (owner !== undefined && state.state === "active" && state.profileId !== owner.profileId) throw schemaError(REENROL_CONTEXT, "re-enrolment profile identity mismatch");
   return state;
 }
@@ -85,7 +87,7 @@ function createDuoReenrolClient(transport: DashboardTransport, session: ProfileS
   const change = async (path: string, request: CompleteProfileOnboardingRequest): Promise<DuoReenrolState> =>
     acceptReenrol(session, await transport.requestJsonResponse(path, posted(request)), request.operationId);
   const finish = async (path: string, request: CompleteProfileOnboardingRequest): Promise<PublicProfileState> =>
-    acceptCompletion(session, (await transport.requestJsonResponse(path, posted(request))).body);
+    acceptCompletion(session, await transport.requestJsonResponse(path, posted(request)));
   return {
     async beginProfileDuoReenrol() {
       return acceptReenrol(session, await transport.requestJsonResponse("/api/v1/profile/duo/reenrol/begin", posted({})));
