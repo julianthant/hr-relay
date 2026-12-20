@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import { dropKeptResults } from '../../../../src/dashboard/state/async-resource.js';
 import { ActivityReport } from '../../../../src/dashboard/surfaces/activity/activity.js';
 import { ActivityView } from '../../../../src/dashboard/surfaces/activity/activity-view.js';
 import { activityRangeValue, type ActivityDateRange } from '../../../../src/dashboard/surfaces/activity/activity-model.js';
@@ -247,7 +248,9 @@ it('opens runs with a real button', async () => {
   assert.equal(document.querySelector('a[href="#"]') === null, true);
 });
 
-it.each(["recover", "move focus before failure", "move focus", "leave view"] as const)("keeps Analytics retry focus scoped to the active read: %s", async mode => {
+it.each([
+  "recover", "passive refusal", "move focus before failure", "move focus", "leave view",
+] as const)("keeps Analytics retry focus scoped to the active read: %s", async mode => {
   const selected = selection();
   const first = Promise.withResolvers<typeof selected>();
   const second = Promise.withResolvers<typeof selected>();
@@ -269,26 +272,36 @@ it.each(["recover", "move focus before failure", "move focus", "leave view"] as 
   await act(async () => first.reject(new Error("synthetic initial failure")));
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics/);
   await activateRetry();
-  assert.equal(document.activeElement?.getAttribute("aria-label"), "Analytics results");
+  const region = host.querySelector('[aria-label="Analytics results"]');
+  assert.ok(region);
+  assert.equal(document.activeElement === region, true);
   const period = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]')!;
   if (mode === "move focus before failure") period.focus();
   await act(async () => second.reject(new Error("synthetic repeated failure")));
-  assert.equal(document.activeElement, mode === "move focus before failure" ? period : retry());
+  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics/);
+  assert.equal(document.activeElement === (mode === "move focus before failure" ? period : retry()), true);
   await activateRetry();
   if (mode === "move focus") period.focus();
   if (mode === "leave view") outside.focus();
   if (mode === "leave view") await act(async () => root?.render(null));
   await act(async () => third.resolve(selected));
-  if (mode === "recover" || mode === "move focus before failure") {
+  if (mode === "passive refusal") {
+    assert.equal(document.activeElement === region, true);
+    await act(async () => dropKeptResults(client));
+    assert.equal(reads.length, 0, "a passive refresh started");
+    await act(async () => refresh.reject(new Error("synthetic passive failure")));
+    assert.equal(document.activeElement === region, true);
+    assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics/);
+  } else if (mode === "recover" || mode === "move focus before failure") {
     assert.ok(host.querySelector('[aria-label="Runs"]'));
-    assert.equal(document.activeElement?.getAttribute("aria-label"), "Analytics results");
+    assert.equal(document.activeElement === region, true);
     period.focus();
     await act(async () => changeRunData(client, selected.report.from));
     assert.equal(reads.length, 0, "a passive refresh started");
     await act(async () => refresh.resolve(selected));
-    assert.equal(document.activeElement, period);
+    assert.equal(document.activeElement === period, true);
   } else {
-    assert.equal(document.activeElement, mode === "move focus" ? period : outside);
+    assert.equal(document.activeElement === (mode === "move focus" ? period : outside), true);
     if (mode === "leave view") assert.equal(host.childElementCount, 0);
   }
 });
@@ -312,9 +325,10 @@ it("keeps the Runs heading available on keyboard retry and leaves subsequent foc
     retry.click();
   });
   assert.equal(onRetry.mock.calls.length, 1);
-  assert.equal(document.activeElement, heading);
+  assert.equal(document.activeElement === heading, true);
   outside.focus();
   await renderRuns();
-  assert.equal(document.activeElement, outside);
+  assert.equal(document.activeElement === outside, true);
+  assert.equal(host.querySelector('[aria-label="Analytics runs"] h2') === heading, true);
   assert.ok(host.querySelector('[aria-label="Search runs"]'));
 });

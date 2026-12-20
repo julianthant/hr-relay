@@ -1,24 +1,23 @@
-import { useLayoutEffect, useRef, type MouseEvent } from "react";
+import { useCallback, useMemo, useRef, type MouseEvent } from "react";
 
-export function useReportRetryFocus(scope: string, state: "loading" | "failed" | "ready", retry?: () => void) {
+export function useReportRetryFocus(scope: string | undefined, settledWithoutRetry: boolean, retry?: () => void) {
   const region = useRef<HTMLDivElement>(null);
-  const action = useRef<HTMLButtonElement>(null);
-  const requested = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (requested.current !== scope || document.activeElement !== region.current) {
-      requested.current = undefined;
-      return;
-    }
-    if (state === "loading") return;
+  const recovery = useMemo(() => ({ scope, settledWithoutRetry }), [scope, settledWithoutRetry]);
+  const requested = useRef<typeof recovery | undefined>(undefined);
+  const action = useCallback((node: HTMLButtonElement | null) => {
+    if (node === null || requested.current !== recovery) return;
     requested.current = undefined;
-    if (state === "failed") action.current?.focus({ preventScroll: true });
-  }, [scope, state]);
+    if (document.activeElement === region.current) node.focus({ preventScroll: true });
+  }, [recovery]);
   const run = (event?: MouseEvent<HTMLButtonElement>) => {
-    if (event?.detail === 0 && action.current && document.activeElement === action.current && region.current) {
+    if (event?.detail === 0 && document.activeElement === event.currentTarget && region.current) {
       region.current.focus({ preventScroll: true });
-      requested.current = scope;
+      requested.current = recovery;
     }
     retry?.();
   };
-  return { region, action, run, cancel: () => { requested.current = undefined; } };
+  const cancel = () => {
+    requested.current = undefined;
+  };
+  return { region, action, run, cancel };
 }

@@ -23,7 +23,7 @@ export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalo
   const workflowId = explorerMainWorkflowId(chosen, workflows, known);
   const registered = catalog.find(entry => entry.id === workflowId && entry.source === "served");
   const { state, retry, workflows: wire } = useExplorerWiring(client, workflowId, registered?.served?.version);
-  const focus = useReportRetryFocus(workflowId ?? "", state.state === "refused" ? "failed" : state.state === "loading" || state.state === "idle" ? "loading" : "ready", retry);
+  const focus = useReportRetryFocus(workflowId, state.state === "ready" || state.state === "unavailable", retry);
   if (wire !== undefined && wire !== known) setKnown(wire);
   if (workflowId === undefined) return <EmptyState title="Workflow unavailable" description="No workflow is registered to inspect." />;
   const spec = state.state === "ready" ? state.spec : state.state === "refused" ? state.previous : undefined;

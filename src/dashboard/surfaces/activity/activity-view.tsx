@@ -34,7 +34,7 @@ function ReportContent({ data, range, workflow, held, pending, blocked, browsing
 
 function ReportBody(props: ReportBodyProps) {
   const scope = JSON.stringify([props.range, props.browsing?.selection]);
-  const focus = useReportRetryFocus(scope, props.data.state === "unavailable" ? "failed" : props.data.state === "loading" ? "loading" : "ready", props.onRetry);
+  const focus = useReportRetryFocus(scope, props.data.state === "loaded", props.onRetry);
   return <div ref={focus.region} tabIndex={-1} role="group" aria-label="Analytics results" onBlur={focus.cancel} className={`min-w-0 ${dsFocus}`} aria-busy={props.data.state === "loading" || props.pending || props.held || undefined}>
     <ReportContent {...props} retryAction={focus.action} onRetry={props.onRetry && (props.data.state === "loaded" ? props.onRetry : focus.run)} />
   </div>;

@@ -134,7 +134,9 @@ it("opens on the workflow the address names until the operator picks another", a
   assert.equal(shown(), "separations");
 });
 
-it.each(["recover", "move focus before failure", "move focus", "leave view"] as const)("keeps Explorer retry focus scoped to the active read: %s", async mode => {
+it.each([
+  "recover", "passive refusal", "move focus before failure", "move focus", "leave view",
+] as const)("keeps Explorer retry focus scoped to the active read: %s", async mode => {
   const first = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
   const second = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
   const third = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
@@ -150,26 +152,36 @@ it.each(["recover", "move focus before failure", "move focus", "leave view"] as 
   assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /workflow definition/i);
   await click(retry());
-  assert.equal(document.activeElement?.getAttribute("aria-label"), "Workflow definition");
+  const region = host.querySelector('[aria-label="Workflow definition"]');
+  assert.ok(region);
+  assert.equal(document.activeElement === region, true);
   const picker = host.querySelector<HTMLElement>('[aria-label="Explorer workflow"]')!;
   if (mode === "move focus before failure") picker.focus();
   await act(async () => second.reject(new Error("synthetic repeated failure")));
-  assert.equal(document.activeElement, mode === "move focus before failure" ? picker : retry());
+  assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
+  assert.equal(document.activeElement === (mode === "move focus before failure" ? picker : retry()), true);
   await click(retry());
   if (mode === "move focus") picker.focus();
   if (mode === "leave view") outside.focus();
   if (mode === "leave view") await act(async () => root?.render(null));
   await act(async () => third.resolve(FIXTURE_EXPLORER_WIRE));
-  if (mode === "recover" || mode === "move focus before failure") {
+  if (mode === "passive refusal") {
+    assert.equal(document.activeElement === region, true);
+    await act(async () => dropKeptResults(delayed));
+    assert.equal(reads.length, 0, "a passive refresh started");
+    await act(async () => refresh.reject(new Error("synthetic passive failure")));
+    assert.equal(document.activeElement === region, true);
+    assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
+  } else if (mode === "recover" || mode === "move focus before failure") {
     assert.ok(host.querySelector("#run-options"));
-    assert.equal(document.activeElement?.getAttribute("aria-label"), "Workflow definition");
+    assert.equal(document.activeElement === region, true);
     picker.focus();
     await act(async () => dropKeptResults(delayed));
     assert.equal(reads.length, 0, "a passive refresh started");
     await act(async () => refresh.resolve(FIXTURE_EXPLORER_WIRE));
-    assert.equal(document.activeElement, picker);
+    assert.equal(document.activeElement === picker, true);
   } else {
-    assert.equal(document.activeElement, mode === "move focus" ? picker : outside);
+    assert.equal(document.activeElement === (mode === "move focus" ? picker : outside), true);
     if (mode === "leave view") assert.equal(host.childElementCount, 0);
   }
 });
