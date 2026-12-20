@@ -203,6 +203,7 @@ it("announces a failed run read in the modal and retries the focused unread row"
   await act(async () => targetButton.click());
   assert.equal(new URLSearchParams(location.search).get("run"), runId);
   assert.equal(notificationsDialog() === null, true);
+  assert(host.querySelector('[aria-label="Selected run logs"]'));
   assert.equal(document.body.textContent?.includes(OPEN_ERROR), false);
   assert.deepEqual(commands.map(body => {
     if (typeof body !== "string") throw new Error("command body must be JSON text");
@@ -235,6 +236,32 @@ it.each(["ready", "refused"])("ignores a late %s run read after Escape and reope
   assert.equal(new URLSearchParams(location.search).get("run"), null);
   assert.equal(writes, 0);
   assert(panel.querySelector("li[data-unread=true]"));
+});
+
+it("keeps newer Logs navigation when an earlier notification run read settles", async () => {
+  const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun), selected = FIXTURE_IDS.openGateRun;
+  requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+  const held = Promise.withResolvers<void>();
+  let reads = 0, writes = 0;
+  const { host, targetButton } = await mountInbox(false, false, undefined, async (path, respond) => {
+    if (path === "/api/v1/commands") writes++;
+    if (path === `/api/v1/runs/${runId}`) { reads++; await held.promise; }
+    return respond();
+  });
+  await act(async () => targetButton.click());
+  assert.equal(reads, 1);
+  await act(async () => {
+    window.history.replaceState(window.history.state, "", `/?day=${FIXTURE_DAY_WIRE.day}&run=${selected}&section=logs`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  const logs = await vi.waitFor(() => {
+    const panel = host.querySelector('[aria-label="Selected run logs"]'); assert(panel); return panel;
+  });
+  await act(async () => held.resolve());
+  assert.equal(parseRoute(location.search).run, selected);
+  assert.equal(host.querySelector('[aria-label="Selected run logs"]') === logs, true);
+  assert.equal(writes, 0);
+  assert(notificationsDialog()?.querySelector("li[data-unread=true]"));
 });
 it("opens a delegated run's notice on its host run and closes the list", async () => {
   requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };

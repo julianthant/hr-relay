@@ -332,7 +332,7 @@ describe('compact run headers', () => {
     function Session() {
       const [open, setOpen] = useState(true); session.setOpen = setOpen;
       const deliver = useNotificationAlert(() => undefined);
-      useNotificationRailModel({ setOpen: () => undefined, onRefused: () => undefined, onOpenNotification: () => undefined, served: inbox,
+      useNotificationRailModel({ setOpen: () => undefined, onOpenNotification: () => undefined, served: inbox,
         onAlert: (item, sound) => { emissions.push(item.id); deliver(item, sound); } });
       return open ? sample({ selection: { row, workflowLabel: 'Person lookup' } }) : null;
     }
@@ -348,7 +348,9 @@ describe('compact run headers', () => {
     assert.deepEqual(emissions, status === 'failed' ? ['failed'] : []);
     for (let open = 0; open < 2; open += 1) {
       await act(async () => session.setOpen(false));
+      assert.equal(host.querySelector('h2') === null, true);
       await act(async () => session.setOpen(true));
+      assert.equal(host.querySelector('h2')?.textContent, 'Dry run');
       assert.deepEqual(emissions, status === 'failed' ? ['failed'] : [], 'reopening the run emits nothing new');
       assert.equal((document.body.textContent ?? '').match(/Run failed notice/g)?.length ?? 0, delivered);
       assert.doesNotMatch(document.body.textContent ?? '', /preview unavailable|did not complete/i);

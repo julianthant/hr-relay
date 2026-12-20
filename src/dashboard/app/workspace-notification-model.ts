@@ -105,7 +105,7 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
   const context = useNavigationContext(input);
   const openRun = useRunDestination(input, context);
   const requests = useRef(0);
-  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, active = () => true): void => {
+  return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, active: OpenIntent["current"] = () => true): void => {
     const request = ++requests.current, origin = routeRef.current;
     const current = () => active() && requests.current === request && routeRef.current === origin;
     const destination = commandResultRun(requested);
