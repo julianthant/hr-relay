@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, expect, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
-import { DashboardReportDeliveryError } from "../../../src/dashboard/client/errors.js";
+import { DashboardClientError, DashboardReportDeliveryError } from "../../../src/dashboard/client/errors.js";
 import { SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { createSettingsRead } from "../../../src/dashboard/state/settings-read-model.js";
 import { FIXTURE_EDITABLE_SETTINGS } from "../../support/fixtures/dashboard/fixture-settings.js";
@@ -131,6 +131,45 @@ describe("handled dashboard failure reports", () => {
     await assert.rejects(client.editableSettings({ signal: new AbortController().signal }), { code: "SETTINGS_READ_UNAVAILABLE" });
     await expectOneSchemaReport(reports);
     assert.equal(reads(), 2);
+  });
+  it.each(["json", "stream"])("reports a Settings %s failure once with a live caller", async phase => {
+    const { client, reports } = settingsClient(async () => phase === "json" ? new Response("PRIVATE_INVALID_JSON")
+      : new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.error(new TypeError("PRIVATE_STREAM")); } })));
+    await client.readProfileSession();
+    await assert.rejects(client.editableSettings({ signal: new AbortController().signal }), { code: "SETTINGS_READ_UNAVAILABLE" });
+    expect(reports).toEqual([expect.objectContaining({
+      route: "/api/v1/settings", reason: phase === "json" ? "response-json-invalid" : "network-failed",
+    })]);
+    assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_/u);
+  });
+  it.each(["json", "fetch", "stream"])("reports a settled Settings %s failure once when the same caller closes", async phase => {
+    const visit = new AbortController();
+    const remove = visit.signal.removeEventListener.bind(visit.signal);
+    vi.spyOn(visit.signal, "removeEventListener").mockImplementation((...args) => {
+      remove(...args);
+      queueMicrotask(() => visit.abort(new Error("PRIVATE_CLOSE")));
+    });
+    const failure = new TypeError("PRIVATE_FAILURE");
+    const { client, reports, reads } = settingsClient(async () => {
+      if (phase === "fetch") throw failure;
+      if (phase === "stream") return new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.error(failure); } }));
+      return new Response("PRIVATE_INVALID_JSON");
+    });
+    await client.readProfileSession();
+    await assert.rejects(client.editableSettings({ signal: visit.signal }), (error: unknown) => {
+      assert.ok(error instanceof DashboardClientError && error.code === "SETTINGS_READ_UNAVAILABLE");
+      assert.ok(error.cause instanceof DashboardClientError);
+      if (phase === "json") assert.equal(error.cause.status, 200);
+      else assert.equal(error.cause.cause, failure);
+      return true;
+    });
+    assert.equal(visit.signal.aborted, true);
+    assert.equal(reads(), 1);
+    expect(reports).toEqual([expect.objectContaining({
+      route: "/api/v1/settings", surface: "settings", code: "DASHBOARD_READ_FAILED",
+      reason: phase === "json" ? "response-json-invalid" : "network-failed",
+    })]);
+    assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_/u);
   });
   it("reports the outer editable settings deadline once and recovers on a new read", async () => {
     const started = Promise.withResolvers<AbortSignal>();
