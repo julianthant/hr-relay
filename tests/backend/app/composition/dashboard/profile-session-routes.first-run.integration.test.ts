@@ -215,7 +215,8 @@ it("finishes setup without a Relay login and refuses another setup before and af
     backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
   let runtime = await start();
   try {
-    const verifier = () => readFileSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json"), "utf8");
+    const verifierPath = join(f.machine.stateRoot, "machine", "profile-verifiers.json");
+    const verifier = () => readFileSync(verifierPath, "utf8");
     const original = verifier();
     const ready = await readyPublicSignUp(`http://127.0.0.1:${runtime.port}`, "confirmed", null);
     const duplicate = async () => {

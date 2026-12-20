@@ -133,7 +133,7 @@ describe("profile session", () => {
     assert.equal(intent.operation.emailKey, null);
     assert.equal(intent.operation.relay, undefined);
     for (const key of ["pepper", "priorVerifiers", "verifiers"]) assert.equal(Object.hasOwn(intent, key), false);
-    session.close();
+    await session.close();
     await createProfileSession({ machineRoot: root }).recoverOnboarding();
     assert.equal(existsSync(intentPath), false);
     assert.equal(machine.readProfileRegistry().activeProfileId, draft.profileId);
